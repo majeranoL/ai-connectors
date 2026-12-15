@@ -1,5 +1,8 @@
+import { OFFICE_SCENE } from "./scene.js";
+
 // The office page is one self-contained file: no build step and no network requests
 // beyond the local API. Everything an agent wrote is escaped before it is shown.
+// The 3D room is drawn by OFFICE_SCENE, which is inlined below.
 export const OFFICE_PAGE = String.raw`<!doctype html>
 <html lang="en">
 <head>
@@ -8,67 +11,68 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
 <title>ai-connectors · AI Office</title>
 <style>
   :root {
-    --bg: #f6f4ef; --panel: #ffffff; --ink: #1f1d1a; --muted: #6b665e; --line: #e4dfd5;
-    --claude: #c96442; --codex: #2f6fdf; --ok: #2e7d4f; --warn: #b7791f; --bad: #c53030;
-    --floor: #ece7dc; --desk: #b08d64;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg: #171614; --panel: #211f1c; --ink: #eeeae2; --muted: #a39d92; --line: #34302b;
-            --floor: #26231f; --desk: #6e583f; }
+    --bg: #0d171d; --panel: #132028; --ink: #e7eef2; --muted: #93a5b1; --line: #22343f; --floor: #0f1b22;
+    --claude: #ef8f66; --codex: #6aa6f4; --ok: #3fd07a; --warn: #f3b33d; --bad: #ef5b5b; --accent: #ff8a3d;
+    color-scheme: dark;
   }
   * { box-sizing: border-box; }
   body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
-  header { display: flex; align-items: center; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  header { display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-bottom: 1px solid var(--line); flex-wrap: wrap; background: #0a1318; }
   header h1 { font-size: 18px; margin: 0; letter-spacing: .2px; }
   header .task { color: var(--muted); flex: 1; min-width: 200px; }
   select { font: inherit; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); max-width: 340px; }
   .pill { padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .4px; border: 1px solid currentColor; }
   .pill.running { color: var(--codex); } .pill.done { color: var(--ok); } .pill.stopped, .pill.paused { color: var(--warn); } .pill.failed { color: var(--bad); }
-  main { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr); gap: 16px; padding: 16px 20px; }
-  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 16px; padding: 16px 20px; }
+  @media (max-width: 980px) { main { grid-template-columns: 1fr; } }
+  .stage { position: relative; height: calc(100vh - 100px); min-height: 460px; border-radius: 14px; overflow: hidden; border: 1px solid var(--line);
+    background: radial-gradient(ellipse at 50% 42%, #173440 0%, #0f1d24 55%, #0b151a 100%); }
+  @media (max-width: 980px) { .stage { height: 68vh; min-height: 380px; } }
+  .stage canvas { position: absolute; inset: 0; cursor: grab; touch-action: none; outline: none; }
+  .stage canvas:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+  .stage canvas.dragging { cursor: grabbing; }
+  .labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+  .lbl { position: absolute; left: 0; top: 0; white-space: nowrap; will-change: transform; }
+  .lbl.sign { background: rgba(22, 60, 68, .92); color: #dafcff; font-weight: 800; letter-spacing: .8px; font-size: 12px; padding: 3px 8px; border-radius: 4px; text-align: center; }
+  .lbl.sign small { display: block; font-weight: 500; letter-spacing: 0; font-size: 10px; color: #a3dce6; }
+  .lbl.board { background: rgba(10, 16, 22, .88); color: var(--ink); font-size: 11px; padding: 2px 7px; border-radius: 4px; }
+  .lbl.agent { background: rgba(9, 15, 20, .92); border-left: 3px solid var(--claude); padding: 5px 9px; border-radius: 5px; font-size: 12px; min-width: 130px; max-width: 240px; }
+  .lbl.agent.codex { border-left-color: var(--codex); }
+  .lbl.agent.out { opacity: .75; }
+  .lbl.agent .nm { display: flex; gap: 8px; align-items: baseline; }
+  .lbl.agent .nm b { flex: 1; }
+  .lbl.agent .has { font-size: 10px; font-weight: 700; color: #1d1405; background: #f5c542; border-radius: 4px; padding: 0 5px; }
+  .lbl.agent .say { color: var(--muted); white-space: normal; font-size: 11px; margin-top: 2px; }
+  .pc { font-weight: 700; } .pc.ok { color: var(--ok); } .pc.warn { color: var(--warn); } .pc.high { color: var(--bad); }
+  .mb { height: 5px; background: #26333d; border-radius: 3px; margin: 3px 0 2px; overflow: hidden; }
+  .mb i { display: block; height: 100%; background: var(--ok); transition: width .6s; } .mb i.warn { background: var(--warn); } .mb i.high { background: var(--bad); }
+  .controls { position: absolute; top: 12px; right: 12px; display: flex; gap: 8px; }
+  .controls button { font: inherit; font-weight: 600; min-height: 38px; min-width: 38px; padding: 0 14px; border-radius: 10px; border: 1px solid #2a3a46; background: #111a21; color: var(--ink); cursor: pointer; }
+  .controls button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .controls button.zoom { padding: 0; font-size: 20px; line-height: 1; }
+  .controls button.plus { background: var(--accent); border-color: var(--accent); color: #1a0e05; }
+  .hint { position: absolute; left: 14px; bottom: 10px; font-size: 12px; color: var(--muted); pointer-events: none; }
+  .side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
-  .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 0 0 10px; }
-  .office { position: relative; background: var(--floor); border-radius: 12px; border: 1px solid var(--line); height: 360px; overflow: hidden;
-    background-image: linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px); background-size: 40px 40px; }
-  .board { position: absolute; top: 16px; left: 50%; transform: translateX(-50%); width: 62%; background: var(--panel); border: 2px solid var(--line);
-    border-radius: 8px; padding: 8px 12px; text-align: center; }
-  .board .phases { display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; margin-top: 4px; }
+  .card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 0 0 10px; }
+  .phases { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 10px; }
   .chip { font-size: 12px; padding: 1px 8px; border-radius: 6px; border: 1px solid var(--line); color: var(--muted); }
-  .chip.now { border-color: var(--ink); color: var(--ink); font-weight: 600; }
-  .chip.past { text-decoration: line-through; }
-  .desk { position: absolute; bottom: 28px; width: 200px; text-align: center; }
-  .desk.claude { left: 9%; } .desk.codex { right: 9%; }
-  .avatar { width: 64px; height: 64px; border-radius: 50%; margin: 0 auto 6px; display: grid; place-items: center; color: #fff; font-weight: 700; font-size: 22px;
-    box-shadow: 0 2px 0 rgba(0,0,0,.15); transition: transform .3s; }
-  .claude .avatar { background: var(--claude); } .codex .avatar { background: var(--codex); }
-  .desk.working .avatar { animation: bob 1.2s ease-in-out infinite; }
-  .desk.out .avatar { filter: grayscale(1); opacity: .6; }
-  @keyframes bob { 50% { transform: translateY(-5px); } }
-  .table { height: 22px; background: var(--desk); border-radius: 6px; margin: 0 6px; position: relative; }
-  .table::after { content: ""; position: absolute; left: 50%; top: -18px; width: 34px; height: 18px; transform: translateX(-50%); background: #3a3632; border-radius: 3px 3px 0 0; }
-  .name { font-weight: 700; margin-top: 6px; }
-  .doing { font-size: 12px; color: var(--muted); min-height: 34px; }
-  .bubble { position: absolute; bottom: 150px; width: 210px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 6px 9px;
-    font-size: 12px; box-shadow: 0 3px 10px rgba(0,0,0,.08); opacity: 0; transition: opacity .4s; }
-  .bubble.show { opacity: 1; }
-  .bubble.claude { left: 7%; } .bubble.codex { right: 7%; }
-  .baton { position: absolute; bottom: 118px; width: 46px; height: 12px; border-radius: 6px; background: linear-gradient(90deg, #f2c94c, #f2994a);
-    box-shadow: 0 0 0 2px rgba(0,0,0,.12); transition: left 1.1s cubic-bezier(.6,0,.3,1); left: calc(9% + 77px); }
-  .baton.at-codex { left: calc(91% - 123px); }
+  .chip.now { border-color: #ffd84d; color: #ffd84d; font-weight: 600; }
+  .chip.past { color: var(--ok); border-color: #24563a; }
   .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 12px; }
-  .stat b { display: block; font-size: 20px; } .stat span { font-size: 12px; color: var(--muted); }
-  .feed { list-style: none; margin: 0; padding: 0; max-height: 520px; overflow: auto; }
+  .stat b { display: block; font-size: 18px; } .stat span { font-size: 12px; color: var(--muted); }
+  .feed { list-style: none; margin: 0; padding: 0; max-height: 420px; overflow: auto; }
   .feed li { padding: 8px 0; border-bottom: 1px solid var(--line); }
   .feed li:last-child { border-bottom: 0; }
-  .feed .who { font-weight: 600; } .feed .who.claude { color: var(--claude); } .feed .who.codex { color: var(--codex); }
+  .who { font-weight: 600; } .who.claude { color: var(--claude); } .who.codex { color: var(--codex); }
   .feed time { color: var(--muted); font-size: 12px; float: right; }
   .finding { font-size: 12px; margin: 3px 0 0 10px; }
   .sev { font-weight: 700; font-size: 11px; text-transform: uppercase; }
   .sev.blocking { color: var(--bad); } .sev.minor { color: var(--muted); }
-  .next { font-size: 15px; }
+  .next { font-size: 14px; }
   .reason { margin-top: 10px; padding: 8px 10px; border-radius: 8px; background: var(--floor); }
   .empty { color: var(--muted); padding: 40px; text-align: center; }
-  .meter { margin: 10px 0 14px; }
+  .meter { margin: 8px 0 12px; }
   .meter .top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
   .meter .pct { font-size: 20px; font-weight: 700; }
   .meter .bar { height: 10px; border-radius: 5px; background: var(--floor); border: 1px solid var(--line); overflow: hidden; margin: 4px 0; }
@@ -77,8 +81,6 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   .meter.warn .pct { color: var(--warn); } .meter.high .pct { color: var(--bad); }
   .meter .what, .meter .note { font-size: 12px; color: var(--muted); }
   .basis { font-size: 11px; padding: 0 6px; border-radius: 5px; border: 1px solid var(--line); color: var(--muted); }
-  .gauge { font-size: 12px; font-weight: 600; }
-  .gauge.warn { color: var(--warn); } .gauge.high { color: var(--bad); } .gauge.ok { color: var(--ok); } .gauge.unknown { color: var(--muted); }
   code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
 </style>
 </head>
@@ -92,21 +94,19 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
 <div id="app" class="empty">No runs yet. Start one with <code>ai-connectors run "your task"</code>.</div>
 <template id="layout">
   <main>
-    <section>
-      <div class="office" id="office">
-        <div class="board"><div id="phaseTitle">Planning</div><div class="phases" id="phases"></div></div>
-        <div class="bubble claude" id="bubble-claude"></div>
-        <div class="bubble codex" id="bubble-codex"></div>
-        <div class="baton" id="baton" title="The baton: whoever holds it has the work"></div>
-        <div class="desk claude" id="desk-claude"><div class="avatar">C</div><div class="table"></div><div class="name">Claude <span class="gauge" id="gauge-claude"></span></div><div class="doing" id="doing-claude"></div></div>
-        <div class="desk codex" id="desk-codex"><div class="avatar">X</div><div class="table"></div><div class="name">Codex <span class="gauge" id="gauge-codex"></span></div><div class="doing" id="doing-codex"></div></div>
+    <section class="stage" id="stage">
+      <div class="controls">
+        <button type="button" id="resetView">Reset view</button>
+        <button type="button" class="zoom" id="zoomOut" aria-label="Zoom out">&minus;</button>
+        <button type="button" class="zoom plus" id="zoomIn" aria-label="Zoom in">+</button>
       </div>
-      <div class="card" style="margin-top:16px">
-        <h2>Usage</h2>
-        <div id="usage"></div>
-      </div>
-      <div class="card" style="margin-top:16px">
-        <h2>On the baton</h2>
+      <div class="hint">Drag to turn the room. Scroll to zoom.</div>
+    </section>
+    <section class="side">
+      <div class="card">
+        <h2>Where it stands</h2>
+        <div id="phaseTitle"></div>
+        <div class="phases" id="phases"></div>
         <div class="next" id="next"></div>
         <div id="findings"></div>
         <div class="reason" id="reason" hidden></div>
@@ -116,18 +116,27 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
           <div class="stat"><b id="tok-codex">0</b><span>Codex tokens</span></div>
         </div>
       </div>
-    </section>
-    <section class="card">
-      <h2>What happened</h2>
-      <ul class="feed" id="feed"></ul>
+      <div class="card">
+        <h2>Usage</h2>
+        <div id="usage"></div>
+      </div>
+      <div class="card">
+        <h2>What happened</h2>
+        <ul class="feed" id="feed"></ul>
+      </div>
     </section>
   </main>
 </template>
+<script>
+${OFFICE_SCENE}
+</script>
 <script>
 (function () {
   var selected = new URLSearchParams(location.search).get("run");
   var lastHolder = null;
   var mounted = false;
+  var scene = null;
+  var heard = {};
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
   function $(id) { return document.getElementById(id); }
   function label(a) { return a === "claude" ? "Claude" : "Codex"; }
@@ -150,6 +159,10 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
     app.innerHTML = "";
     app.appendChild($("layout").content.cloneNode(true));
     mounted = true;
+    scene = window.OfficeScene.mount($("stage"));
+    $("resetView").addEventListener("click", function () { scene.reset(); });
+    $("zoomIn").addEventListener("click", function () { scene.zoomBy(1.2); });
+    $("zoomOut").addEventListener("click", function () { scene.zoomBy(1 / 1.2); });
   }
 
   function render(data) {
@@ -172,25 +185,29 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
       if (e.type === "step.started") open = e;
       if (e.type === "step.finished" || e.type === "run.finished") open = null;
     });
-    ["claude", "codex"].forEach(function (a) {
-      var desk = $("desk-" + a), doing = $("doing-" + a);
-      desk.classList.remove("working", "out");
-      var kind = phase ? phase.kind : "build";
-      if (s.exhausted.indexOf(a) >= 0) { desk.classList.add("out"); doing.textContent = "Out of usage for now"; }
-      else if (open && open.agent === a && s.status === "running") { desk.classList.add("working"); doing.textContent = "Busy " + roleWord(open.role, kind); }
-      else if (s.status === "done") doing.textContent = "Done for this task";
-      else doing.textContent = "Waiting for the baton";
-    });
-
     var holder = open ? open.agent : s.baton.agent;
-    var baton = $("baton");
-    baton.classList.toggle("at-codex", holder === "codex");
-    if (lastHolder && lastHolder !== holder) flashBubble(holder, "Got the baton from " + label(lastHolder));
+    if (lastHolder && lastHolder !== holder) heard[holder] = { text: "Got the baton from " + label(lastHolder), until: Date.now() + 5000 };
     lastHolder = holder;
+    var lastFinished = null, beats = 0;
+    events.forEach(function (e) { if (e.type === "step.finished") { lastFinished = e; beats++; } });
 
-    var lastFinished = null;
-    events.forEach(function (e) { if (e.type === "step.finished") lastFinished = e; });
-    if (lastFinished && !open) showBubble(lastFinished.agent, lastFinished.summary);
+    var agents = {};
+    ["claude", "codex"].forEach(function (a) {
+      var kind = phase ? phase.kind : "build", state = "waiting", doing = "Waiting for the baton";
+      if (s.exhausted.indexOf(a) >= 0) { state = "out"; doing = "Out of usage for now"; }
+      else if (open && open.agent === a && s.status === "running") { state = "working"; doing = "Busy " + roleWord(open.role, kind); }
+      else if (s.status === "done") { state = "done"; doing = "Done for this task"; }
+      var say = doing;
+      if (state === "waiting" && holder === a && heard[a] && heard[a].until > Date.now()) say = heard[a].text;
+      else if (state === "waiting" && lastFinished && lastFinished.agent === a) say = clip(lastFinished.summary, 110);
+      var u = (data.usage || []).filter(function (v) { return v.agent === a; })[0];
+      agents[a] = { state: state, doing: doing, say: say, percent: u && u.percent != null ? u.percent : null, level: u ? u.level : "unknown" };
+    });
+    scene.update({
+      status: s.status, holder: holder, agents: agents, beats: beats, lastBy: lastFinished ? lastFinished.agent : null,
+      phaseTitle: phase ? phase.name.charAt(0).toUpperCase() + phase.name.slice(1) + (s.round ? " · review round " + s.round : "") : "All phases done",
+      phases: s.recipe.phases.map(function (p, i) { return { name: p.name, state: i < s.phaseIndex ? "past" : i === s.phaseIndex ? "now" : "next" }; })
+    });
 
     $("next").textContent = s.baton.next;
     $("findings").innerHTML = s.baton.openFindings.map(function (f) {
@@ -229,12 +246,6 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
         (v.note ? '<div class="note">' + esc(v.note) + "</div>" : "") +
         "</div>";
     }).join("");
-    views.forEach(function (v) {
-      var g = $("gauge-" + v.agent); if (!g) return;
-      g.className = "gauge " + v.level;
-      g.textContent = v.percent == null ? "" : Math.round(v.percent) + "%";
-      g.title = v.percent == null ? "" : Math.round(v.percent) + "% of " + v.label;
-    });
   }
 
   function feedItem(e) {
@@ -256,17 +267,7 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
     return "";
   }
 
-  var bubbleTimers = {};
-  function showBubble(agent, text) {
-    var b = $("bubble-" + agent); if (!b) return;
-    b.textContent = text.length > 160 ? text.slice(0, 157) + "…" : text;
-    b.classList.add("show");
-  }
-  function flashBubble(agent, text) {
-    showBubble(agent, text);
-    clearTimeout(bubbleTimers[agent]);
-    bubbleTimers[agent] = setTimeout(function () { var b = $("bubble-" + agent); if (b) b.classList.remove("show"); }, 4000);
-  }
+  function clip(t, n) { t = String(t || ""); return t.length > n ? t.slice(0, n - 1) + "…" : t; }
 
   function refreshList() {
     return fetch("/api/runs").then(function (r) { return r.json(); }).then(function (runs) {

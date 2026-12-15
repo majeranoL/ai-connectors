@@ -166,13 +166,24 @@ The readings update after each step, since that's when the CLIs report them. `ai
 
 ## The AI Office
 
-`ai-connectors office` (or `run --office`) serves a single page on 127.0.0.1. Claude and Codex sit at desks; the baton slides to whoever is working; a whiteboard shows the phase and review round; the feed lists every hand-off, summary, finding and usage warning; a usage card shows each agent's percentage with a bar that turns amber and then red, and each desk shows its agent's percentage. It has no dependencies and makes no requests beyond its own local API.
+`ai-connectors office` (or `run --office`) serves a single page on 127.0.0.1 with a 3D low-poly office you can turn and zoom.
+
+![The AI Office: Claude and Codex at their desks with the brain in the middle](docs/office.png)
+
+- **Claude and Codex** sit at their own desks. Whoever is working types, and their screen lights up. A tag over each one shows what they're doing and how much of their usage limit is gone.
+- **The baton** is a gold gem that flies to whoever has the work.
+- **The brain** in the middle stands for your Obsidian notes. When a step finishes, a spark flies from that agent's desk into it.
+- **The whiteboard** has a sticky note per phase: green when done, yellow for the current one.
+- **The desk light** next to each agent turns from green to amber to red as they near their limit.
+- **The side panel** shows where the run stands, a usage card for each agent, and every hand-off, summary, finding and usage warning.
+
+Drag to turn the room, scroll or use the buttons to zoom, and press Reset view to go back. Arrow keys and +/- work when the room has focus. The office is drawn on a plain canvas by about 700 lines of code in `src/office/scene.ts`, so it needs no 3D library, no download and no network beyond its own local API. The look was inspired by the 3D office in [O2San Base Install](https://github.com/elronnaranja/O2San-Base-Install); no code or assets were copied from it.
 
 ## Status
 
 This is version 0.1. What is solid:
 
-- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, the brain and the office, covered by 61 tests, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
+- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, the brain and the office, covered by 64 tests, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
 
 What to know:
 
@@ -186,7 +197,7 @@ What to know:
 1. An MCP server (`connectors_handoff`, `connectors_review`) so either agent can call the other from inside its own session.
 2. A Claude Code plugin with `/ai-connectors` commands.
 3. A Codex adapter on `codex app-server` for streaming progress into the office.
-4. A richer office view in React, with live agent output.
+4. Live agent output in the office, and clicking an agent to see its notes.
 5. A recipe gallery: "second opinion on a PR", "refactor with a reviewer", "write tests first".
 
 ## Development

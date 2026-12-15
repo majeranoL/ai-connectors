@@ -1,0 +1,664 @@
+// The 3D office: a small low-poly renderer drawn on a 2D canvas, so the office needs no
+// 3D library, no download and no network. It is plain browser JavaScript kept in a string
+// and inlined into the office page. It defines window.OfficeScene.
+export const OFFICE_SCENE = String.raw`(function (root) {
+  "use strict";
+  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
+  var DEF = { yaw: 0.62, pitch: 0.68, zoom: 1, panX: 0, panY: 0 };
+  var TAU = Math.PI * 2;
+  var LIGHT = norm([-0.45, 1, 0.55]);
+  var AG = {
+    claude: { x: -3.3, shirt: "#d97a52", pants: "#3f3b52", hair: "#4a2f25", skin: "#f2c39b", glow: "255,170,130", mug: "#d97a52", side: 1 },
+    codex: { x: 3.3, shirt: "#3c7be0", pants: "#2c3550", hair: "#1f2433", skin: "#e9b98f", glow: "130,200,255", mug: "#3c7be0", side: -1, shades: true }
+  };
+  var DESK = { z0: -3.0, z1: -2.1, top: 0.76, chairZ: -3.5 };
+  var BRAIN = { x: 0, z: 0.9, orbY: 1.6 };
+  var LEVEL = { ok: "#3fd07a", warn: "#f3b33d", high: "#ef5b5b", unknown: "#8a93a6" };
+  var STICKY = { past: "#7ad67a", now: "#ffd84d", next: "#e9ecf1" };
+  var SUB = 0.45;
+  var MON = -0.42; // monitors sit left of centre so the agents' faces show
+
+  // ---------- small maths ----------
+  function norm(v) { var l = Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; }
+  function sub3(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
+  function cross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
+  function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+  function lerp(a, b, k) { return a + (b - a) * k; }
+  function lerp3(a, b, k) { return [lerp(a[0], b[0], k), lerp(a[1], b[1], k), lerp(a[2], b[2], k)]; }
+  function dist(a, b) { var d = sub3(a, b); return Math.sqrt(dot(d, d)); }
+  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+  var rgbCache = {};
+  function rgb(h) {
+    var c = rgbCache[h]; if (c) return c;
+    var n = parseInt(h.slice(1), 16); c = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    rgbCache[h] = c; return c;
+  }
+  function tone(h, k) { var c = rgb(h); return "rgb(" + Math.min(255, Math.round(c[0] * k)) + "," + Math.min(255, Math.round(c[1] * k)) + "," + Math.min(255, Math.round(c[2] * k)) + ")"; }
+  function lit(color, n) { return tone(color, 0.58 + 0.47 * Math.max(0, dot(n, LIGHT))); }
+
+  // ---------- camera ----------
+  function makeCam(view, w, h) {
+    var c = { cy: Math.cos(view.yaw), sy: Math.sin(view.yaw), cp: Math.cos(view.pitch), sp: Math.sin(view.pitch), s: 1, ox: 0, oy: 0 };
+    var minx = 1e9, maxx = -1e9, miny = 1e9, maxy = -1e9;
+    [R.x0 - 0.4, R.x1 + 0.4].forEach(function (x) { [R.z0 - 0.4, R.z1 + 0.4].forEach(function (z) { [-0.4, R.h + 0.5].forEach(function (y) {
+      var p = proj(c, [x, y, z]); minx = Math.min(minx, p[0]); maxx = Math.max(maxx, p[0]); miny = Math.min(miny, p[1]); maxy = Math.max(maxy, p[1]);
+    }); }); });
+    var pad = 24;
+    var s = Math.min((w - pad * 2) / (maxx - minx), (h - pad * 2) / (maxy - miny)) * view.zoom;
+    c.s = s; c.ox = w / 2 - (minx + maxx) / 2 * s + view.panX; c.oy = h / 2 - (miny + maxy) / 2 * s + view.panY;
+    return c;
+  }
+  function proj(c, p) {
+    var x = p[0] * c.cy - p[2] * c.sy, z = p[0] * c.sy + p[2] * c.cy;
+    return [c.ox + x * c.s, c.oy + (z * c.sp - p[1] * c.cp) * c.s, z * c.cp + p[1] * c.sp];
+  }
+  function facing(c, n) { return (n[0] * c.sy + n[2] * c.cy) * c.cp + n[1] * c.sp; }
+
+  // ---------- geometry builders ----------
+  function bil(q, u, v) { return lerp3(lerp3(q[0], q[1], u), lerp3(q[3], q[2], u), v); }
+  function face(out, pts, n, color, o) {
+    var fill = o && o.flat ? color : lit(color, n), b = (o && o.bias) || 0;
+    if (pts.length === 4 && !(o && o.whole)) {
+      var nu = Math.min(8, Math.ceil(dist(pts[0], pts[1]) / SUB)), nv = Math.min(8, Math.ceil(dist(pts[0], pts[3]) / SUB));
+      if (nu * nv > 1) {
+        for (var i = 0; i < nu; i++) for (var j = 0; j < nv; j++) {
+          out.push({ p: [bil(pts, i / nu, j / nv), bil(pts, (i + 1) / nu, j / nv), bil(pts, (i + 1) / nu, (j + 1) / nv), bil(pts, i / nu, (j + 1) / nv)], n: n, f: fill, b: b });
+        }
+        return;
+      }
+    }
+    out.push({ p: pts, n: n, f: fill, b: b });
+  }
+  function box(out, x0, y0, z0, x1, y1, z1, color, o) {
+    o = o || {};
+    var A = [x0, y0, z0], B = [x1, y0, z0], C = [x1, y0, z1], D = [x0, y0, z1], E = [x0, y1, z0], F = [x1, y1, z0], G = [x1, y1, z1], H = [x0, y1, z1];
+    var fo = { flat: o.flat, bias: o.bias, whole: o.whole };
+    face(out, [E, F, G, H], [0, 1, 0], o.top || color, fo);
+    face(out, [D, C, G, H], [0, 0, 1], o.front || color, fo);
+    face(out, [A, B, F, E], [0, 0, -1], o.back || color, fo);
+    face(out, [B, C, G, F], [1, 0, 0], o.right || color, fo);
+    face(out, [A, D, H, E], [-1, 0, 0], o.left || color, fo);
+    if (o.bottom) face(out, [A, B, C, D], [0, -1, 0], color, fo);
+  }
+  function prism(out, cx, cz, y0, y1, r0, r1, n, color, o) {
+    o = o || {};
+    var a0 = o.rot != null ? o.rot : Math.PI / n, bot = [], top = [], i;
+    for (i = 0; i < n; i++) {
+      var a = a0 + i * TAU / n;
+      bot.push([cx + Math.cos(a) * r0, y0, cz + Math.sin(a) * r0]);
+      top.push([cx + Math.cos(a) * r1, y1, cz + Math.sin(a) * r1]);
+    }
+    face(out, top, [0, 1, 0], o.top || color, { flat: o.flat });
+    var slope = (r0 - r1) / Math.max(0.001, y1 - y0);
+    for (i = 0; i < n; i++) {
+      var j = (i + 1) % n, m = a0 + (i + 0.5) * TAU / n;
+      face(out, [bot[i], bot[j], top[j], top[i]], norm([Math.cos(m), slope, Math.sin(m)]), color, { whole: true, flat: o.flat });
+    }
+  }
+  var ICO = (function () {
+    var g = (1 + Math.sqrt(5)) / 2;
+    var v = [[-1, g, 0], [1, g, 0], [-1, -g, 0], [1, -g, 0], [0, -1, g], [0, 1, g], [0, -1, -g], [0, 1, -g], [g, 0, -1], [g, 0, 1], [-g, 0, -1], [-g, 0, 1]].map(norm);
+    var f = [[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8], [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]];
+    return { v: v, f: f };
+  })();
+  function blob(out, cx, cy, cz, rx, ry, rz, color, seed, spin) {
+    var ca = Math.cos(spin || 0), sa = Math.sin(spin || 0);
+    var vs = ICO.v.map(function (p, i) {
+      var j = 1 + 0.13 * Math.sin(seed * 7.1 + i * 3.3);
+      var x = p[0] * ca - p[2] * sa, z = p[0] * sa + p[2] * ca;
+      return [cx + x * rx * j, cy + p[1] * ry * j, cz + z * rz * j];
+    });
+    var c = [cx, cy, cz];
+    ICO.f.forEach(function (f) {
+      var a = vs[f[0]], b = vs[f[1]], d = vs[f[2]];
+      var n = norm(cross(sub3(b, a), sub3(d, a)));
+      var m = [(a[0] + b[0] + d[0]) / 3, (a[1] + b[1] + d[1]) / 3, (a[2] + b[2] + d[2]) / 3];
+      if (dot(n, sub3(m, c)) < 0) n = [-n[0], -n[1], -n[2]];
+      face(out, [a, b, d], n, color);
+    });
+  }
+  function sprite(out, at, fn, bias) { out.push({ at: at, fn: fn, b: bias || 0 }); }
+
+  // ---------- walls ----------
+  var WALLS = {
+    n: { n: [0, 0, 1], pt: function (u, v, o) { return [u, v, R.z0 + R.t + o]; }, a: R.x0, b: R.x1, box: [R.x0, R.z0, R.x1, R.z0 + R.t] },
+    s: { n: [0, 0, -1], pt: function (u, v, o) { return [u, v, R.z1 - R.t - o]; }, a: R.x0, b: R.x1, box: [R.x0, R.z1 - R.t, R.x1, R.z1] },
+    w: { n: [1, 0, 0], pt: function (u, v, o) { return [R.x0 + R.t + o, v, u]; }, a: R.z0, b: R.z1, box: [R.x0, R.z0, R.x0 + R.t, R.z1] },
+    e: { n: [-1, 0, 0], pt: function (u, v, o) { return [R.x1 - R.t - o, v, u]; }, a: R.z0, b: R.z1, box: [R.x1 - R.t, R.z0, R.x1, R.z1] }
+  };
+  var WHOLE = { whole: true };
+  function wq(out, W, u0, v0, u1, v1, off, color, o) { face(out, [W.pt(u0, v0, off), W.pt(u1, v0, off), W.pt(u1, v1, off), W.pt(u0, v1, off)], W.n, color, o || WHOLE); }
+  function wcirc(out, W, cu, cv, r, off, color, n) {
+    var pts = []; n = n || 28;
+    for (var i = 0; i < n; i++) { var a = i * TAU / n; pts.push(W.pt(cu + Math.cos(a) * r, cv + Math.sin(a) * r, off)); }
+    face(out, pts, W.n, color);
+  }
+  function wtri(out, W, pts, off, color) { face(out, pts.map(function (p) { return W.pt(p[0], p[1], off); }), W.n, color); }
+  function wline(out, W, u0, v0, u1, v1, wd, off, color) {
+    var du = u1 - u0, dv = v1 - v0, l = Math.sqrt(du * du + dv * dv) || 1, pu = -dv / l * wd / 2, pv = du / l * wd / 2;
+    face(out, [W.pt(u0 + pu, v0 + pv, off), W.pt(u1 + pu, v1 + pv, off), W.pt(u1 - pu, v1 - pv, off), W.pt(u0 - pu, v0 - pv, off)], W.n, color, WHOLE);
+  }
+  function buildWall(key, height) {
+    var W = WALLS[key], out = [], b = W.box;
+    // top cap and the two cut ends; the inner face is drawn in two bands
+    box(out, b[0], 0, b[1], b[2], height, b[3], "#c9bdb3", { whole: true });
+    out = out.filter(function (f) { return f.n[1] === 1 || dot(f.n, W.n) === 0 || height < 1; });
+    if (height < 1) return out;
+    var lo = 0.6;
+    face(out, [W.pt(W.a, 0, 0), W.pt(W.b, 0, 0), W.pt(W.b, lo, 0), W.pt(W.a, lo, 0)], W.n, "#6d5a54", WHOLE);
+    face(out, [W.pt(W.a, lo, 0), W.pt(W.b, lo, 0), W.pt(W.b, height, 0), W.pt(W.a, height, 0)], W.n, "#9b9794", WHOLE);
+    return out;
+  }
+  function win(out, W, u0, u1, v0, v1) {
+    var m = 0.07, um = (u0 + u1) / 2, vm = (v0 + v1) / 2;
+    wq(out, W, u0, v0, u1, v1, 0.02, "#e6ebef");
+    wq(out, W, u0 + m, v0 + m, u1 - m, v1 - m, 0.03, "#9fd0ee");
+    wq(out, W, u0 + m, vm, um, v1 - m, 0.035, "#bfe3f7");
+    wq(out, W, um - 0.03, v0 + m, um + 0.03, v1 - m, 0.04, "#e6ebef");
+    wq(out, W, u0 + m, vm - 0.03, u1 - m, vm + 0.03, 0.04, "#e6ebef");
+  }
+  function frame(out, W, cu, art) {
+    var v0 = 1.2, v1 = 1.95, hw = 0.32;
+    wq(out, W, cu - hw, v0, cu + hw, v1, 0.02, "#252a3a");
+    wq(out, W, cu - hw + 0.06, v0 + 0.06, cu + hw - 0.06, v1 - 0.06, 0.03, "#33405a");
+    var cv = (v0 + v1) / 2;
+    if (art === "circle") wcirc(out, W, cu, cv, 0.15, 0.04, "#59d1e6", 18);
+    else if (art === "square") wq(out, W, cu - 0.13, cv - 0.13, cu + 0.13, cv + 0.13, 0.04, "#f08a3c");
+    else wtri(out, W, [[cu - 0.16, cv - 0.13], [cu + 0.16, cv - 0.13], [cu, cv + 0.15]], 0.04, "#5fd18a");
+  }
+  function buildDecor() {
+    var d = { n: [], s: [], w: [], e: [] }, N = WALLS.n, S = WALLS.s, Wl = WALLS.w, E = WALLS.e;
+    ["n", "s", "w", "e"].forEach(function (k) { var W = WALLS[k]; wq(d[k], W, W.a, 0.58, W.b, 0.64, 0.01, "#857169"); });
+    win(d.n, N, -2.7, -1.3, 1.2, 2.3);
+    win(d.n, N, 3.4, 4.8, 1.2, 2.3);
+    wq(d.n, N, 0.2, 1.2, 2.6, 2.5, 0.02, "#cdd3da");
+    wq(d.n, N, 0.28, 1.28, 2.52, 2.42, 0.03, "#f5f7f9");
+    wline(d.n, N, 1.9, 2.2, 2.4, 2.2, 0.035, 0.04, "#e05555");
+    wline(d.n, N, 1.9, 2.08, 2.3, 2.08, 0.035, 0.04, "#4a6ee0");
+    wline(d.n, N, 1.9, 1.96, 2.36, 1.96, 0.035, 0.04, "#4a6ee0");
+    wline(d.n, N, 1.9, 1.62, 2.1, 1.82, 0.03, 0.04, "#3c4250");
+    wline(d.n, N, 2.1, 1.82, 2.4, 1.52, 0.03, 0.04, "#3c4250");
+    wcirc(d.n, N, -0.45, 2.35, 0.32, 0.02, "#262a36", 30);
+    wcirc(d.n, N, -0.45, 2.35, 0.26, 0.03, "#f4f3ee", 30);
+    frame(d.w, Wl, -1.5, "circle"); frame(d.w, Wl, -0.4, "square"); frame(d.w, Wl, 0.7, "tri");
+    win(d.w, Wl, 2.9, 4.3, 1.2, 2.2);
+    win(d.e, E, -3.7, -2.3, 1.25, 2.25);
+    frame(d.e, E, 3.3, "circle");
+    win(d.s, S, -3.2, -1.6, 1.2, 2.2);
+    wq(d.s, S, 3.2, 0, 4.4, 2.15, 0.02, "#5b3f2c");
+    wq(d.s, S, 3.28, 0.04, 4.32, 2.08, 0.03, "#7a5638");
+    wq(d.s, S, 3.42, 0.95, 3.52, 1.05, 0.05, "#e5c46b");
+    return d;
+  }
+
+  // ---------- furniture ----------
+  function plant(out, x, z, s, pot) {
+    prism(out, x, z, 0, 0.46 * s, 0.24 * s, 0.3 * s, 8, pot, { top: "#4a3326" });
+    box(out, x - 0.03 * s, 0.46 * s, z - 0.03 * s, x + 0.03 * s, 0.8 * s, z + 0.03 * s, "#5a3d2b");
+    blob(out, x, 0.95 * s, z, 0.42 * s, 0.36 * s, 0.42 * s, "#3fae6a", x * 3 + z);
+    blob(out, x + 0.1 * s, 1.32 * s, z - 0.06 * s, 0.33 * s, 0.3 * s, 0.33 * s, "#4dc27c", x + z * 2);
+    blob(out, x - 0.15 * s, 1.17 * s, z + 0.13 * s, 0.28 * s, 0.26 * s, 0.28 * s, "#379a5d", x * 2 - z);
+  }
+  function desk(out, x) {
+    var z0 = DESK.z0, z1 = DESK.z1, y = DESK.top, wood = "#b5805a", leg = "#5b3f2c";
+    box(out, x - 1.0, y - 0.06, z0, x + 1.0, y, z1, wood, { top: "#c8916a" });
+    [[-0.95, z0 + 0.05], [0.88, z0 + 0.05], [-0.95, z1 - 0.12], [0.88, z1 - 0.12]].forEach(function (l) {
+      box(out, x + l[0], 0, l[1], x + l[0] + 0.07, y - 0.06, l[1] + 0.07, leg);
+    });
+    box(out, x - 0.28, y, z0 + 0.05, x + 0.28, y + 0.03, z0 + 0.22, "#d9dde3");
+    box(out, x + MON - 0.18, y, -2.6, x + MON + 0.18, y + 0.02, -2.42, "#2a2e38");
+    box(out, x + MON - 0.05, y + 0.02, -2.52, x + MON + 0.05, y + 0.18, -2.46, "#2a2e38");
+    box(out, x + 0.1, y, -2.6, x + 0.38, y + 0.05, -2.36, "#f4f4f0");
+    box(out, x + 0.12, y + 0.05, -2.58, x + 0.36, y + 0.07, -2.38, "#fafaf7");
+  }
+  function chair(out, x) {
+    var z = DESK.chairZ, c = "#343b57";
+    box(out, x - 0.3, 0.42, z - 0.3, x + 0.3, 0.52, z + 0.25, c, { top: "#424a6b" });
+    box(out, x - 0.3, 0.52, z - 0.36, x + 0.3, 1.25, z - 0.27, c);
+    prism(out, x, z, 0.08, 0.42, 0.05, 0.05, 6, "#20242f");
+    box(out, x - 0.3, 0.03, z - 0.04, x + 0.3, 0.08, z + 0.04, "#20242f");
+    box(out, x - 0.04, 0.03, z - 0.3, x + 0.04, 0.08, z + 0.25, "#20242f");
+  }
+  function buildItems() {
+    var it = [];
+    desk(it, AG.claude.x); chair(it, AG.claude.x);
+    desk(it, AG.codex.x); chair(it, AG.codex.x);
+    // cabinet with a little plant, back left
+    box(it, -5.0, 0, -4.8, -3.75, 1.85, -4.3, "#8a5f3c", { top: "#9c6d47" });
+    [0.62, 1.24].forEach(function (y) { box(it, -4.95, y - 0.02, -4.3, -3.8, y + 0.01, -4.28, "#5f4029"); });
+    [0.32, 0.94, 1.55].forEach(function (y) { box(it, -4.45, y - 0.03, -4.3, -4.3, y + 0.03, -4.25, "#d9c08a"); });
+    box(it, -4.85, 1.85, -4.7, -4.5, 2.05, -4.4, "#f5d34a");
+    prism(it, -4.05, -4.55, 1.85, 2.0, 0.1, 0.12, 8, "#e3e6ea", { top: "#4a3326" });
+    blob(it, -4.05, 2.12, -4.55, 0.14, 0.13, 0.14, "#4dc27c", 2);
+    plant(it, -5.35, -4.35, 1.15, "#e3e6ea");
+    plant(it, 5.3, -4.4, 0.9, "#a85d3e");
+    // couch, lamp, coffee table
+    var cx0 = -5.78, cx1 = -4.98, cz0 = 1.5, cz1 = 3.9, sofa = "#b3a3ea";
+    box(it, cx0 + 0.05, 0, cz0 + 0.05, cx1 - 0.05, 0.1, cz1 - 0.05, "#3e3557");
+    box(it, cx0, 0.1, cz0, cx1, 0.42, cz1, sofa, { top: "#c7baf2" });
+    box(it, cx0, 0.42, cz0, cx0 + 0.26, 0.98, cz1, sofa);
+    box(it, cx0, 0.42, cz0, cx1, 0.66, cz0 + 0.2, sofa);
+    box(it, cx0, 0.42, cz1 - 0.2, cx1, 0.66, cz1, sofa);
+    box(it, cx0 + 0.26, 0.42, 2.0, cx0 + 0.42, 0.74, 2.45, "#f6d04d");
+    box(it, cx0 + 0.26, 0.42, 3.0, cx0 + 0.42, 0.74, 3.45, "#7fe0ef");
+    prism(it, -5.4, 4.45, 0, 0.05, 0.2, 0.2, 10, "#3a3550");
+    box(it, -5.425, 0.05, 4.425, -5.375, 1.36, 4.475, "#3a3550");
+    prism(it, -5.4, 4.45, 1.3, 1.62, 0.28, 0.17, 10, "#fff1c1", { flat: true });
+    sprite(it, [-5.4, 1.5, 4.45], function (ctx, cam) { halo(ctx, cam, [-5.4, 1.45, 4.45], 1.1, "255,225,160", 0.32); }, -0.3);
+    box(it, -4.55, 0.36, 2.25, -3.75, 0.42, 3.15, "#b5805a", { top: "#c8916a" });
+    [[-4.52, 2.28], [-3.82, 2.28], [-4.52, 3.08], [-3.82, 3.08]].forEach(function (l) { box(it, l[0], 0, l[1], l[0] + 0.05, 0.36, l[1] + 0.05, "#5b3f2c"); });
+    box(it, -4.42, 0.42, 2.4, -4.06, 0.48, 2.7, "#6a7de0");
+    box(it, -4.39, 0.48, 2.43, -4.09, 0.52, 2.67, "#e06a6a");
+    prism(it, -3.95, 2.95, 0.42, 0.52, 0.05, 0.05, 8, "#f2f2f2");
+    plant(it, -3.55, 4.35, 0.75, "#a85d3e");
+    // kitchen counter, water cooler, plants on the right
+    box(it, 5.05, 0, -1.7, 5.78, 0.82, 0.1, "#33405e");
+    box(it, 5.0, 0.82, -1.75, 5.8, 0.88, 0.15, "#e9edf1");
+    box(it, 5.25, 0.88, -1.45, 5.7, 1.36, -0.98, "#2a2f3b", { top: "#383e4c" });
+    box(it, 5.22, 1.0, -1.32, 5.25, 1.2, -1.1, "#ff8a3d");
+    prism(it, 5.35, -0.5, 0.88, 1.0, 0.06, 0.06, 8, "#ff8a3d");
+    prism(it, 5.5, -0.22, 0.88, 1.0, 0.06, 0.06, 8, "#59d1e6");
+    box(it, 5.15, 0, 0.85, 5.55, 0.95, 1.25, "#eef2f5");
+    box(it, 5.1, 0.62, 0.95, 5.15, 0.7, 1.0, "#3c7be0");
+    box(it, 5.1, 0.62, 1.1, 5.15, 0.7, 1.15, "#ef5b5b");
+    prism(it, 5.35, 1.05, 0.95, 1.4, 0.17, 0.17, 10, "#a8d8f2");
+    prism(it, 5.35, 1.05, 1.4, 1.46, 0.08, 0.08, 8, "#3c7be0");
+    plant(it, 5.3, 2.25, 0.8, "#a85d3e");
+    plant(it, 5.15, 4.35, 1.05, "#e3e6ea");
+    // printer and cactus at the front
+    box(it, 2.55, 0, 3.95, 3.45, 0.48, 4.55, "#3a4560");
+    box(it, 2.6, 0.48, 4.0, 3.4, 0.78, 4.5, "#eef0f3", { top: "#f7f8fa" });
+    box(it, 2.7, 0.78, 4.05, 3.3, 0.8, 4.25, "#2b2f3a");
+    box(it, 2.75, 0.8, 4.27, 3.25, 0.82, 4.45, "#ffffff");
+    prism(it, 1.6, 4.4, 0, 0.28, 0.16, 0.19, 8, "#e3e6ea", { top: "#4a3326" });
+    box(it, 1.53, 0.28, 4.33, 1.67, 0.95, 4.47, "#3fae6a");
+    box(it, 1.67, 0.55, 4.37, 1.8, 0.62, 4.43, "#3fae6a");
+    box(it, 1.73, 0.62, 4.37, 1.8, 0.8, 4.43, "#3fae6a");
+    box(it, 1.4, 0.48, 4.37, 1.53, 0.55, 4.43, "#3fae6a");
+    box(it, 1.4, 0.55, 4.37, 1.47, 0.7, 4.43, "#3fae6a");
+    // the brain's pedestal
+    prism(it, BRAIN.x, BRAIN.z, 0.06, 0.62, 0.8, 0.62, 8, "#3b3152");
+    prism(it, BRAIN.x, BRAIN.z, 0.62, 0.86, 0.64, 0.5, 8, "#86e6f7");
+    return it;
+  }
+  // things fixed to a wall are drawn only while that wall is shown
+  function buildMounts() {
+    var m = { n: [], s: [], w: [], e: [] };
+    box(m.w, -5.8, 1.55, -3.4, -5.45, 1.6, -2.4, "#8a5f3c");
+    prism(m.w, -5.62, -3.15, 1.6, 1.76, 0.07, 0.07, 8, "#ff8a3d");
+    prism(m.w, -5.62, -2.7, 1.6, 1.72, 0.08, 0.09, 8, "#e3e6ea", { top: "#4a3326" });
+    blob(m.w, -5.62, 1.84, -2.7, 0.12, 0.12, 0.12, "#4dc27c", 5);
+    box(m.n, 0.3, 1.16, R.z0 + R.t, 2.5, 1.2, R.z0 + R.t + 0.09, "#b9c0c8");
+    return m;
+  }
+  function buildPlatform() {
+    var out = [], x = BRAIN.x, z = BRAIN.z;
+    prism(out, x, z, 0, 0.03, 2.3, 2.3, 36, "#a8743f");
+    prism(out, x, z, 0.03, 0.05, 2.08, 2.08, 36, "#3b6c96");
+    prism(out, x, z, 0.05, 0.055, 1.62, 1.62, 36, "#a8f1ff", { flat: true });
+    prism(out, x, z, 0.055, 0.06, 1.52, 1.52, 36, "#4a80ab");
+    return out;
+  }
+  function buildFloor() {
+    var out = [], w = 0.5, rows = Math.round((R.z1 - R.z0) / w), tones = ["#a86a52", "#9e6249", "#b0735a", "#a46650"];
+    for (var r = 0; r < rows; r++) {
+      var z0 = R.z0 + r * w, z1 = z0 + w, cur = R.x0, k = 0;
+      while (cur < R.x1 - 0.01) {
+        var len = k === 0 ? 0.8 + ((r * 1.7) % 2.4) : 2.2 + ((r * 7 + k * 3) % 5) * 0.4;
+        var nx = Math.min(R.x1, cur + len);
+        out.push({ p: [[cur, 0, z0], [nx, 0, z0], [nx, 0, z1], [cur, 0, z1]], f: lit(tones[(r * 3 + k) % tones.length], [0, 1, 0]) });
+        cur = nx; k++;
+      }
+    }
+    return out;
+  }
+  var SHADOWS = [
+    [AG.claude.x, -2.6, 1.25, 0.7], [AG.codex.x, -2.6, 1.25, 0.7], [AG.claude.x, DESK.chairZ, 0.45, 0.45], [AG.codex.x, DESK.chairZ, 0.45, 0.45],
+    [-4.4, -4.5, 0.8, 0.35], [-5.35, -4.35, 0.45, 0.45], [5.3, -4.4, 0.38, 0.38], [-5.38, 2.7, 0.55, 1.35], [-4.15, 2.7, 0.5, 0.55],
+    [-3.55, 4.35, 0.32, 0.32], [5.4, -0.8, 0.5, 1.0], [5.35, 1.05, 0.3, 0.3], [5.3, 2.25, 0.32, 0.32], [5.15, 4.35, 0.42, 0.42],
+    [3.0, 4.25, 0.55, 0.4], [1.6, 4.4, 0.22, 0.22], [-5.4, 4.45, 0.22, 0.22]
+  ];
+  var STATIC = null;
+  function statics() {
+    if (STATIC) return STATIC;
+    var slab = []; box(slab, R.x0 - 0.3, -0.32, R.z0 - 0.3, R.x1 + 0.3, 0, R.z1 + 0.3, "#221d33", { whole: true });
+    STATIC = {
+      slab: slab, floor: buildFloor(), platform: buildPlatform(), items: buildItems(), mounts: buildMounts(), decor: buildDecor(),
+      walls: { n: buildWall("n", R.h), s: buildWall("s", R.h), w: buildWall("w", R.h), e: buildWall("e", R.h) },
+      rims: { n: buildWall("n", 0.28), s: buildWall("s", 0.28), w: buildWall("w", 0.28), e: buildWall("e", 0.28) }
+    };
+    return STATIC;
+  }
+
+  // ---------- people and moving things ----------
+  function deskSpot(a) { return [AG[a].x + 0.55, 1.04, -2.3]; }
+  function character(out, a, st, t, motion) {
+    var c = AG[a], x = c.x, z = DESK.chairZ + 0.02, off = st.state === "out", work = st.state === "working";
+    var shirt = off ? "#7a7f8c" : c.shirt, skin = off ? "#c9b8aa" : c.skin, pants = c.pants, hair = c.hair;
+    var bob = motion && work ? Math.sin(t * 3.2) * 0.012 : 0, ty = off ? 0.58 : 0.62;
+    box(out, x - 0.21, 0, z + 0.32, x - 0.04, 0.08, z + 0.52, "#23252e");
+    box(out, x + 0.04, 0, z + 0.32, x + 0.21, 0.08, z + 0.52, "#23252e");
+    box(out, x - 0.2, 0.08, z + 0.3, x - 0.05, 0.5, z + 0.42, pants);
+    box(out, x + 0.05, 0.08, z + 0.3, x + 0.2, 0.5, z + 0.42, pants);
+    box(out, x - 0.22, 0.5, z - 0.12, x + 0.22, 0.64, z + 0.42, pants);
+    box(out, x - 0.25, ty, z - 0.14, x + 0.25, ty + 0.56, z + 0.12, shirt);
+    [-1, 1].forEach(function (s) {
+      var tap = motion && work ? Math.sin(t * 16 + s * 1.7) * 0.025 : 0;
+      var x0 = s < 0 ? x - 0.36 : x + 0.25;
+      box(out, x0, ty + 0.2, z - 0.08, x0 + 0.11, ty + 0.52, z + 0.06, shirt);
+      if (off) { box(out, x0, ty + 0.06, z - 0.06, x0 + 0.11, ty + 0.22, z + 0.06, shirt); return; }
+      var fx0 = s < 0 ? x - 0.33 : x + 0.2;
+      box(out, fx0, ty + 0.14 + tap, z - 0.02, fx0 + 0.11, ty + 0.25 + tap, z + 0.44, shirt);
+      box(out, fx0 + 0.01, ty + 0.15 + tap, z + 0.44, fx0 + 0.1, ty + 0.24 + tap, z + 0.55, skin);
+    });
+    var hy = ty + 0.58 + bob;
+    box(out, x - 0.22, hy, z - 0.2, x + 0.22, hy + 0.37, z + 0.2, skin);
+    box(out, x - 0.24, hy + 0.36, z - 0.22, x + 0.24, hy + 0.5, z + 0.22, hair, { bias: 0.04 });
+    box(out, x - 0.24, hy + 0.08, z - 0.22, x + 0.24, hy + 0.36, z - 0.12, hair);
+    box(out, x - 0.24, hy + 0.2, z - 0.12, x - 0.2, hy + 0.36, z + 0.12, hair);
+    box(out, x + 0.2, hy + 0.2, z - 0.12, x + 0.24, hy + 0.36, z + 0.12, hair);
+    box(out, x - 0.22, hy + 0.32, z + 0.2, x + 0.06, hy + 0.38, z + 0.23, hair);
+    var ef = z + 0.2;
+    if (c.shades && !off) {
+      box(out, x - 0.18, hy + 0.17, ef, x - 0.02, hy + 0.27, ef + 0.02, "#151a26");
+      box(out, x + 0.02, hy + 0.17, ef, x + 0.18, hy + 0.27, ef + 0.02, "#151a26");
+      box(out, x - 0.02, hy + 0.22, ef, x + 0.02, hy + 0.25, ef + 0.02, "#151a26");
+      box(out, x - 0.15, hy + 0.23, ef + 0.02, x - 0.1, hy + 0.26, ef + 0.025, "#bfe6ff", { flat: true });
+      box(out, x + 0.05, hy + 0.23, ef + 0.02, x + 0.1, hy + 0.26, ef + 0.025, "#bfe6ff", { flat: true });
+    } else {
+      var blink = motion && Math.floor(t * 8 + (a === "codex" ? 13 : 0)) % 37 === 0;
+      var eh = off || blink ? 0.02 : 0.07;
+      box(out, x - 0.12, hy + 0.18, ef, x - 0.06, hy + 0.18 + eh, ef + 0.015, "#1b1d26");
+      box(out, x + 0.06, hy + 0.18, ef, x + 0.12, hy + 0.18 + eh, ef + 0.015, "#1b1d26");
+    }
+    if (!off) box(out, x - 0.06, hy + 0.08, ef, x + 0.06, hy + 0.11, ef + 0.012, "#a0523d");
+  }
+  function monitor(out, a, st, t, motion) {
+    var ax = AG[a].x, x = ax + MON, y = DESK.top + 0.16, work = st.state === "working";
+    box(out, x - 0.42, y, -2.55, x + 0.42, y + 0.5, -2.49, "#20242e");
+    var scr = work ? "#7fd8ff" : st.state === "out" ? "#161a22" : "#36405a";
+    face(out, [[x + 0.38, y + 0.04, -2.555], [x - 0.38, y + 0.04, -2.555], [x - 0.38, y + 0.46, -2.555], [x + 0.38, y + 0.46, -2.555]], [0, 0, -1], scr, { flat: true, whole: true });
+    if (work) {
+      for (var i = 0; i < 5; i++) {
+        var ly = y + 0.1 + ((i * 0.075 + (motion ? t * 0.06 : 0)) % 0.34), lw = 0.18 + ((i * 37) % 5) * 0.08;
+        face(out, [[x + 0.32, ly, -2.558], [x + 0.32 - lw, ly, -2.558], [x + 0.32 - lw, ly + 0.025, -2.558], [x + 0.32, ly + 0.025, -2.558]], [0, 0, -1], "#1f5f80", { flat: true, whole: true });
+      }
+      sprite(out, [x, y + 0.28, -2.5], function (ctx, cam) { halo(ctx, cam, [x, y + 0.3, -2.52], 0.95, AG[a].glow, 0.5 + (motion ? 0.12 * Math.sin(t * 4) : 0)); }, -0.25);
+    }
+    prism(out, ax + 0.45, -2.75, DESK.top, DESK.top + 0.13, 0.06, 0.06, 8, AG[a].mug);
+    var lv = LEVEL[st.level] || LEVEL.unknown, lx = ax + 0.82;
+    box(out, lx - 0.06, DESK.top, -2.3, lx + 0.06, DESK.top + 0.1, -2.18, lv, { flat: true });
+    if (st.percent != null) sprite(out, [lx, DESK.top + 0.1, -2.24], function (ctx, cam) { halo(ctx, cam, [lx, DESK.top + 0.08, -2.24], 0.3, hexToRgb(lv), 0.55); }, 0.05);
+  }
+  function hexToRgb(h) { var c = rgb(h); return c[0] + "," + c[1] + "," + c[2]; }
+
+  function newAnim() { return { holder: null, from: null, to: null, t0: -99, beats: null, lastBy: null, pulse: -99, parts: [] }; }
+  function syncAnim(an, model, t) {
+    if (model.holder !== an.holder) {
+      if (an.holder && model.holder) { an.from = an.holder; an.to = model.holder; an.t0 = t; }
+      an.holder = model.holder;
+    }
+    var beats = model.beats || 0;
+    if (an.beats == null) an.beats = beats;
+    else if (beats > an.beats) {
+      an.beats = beats;
+      if (model.lastBy && AG[model.lastBy]) an.parts.push({ a: model.lastBy, t0: t });
+      an.pulse = t + 1.2;
+    } else if (beats < an.beats) an.beats = beats;
+    an.parts = an.parts.filter(function (p) { return t - p.t0 < 1.4; });
+  }
+  function batonPos(an, t, motion) {
+    if (!an.holder || !AG[an.holder]) return null;
+    var p1 = deskSpot(an.holder);
+    if (an.to && an.from && t - an.t0 < 1.4 && t >= an.t0) {
+      var k = (t - an.t0) / 1.4; k = k * k * (3 - 2 * k);
+      var p0 = deskSpot(an.from);
+      return [lerp(p0[0], p1[0], k), lerp(p0[1], p1[1], k) + Math.sin(Math.PI * k) * 1.7, lerp(p0[2], p1[2], k) + Math.sin(Math.PI * k) * 0.8];
+    }
+    return [p1[0], p1[1] + (motion ? Math.sin(t * 2.2) * 0.04 : 0), p1[2]];
+  }
+
+  // ---------- painting ----------
+  function poly(ctx, pts, fill, stroke, lw) {
+    ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
+    for (var i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.closePath(); ctx.fillStyle = fill; ctx.fill();
+    ctx.strokeStyle = stroke || fill; ctx.lineWidth = lw || 0.8; ctx.stroke();
+  }
+  function paint(ctx, cam, faces, sorted) {
+    var vis = [], i, j;
+    for (i = 0; i < faces.length; i++) {
+      var f = faces[i];
+      if (f.fn) { vis.push({ fn: f.fn, d: proj(cam, f.at)[2] + f.b }); continue; }
+      if (f.n && facing(cam, f.n) <= 0.0001) continue;
+      var sp = [], d = 0;
+      for (j = 0; j < f.p.length; j++) { var q = proj(cam, f.p[j]); sp.push(q); d += q[2]; }
+      vis.push({ sp: sp, f: f.f, d: d / f.p.length + (f.b || 0) });
+    }
+    if (sorted !== false) vis.sort(function (a, b) { return a.d - b.d; });
+    for (i = 0; i < vis.length; i++) { if (vis[i].fn) vis[i].fn(ctx, cam); else poly(ctx, vis[i].sp, vis[i].f); }
+  }
+  function halo(ctx, cam, at, r, rgbs, alpha) {
+    var c = proj(cam, at), rr = r * cam.s;
+    var g = ctx.createRadialGradient(c[0], c[1], 0, c[0], c[1], rr);
+    g.addColorStop(0, "rgba(" + rgbs + "," + alpha + ")");
+    g.addColorStop(1, "rgba(" + rgbs + ",0)");
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(c[0], c[1], rr, 0, TAU); ctx.fill();
+  }
+  function ellipse(ctx, cam, x, y, z, rx, rz, fill) {
+    var pts = [];
+    for (var i = 0; i < 24; i++) { var a = i * TAU / 24; pts.push(proj(cam, [x + Math.cos(a) * rx, y, z + Math.sin(a) * rz])); }
+    ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
+    for (i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.closePath(); ctx.fillStyle = fill; ctx.fill();
+  }
+  function drawOrb(ctx, cam, t, motion, pulse) {
+    var cy = BRAIN.orbY + (motion ? Math.sin(t * 1.3) * 0.05 : 0), C = [BRAIN.x, cy, BRAIN.z];
+    var c = proj(cam, C), r = 0.5 * cam.s * (1 + 0.14 * pulse), tt = motion ? t : 0;
+    halo(ctx, cam, C, 1.7 + 0.5 * pulse, "120,235,255", 0.35 + 0.25 * pulse);
+    var rings = [[0.82, 0.3, 0.2, 0.25], [0.95, -0.5, 1.1, -0.18], [0.72, 1.2, 0.5, 0.33]];
+    var segs = rings.map(function (rg, ri) {
+      var ax = norm([Math.cos(rg[1]), rg[2], Math.sin(rg[1])]);
+      var u = norm(cross(ax, [0, 1, 0.01])), v = cross(ax, u), list = [];
+      for (var i = 0; i <= 48; i++) {
+        var a = i * TAU / 48;
+        var p = [C[0] + (u[0] * Math.cos(a) + v[0] * Math.sin(a)) * rg[0], C[1] + (u[1] * Math.cos(a) + v[1] * Math.sin(a)) * rg[0], C[2] + (u[2] * Math.cos(a) + v[2] * Math.sin(a)) * rg[0]];
+        list.push(proj(cam, p));
+      }
+      var sa = tt * rg[3] * 3 + ri * 2, sat = [C[0] + (u[0] * Math.cos(sa) + v[0] * Math.sin(sa)) * rg[0], C[1] + (u[1] * Math.cos(sa) + v[1] * Math.sin(sa)) * rg[0], C[2] + (u[2] * Math.cos(sa) + v[2] * Math.sin(sa)) * rg[0]];
+      return { pts: list, sat: proj(cam, sat), col: ["#ffb26b", "#9ff7ff", "#7dffa8"][ri] };
+    });
+    function strokeRings(front) {
+      ctx.lineWidth = 1.4; ctx.strokeStyle = "rgba(170,245,255,0.75)";
+      segs.forEach(function (s) {
+        for (var i = 0; i < s.pts.length - 1; i++) {
+          var a = s.pts[i], b = s.pts[i + 1];
+          if (((a[2] + b[2]) / 2 > c[2]) !== front) continue;
+          ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+        }
+        if ((s.sat[2] > c[2]) === front) { ctx.fillStyle = s.col; ctx.beginPath(); ctx.arc(s.sat[0], s.sat[1], Math.max(2, cam.s * 0.05), 0, TAU); ctx.fill(); }
+      });
+    }
+    strokeRings(false);
+    var g = ctx.createRadialGradient(c[0] - r * 0.35, c[1] - r * 0.4, r * 0.05, c[0], c[1], r);
+    g.addColorStop(0, "#f4ffff"); g.addColorStop(0.35, "#93f1ff"); g.addColorStop(1, "#1fb0e0");
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(c[0], c[1], r, 0, TAU); ctx.fill();
+    // a faceted cage around the orb
+    var ca = Math.cos(tt * 0.35), sa = Math.sin(tt * 0.35), vr = 0.6 * (1 + 0.14 * pulse);
+    var vs = ICO.v.map(function (p) { return proj(cam, [C[0] + (p[0] * ca - p[2] * sa) * vr, C[1] + p[1] * vr, C[2] + (p[0] * sa + p[2] * ca) * vr]); });
+    ctx.strokeStyle = "rgba(215,252,255,0.55)"; ctx.lineWidth = 1;
+    ctx.beginPath();
+    ICO.f.forEach(function (f) { ctx.moveTo(vs[f[0]][0], vs[f[0]][1]); ctx.lineTo(vs[f[1]][0], vs[f[1]][1]); ctx.lineTo(vs[f[2]][0], vs[f[2]][1]); ctx.closePath(); });
+    ctx.stroke();
+    strokeRings(true);
+  }
+  function stickies(out, phases) {
+    var N = WALLS.n, list = (phases || []).slice(0, 8);
+    list.forEach(function (p, i) {
+      var col = i % 4, row = Math.floor(i / 4), u = 0.42 + col * 0.36, v = 2.0 - row * 0.4;
+      wq(out, N, u, v, u + 0.27, v + 0.27, 0.045, STICKY[p.state] || STICKY.next);
+      if (p.state === "now") wq(out, N, u + 0.05, v + 0.17, u + 0.22, v + 0.2, 0.05, "#c99a10");
+      if (p.state === "past") { wline(out, N, u + 0.06, v + 0.13, u + 0.12, v + 0.07, 0.03, 0.05, "#2e7d4f"); wline(out, N, u + 0.12, v + 0.07, u + 0.22, v + 0.2, 0.03, 0.05, "#2e7d4f"); }
+    });
+  }
+  function clockHands(out) {
+    var N = WALLS.n, d = new Date(), m = d.getMinutes() + d.getSeconds() / 60, hr = (d.getHours() % 12) + m / 60;
+    var am = m / 60 * TAU, ah = hr / 12 * TAU, cu = -0.45, cv = 2.35;
+    wline(out, N, cu, cv, cu + Math.sin(ah) * 0.13, cv + Math.cos(ah) * 0.13, 0.035, 0.045, "#1b1d26");
+    wline(out, N, cu, cv, cu + Math.sin(am) * 0.21, cv + Math.cos(am) * 0.21, 0.025, 0.05, "#1b1d26");
+    wcirc(out, N, cu, cv, 0.025, 0.055, "#ff8a3d", 10);
+  }
+
+  function draw(ctx, w, h, view, model, t, an, motion) {
+    var S = statics(), cam = makeCam(view, w, h), i;
+    model = model || {};
+    syncAnim(an, model, t);
+    var pulse = t < an.pulse ? 0 : Math.exp(-(t - an.pulse) * 2.2);
+    ctx.clearRect(0, 0, w, h);
+    ctx.lineJoin = "round";
+    paint(ctx, cam, S.slab);
+    for (i = 0; i < S.floor.length; i++) {
+      var f = S.floor[i];
+      poly(ctx, f.p.map(function (p) { return proj(cam, p); }), f.f, "rgba(70,36,26,0.55)", 1);
+    }
+    paint(ctx, cam, S.platform);
+    var ringA = 0.35 + 0.25 * pulse + (motion ? 0.1 * Math.sin(t * 2) : 0);
+    ctx.save(); ctx.globalAlpha = Math.min(1, ringA);
+    ellipse(ctx, cam, BRAIN.x, 0.062, BRAIN.z, 1.6, 1.6, "rgba(160,245,255,0.35)");
+    ellipse(ctx, cam, BRAIN.x, 0.064, BRAIN.z, 1.52, 1.52, "rgba(74,128,171,1)");
+    ctx.restore();
+    SHADOWS.forEach(function (s) { ellipse(ctx, cam, s[0], 0.005, s[1], s[2], s[3], "rgba(18,8,24,0.18)"); });
+    var keys = ["n", "e", "s", "w"], far = keys.filter(function (k) { return facing(cam, WALLS[k].n) > -0.02; });
+    var near = keys.filter(function (k) { return far.indexOf(k) < 0; });
+    var wallFaces = [];
+    far.forEach(function (k) { wallFaces = wallFaces.concat(S.walls[k]); });
+    paint(ctx, cam, wallFaces);
+    far.forEach(function (k) {
+      var dec = S.decor[k];
+      if (k === "n") { dec = dec.slice(); stickies(dec, model.phases); clockHands(dec); }
+      paint(ctx, cam, dec, false);
+    });
+    var list = S.items.slice();
+    far.forEach(function (k) { list = list.concat(S.mounts[k]); });
+    ["claude", "codex"].forEach(function (a) {
+      var st = (model.agents && model.agents[a]) || { state: "waiting", level: "unknown" };
+      character(list, a, st, t, motion);
+      monitor(list, a, st, t, motion);
+    });
+    var bp = batonPos(an, t, motion);
+    if (bp) {
+      blob(list, bp[0], bp[1], bp[2], 0.11, 0.17, 0.11, "#f5c542", 1, motion ? t * 1.5 : 0.4);
+      sprite(list, bp, function (ctx2, cam2) { halo(ctx2, cam2, bp, 0.5, "255,210,90", 0.45); }, -0.2);
+    }
+    sprite(list, [BRAIN.x, BRAIN.orbY, BRAIN.z], function (ctx2, cam2) { drawOrb(ctx2, cam2, t, motion, pulse); });
+    paint(ctx, cam, list);
+    var rims = [];
+    near.forEach(function (k) { rims = rims.concat(S.rims[k]); });
+    paint(ctx, cam, rims);
+    an.parts.forEach(function (p) {
+      var k = (t - p.t0) / 1.2; if (k < 0 || k > 1) return;
+      var from = [AG[p.a].x + MON, DESK.top + 0.7, -2.52], to = [BRAIN.x, BRAIN.orbY, BRAIN.z];
+      for (var q = 0; q < 6; q++) {
+        var kk = Math.max(0, k - q * 0.04), e = kk * kk * (3 - 2 * kk);
+        var at = [lerp(from[0], to[0], e), lerp(from[1], to[1], e) + Math.sin(Math.PI * e) * 0.9, lerp(from[2], to[2], e)];
+        halo(ctx, cam, at, 0.18 - q * 0.02, "150,240,255", 0.9 - q * 0.13);
+      }
+    });
+    return cam;
+  }
+
+  // ---------- the live view ----------
+  var ANCHORS = {
+    office: [0, R.h + 0.45, R.z0 + R.t],
+    brain: [BRAIN.x, BRAIN.orbY + 1.05, BRAIN.z],
+    board: [1.4, 2.62, R.z0 + R.t],
+    claude: [AG.claude.x, 2.3, DESK.chairZ],
+    codex: [AG.codex.x, 2.3, DESK.chairZ]
+  };
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+  function mount(host) {
+    var doc = host.ownerDocument, win = doc.defaultView;
+    var canvas = doc.createElement("canvas");
+    canvas.className = "room"; canvas.tabIndex = 0;
+    canvas.setAttribute("role", "img");
+    canvas.setAttribute("aria-label", "The AI Office: Claude and Codex at their desks with the brain in the middle. Drag or use the arrow keys to turn the room, and scroll or press plus and minus to zoom.");
+    host.appendChild(canvas);
+    var layer = doc.createElement("div"); layer.className = "labels"; host.appendChild(layer);
+    var ctx = null;
+    try { ctx = canvas.getContext("2d"); } catch (e) { ctx = null; }
+    var view = { yaw: DEF.yaw, pitch: DEF.pitch, zoom: DEF.zoom, panX: 0, panY: 0 };
+    var model = { agents: {}, phases: [], beats: 0 }, an = newAnim(), w = 0, h = 0, dpr = 1;
+    var motion = !(win.matchMedia && win.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    var tags = {};
+    function tag(id, cls, html) { var el = doc.createElement("div"); el.className = "lbl " + cls; el.innerHTML = html; layer.appendChild(el); tags[id] = el; }
+    tag("office", "sign", "THE OFFICE");
+    tag("brain", "sign", "THE BRAIN<small>Obsidian notes</small>");
+    tag("board", "board", "");
+    tag("claude", "agent claude", "");
+    tag("codex", "agent codex", "");
+    function size() {
+      var r = host.getBoundingClientRect();
+      w = Math.max(1, r.width); h = Math.max(1, r.height); dpr = Math.min(2, win.devicePixelRatio || 1);
+      canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+      canvas.style.width = w + "px"; canvas.style.height = h + "px";
+    }
+    var drag = null;
+    canvas.addEventListener("pointerdown", function (e) { drag = { x: e.clientX, y: e.clientY }; try { canvas.setPointerCapture(e.pointerId); } catch (x) {} canvas.classList.add("dragging"); });
+    canvas.addEventListener("pointermove", function (e) {
+      if (!drag) return;
+      view.yaw += (e.clientX - drag.x) * 0.0085;
+      view.pitch = clamp(view.pitch + (e.clientY - drag.y) * 0.006, 0.32, 1.45);
+      drag = { x: e.clientX, y: e.clientY };
+    });
+    function end() { drag = null; canvas.classList.remove("dragging"); }
+    canvas.addEventListener("pointerup", end); canvas.addEventListener("pointercancel", end);
+    canvas.addEventListener("wheel", function (e) { e.preventDefault(); zoomBy(Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
+    canvas.addEventListener("keydown", function (e) {
+      var k = e.key, used = true;
+      if (k === "ArrowLeft") view.yaw -= 0.15; else if (k === "ArrowRight") view.yaw += 0.15;
+      else if (k === "ArrowUp") view.pitch = clamp(view.pitch + 0.08, 0.32, 1.45);
+      else if (k === "ArrowDown") view.pitch = clamp(view.pitch - 0.08, 0.32, 1.45);
+      else if (k === "+" || k === "=") zoomBy(1.15); else if (k === "-") zoomBy(1 / 1.15);
+      else if (k === "0") reset(); else used = false;
+      if (used) e.preventDefault();
+    });
+    function zoomBy(f) { view.zoom = clamp(view.zoom * f, 0.6, 2.8); }
+    function reset() { view.yaw = DEF.yaw; view.pitch = DEF.pitch; view.zoom = DEF.zoom; view.panX = 0; view.panY = 0; }
+    if (win.ResizeObserver) new win.ResizeObserver(size).observe(host); else win.addEventListener("resize", size);
+    size();
+    var raf = win.requestAnimationFrame ? win.requestAnimationFrame.bind(win) : function (f) { return win.setTimeout(function () { f(Date.now()); }, 33); };
+    function frame(now) {
+      var t = now / 1000;
+      if (!doc.hidden) {
+        var cam;
+        if (ctx) { ctx.setTransform(dpr, 0, 0, dpr, 0, 0); cam = draw(ctx, w, h, view, model, t, an, motion); }
+        else cam = makeCam(view, w, h);
+        Object.keys(ANCHORS).forEach(function (id) {
+          var p = proj(cam, ANCHORS[id]);
+          tags[id].style.transform = "translate(" + p[0].toFixed(1) + "px," + p[1].toFixed(1) + "px) translate(-50%,-100%)";
+        });
+      }
+      raf(frame);
+    }
+    raf(frame);
+    function update(m) {
+      model = m || model;
+      ["claude", "codex"].forEach(function (a) {
+        var st = (model.agents && model.agents[a]) || {};
+        var pct = st.percent == null ? null : Math.round(st.percent);
+        tags[a].className = "lbl agent " + a + " " + (st.state || "waiting");
+        tags[a].innerHTML = '<div class="nm"><b>' + (a === "claude" ? "Claude" : "Codex") + "</b>" +
+          (model.holder === a ? '<span class="has">baton</span>' : "") +
+          (pct == null ? "" : '<span class="pc ' + esc(st.level) + '">' + pct + "%</span>") + "</div>" +
+          (pct == null ? "" : '<div class="mb"><i class="' + esc(st.level) + '" style="width:' + Math.min(100, pct) + '%"></i></div>') +
+          '<div class="say">' + esc(st.say || st.doing || "") + "</div>";
+      });
+      tags.board.innerHTML = esc(model.phaseTitle || "");
+      tags.board.hidden = !model.phaseTitle;
+    }
+    return { update: update, reset: reset, zoomBy: zoomBy };
+  }
+
+  root.OfficeScene = { draw: draw, mount: mount, makeCam: makeCam, project: proj, newAnim: newAnim, DEF: DEF, ANCHORS: ANCHORS };
+})(typeof window !== "undefined" ? window : globalThis);
+`;
