@@ -54,6 +54,8 @@ ai-connectors run "Add rate limiting to the login endpoint" --office
 | Command | What it does |
 | --- | --- |
 | `ai-connectors init [--vault <path>]` | Writes `ai-connectors.yaml`, sets up `AGENTS.md`/`CLAUDE.md`, creates the brain. `--vault` points the brain at an existing Obsidian vault. |
+| `ai-connectors ask "<task>"` | A quick task: one agent does it and the other reviews it once, with no plan step. `--by claude` picks who does it, `--no-review` skips the review, `--here` works in your checkout instead of a separate branch. Same as `run --quick`. |
+| `ai-connectors memory [show\|add\|sync]` | Shows the memory both agents share, saves a line to it (`add "Use pnpm" --rule`, or a lesson with `--from claude`), or copies it into `AGENTS.md`/`CLAUDE.md` again. |
 | `ai-connectors run "<task>"` | Runs the recipe. `--max-rounds <n>` caps review rounds, `--no-swap` pauses instead of swapping on limits, `--office` opens the office view. `--claude-model`/`--codex-model` and the helper flags pick models and helpers for this run. |
 | `ai-connectors agents [list\|add\|remove\|model]` | Lists each desk and its model, adds or removes a helper (`add claude --model haiku`), or sets a desk's model (`model "codex 2" luna`). |
 | `ai-connectors status [run]` | Lists runs, or shows one: phase, round, steps, cost, usage, open findings, branch. |
@@ -90,6 +92,7 @@ brain:
   vault: null           # e.g. ~/Documents/Obsidian/Work. Default: .ai-connectors/brain
   folder: AI Office
   memoryBudget: 12000   # characters of memory notes put in each prompt
+  agentFiles: true      # keep a copy of the memory in AGENTS.md and CLAUDE.md
 ```
 
 Swap the agents around, drop a review, or add phases (for example a second `plan` phase for a design review).
@@ -196,8 +199,9 @@ The brain is a folder of plain Markdown notes with YAML frontmatter and `[[wikil
 ```
 AI Office/
   Office.md                   every run, with status and a link to its baton
-  Memory/                     notes YOU write; both agents read them before every step
-    Conventions.md
+  Memory/                     shared memory; both agents read it before every step
+    Conventions.md            project rules (yours, or saved with memory add --rule)
+    Lessons.md                lessons the agents saved for next time
   Decisions.md                decisions the agents made, across all runs
   Runs/<run>/Baton.md         the baton for one run, linked to its plan and steps
   Runs/<run>/Plan.md
@@ -205,6 +209,24 @@ AI Office/
 ```
 
 Put how you like things done in `Memory/` ("use pnpm", "never touch the billing module"). Both agents get it, along with the latest entries from `Decisions.md`, so a decision made in one run carries into the next.
+
+### One memory, in every session
+
+Claude Code reads `CLAUDE.md` and Codex reads `AGENTS.md` whenever they start, including when you open them yourself without ai-connectors. So ai-connectors keeps a copy of `Memory/` in `AGENTS.md`, between `<!-- ai-connectors:memory start -->` and `<!-- ai-connectors:memory end -->`, and `CLAUDE.md` imports `AGENTS.md`. If your `CLAUDE.md` doesn't import it, the copy goes in `CLAUDE.md` too. Everything outside the markers is yours and stays as it is.
+
+The copy is refreshed by `init`, at the end of every run, by `memory add`, and by `memory sync`. Turn it off with `brain.agentFiles: false`.
+
+Both agents can add to the memory:
+
+- **In a run**, every step can hand back `lessons`: a project rule, a gotcha or a command that works. New ones go into `Memory/Lessons.md`, the log says who saved what, and both agents read them from the next step on.
+- **In a session you opened yourself**, the copy in `AGENTS.md` tells the agent to save a lesson with `ai-connectors memory add "<one line>" --from claude` (or `--from codex`).
+- **You** add a rule with `ai-connectors memory add "Use pnpm, not npm" --rule`, or edit the notes in Obsidian.
+
+Lessons are cleaned to one line each, duplicates are skipped, and a step can save at most five. Read `Lessons.md` now and then: anything an agent saves becomes an instruction both agents follow, so delete what's wrong.
+
+### Quick asks
+
+Not every change needs a plan. `ai-connectors ask "Fix the typo on the signup page"` has one agent do it and the other review it once, still on its own branch unless you add `--here`. The memory works the same way as in a full run.
 
 ## Usage tracker
 
@@ -245,7 +267,7 @@ Drag to turn the room, scroll or use the buttons to zoom, and press Reset view t
 
 This is version 0.1. What is solid:
 
-- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, helper agents and split builds, the brain and the office, covered by 85 tests, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
+- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, helper agents and split builds, the brain and the office, shared memory and quick asks, covered by 95 tests, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
 
 What to know:
 

@@ -63,7 +63,7 @@ function header(ctx: PromptContext): string {
     lines.push("", "You may hand pieces of this step to your own subagents when they can run in parallel. They share your usage limits, so use them only when it clearly saves time.");
   }
   if (ctx.memory.trim()) {
-    lines.push("", "<shared-memory>", "Notes from the team's shared brain (an Obsidian vault). Follow them unless the task says otherwise.", ctx.memory, "</shared-memory>");
+    lines.push("", "<shared-memory>", "Notes from the team's shared brain (an Obsidian vault): rules and lessons that you, the other agent and the user saved. Follow them unless the task says otherwise.", ctx.memory, "</shared-memory>");
   }
   return lines.join("\n");
 }
@@ -72,15 +72,22 @@ function findingsList(b: Baton): string {
   return b.openFindings.map((f) => `- ${renderFinding(f)}`).join("\n");
 }
 
+const LESSONS_NOTE =
+  " lessons go into the project's shared memory, which both of you read before every step from now on:" +
+  " only things worth knowing next time in this project, like a project rule, a gotcha, or a command that works, one short line each." +
+  " Don't repeat what's already in shared memory, and leave lessons empty when there's nothing new, which is usual.";
+
 const WORK_FORMAT =
   "When you finish, answer only with JSON matching the given schema: summary (what you did, two or three sentences), " +
   "plan (the full plan in Markdown, or null if you did not write one), parts (null unless you were asked to split the plan), decisions (short statements), filesChanged (paths), " +
-  "tests ({command, passed}, null where unknown), openQuestions, and next (what the next agent should do).";
+  "tests ({command, passed}, null where unknown), openQuestions, next (what the next agent should do), and lessons." + LESSONS_NOTE;
 
 const REVIEW_FORMAT =
   "Answer only with JSON matching the given schema: summary, and findings. Each finding has severity, file (or null) and note. " +
   'Use "blocking" only for problems that would make the result wrong, broken, unsafe or clearly off-task. ' +
-  'Use "minor" for style and nice-to-haves. Return an empty findings list if there is nothing to fix. Do not edit any files.';
+  'Use "minor" for style and nice-to-haves. Return an empty findings list if there is nothing to fix. Do not edit any files.' +
+  " Also give lessons." +
+  LESSONS_NOTE;
 
 function splitNote(n: number | null | undefined): string {
   if (!n || n < 2) return " Set parts to null.";
@@ -154,6 +161,12 @@ export function buildPrompt(ctx: PromptContext): string {
     parts.push(
       "",
       "Check that the parts fit together and match the plan in the baton.",
+      ctx.testCommand ? `Run the tests with \`${ctx.testCommand}\` before you finish and report the result.` : "Run the project's tests if it has any and report the result.",
+      WORK_FORMAT + " Leave plan and parts as null.",
+    );
+  } else if (phase.kind === "build" && role === "author" && !ctx.baton.plan) {
+    parts.push(
+      `Your job (${phase.name}): do the task directly. There's no separate plan step, so keep the change small and focused on what was asked. You may edit files in this working directory.`,
       ctx.testCommand ? `Run the tests with \`${ctx.testCommand}\` before you finish and report the result.` : "Run the project's tests if it has any and report the result.",
       WORK_FORMAT + " Leave plan and parts as null.",
     );

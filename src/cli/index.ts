@@ -7,12 +7,14 @@ import {
   agentsCommand,
   doctorCommand,
   initCommand,
+  memoryCommand,
   repoDirFor,
   resumeCommand,
   runCommand,
   statusCommand,
   usageCommand,
   type AgentFlags,
+  type QuickOptions,
 } from "./commands.js";
 
 const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version: string };
@@ -40,6 +42,8 @@ async function withOffice<T>(enabled: boolean | undefined, port: number | undefi
     print(`The office stays open at ${office.url}. Press Ctrl+C to close it.`);
   }
 }
+
+type RunFlags = { recipe?: string; maxRounds?: number; swap?: boolean; office?: boolean; port?: number } & AgentFlags & QuickOptions;
 
 const program = new Command()
   .name("ai-connectors")
@@ -70,9 +74,45 @@ program
   .option("--codex-helpers <n>", "Extra Codex agents for this run (0 to 2)", wholeNumber)
   .option("--claude-helper-model <name>", "Model for Claude's helpers")
   .option("--codex-helper-model <name>", "Model for Codex's helpers")
-  .action(async (task: string, opts: { recipe?: string; maxRounds?: number; swap?: boolean; office?: boolean; port?: number } & AgentFlags) => {
+  .option("--quick", "Skip the plan: one agent does the task and the other reviews it once")
+  .option("--by <agent>", "With --quick: who does the work, claude or codex")
+  .option("--no-review", "With --quick: skip the other agent's review")
+  .option("--here", "With --quick: work in this checkout instead of a separate branch")
+  .action(async (task: string, opts: RunFlags) => {
     const state = await withOffice(opts.office, opts.port, () => runCommand(process.cwd(), task, opts, print));
     if (!opts.office) process.exitCode = state.status === "done" ? 0 : 1;
+  });
+
+program
+  .command("ask")
+  .description("A quick task: one agent does it and the other reviews it once, with no plan step")
+  .argument("<task>", "What you want done, in plain words")
+  .option("--by <agent>", "Who does the work, claude or codex (defaults to the recipe's builder)")
+  .option("--no-review", "Skip the other agent's review")
+  .option("--here", "Work in this checkout instead of a separate branch")
+  .option("--office", "Open the AI Office view while it runs")
+  .option("--port <n>", "Port for the office view", positiveInt)
+  .option("--claude-model <name>", "Model for Claude, e.g. opus, sonnet or haiku")
+  .option("--codex-model <name>", "Model for Codex, e.g. sol, terra or luna")
+  .addHelpText("after", '\nExamples:\n  ai-connectors ask "Fix the typo in the signup page"\n  ai-connectors ask "Add a test for parseDate" --by claude --here')
+  .action(async (task: string, opts: RunFlags) => {
+    const state = await withOffice(opts.office, opts.port, () => runCommand(process.cwd(), task, { ...opts, quick: true }, print));
+    if (!opts.office) process.exitCode = state.status === "done" ? 0 : 1;
+  });
+
+program
+  .command("memory")
+  .description("Show the memory Claude and Codex share, save a lesson or rule to it, or copy it into AGENTS.md")
+  .argument("[action]", "show, add or sync")
+  .argument("[text...]", "add: the line to remember")
+  .option("--rule", "With add: save it as a project rule (Conventions) instead of a lesson")
+  .option("--from <who>", "With add: who it's from, claude, codex or you", "you")
+  .addHelpText(
+    "after",
+    '\nExamples:\n  ai-connectors memory\n  ai-connectors memory add "Use pnpm, not npm" --rule\n  ai-connectors memory add "The auth tests need REDIS_URL set" --from claude\n  ai-connectors memory sync',
+  )
+  .action(async (action: string | undefined, text: string[], opts: { from?: string; rule?: boolean }) => {
+    await memoryCommand(process.cwd(), action, text, opts, print);
   });
 
 program

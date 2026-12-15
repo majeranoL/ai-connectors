@@ -79,6 +79,8 @@ export type RunEvent = { at: string; run: string } & (
   | { type: "swap"; from: AgentName; to: AgentName; reason: string; early?: boolean }
   | { type: "retry"; agent: AgentName; reason: string; worker?: number }
   | { type: "usage.warning"; agent: AgentName; percent: number; label: string; level: "warn" | "high" }
+  | { type: "memory.saved"; agent: AgentName; lessons: string[] }
+  | { type: "memory.synced"; files: string[] }
   | { type: "run.finished"; status: RunStatus; reason: string | null }
 );
 

@@ -14,6 +14,7 @@ import { STATE_DIR, type RunState } from "./store.js";
  *   <vault>/<folder>/
  *     Office.md                 dashboard of every run
  *     Memory/*.md               notes you write; every agent reads them before each step
+ *     Memory/Lessons.md         lessons the agents (or you) saved for next time
  *     Decisions.md              decisions the agents made, across runs; agents read the latest
  *     Runs/<run>/Baton.md       the current baton for a run
  *     Runs/<run>/Plan.md        the plan, once there is one
@@ -53,6 +54,16 @@ export class Brain {
         ),
       );
     }
+    const lessons = join(this.baseDir, "Memory", LESSONS_FILE);
+    if (!existsSync(lessons)) {
+      await writeFile(
+        lessons,
+        note(
+          { tags: ["ai-office", "memory"] },
+          "# Lessons\n\nThings Claude and Codex learned in this project and saved for next time. Edit or delete any line.\n\n",
+        ),
+      );
+    }
     const decisions = join(this.baseDir, "Decisions.md");
     if (!existsSync(decisions)) {
       await writeFile(
@@ -84,11 +95,12 @@ export class Brain {
     return text.length > budget ? text.slice(0, budget) + "\n…(memory cut to fit)" : text;
   }
 
+  /** Writes the step's note, its decisions and its lessons. Returns the lessons that were new. */
   async writeStep(
     state: RunState,
     role: Role,
     report: WorkReport | ReviewReport,
-  ): Promise<void> {
+  ): Promise<string[]> {
     const b = state.baton;
     const stepsDir = join(this.baseDir, "Runs", state.id, "Steps");
     await mkdir(stepsDir, { recursive: true });
@@ -111,6 +123,46 @@ export class Brain {
       const lines = report.decisions.map((d) => `- ${d} (${b.agent}, ${this.link(`Runs/${state.id}/Baton`, state.id)})`);
       await appendFile(join(this.baseDir, "Decisions.md"), lines.join("\n") + "\n");
     }
+    return this.saveLines("lesson", report.lessons ?? [], `${b.agent}, ${this.link(`Runs/${state.id}/Baton`, state.id)}`);
+  }
+
+  /** Save a lesson (to Memory/Lessons.md) or a rule (to Memory/Conventions.md). Returns the lines that were new. */
+  async remember(kind: "lesson" | "rule", text: string, from: string, at: Date = new Date()): Promise<string[]> {
+    return this.saveLines(kind, [text], `${from}, ${at.toISOString().slice(0, 10)}`);
+  }
+
+  private async saveLines(kind: "lesson" | "rule", texts: string[], source: string): Promise<string[]> {
+    const clean = [...new Set(texts.map(cleanLine).filter((t): t is string => !!t))].slice(0, MAX_LESSONS_PER_STEP);
+    if (!clean.length) return [];
+    await this.ensure();
+    const file = join(this.baseDir, "Memory", kind === "rule" ? CONVENTIONS_FILE : LESSONS_FILE);
+    const existing = (await readFile(file, "utf8")).toLowerCase();
+    const fresh = clean.filter((t) => !existing.includes(`- ${t.toLowerCase()}`));
+    if (!fresh.length) return [];
+    const body = await readFile(file, "utf8");
+    // Drop the starter placeholder once there's a real line.
+    const kept = body.replace(PLACEHOLDER, "");
+    const lines = fresh.map((t) => `- ${t} (${source})`).join("\n") + "\n";
+    await writeFile(file, (kept.endsWith("\n") ? kept : kept + "\n") + lines);
+    return fresh;
+  }
+
+  /** The Memory notes alone (no decisions), for the copy kept in AGENTS.md. */
+  async memoryNotes(budget: number): Promise<string> {
+    const memDir = join(this.baseDir, "Memory");
+    if (!existsSync(memDir)) return "";
+    const parts: string[] = [];
+    for (const f of (await readdir(memDir)).filter((f) => f.endsWith(".md")).sort()) {
+      const body = stripFrontmatter(await readFile(join(memDir, f), "utf8"))
+        .replace(PLACEHOLDER, "")
+        .split("\n")
+        .filter((l) => l.startsWith("- "))
+        .map((l) => l.replace(/\[\[([^\]|]+\|)?([^\]]+)\]\]/g, "$2"))
+        .join("\n");
+      if (body.trim()) parts.push(`### ${f.replace(/\.md$/, "")}\n${body}`);
+    }
+    const text = parts.join("\n\n");
+    return text.length > budget ? text.slice(0, budget) + "\n…(more in the brain)" : text;
   }
 
   async writeRun(state: RunState): Promise<void> {
@@ -163,6 +215,18 @@ export class Brain {
     ].join("\n");
     await writeFile(join(this.baseDir, "Office.md"), note({ tags: ["ai-office", "dashboard"] }, body));
   }
+}
+
+export const LESSONS_FILE = "Lessons.md";
+export const CONVENTIONS_FILE = "Conventions.md";
+const MAX_LESSONS_PER_STEP = 5;
+const PLACEHOLDER = /^- \(add your first convention here\)\n?/m;
+
+/** One line, no list marker, at most 300 characters. */
+function cleanLine(text: string): string | null {
+  const t = text.replace(/\s+/g, " ").trim().replace(/^[-*]\s+/, "").trim();
+  if (!t) return null;
+  return t.length > 300 ? t.slice(0, 299) + "…" : t;
 }
 
 export function resolveVault(repoDir: string, vault: string | null): string {

@@ -29,14 +29,17 @@ describe("cli", () => {
     expect(out.join("\n")).toContain("as a vault in Obsidian");
   });
 
-  it("init leaves an existing CLAUDE.md alone and says how to share it", async () => {
+  it("init keeps your own CLAUDE.md text, adds the shared memory to it, and says how to share it", async () => {
     const dir = tempGitRepo();
     writeFileSync(join(dir, "CLAUDE.md"), "# My rules\n");
     const out: string[] = [];
     await initCommand(dir, { vault: "~/Notes" }, (l) => out.push(l));
-    expect(readFileSync(join(dir, "CLAUDE.md"), "utf8")).toBe("# My rules\n");
-    expect(existsSync(join(dir, "AGENTS.md"))).toBe(false);
-    expect(out.join("\n")).toContain("Move the shared instructions into AGENTS.md");
+    const claude = readFileSync(join(dir, "CLAUDE.md"), "utf8");
+    expect(claude.startsWith("# My rules\n")).toBe(true);
+    expect(claude).toContain("<!-- ai-connectors:memory start -->");
+    expect(claude).toContain("`~/Notes/AI Office`");
+    expect(readFileSync(join(dir, "AGENTS.md"), "utf8")).toContain("## Shared memory");
+    expect(out.join("\n")).toContain("move the shared instructions from CLAUDE.md into AGENTS.md");
     expect(readFileSync(join(dir, "ai-connectors.yaml"), "utf8")).toContain("vault: ~/Notes");
   });
 

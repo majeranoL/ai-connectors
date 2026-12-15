@@ -2,6 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join, join as join_ } from "node:path";
 import type { AgentAdapter } from "../adapters/types.js";
 import { applyReview, applyWork, blockingFindings, emptyBaton, type StepInfo } from "./baton.js";
+import { syncAgentFiles } from "./agentfiles.js";
 import { Brain } from "./brain.js";
 import {
   applyPatch,
@@ -486,7 +487,14 @@ export class Runner {
         }
       }
       if (joined.length) {
-        report = { ...(report as ReviewReport), summary: `${report.summary} (Also reviewed by ${joined.join(" and ")}.)`, findings: merged };
+        const lessons = [...(report.lessons ?? [])];
+        for (const { result: r } of helperResults) if (r.kind === "ok") lessons.push(...((r.report as ReviewReport).lessons ?? []));
+        report = {
+          ...(report as ReviewReport),
+          summary: `${report.summary} (Also reviewed by ${joined.join(" and ")}.)`,
+          findings: merged,
+          lessons: [...new Set(lessons)],
+        };
       }
     }
 
@@ -515,7 +523,7 @@ export class Runner {
       state.baton = applyWork(state.baton, info, work);
     }
     await this.store.saveStep(state.id, state.step, phase.name, role, agent, report);
-    await brain.writeStep(state, role, report);
+    const learned = await brain.writeStep(state, role, report);
     await this.emit(state, {
       type: "step.finished",
       step: state.step,
@@ -527,6 +535,7 @@ export class Runner {
       ...(isReview ? { findings: (report as ReviewReport).findings } : {}),
       ...(result.subagents ? { subagents: result.subagents } : {}),
     });
+    if (learned.length) await this.emit(state, { type: "memory.saved", agent, lessons: learned });
     return report;
   }
 
@@ -667,7 +676,19 @@ export class Runner {
           : "All phases are done.",
       };
     }
+    await this.syncMemory(state);
     await this.emit(state, { type: "run.finished", status, reason });
+  }
+
+  /** Copy the shared memory into AGENTS.md (and CLAUDE.md), so sessions opened outside ai-connectors see it too. */
+  private async syncMemory(state: RunState): Promise<void> {
+    if (!state.recipe.brain.agentFiles) return;
+    try {
+      const { changed } = await syncAgentFiles(this.opts.repoDir, new Brain(this.opts.repoDir, state.recipe.brain));
+      if (changed.length) await this.emit(state, { type: "memory.synced", files: changed });
+    } catch {
+      // The copy is a convenience; a read-only checkout shouldn't fail the run.
+    }
   }
 
   private async persist(state: RunState): Promise<void> {

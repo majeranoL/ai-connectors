@@ -60,6 +60,11 @@ export const BrainSettings = z
     folder: z.string().default("AI Office"),
     /** How many characters of shared memory notes to put in each prompt. */
     memoryBudget: z.number().int().min(0).default(12000),
+    /**
+     * Keep a copy of the shared memory in AGENTS.md (and CLAUDE.md when it doesn't import AGENTS.md),
+     * so Claude Code and Codex see it in every session, not only in ai-connectors runs.
+     */
+    agentFiles: z.boolean().default(true),
   })
   .strict();
 export type BrainSettings = z.infer<typeof BrainSettings>;

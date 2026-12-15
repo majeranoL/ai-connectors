@@ -49,6 +49,8 @@ export const WorkReport = z.object({
   tests: TestResult,
   openQuestions: z.array(z.string()),
   next: z.string(),
+  /** Things the team should remember in this project next time; saved to the shared brain. */
+  lessons: z.array(z.string()).default([]),
 });
 export type WorkReport = z.infer<typeof WorkReport>;
 
@@ -56,6 +58,8 @@ export type WorkReport = z.infer<typeof WorkReport>;
 export const ReviewReport = z.object({
   summary: z.string(),
   findings: z.array(Finding),
+  /** Things the team should remember in this project next time; saved to the shared brain. */
+  lessons: z.array(z.string()).default([]),
 });
 export type ReviewReport = z.infer<typeof ReviewReport>;
 

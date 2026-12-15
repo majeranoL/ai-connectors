@@ -5,7 +5,8 @@ import { ClaudeAdapter } from "../adapters/claude.js";
 import { CodexAdapter } from "../adapters/codex.js";
 import type { AgentAdapter } from "../adapters/types.js";
 import { renderFinding } from "../core/baton.js";
-import { Brain } from "../core/brain.js";
+import { syncAgentFiles } from "../core/agentfiles.js";
+import { Brain, CONVENTIONS_FILE, LESSONS_FILE } from "../core/brain.js";
 import { gitRoot, hasCommits } from "../core/git.js";
 import { checkModels, defaultRecipe, loadRecipe, RECIPE_FILE, RecipeError, recipeToYaml, type Recipe } from "../core/recipe.js";
 import { deskModel, isKnownModel, modelLabel } from "../core/models.js";
@@ -62,6 +63,10 @@ export function describeEvent(e: RunEvent): string | null {
       return e.left.length
         ? `  parts joined: ${e.applied.length} applied cleanly; ${NAME[e.agent]} joins the rest by hand (${e.left.map((t) => `"${t}"`).join(", ")}).`
         : `  parts joined: all ${e.applied.length} applied cleanly.`;
+    case "memory.saved":
+      return `  ${NAME[e.agent]} saved ${e.lessons.length === 1 ? "a lesson" : `${e.lessons.length} lessons`} to shared memory: ${e.lessons.map((l) => `"${l}"`).join("; ")}`;
+    case "memory.synced":
+      return `  Shared memory copied into ${e.files.join(" and ")}.`;
     case "run.finished":
       return e.status === "done" ? "Done." : `Run ${e.status}: ${e.reason ?? ""}`;
   }
@@ -134,7 +139,7 @@ export async function initCommand(cwd: string, opts: { vault?: string; force?: b
   const claudePath = join(repoDir, "CLAUDE.md");
   if (!existsSync(agentsPath)) {
     if (existsSync(claudePath)) {
-      print("CLAUDE.md exists but AGENTS.md doesn't. Move the shared instructions into AGENTS.md and put `@AGENTS.md` in CLAUDE.md so both agents read the same rules.");
+      print("Tip: move the shared instructions from CLAUDE.md into AGENTS.md and put `@AGENTS.md` in CLAUDE.md, so both agents read the same rules.");
     } else {
       await writeFile(agentsPath, AGENTS_STARTER);
       print("Wrote AGENTS.md as the one source of project instructions.");
@@ -150,6 +155,10 @@ export async function initCommand(cwd: string, opts: { vault?: string; force?: b
 
   const brain = new Brain(repoDir, recipe.brain);
   await brain.ensure();
+  if (recipe.brain.agentFiles) {
+    const { changed } = await syncAgentFiles(repoDir, brain);
+    if (changed.length) print(`Copied the shared memory into ${changed.join(" and ")}, so Claude Code and Codex see it in every session.`);
+  }
   print(`Shared brain: ${brain.baseDir}`);
   print(recipe.brain.vault ? "It's inside your Obsidian vault." : `Open ${brain.vaultDir} as a vault in Obsidian to browse it.`);
   print('Next: ai-connectors run "describe your task"');
@@ -191,7 +200,38 @@ export function applyAgentFlags(recipe: Recipe, flags: AgentFlags): void {
   checkModels(recipe, "the command line");
 }
 
-export interface RunCommandOptions extends AgentFlags {
+/** For quick asks: one build by one agent, with at most one review by the other. */
+export interface QuickOptions {
+  quick?: boolean;
+  /** Who does the work. Defaults to the recipe's builder. */
+  by?: string;
+  /** false skips the other agent's review. */
+  review?: boolean;
+  /** Work in this checkout instead of a separate branch. */
+  here?: boolean;
+}
+
+export function applyQuick(recipe: Recipe, opts: QuickOptions): void {
+  if (!opts.quick) {
+    if (opts.by || opts.here || opts.review === false) throw new RecipeError("--by, --here and --no-review only work with --quick (or ai-connectors ask).");
+    return;
+  }
+  const by = (opts.by ?? recipe.phases.find((p) => p.kind === "build")?.author ?? "codex").toLowerCase();
+  if (by !== "claude" && by !== "codex") throw new RecipeError(`--by: "${opts.by}" isn't an agent; use claude or codex.`);
+  const build = recipe.phases.find((p) => p.kind === "build");
+  recipe.phases = [
+    {
+      name: "quick",
+      kind: "build",
+      author: by,
+      reviewer: opts.review === false ? null : by === "claude" ? "codex" : "claude",
+      maxRounds: 1,
+      worktree: opts.here ? false : build?.worktree ?? true,
+    },
+  ];
+}
+
+export interface RunCommandOptions extends AgentFlags, QuickOptions {
   recipe?: string;
   maxRounds?: number;
   swap?: boolean;
@@ -203,6 +243,7 @@ export async function runCommand(cwd: string, task: string, opts: RunCommandOpti
   const recipe = await loadRecipe(repoDir, opts.recipe);
   if (opts.maxRounds) for (const p of recipe.phases) p.maxRounds = opts.maxRounds;
   if (opts.swap === false) recipe.swapOnLimit = false;
+  applyQuick(recipe, opts);
   applyAgentFlags(recipe, opts);
   for (const d of deskList(recipe)) {
     if (d.model && !isKnownModel(d.agent, d.model)) {
@@ -408,4 +449,54 @@ export async function agentsCommand(
     return;
   }
   throw new RecipeError(`Unknown agents action "${action}". Use list, add, remove or model.`);
+}
+
+const FROM: Record<string, string> = { claude: "claude", codex: "codex", you: "you", me: "you" };
+
+/** Show the shared memory, save a lesson or rule to it, or copy it into AGENTS.md and CLAUDE.md. */
+export async function memoryCommand(
+  cwd: string,
+  action: string | undefined,
+  args: string[],
+  opts: { from?: string; rule?: boolean },
+  print: Print,
+): Promise<void> {
+  const repoDir = await repoDirFor(cwd);
+  const recipe = await loadRecipe(repoDir);
+  const brain = new Brain(repoDir, recipe.brain);
+  await brain.ensure();
+  const sync = async () => {
+    if (!recipe.brain.agentFiles) return;
+    const { changed } = await syncAgentFiles(repoDir, brain);
+    print(changed.length ? `Copied the shared memory into ${changed.join(" and ")}.` : "AGENTS.md already has the current memory.");
+  };
+
+  switch (action ?? "show") {
+    case "show": {
+      print(`Shared memory: ${join(brain.baseDir, "Memory")}`);
+      const notes = await brain.memoryNotes(Number.MAX_SAFE_INTEGER);
+      print(notes.trim() ? `\n${notes}` : "\nNo notes yet. Add one with: ai-connectors memory add \"<one line>\"");
+      return;
+    }
+    case "add": {
+      const text = args.join(" ").trim();
+      if (!text) throw new RecipeError('Say what to remember, e.g. ai-connectors memory add "Run npm test before you push"');
+      const from = FROM[(opts.from ?? "you").toLowerCase()];
+      if (!from) throw new RecipeError(`--from: "${opts.from}" should be claude, codex or you.`);
+      const kind = opts.rule ? "rule" : "lesson";
+      const saved = await brain.remember(kind, text, from);
+      print(saved.length ? `Saved to Memory/${kind === "rule" ? CONVENTIONS_FILE : LESSONS_FILE}.` : "That's already in shared memory.");
+      if (saved.length) await sync();
+      return;
+    }
+    case "sync":
+      if (!recipe.brain.agentFiles) {
+        print("brain.agentFiles is off in ai-connectors.yaml, so AGENTS.md and CLAUDE.md are left alone.");
+        return;
+      }
+      await sync();
+      return;
+    default:
+      throw new RecipeError(`Unknown memory action "${action}". Use show, add or sync.`);
+  }
 }

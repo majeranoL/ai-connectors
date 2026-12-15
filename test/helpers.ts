@@ -31,12 +31,13 @@ export function work(partial: Partial<WorkReport> = {}): WorkReport {
     tests: { command: null, passed: null },
     openQuestions: [],
     next: "Review it.",
+    lessons: [],
     ...partial,
   };
 }
 
 export function review(findings: ReviewReport["findings"] = [], summary = "Looks good."): ReviewReport {
-  return { summary, findings };
+  return { summary, findings, lessons: [] };
 }
 
 export const blocking = (note: string, file: string | null = null) => ({ severity: "blocking" as const, file, note });

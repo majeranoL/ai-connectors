@@ -281,6 +281,8 @@ ${OFFICE_SCENE}
       }).join("");
       return "<li>" + t + '<span class="who ' + esc(e.agent) + '">' + esc(label(e.agent, e.worker)) + "</span> " + esc(e.part ? "built " + e.part : stepDone(e.role, e.phase)) + ": " + esc(e.summary) + (e.subagents ? " (used " + e.subagents + " subagent" + (e.subagents === 1 ? "" : "s") + ")" : "") + f + "</li>";
     }
+    if (e.type === "memory.saved") return "<li>" + t + '<span class="who ' + esc(e.agent) + '">' + esc(label(e.agent)) + "</span> saved to shared memory: " + e.lessons.map(esc).join("; ") + "</li>";
+    if (e.type === "memory.synced") return "<li>" + t + "Shared memory copied into " + e.files.map(esc).join(" and ") + "</li>";
     if (e.type === "run.finished") return "<li>" + t + "<b>Run " + esc(e.status) + "</b>" + (e.reason ? ": " + esc(e.reason) : "") + "</li>";
     return "";
   }
