@@ -10,7 +10,8 @@ import { gitRoot, hasCommits } from "../core/git.js";
 import { defaultRecipe, loadRecipe, RECIPE_FILE, recipeToYaml, type Recipe } from "../core/recipe.js";
 import { Runner } from "../core/runner.js";
 import type { AgentName } from "../core/schemas.js";
-import { RunStore, type RunEvent, type RunState } from "../core/store.js";
+import { RunStore, STATE_DIR, type RunEvent, type RunState } from "../core/store.js";
+import { computeUsage, describeUsage, usageBar, usageForRun, usageSettings, UsageStore } from "../core/usage.js";
 
 export type Print = (line: string) => void;
 
@@ -41,7 +42,11 @@ export function describeEvent(e: RunEvent): string | null {
     case "handoff":
       return `  baton: ${NAME[e.from]} -> ${NAME[e.to]} (${e.note})`;
     case "swap":
-      return `! ${NAME[e.from]} hit a usage limit; ${NAME[e.to]} takes over. (${e.reason})`;
+      return e.early
+        ? `! ${NAME[e.from]} is close to its limit, so ${NAME[e.to]} takes this step. (${e.reason})`
+        : `! ${NAME[e.from]} hit a usage limit; ${NAME[e.to]} takes over. (${e.reason})`;
+    case "usage.warning":
+      return `! ${NAME[e.agent]} has used ${e.percent}% of ${e.label.startsWith("your ") ? e.label : `its ${e.label}`}.`;
     case "retry":
       return `! ${NAME[e.agent]}'s answer didn't match the format; asking once more.`;
     case "run.finished":
@@ -59,6 +64,9 @@ export function describeRun(s: RunState): string {
     `  steps:   ${s.step} (Claude ${s.cost.claude.steps}, Codex ${s.cost.codex.steps})`,
     `  cost:    Claude $${s.cost.claude.usd.toFixed(2)}, Codex ${s.cost.codex.tokens.toLocaleString("en-US")} tokens`,
   ];
+  for (const v of usageForRun(s)) {
+    lines.push(`  usage:   ${v.percent !== null ? `${usageBar(v.percent)} ` : ""}${describeUsage(v)}`);
+  }
   if (s.worktree) lines.push(`  branch:  ${s.worktree.branch} (${s.worktree.path})`);
   lines.push(`  next:    ${s.baton.next}`);
   for (const f of s.baton.openFindings) lines.push(`    - ${renderFinding(f).replace(/\*\*/g, "")}`);
@@ -192,6 +200,24 @@ export async function statusCommand(cwd: string, id: string | undefined, print: 
     return;
   }
   for (const r of runs.slice(0, 20)) print(`${r.status.padEnd(8)} ${r.id}  ${r.task}`);
+}
+
+/** Show how much of each agent's plan limits were used, as of the last time its CLI said. */
+export async function usageCommand(cwd: string, print: Print): Promise<void> {
+  const repoDir = await repoDirFor(cwd);
+  const recipe = await loadRecipe(repoDir).catch(() => defaultRecipe());
+  const readings = await new UsageStore(join(repoDir, STATE_DIR)).load();
+  const settings = usageSettings(recipe);
+  for (const agent of ["claude", "codex"] as const) {
+    const reading = readings[agent];
+    const view = computeUsage(agent, reading, undefined, undefined, settings);
+    if (view.percent === null) {
+      print(`${NAME[agent]}: no plan limits reported yet.${reading ? " The last reading has expired, so its windows have reset." : ""}`);
+      continue;
+    }
+    print(`${usageBar(view.percent)} ${describeUsage(view)}`);
+  }
+  print("These numbers come from the last step each agent ran here; they update after every step.");
 }
 
 export async function doctorCommand(cwd: string, print: Print, adapters?: Record<AgentName, AgentAdapter>): Promise<boolean> {

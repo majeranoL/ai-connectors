@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { Command, InvalidArgumentError } from "commander";
 import { startOffice } from "../office/server.js";
 import { RecipeError } from "../core/recipe.js";
-import { doctorCommand, initCommand, repoDirFor, resumeCommand, runCommand, statusCommand } from "./commands.js";
+import { doctorCommand, initCommand, repoDirFor, resumeCommand, runCommand, statusCommand, usageCommand } from "./commands.js";
 
 const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version: string };
 const print = (line: string) => console.log(line);
@@ -69,6 +69,13 @@ program
   .argument("[run]", "Run id")
   .action(async (run: string | undefined) => {
     await statusCommand(process.cwd(), run, print);
+  });
+
+program
+  .command("usage")
+  .description("Show how much of Claude's and Codex's plan limits are used, as a percentage")
+  .action(async () => {
+    await usageCommand(process.cwd(), print);
   });
 
 program

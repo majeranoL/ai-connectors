@@ -55,8 +55,9 @@ ai-connectors run "Add rate limiting to the login endpoint" --office
 | --- | --- |
 | `ai-connectors init [--vault <path>]` | Writes `ai-connectors.yaml`, sets up `AGENTS.md`/`CLAUDE.md`, creates the brain. `--vault` points the brain at an existing Obsidian vault. |
 | `ai-connectors run "<task>"` | Runs the recipe. `--max-rounds <n>` caps review rounds, `--no-swap` pauses instead of swapping on limits, `--office` opens the office view. |
-| `ai-connectors status [run]` | Lists runs, or shows one: phase, round, steps, cost, open findings, branch. |
+| `ai-connectors status [run]` | Lists runs, or shows one: phase, round, steps, cost, usage, open findings, branch. |
 | `ai-connectors resume [run]` | Continues a paused, failed or stopped run. `--extra-rounds <n>` gives a stopped run more review rounds. |
+| `ai-connectors usage` | Shows how much of Claude's and Codex's plan limits are used, as a percentage, with when each window resets. |
 | `ai-connectors office [--port <n>]` | Opens the AI Office for this repo. It only reads run files, so it can watch a run started in another terminal. |
 | `ai-connectors doctor` | Checks both CLIs, git and the recipe. |
 
@@ -79,8 +80,11 @@ phases:
 swapOnLimit: true
 test: npm test          # the author is asked to run it; Claude may run it without asking
 agents:
-  claude: { model: null, extraArgs: [], timeoutMinutes: 30 }
-  codex: { model: null, extraArgs: [], timeoutMinutes: 30 }
+  claude: { model: null, extraArgs: [], timeoutMinutes: 30, budgetTokens: null, budgetUsd: null }
+  codex: { model: null, extraArgs: [], timeoutMinutes: 30, budgetTokens: null, budgetUsd: null }
+usage:
+  warnAt: 80            # warn when an agent passes this % of its limit or budget
+  swapAt: 95            # hand the next step to the other agent past this %; null turns it off
 brain:
   vault: null           # e.g. ~/Documents/Obsidian/Work. Default: .ai-connectors/brain
   folder: AI Office
@@ -142,20 +146,39 @@ AI Office/
 
 Put how you like things done in `Memory/` ("use pnpm", "never touch the billing module"). Both agents get it, along with the latest entries from `Decisions.md`, so a decision made in one run carries into the next.
 
+## Usage tracker
+
+ai-connectors shows how much of each agent's usage is gone, as a percentage, so you can see a limit coming instead of finding out when a step fails.
+
+Where the number comes from, in this order:
+
+1. **Your plan's real limits, from the agent's own CLI.** Claude Code reports them in `rate_limit_event` messages for claude.ai subscriptions (the 5-hour and weekly windows). Codex writes them to its session log (`~/.codex/sessions/…/rollout-*.jsonl`, or under `$CODEX_HOME`) for ChatGPT plans; ai-connectors reads only the rate-limit numbers from the log of the session it just ran. The highest live window is the headline number.
+2. **A budget you set.** If a CLI reports no plan limits (for example when it runs on an API key), set `budgetTokens` or `budgetUsd` for that agent and the percentage is measured against your budget for the run. It is labelled as your budget, not your plan.
+3. **Nothing.** With neither, it shows tokens used and no percentage, rather than a made-up one.
+
+What it does with the number:
+
+- Warns once when an agent passes `warnAt`, and again past `swapAt`.
+- Past `swapAt`, gives the next step to the other agent if that one has room. This sits in front of the existing swap, which still kicks in when a CLI actually reports a limit.
+- Keeps the newest reading per agent in `.ai-connectors/usage.json`, because plan limits belong to your account, not to one run. A new run starts from it, and readings drop out once their window resets.
+
+The readings update after each step, since that's when the CLIs report them. `ai-connectors usage`, `status` and the office all show them.
+
 ## The AI Office
 
-`ai-connectors office` (or `run --office`) serves a single page on 127.0.0.1. Claude and Codex sit at desks; the baton slides to whoever is working; a whiteboard shows the phase and review round; the feed lists every hand-off, summary and finding; the stats show Claude's reported cost and Codex's token use. It has no dependencies and makes no requests beyond its own local API.
+`ai-connectors office` (or `run --office`) serves a single page on 127.0.0.1. Claude and Codex sit at desks; the baton slides to whoever is working; a whiteboard shows the phase and review round; the feed lists every hand-off, summary, finding and usage warning; a usage card shows each agent's percentage with a bar that turns amber and then red, and each desk shows its agent's percentage. It has no dependencies and makes no requests beyond its own local API.
 
 ## Status
 
 This is version 0.1. What is solid:
 
-- The hand-off loop, round cap, limit swap, pause and resume, worktrees, the brain and the office, covered by 39 tests, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
+- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, the brain and the office, covered by 61 tests, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
 
 What to know:
 
-- The adapters follow each CLI's documented headless output (`claude -p --output-format json --json-schema`, and `codex exec --json --output-schema`). They have not yet been run against live CLIs in CI, because that would spend real usage. If a CLI's output changes, `test/fixtures` is where to update the samples.
+- The adapters follow each CLI's documented headless output (`claude -p --output-format stream-json --verbose --json-schema`, and `codex exec --json --output-schema` plus Codex's session log for rate limits). They have not yet been run against live CLIs in CI, because that would spend real usage. If a CLI's output changes, `test/fixtures` is where to update the samples.
 - Usage limits are spotted from the CLIs' error messages, which is best-effort.
+- The usage percentages follow the formats documented for Claude Code's Agent SDK and seen in Codex session logs. Neither CLI promises those formats will stay the same, so a reading can go missing after an update; the tracker then shows no percentage rather than a wrong one.
 - Codex reports tokens, not dollars, so the office shows tokens for Codex.
 
 ## Roadmap

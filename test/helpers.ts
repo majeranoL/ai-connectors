@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentAdapter, StepOutcome, StepRequest } from "../src/adapters/types.js";
 import type { AgentName, ReviewReport, WorkReport } from "../src/core/schemas.js";
+import type { LimitReading } from "../src/core/usage.js";
 
 export function tempDir(prefix = "ai-connectors-test-"): string {
   return mkdtempSync(join(tmpdir(), prefix));
@@ -66,12 +67,22 @@ export class FakeAgent implements AgentAdapter {
   }
 }
 
-export const ok = (output: unknown, extra: { sessionId?: string; costUsd?: number; tokens?: number } = {}): StepOutcome => ({
+export const ok = (
+  output: unknown,
+  extra: { sessionId?: string; costUsd?: number; tokens?: number; limits?: LimitReading } = {},
+): StepOutcome => ({
   kind: "ok",
   output,
   sessionId: extra.sessionId,
   costUsd: extra.costUsd,
   tokens: extra.tokens,
+  limits: extra.limits,
+});
+
+/** A plan-limit reading with one window at the given percentage, resetting in an hour. */
+export const planAt = (usedPercent: number, name = "five_hour"): LimitReading => ({
+  at: new Date().toISOString(),
+  windows: [{ name, usedPercent, resetsAt: new Date(Date.now() + 3_600_000).toISOString(), windowMinutes: 300 }],
 });
 
 export const limit = (message = "You've hit your usage limit"): StepOutcome => ({ kind: "limit", message });

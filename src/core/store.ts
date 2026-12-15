@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { renderBatonMarkdown } from "./baton.js";
 import type { Recipe } from "./recipe.js";
 import type { AgentName, Baton, Finding, Role } from "./schemas.js";
+import type { LimitReading, UsageLevel } from "./usage.js";
 
 export type RunStatus = "running" | "done" | "stopped" | "paused" | "failed";
 
@@ -26,6 +27,10 @@ export interface RunState {
   /** Agents that reported a usage limit during this run. */
   exhausted: AgentName[];
   cost: Record<AgentName, { usd: number; tokens: number; steps: number }>;
+  /** Newest plan-limit reading per agent (from this run, or carried over from earlier runs). */
+  limits?: Partial<Record<AgentName, LimitReading>>;
+  /** Highest usage warning already shown per agent, so each shows once. */
+  usageWarned?: Partial<Record<AgentName, UsageLevel>>;
   worktree: { path: string; branch: string; base: string } | null;
   baton: Baton;
 }
@@ -45,8 +50,9 @@ export type RunEvent = { at: string; run: string } & (
       findings?: Finding[];
     }
   | { type: "handoff"; from: AgentName; to: AgentName; phase: string; note: string }
-  | { type: "swap"; from: AgentName; to: AgentName; reason: string }
+  | { type: "swap"; from: AgentName; to: AgentName; reason: string; early?: boolean }
   | { type: "retry"; agent: AgentName; reason: string }
+  | { type: "usage.warning"; agent: AgentName; percent: number; label: string; level: "warn" | "high" }
   | { type: "run.finished"; status: RunStatus; reason: string | null }
 );
 

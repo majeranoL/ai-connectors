@@ -1,7 +1,9 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { existsSync } from "node:fs";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentSettings } from "../core/recipe.js";
+import { epochToIso, type LimitReading, type LimitWindow } from "../core/usage.js";
 import { execFileCapture, type Exec } from "./process.js";
 import {
   extractJson,
@@ -16,6 +18,12 @@ export interface CodexAdapterOptions {
   command?: string;
   settings?: Partial<AgentSettings>;
   exec?: Exec;
+  /** Where Codex keeps its session logs. Defaults to $CODEX_HOME/sessions or ~/.codex/sessions. */
+  sessionsDir?: string;
+}
+
+export function defaultCodexSessionsDir(): string {
+  return join(process.env.CODEX_HOME ?? join(homedir(), ".codex"), "sessions");
 }
 
 /**
@@ -23,17 +31,21 @@ export interface CodexAdapterOptions {
  * `codex exec --json --output-schema <file> --sandbox <mode> -C <dir> [resume <id>] <prompt>`.
  * Read-only steps use the read-only sandbox; write steps use workspace-write.
  * It never reads or stores login tokens; the CLI signs in the way it normally does.
+ * After each step it reads only the rate-limit numbers from that session's own log,
+ * because `codex exec --json` doesn't print them.
  */
 export class CodexAdapter implements AgentAdapter {
   readonly name = "codex" as const;
   private readonly command: string;
   private readonly exec: Exec;
   private readonly settings: Partial<AgentSettings>;
+  private readonly sessionsDir: string;
 
   constructor(opts: CodexAdapterOptions = {}) {
     this.command = opts.command ?? process.env.AI_CONNECTORS_CODEX_BIN ?? "codex";
     this.exec = opts.exec ?? execFileCapture;
     this.settings = opts.settings ?? {};
+    this.sessionsDir = opts.sessionsDir ?? defaultCodexSessionsDir();
   }
 
   buildArgs(req: StepRequest, schemaFile: string): string[] {
@@ -69,7 +81,12 @@ export class CodexAdapter implements AgentAdapter {
         return { kind: "error", message: `Could not start "${this.command}": ${res.spawnError}. Is the Codex CLI installed?` };
       }
       if (res.timedOut) return { kind: "error", message: "Codex took too long and was stopped." };
-      return parseCodexOutput(res.stdout, res.stderr, res.code);
+      const outcome = parseCodexOutput(res.stdout, res.stderr, res.code);
+      if (!outcome.limits && outcome.sessionId) {
+        const limits = await readCodexSessionLimits(this.sessionsDir, outcome.sessionId).catch(() => undefined);
+        if (limits) outcome.limits = limits;
+      }
+      return outcome;
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -84,8 +101,23 @@ export class CodexAdapter implements AgentAdapter {
   }
 }
 
+interface CodexWindow {
+  used_percent?: number;
+  window_minutes?: number;
+  resets_at?: number;
+  resets_in_seconds?: number;
+}
+
+interface CodexRateLimits {
+  primary?: CodexWindow | null;
+  secondary?: CodexWindow | null;
+}
+
 interface CodexEvent {
   type?: string;
+  timestamp?: string;
+  rate_limits?: CodexRateLimits | null;
+  payload?: { type?: string; rate_limits?: CodexRateLimits | null };
   thread_id?: string;
   item?: { type?: string; text?: string };
   usage?: { input_tokens?: number; output_tokens?: number; reasoning_output_tokens?: number };
@@ -103,6 +135,7 @@ export function parseCodexOutput(stdout: string, stderr: string, code: number | 
   let lastMessage: string | undefined;
   let tokens = 0;
   let failure: string | undefined;
+  let limits: LimitReading | undefined;
 
   for (const line of stdout.split("\n")) {
     if (!line.trim()) continue;
@@ -112,6 +145,7 @@ export function parseCodexOutput(stdout: string, stderr: string, code: number | 
     } catch {
       continue; // not an event line
     }
+    limits = limitsFromEvent(ev) ?? limits;
     switch (ev.type) {
       case "thread.started":
         sessionId = ev.thread_id ?? sessionId;
@@ -132,13 +166,77 @@ export function parseCodexOutput(stdout: string, stderr: string, code: number | 
   if (failure || (code !== 0 && code !== null && lastMessage === undefined)) {
     const message = failure ?? (stderr.trim() || `Codex exited with code ${code}`);
     return looksLikeLimit(message) || looksLikeLimit(stderr)
-      ? { kind: "limit", message, sessionId }
-      : { kind: "error", message, sessionId };
+      ? { kind: "limit", message, sessionId, limits }
+      : { kind: "error", message, sessionId, limits };
   }
 
   const output = lastMessage !== undefined ? extractJson(lastMessage) : undefined;
   if (output === undefined) {
-    return { kind: "error", message: "Codex did not return a JSON answer.", sessionId };
+    return { kind: "error", message: "Codex did not return a JSON answer.", sessionId, limits };
   }
-  return { kind: "ok", output, sessionId, tokens: tokens || undefined };
+  return { kind: "ok", output, sessionId, tokens: tokens || undefined, limits };
+}
+
+function toWindow(name: string, w: CodexWindow | null | undefined, eventMs: number): LimitWindow | null {
+  if (!w || typeof w.used_percent !== "number" || !Number.isFinite(w.used_percent)) return null;
+  let resetsAt = epochToIso(w.resets_at);
+  if (!resetsAt && typeof w.resets_in_seconds === "number") {
+    resetsAt = new Date(eventMs + w.resets_in_seconds * 1000).toISOString();
+  }
+  return {
+    name,
+    usedPercent: w.used_percent,
+    resetsAt,
+    windowMinutes: typeof w.window_minutes === "number" ? w.window_minutes : null,
+  };
+}
+
+/** Rate limits from one Codex event, either printed by exec or written to its session log. */
+export function limitsFromEvent(ev: CodexEvent, now = new Date()): LimitReading | undefined {
+  const rl = ev.rate_limits ?? (ev.payload?.type === "token_count" ? ev.payload.rate_limits : undefined);
+  if (!rl) return undefined;
+  const at = ev.timestamp && !Number.isNaN(Date.parse(ev.timestamp)) ? new Date(ev.timestamp) : now;
+  const windows = [toWindow("primary", rl.primary, at.getTime()), toWindow("secondary", rl.secondary, at.getTime())].filter(
+    (w): w is LimitWindow => w !== null,
+  );
+  if (!windows.length) return undefined;
+  return { at: at.toISOString(), windows };
+}
+
+/** Latest rate-limit reading in a Codex session log (rollout-*.jsonl). */
+export function parseCodexSessionLog(text: string): LimitReading | undefined {
+  let latest: LimitReading | undefined;
+  for (const line of text.split("\n")) {
+    if (!line.includes("rate_limits")) continue;
+    try {
+      latest = limitsFromEvent(JSON.parse(line) as CodexEvent) ?? latest;
+    } catch {
+      // skip a bad line
+    }
+  }
+  return latest;
+}
+
+async function newestDirs(dir: string, take: number): Promise<string[]> {
+  if (!existsSync(dir)) return [];
+  const names = (await readdir(dir, { withFileTypes: true })).filter((d) => d.isDirectory()).map((d) => d.name);
+  return names.sort().reverse().slice(0, take).map((n) => join(dir, n));
+}
+
+/**
+ * Find the session log for one Codex thread and read its rate limits.
+ * Codex files sessions as sessions/YYYY/MM/DD/rollout-<time>-<thread id>.jsonl,
+ * so only the newest few days are looked at.
+ */
+export async function readCodexSessionLimits(sessionsDir: string, threadId: string): Promise<LimitReading | undefined> {
+  const days: string[] = [];
+  for (const year of await newestDirs(sessionsDir, 2)) {
+    for (const month of await newestDirs(year, 2)) days.push(...(await newestDirs(month, 3)));
+  }
+  days.sort().reverse();
+  for (const day of days.slice(0, 4)) {
+    const file = (await readdir(day)).find((f) => f.startsWith("rollout-") && f.endsWith(".jsonl") && f.includes(threadId));
+    if (file) return parseCodexSessionLog(await readFile(join(day, file), "utf8"));
+  }
+  return undefined;
 }

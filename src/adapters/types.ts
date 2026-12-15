@@ -1,4 +1,5 @@
 import type { AgentName } from "../core/schemas.js";
+import type { LimitReading } from "../core/usage.js";
 
 export type Access = "read" | "write";
 
@@ -14,16 +15,21 @@ export interface StepRequest {
   allowedCommands?: string[];
 }
 
+/** Plan-limit reading the CLI reported during the step, if any. */
+interface WithLimits {
+  limits?: LimitReading | undefined;
+}
+
 export type StepOutcome =
-  | {
+  | ({
       kind: "ok";
       sessionId?: string | undefined;
       output: unknown;
       costUsd?: number | undefined;
       tokens?: number | undefined;
-    }
-  | { kind: "limit"; message: string; sessionId?: string | undefined }
-  | { kind: "error"; message: string; sessionId?: string | undefined };
+    } & WithLimits)
+  | ({ kind: "limit"; message: string; sessionId?: string | undefined } & WithLimits)
+  | ({ kind: "error"; message: string; sessionId?: string | undefined } & WithLimits);
 
 export interface AgentCheck {
   ok: boolean;

@@ -1,5 +1,6 @@
 import { createServer, type Server } from "node:http";
 import { RunStore, type RunState } from "../core/store.js";
+import { usageForRun } from "../core/usage.js";
 import { OFFICE_PAGE } from "./page.js";
 
 const RUN_ID = /^[A-Za-z0-9._-]+$/;
@@ -49,7 +50,7 @@ export async function startOffice(repoDir: string, port = 4317): Promise<OfficeS
         if (!RUN_ID.test(id)) return send(400, JSON.stringify({ error: "bad run id" }));
         const state = await store.load(id);
         const events = await store.events(id);
-        return send(200, JSON.stringify({ state, events: events.slice(-200) }));
+        return send(200, JSON.stringify({ state, events: events.slice(-200), usage: usageForRun(state) }));
       }
       return send(404, JSON.stringify({ error: "not found" }));
     } catch (err) {

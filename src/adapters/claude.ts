@@ -1,4 +1,5 @@
 import type { AgentSettings } from "../core/recipe.js";
+import { epochToIso, type LimitReading, type LimitWindow } from "../core/usage.js";
 import { execFileCapture, type Exec } from "./process.js";
 import {
   extractJson,
@@ -20,7 +21,9 @@ export interface ClaudeAdapterOptions {
 
 /**
  * Drives the installed Claude Code CLI in print mode:
- * `claude -p <prompt> --output-format json --json-schema <schema> [--resume <id>]`.
+ * `claude -p <prompt> --output-format stream-json --verbose --json-schema <schema> [--resume <id>]`.
+ * Streaming output carries `rate_limit_event` messages, which is where Claude Code
+ * reports how much of a claude.ai plan's limits are used.
  * It never reads or stores login tokens; the CLI signs in the way it normally does.
  */
 export class ClaudeAdapter implements AgentAdapter {
@@ -36,7 +39,7 @@ export class ClaudeAdapter implements AgentAdapter {
   }
 
   buildArgs(req: StepRequest): string[] {
-    const args = ["-p", req.prompt, "--output-format", "json", "--json-schema", JSON.stringify(req.schema)];
+    const args = ["-p", req.prompt, "--output-format", "stream-json", "--verbose", "--json-schema", JSON.stringify(req.schema)];
     if (req.sessionId) args.push("--resume", req.sessionId);
     if (req.access === "read") {
       args.push("--allowedTools", ...READ_TOOLS, "--disallowedTools", ...EDIT_TOOLS);
@@ -78,40 +81,100 @@ interface ClaudeResult {
   session_id?: string;
   total_cost_usd?: number;
   structured_output?: unknown;
+  usage?: {
+    input_tokens?: number;
+    output_tokens?: number;
+    cache_creation_input_tokens?: number;
+    cache_read_input_tokens?: number;
+  };
+}
+
+interface RateLimitInfo {
+  status?: string;
+  resetsAt?: number;
+  resets_at?: number;
+  utilization?: number;
+  rateLimitType?: string;
+  rate_limit_type?: string;
+}
+
+interface ClaudeMessage extends ClaudeResult {
+  rate_limit_info?: RateLimitInfo;
+}
+
+/** Fold Claude Code's rate_limit_event messages into one reading (newest value per window wins). */
+export function readClaudeLimits(messages: ClaudeMessage[], at = new Date()): LimitReading | undefined {
+  const windows = new Map<string, LimitWindow>();
+  let warning = false;
+  let seen = false;
+  for (const m of messages) {
+    if (m.type !== "rate_limit_event" || !m.rate_limit_info) continue;
+    seen = true;
+    const info = m.rate_limit_info;
+    const name = info.rateLimitType ?? info.rate_limit_type ?? "plan";
+    const resetsAt = epochToIso(info.resetsAt ?? info.resets_at);
+    let used: number | undefined;
+    if (typeof info.utilization === "number" && Number.isFinite(info.utilization)) {
+      // The SDK documents utilization as a fraction from 0 to 1.
+      used = info.utilization <= 1.5 ? info.utilization * 100 : info.utilization;
+    } else if (info.status === "rejected") {
+      used = 100;
+    }
+    if (info.status === "allowed_warning" && used === undefined) warning = true;
+    if (used !== undefined) windows.set(name, { name, usedPercent: used, resetsAt, windowMinutes: null });
+  }
+  if (!seen) return undefined;
+  return { at: at.toISOString(), windows: [...windows.values()], ...(warning ? { warning } : {}) };
+}
+
+function tokensOf(r: ClaudeResult): number | undefined {
+  const u = r.usage;
+  if (!u) return undefined;
+  const total =
+    (u.input_tokens ?? 0) + (u.output_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0);
+  return total || undefined;
 }
 
 export function parseClaudeOutput(stdout: string, stderr: string, code: number | null): StepOutcome {
-  let parsed: ClaudeResult | undefined;
   const text = stdout.trim();
-  if (text) {
-    // With --output-format json the CLI prints one result object; be lenient about extra lines.
-    const lastLine = text.split("\n").filter((l) => l.trim()).pop() ?? "";
-    for (const candidate of [text, lastLine]) {
-      try {
-        parsed = JSON.parse(candidate) as ClaudeResult;
-        break;
-      } catch {
-        // try next
-      }
+  const messages: ClaudeMessage[] = [];
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const m = JSON.parse(line) as unknown;
+      if (m && typeof m === "object") messages.push(m as ClaudeMessage);
+    } catch {
+      // not a JSON line
     }
   }
+  // stream-json ends with a "result" message; plain json prints only that object.
+  let parsed: ClaudeResult | undefined = [...messages].reverse().find((m) => m.type === "result");
+  if (!parsed && text) {
+    try {
+      parsed = JSON.parse(text) as ClaudeResult;
+    } catch {
+      parsed = messages[messages.length - 1];
+    }
+  }
+  const limits = readClaudeLimits(messages);
+  const rejected = limits?.windows.some((w) => w.usedPercent >= 100) ?? false;
 
   if (!parsed) {
     const message = stderr.trim() || text || `Claude Code exited with code ${code}`;
-    return looksLikeLimit(message) ? { kind: "limit", message } : { kind: "error", message };
+    return looksLikeLimit(message) || rejected ? { kind: "limit", message, limits } : { kind: "error", message, limits };
   }
 
   const sessionId = parsed.session_id;
   if (parsed.is_error || (parsed.subtype && parsed.subtype !== "success")) {
     const message = parsed.result || parsed.subtype || stderr.trim() || "Claude Code reported an error";
-    return looksLikeLimit(message) || looksLikeLimit(stderr)
-      ? { kind: "limit", message, sessionId }
-      : { kind: "error", message, sessionId };
+    return looksLikeLimit(message) || looksLikeLimit(stderr) || rejected
+      ? { kind: "limit", message, sessionId, limits }
+      : { kind: "error", message, sessionId, limits };
   }
 
   const output = parsed.structured_output ?? (parsed.result ? extractJson(parsed.result) : undefined);
   if (output === undefined) {
-    return { kind: "error", message: "Claude Code did not return structured output.", sessionId };
+    return { kind: "error", message: "Claude Code did not return structured output.", sessionId, limits };
   }
-  return { kind: "ok", output, sessionId, costUsd: parsed.total_cost_usd };
+  return { kind: "ok", output, sessionId, costUsd: parsed.total_cost_usd, tokens: tokensOf(parsed), limits };
 }

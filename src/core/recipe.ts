@@ -28,6 +28,10 @@ export const AgentSettings = z
     extraArgs: z.array(z.string()).default([]),
     /** Kill a step that runs longer than this. */
     timeoutMinutes: z.number().positive().default(30),
+    /** Optional cap you set for one run, in tokens. Used for the usage percentage when the CLI reports no plan limits. */
+    budgetTokens: z.number().int().positive().nullable().default(null),
+    /** Optional cap you set for one run, in US dollars (Claude reports cost; Codex does not). */
+    budgetUsd: z.number().positive().nullable().default(null),
   })
   .strict();
 export type AgentSettings = z.infer<typeof AgentSettings>;
@@ -43,6 +47,16 @@ export const BrainSettings = z
   })
   .strict();
 export type BrainSettings = z.infer<typeof BrainSettings>;
+
+export const UsageSettings = z
+  .object({
+    /** Warn when an agent passes this percentage of its limit or budget. */
+    warnAt: z.number().min(1).max(100).default(80),
+    /** Hand the next step to the other agent once one passes this percentage. null turns early swaps off. */
+    swapAt: z.number().min(1).max(100).nullable().default(95),
+  })
+  .strict();
+export type UsageSettings = z.infer<typeof UsageSettings>;
 
 export const Recipe = z
   .object({
@@ -60,6 +74,7 @@ export const Recipe = z
       .strict()
       .default({ claude: AgentSettings.parse({}), codex: AgentSettings.parse({}) }),
     brain: BrainSettings.default(BrainSettings.parse({})),
+    usage: UsageSettings.default(UsageSettings.parse({})),
   })
   .strict();
 export type Recipe = z.infer<typeof Recipe>;

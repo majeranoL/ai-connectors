@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Stands in for the `codex` CLI in end-to-end tests. Prints JSONL events,
 // like `codex exec --json` does.
-import { readFileSync, writeFileSync } from "node:fs";
+// Set CODEX_HOME to also write a session log with rate limits, the way Codex does.
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 const args = process.argv.slice(2);
 const delay = Number(process.env.AI_CONNECTORS_FAKE_DELAY_MS || 0);
@@ -20,3 +21,16 @@ ev({ type: "thread.started", thread_id: "fake-codex-thread" });
 ev({ type: "turn.started" });
 ev({ type: "item.completed", item: { id: "item_1", type: "agent_message", text: JSON.stringify(output) } });
 ev({ type: "turn.completed", usage: { input_tokens: 100, cached_input_tokens: 0, output_tokens: 20 } });
+if (process.env.CODEX_HOME) {
+  const now = new Date();
+  const p2 = (n) => String(n).padStart(2, "0");
+  const day = join(process.env.CODEX_HOME, "sessions", String(now.getFullYear()), p2(now.getMonth() + 1), p2(now.getDate()));
+  mkdirSync(day, { recursive: true });
+  const used = Number(process.env.AI_CONNECTORS_FAKE_CODEX_USED || 30);
+  const resets_at = Math.floor(now.getTime() / 1000) + 3600;
+  const log = [
+    { timestamp: now.toISOString(), type: "session_meta", payload: { id: "fake-codex-thread" } },
+    { timestamp: now.toISOString(), type: "event_msg", payload: { type: "token_count", info: null, rate_limits: { primary: { used_percent: used, window_minutes: 300, resets_at }, secondary: { used_percent: 12, window_minutes: 10080, resets_at: resets_at + 86400 } } } },
+  ];
+  writeFileSync(join(day, "rollout-2026-12-15T10-00-00-fake-codex-thread.jsonl"), log.map((l) => JSON.stringify(l)).join("\n") + "\n");
+}

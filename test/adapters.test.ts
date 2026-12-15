@@ -1,7 +1,10 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { ClaudeAdapter, parseClaudeOutput } from "../src/adapters/claude.js";
-import { CodexAdapter, parseCodexOutput } from "../src/adapters/codex.js";
+import { CodexAdapter, parseCodexOutput, parseCodexSessionLog, readCodexSessionLimits } from "../src/adapters/codex.js";
+import { tempDir } from "./helpers.js";
 import type { Exec } from "../src/adapters/process.js";
 import { extractJson, looksLikeLimit, type StepRequest } from "../src/adapters/types.js";
 
@@ -31,7 +34,7 @@ function recordingExec(stdout: string, code = 0, stderr = ""): { exec: Exec; cal
 describe("Claude adapter", () => {
   it("runs read-only steps without edit tools and passes the schema and session", () => {
     const args = new ClaudeAdapter().buildArgs(req({ sessionId: "s-1" }));
-    expect(args.slice(0, 5)).toEqual(["-p", "Do it", "--output-format", "json", "--json-schema"]);
+    expect(args.slice(0, 6)).toEqual(["-p", "Do it", "--output-format", "stream-json", "--verbose", "--json-schema"]);
     expect(args).toContain("--resume");
     expect(args[args.indexOf("--resume") + 1]).toBe("s-1");
     expect(args).toContain("--disallowedTools");
@@ -59,6 +62,40 @@ describe("Claude adapter", () => {
     });
   });
 
+  it("reads plan usage from rate_limit_event lines, newest value per window", () => {
+    const out = parseClaudeOutput(fixture("claude-stream.jsonl"), "", 0);
+    expect(out.kind).toBe("ok");
+    expect(out).toMatchObject({ sessionId: "7f3c2a10-5b1e-4c55-9f0e-2d7b8c1a9e44", costUsd: 0.0412, tokens: 10000 });
+    const windows = out.limits!.windows;
+    expect(windows.map((w) => [w.name, Math.round(w.usedPercent)])).toEqual([
+      ["five_hour", 84],
+      ["seven_day", 41],
+    ]);
+    expect(windows[0]!.resetsAt).toBe("2100-01-01T00:00:00.000Z");
+  });
+
+  it("treats a rejected rate limit event as a usage limit", () => {
+    const stdout = [
+      JSON.stringify({ type: "rate_limit_event", rate_limit_info: { status: "rejected", rateLimitType: "five_hour", resetsAt: 4102444800 } }),
+      JSON.stringify({ type: "result", subtype: "error_during_execution", is_error: true, result: "Request failed", session_id: "s" }),
+    ].join("\n");
+    const out = parseClaudeOutput(stdout, "", 1);
+    expect(out.kind).toBe("limit");
+    expect(out.limits!.windows[0]!.usedPercent).toBe(100);
+  });
+
+  it("notes a warning with no number", () => {
+    const stdout = [
+      JSON.stringify({ type: "rate_limit_event", rate_limit_info: { status: "allowed_warning" } }),
+      JSON.stringify({ type: "result", subtype: "success", result: "{}", session_id: "s", structured_output: {} }),
+    ].join("\n");
+    expect(parseClaudeOutput(stdout, "", 0).limits).toMatchObject({ windows: [], warning: true });
+  });
+
+  it("has no plan usage when the CLI reports none, as with an API key", () => {
+    expect(parseClaudeOutput(fixture("claude-success.json"), "", 0).limits).toBeUndefined();
+  });
+
   it("falls back to JSON in the result text", () => {
     const out = parseClaudeOutput(JSON.stringify({ type: "result", subtype: "success", result: 'Here:\n```json\n{"a":1}\n```', session_id: "s" }), "", 0);
     expect(out).toMatchObject({ kind: "ok", output: { a: 1 } });
@@ -84,7 +121,7 @@ describe("Claude adapter", () => {
 describe("Codex adapter", () => {
   it("puts options before resume and writes the schema to a file", async () => {
     const { exec, calls } = recordingExec(fixture("codex-success.jsonl"));
-    await new CodexAdapter({ exec }).run(req({ access: "write", sessionId: "t-9", schema: { type: "object", title: "S" } }));
+    await new CodexAdapter({ exec, sessionsDir: tempDir() }).run(req({ access: "write", sessionId: "t-9", schema: { type: "object", title: "S" } }));
     const args = calls[0]!.args;
     expect(args[0]).toBe("exec");
     expect(args).toContain("--json");
@@ -123,6 +160,39 @@ describe("Codex adapter", () => {
       JSON.stringify({ type: "turn.completed", usage: { input_tokens: 1, output_tokens: 1 } }),
     ].join("\n");
     expect(parseCodexOutput(stdout, "", 0)).toMatchObject({ kind: "error", sessionId: "t" });
+  });
+});
+
+describe("Codex usage", () => {
+  it("takes the newest rate limits from a session log", () => {
+    const reading = parseCodexSessionLog(fixture("codex-session.jsonl"))!;
+    expect(reading.at).toBe("2026-12-15T10:01:00.000Z");
+    expect(reading.windows).toEqual([
+      { name: "primary", usedPercent: 47.5, resetsAt: "2026-12-15T12:01:00.000Z", windowMinutes: 300 },
+      { name: "secondary", usedPercent: 9, resetsAt: "2100-01-08T00:00:00.000Z", windowMinutes: 10080 },
+    ]);
+  });
+
+  it("finds the log for the step's thread and attaches its limits", async () => {
+    const sessions = tempDir();
+    const day = join(sessions, "2026", "12", "15");
+    mkdirSync(day, { recursive: true });
+    writeFileSync(join(day, "rollout-2026-12-15T09-00-00-someone-else.jsonl"), "");
+    writeFileSync(join(day, "rollout-2026-12-15T10-00-00-0199a213-81c0-7800-8aa1-bbab2a035a53.jsonl"), fixture("codex-session.jsonl"));
+    expect((await readCodexSessionLimits(sessions, "0199a213-81c0-7800-8aa1-bbab2a035a53"))?.windows[0]?.usedPercent).toBe(47.5);
+    expect(await readCodexSessionLimits(sessions, "missing")).toBeUndefined();
+
+    const { exec } = recordingExec(fixture("codex-success.jsonl"));
+    const out = await new CodexAdapter({ exec, sessionsDir: sessions }).run(req());
+    expect(out.kind).toBe("ok");
+    expect(out.limits?.windows.map((w) => w.usedPercent)).toEqual([47.5, 9]);
+  });
+
+  it("works when Codex has no session folder at all", async () => {
+    const { exec } = recordingExec(fixture("codex-success.jsonl"));
+    const out = await new CodexAdapter({ exec, sessionsDir: join(tempDir(), "nope") }).run(req());
+    expect(out.kind).toBe("ok");
+    expect(out.limits).toBeUndefined();
   });
 });
 

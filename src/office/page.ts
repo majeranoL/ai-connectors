@@ -68,6 +68,17 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   .next { font-size: 15px; }
   .reason { margin-top: 10px; padding: 8px 10px; border-radius: 8px; background: var(--floor); }
   .empty { color: var(--muted); padding: 40px; text-align: center; }
+  .meter { margin: 10px 0 14px; }
+  .meter .top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+  .meter .pct { font-size: 20px; font-weight: 700; }
+  .meter .bar { height: 10px; border-radius: 5px; background: var(--floor); border: 1px solid var(--line); overflow: hidden; margin: 4px 0; }
+  .meter .fill { height: 100%; width: 0; transition: width .6s; background: var(--ok); }
+  .meter.warn .fill { background: var(--warn); } .meter.high .fill { background: var(--bad); }
+  .meter.warn .pct { color: var(--warn); } .meter.high .pct { color: var(--bad); }
+  .meter .what, .meter .note { font-size: 12px; color: var(--muted); }
+  .basis { font-size: 11px; padding: 0 6px; border-radius: 5px; border: 1px solid var(--line); color: var(--muted); }
+  .gauge { font-size: 12px; font-weight: 600; }
+  .gauge.warn { color: var(--warn); } .gauge.high { color: var(--bad); } .gauge.ok { color: var(--ok); } .gauge.unknown { color: var(--muted); }
   code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
 </style>
 </head>
@@ -87,8 +98,12 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
         <div class="bubble claude" id="bubble-claude"></div>
         <div class="bubble codex" id="bubble-codex"></div>
         <div class="baton" id="baton" title="The baton: whoever holds it has the work"></div>
-        <div class="desk claude" id="desk-claude"><div class="avatar">C</div><div class="table"></div><div class="name">Claude</div><div class="doing" id="doing-claude"></div></div>
-        <div class="desk codex" id="desk-codex"><div class="avatar">X</div><div class="table"></div><div class="name">Codex</div><div class="doing" id="doing-codex"></div></div>
+        <div class="desk claude" id="desk-claude"><div class="avatar">C</div><div class="table"></div><div class="name">Claude <span class="gauge" id="gauge-claude"></span></div><div class="doing" id="doing-claude"></div></div>
+        <div class="desk codex" id="desk-codex"><div class="avatar">X</div><div class="table"></div><div class="name">Codex <span class="gauge" id="gauge-codex"></span></div><div class="doing" id="doing-codex"></div></div>
+      </div>
+      <div class="card" style="margin-top:16px">
+        <h2>Usage</h2>
+        <div id="usage"></div>
       </div>
       <div class="card" style="margin-top:16px">
         <h2>On the baton</h2>
@@ -187,7 +202,39 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
     $("cost-claude").textContent = "$" + (s.cost.claude.usd || 0).toFixed(2);
     $("tok-codex").textContent = (s.cost.codex.tokens || 0).toLocaleString();
 
+    renderUsage(data.usage || []);
     $("feed").innerHTML = events.slice().reverse().map(feedItem).filter(Boolean).join("");
+  }
+
+  function windowName(w) {
+    if (w.name === "five_hour" || w.windowMinutes === 300) return "5-hour limit";
+    if (w.name === "seven_day" || w.windowMinutes === 10080) return "weekly limit";
+    return String(w.name).replace(/_/g, " ") + " limit";
+  }
+  var BASIS = { plan: "plan limit", budget: "your budget", none: "no limit data" };
+  function renderUsage(views) {
+    $("usage").innerHTML = views.map(function (v) {
+      var pct = v.percent == null ? null : Math.round(v.percent * 10) / 10;
+      var what;
+      if (pct == null) what = "No percentage yet";
+      else if (v.basis === "plan") what = "of the " + v.label + " used" + (v.resetsAt ? " · resets " + timeOf(v.resetsAt) : "");
+      else what = "of " + v.label + " used";
+      var others = (v.windows || []).slice(1).map(function (w) { return Math.round(w.usedPercent) + "% of the " + windowName(w); }).join(" · ");
+      var spent = (v.tokens || 0).toLocaleString() + " tokens this run" + (v.agent === "claude" ? " · $" + (v.usd || 0).toFixed(2) : "");
+      return '<div class="meter ' + esc(v.level) + '">' +
+        '<div class="top"><span class="who ' + esc(v.agent) + '"><b>' + esc(label(v.agent)) + '</b> <span class="basis">' + esc(BASIS[v.basis] || v.basis) + "</span></span>" +
+        '<span class="pct">' + (pct == null ? "–" : esc(pct) + "%") + "</span></div>" +
+        '<div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + (pct == null ? 0 : esc(pct)) + '"><div class="fill" style="width:' + (pct == null ? 0 : Math.min(100, pct)) + '%"></div></div>' +
+        '<div class="what">' + esc(what) + (others ? " · " + esc(others) : "") + " · " + esc(spent) + "</div>" +
+        (v.note ? '<div class="note">' + esc(v.note) + "</div>" : "") +
+        "</div>";
+    }).join("");
+    views.forEach(function (v) {
+      var g = $("gauge-" + v.agent); if (!g) return;
+      g.className = "gauge " + v.level;
+      g.textContent = v.percent == null ? "" : Math.round(v.percent) + "%";
+      g.title = v.percent == null ? "" : Math.round(v.percent) + "% of " + v.label;
+    });
   }
 
   function feedItem(e) {
@@ -196,7 +243,8 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
     if (e.type === "run.resumed") return "<li>" + t + "Picked the task back up</li>";
     if (e.type === "handoff") return "<li>" + t + '<span class="who ' + esc(e.from) + '">' + esc(label(e.from)) + "</span> passed the baton to " +
       '<span class="who ' + esc(e.to) + '">' + esc(label(e.to)) + "</span>: " + esc(e.note) + "</li>";
-    if (e.type === "swap") return "<li>" + t + esc(label(e.from)) + " is out of usage, so " + esc(label(e.to)) + " takes over</li>";
+    if (e.type === "swap") return "<li>" + t + esc(label(e.from)) + (e.early ? " is close to its limit (" + esc(e.reason) + "), so " : " is out of usage, so ") + esc(label(e.to)) + " takes over</li>";
+    if (e.type === "usage.warning") return "<li>" + t + '<span class="who ' + esc(e.agent) + '">' + esc(label(e.agent)) + "</span> has used <b>" + esc(e.percent) + "%</b> of " + (/^your /.test(e.label) ? "" : "the ") + esc(e.label) + "</li>";
     if (e.type === "retry") return "<li>" + t + esc(label(e.agent)) + "'s answer was malformed; asked again</li>";
     if (e.type === "step.finished") {
       var f = (e.findings || []).map(function (x) {

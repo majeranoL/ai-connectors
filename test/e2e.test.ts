@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
-import { tempGitRepo } from "./helpers.js";
+import { tempDir, tempGitRepo } from "./helpers.js";
 
 const run = promisify(execFile);
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -16,7 +16,13 @@ const bin = (name: string) => join(root, "test", "fixtures", "bin", name);
 describe.skipIf(!existsSync(cli))("end to end (built CLI, stand-in agents)", () => {
   it("plans, reviews, builds in a worktree and reviews again", async () => {
     const repo = tempGitRepo();
-    const env = { ...process.env, AI_CONNECTORS_CLAUDE_BIN: bin("fake-claude.mjs"), AI_CONNECTORS_CODEX_BIN: bin("fake-codex.mjs") };
+    const env = {
+      ...process.env,
+      AI_CONNECTORS_CLAUDE_BIN: bin("fake-claude.mjs"),
+      AI_CONNECTORS_CODEX_BIN: bin("fake-codex.mjs"),
+      AI_CONNECTORS_FAKE_CLAUDE_UTILIZATION: "0.5",
+      CODEX_HOME: tempDir(),
+    };
 
     const doctor = await run("node", [cli, "doctor"], { cwd: repo, env });
     expect(doctor.stdout).toContain("ok   claude 9.9.9 (Fake Claude Code)");
@@ -35,9 +41,18 @@ describe.skipIf(!existsSync(cli))("end to end (built CLI, stand-in agents)", () 
     expect(existsSync(join(state.worktree.path, "from-codex.txt"))).toBe(true);
     expect(existsSync(join(repo, "from-codex.txt"))).toBe(false);
     expect(state.cost.codex.tokens).toBe(240);
+    expect(state.cost.claude.tokens).toBe(120);
+    expect(state.limits.claude.windows[0].usedPercent).toBe(50);
+    expect(state.limits.codex.windows[0].usedPercent).toBe(30);
 
     const status = await run("node", [cli, "status", id!], { cwd: repo, env });
     expect(status.stdout).toContain("status:  done");
     expect(status.stdout).toContain(`branch:  ai-connectors/${id}`);
+    expect(status.stdout).toContain("Claude: 50% of the 5-hour limit used");
+    expect(status.stdout).toContain("Codex: 30% of the 5-hour limit used");
+
+    const usage = await run("node", [cli, "usage"], { cwd: repo, env });
+    expect(usage.stdout).toContain("[#####-----] Claude: 50% of the 5-hour limit used");
+    expect(usage.stdout).toContain("weekly limit 12%");
   });
 });

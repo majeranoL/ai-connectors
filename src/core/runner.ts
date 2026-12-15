@@ -13,7 +13,8 @@ import {
   type AgentName,
   type Role,
 } from "./schemas.js";
-import { makeRunId, RunStore, type NewRunEvent, type RunEvent, type RunState, type RunStatus } from "./store.js";
+import { makeRunId, RunStore, STATE_DIR, type NewRunEvent, type RunEvent, type RunState, type RunStatus } from "./store.js";
+import { computeUsage, usageSettings, UsageStore, type LimitReading, type UsageView } from "./usage.js";
 
 export interface RunnerOptions {
   repoDir: string;
@@ -33,10 +34,12 @@ const REVIEW_SCHEMA = jsonSchemaFor(ReviewReport);
 /** Runs a recipe: each phase's author works, its reviewer checks, and the baton carries everything between them. */
 export class Runner {
   private readonly store: RunStore;
+  private readonly usageStore: UsageStore;
   private readonly now: () => Date;
 
   constructor(private readonly opts: RunnerOptions) {
     this.store = new RunStore(opts.repoDir);
+    this.usageStore = new UsageStore(join(opts.repoDir, STATE_DIR));
     this.now = opts.now ?? (() => new Date());
   }
 
@@ -62,6 +65,9 @@ export class Runner {
       sessions: {},
       exhausted: [],
       cost: { claude: { usd: 0, tokens: 0, steps: 0 }, codex: { usd: 0, tokens: 0, steps: 0 } },
+      // Plan limits belong to the account, so start from what earlier runs last saw.
+      limits: await this.usageStore.load(),
+      usageWarned: {},
       worktree: null,
       baton: emptyBaton(id, task, at.toISOString()),
     };
@@ -84,6 +90,7 @@ export class Runner {
     }
     // Limits may have reset since the run paused; try both agents again.
     state.exhausted = [];
+    state.limits = await this.newestLimits(state.limits);
     state.status = "running";
     state.reason = null;
     await this.emit(state, { type: "run.resumed" });
@@ -152,12 +159,81 @@ export class Runner {
     state.worktree = await createWorktree(this.opts.repoDir, state.id);
   }
 
+  /** Usage for one agent right now: plan limits if the CLI reported them, else the recipe budget. */
+  usageOf(state: RunState, agent: AgentName): UsageView {
+    return computeUsage(
+      agent,
+      state.limits?.[agent],
+      state.cost[agent],
+      state.recipe.agents[agent],
+      usageSettings(state.recipe),
+      this.now(),
+    );
+  }
+
+  /** True when the agent is past the recipe's swapAt percentage. */
+  private nearLimit(state: RunState, agent: AgentName): UsageView | null {
+    const swapAt = usageSettings(state.recipe).swapAt;
+    if (swapAt === null) return null;
+    const view = this.usageOf(state, agent);
+    return view.percent !== null && view.percent >= swapAt ? view : null;
+  }
+
   /** Pick who does a step, honouring usage limits and the swap setting. */
-  private pickAgent(state: RunState, assigned: AgentName): AgentName | null {
-    if (!state.exhausted.includes(assigned)) return assigned;
+  private pickAgent(state: RunState, assigned: AgentName): { agent: AgentName; reason?: string; early?: boolean } | null {
     const other = otherAgent(assigned);
-    if (state.recipe.swapOnLimit && !state.exhausted.includes(other)) return other;
-    return null;
+    if (state.exhausted.includes(assigned)) {
+      if (state.recipe.swapOnLimit && !state.exhausted.includes(other)) {
+        return { agent: other, reason: `${assigned} is out of usage` };
+      }
+      return null;
+    }
+    // Swap before the limit hits, if the other agent has room to spare.
+    const near = state.recipe.swapOnLimit ? this.nearLimit(state, assigned) : null;
+    if (near && !state.exhausted.includes(other) && !this.nearLimit(state, other)) {
+      return {
+        agent: other,
+        early: true,
+        reason: `${assigned} is at ${near.percent}% of ${near.basis === "plan" ? `its ${near.label}` : near.label}`,
+      };
+    }
+    return { agent: assigned };
+  }
+
+  /** Keep the newest reading per agent from the run and from usage.json. */
+  private async newestLimits(
+    current: Partial<Record<AgentName, LimitReading>> | undefined,
+  ): Promise<Partial<Record<AgentName, LimitReading>>> {
+    const saved = await this.usageStore.load();
+    const merged: Partial<Record<AgentName, LimitReading>> = { ...current };
+    for (const agent of ["claude", "codex"] as const) {
+      const s = saved[agent];
+      const c = merged[agent];
+      if (s && (!c || Date.parse(s.at) > Date.parse(c.at))) merged[agent] = s;
+    }
+    return merged;
+  }
+
+  private async recordLimits(state: RunState, agent: AgentName, reading: LimitReading | undefined): Promise<void> {
+    if (!reading) return;
+    state.limits = { ...state.limits, [agent]: reading };
+    await this.usageStore.record(agent, reading);
+  }
+
+  /** Warn once when an agent passes warnAt, and once more when it passes swapAt. */
+  private async checkUsage(state: RunState, agent: AgentName): Promise<void> {
+    const view = this.usageOf(state, agent);
+    state.usageWarned ??= {};
+    const rank = { unknown: 0, ok: 0, warn: 1, high: 2 } as const;
+    const before = state.usageWarned[agent] ?? "ok";
+    if (rank[view.level] < rank[before]) {
+      state.usageWarned[agent] = view.level === "unknown" ? "ok" : view.level; // a window reset; warn again next time
+      return;
+    }
+    if ((view.level === "warn" || view.level === "high") && rank[view.level] > rank[before] && view.percent !== null) {
+      state.usageWarned[agent] = view.level;
+      await this.emit(state, { type: "usage.warning", agent, percent: view.percent, label: view.label, level: view.level });
+    }
   }
 
   private async step(
@@ -168,13 +244,20 @@ export class Runner {
     brain: Brain,
   ): Promise<WorkReport | ReviewReport | null> {
     const assigned = role === "review" ? (phase.reviewer as AgentName) : phase.author;
-    let agent = this.pickAgent(state, assigned);
-    if (!agent) {
+    const pick = this.pickAgent(state, assigned);
+    if (!pick) {
       await this.pauseForLimits(state);
       return null;
     }
+    let agent = pick.agent;
     if (agent !== assigned) {
-      await this.emit(state, { type: "swap", from: assigned, to: agent, reason: `${assigned} is out of usage` });
+      await this.emit(state, {
+        type: "swap",
+        from: assigned,
+        to: agent,
+        reason: pick.reason ?? `${assigned} is out of usage`,
+        ...(pick.early ? { early: true } : {}),
+      });
     }
 
     const isReview = role === "review";
@@ -210,6 +293,7 @@ export class Runner {
         allowedCommands: state.recipe.test ? [state.recipe.test] : [],
       });
       if (outcome.sessionId) state.sessions[agent] = outcome.sessionId;
+      await this.recordLimits(state, agent, outcome.limits);
 
       if (outcome.kind === "limit") {
         if (!state.exhausted.includes(agent)) state.exhausted.push(agent);
@@ -218,8 +302,8 @@ export class Runner {
           await this.pauseForLimits(state);
           return null;
         }
-        await this.emit(state, { type: "swap", from: agent, to: next, reason: outcome.message });
-        agent = next;
+        await this.emit(state, { type: "swap", from: agent, to: next.agent, reason: outcome.message });
+        agent = next.agent;
         schemaError = undefined;
         schemaRetried = false;
         continue;
@@ -234,6 +318,7 @@ export class Runner {
       usage.steps += 1;
       usage.usd += outcome.costUsd ?? 0;
       usage.tokens += outcome.tokens ?? 0;
+      await this.checkUsage(state, agent);
 
       const parsed = isReview ? ReviewReport.safeParse(outcome.output) : WorkReport.safeParse(outcome.output);
       if (!parsed.success) {
