@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { Command, InvalidArgumentError } from "commander";
 import { startOffice } from "../office/server.js";
 import { RecipeError } from "../core/recipe.js";
@@ -161,6 +163,17 @@ program
   .action(async (opts: { port: number }) => {
     const office = await startOffice(await repoDirFor(process.cwd()), opts.port);
     print(`AI Office: ${office.url}  (Ctrl+C to close)`);
+  });
+
+program
+  .command("app")
+  .description("Open the app in your browser: projects, agents, memory and the office, no commands needed")
+  .option("--port <n>", "Port to listen on (127.0.0.1 only)", positiveInt, 4318)
+  .action(async (opts: { port: number }) => {
+    const { startApp } = await import("../desktop/server.js");
+    const app = await startApp({ configDir: join(homedir(), ".ai-connectors", "app"), port: opts.port });
+    print(`ai-connectors app: ${app.launchUrl}`);
+    print("Open that link once in your browser (it carries a one-time key). Ctrl+C to close.");
   });
 
 program

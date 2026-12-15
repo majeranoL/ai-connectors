@@ -11,6 +11,7 @@
   "types": "dist/index.d.ts",
   "files": [
     "dist",
+    "desktop",
     "README.md",
     "LICENSE"
   ],
@@ -21,7 +22,9 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "npm run build && vitest run",
-    "prepublishOnly": "npm run build"
+    "prepublishOnly": "npm run build",
+    "app": "npm run build && electron dist/desktop/main.js",
+    "dist:app": "npm run build && electron-builder"
   },
   "keywords": [
     "claude-code",
@@ -38,11 +41,41 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/majeranoL/ai-connectors.git"
+  },
+  "build": {
+    "appId": "io.github.majeranol.ai-connectors",
+    "productName": "ai-connectors",
+    "extraMetadata": {
+      "main": "dist/desktop/main.js"
+    },
+    "files": [
+      "dist/**/*",
+      "desktop/**/*",
+      "package.json",
+      "LICENSE"
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "mac": {
+      "target": "dmg",
+      "category": "public.app-category.developer-tools"
+    },
+    "win": {
+      "target": "nsis"
+    },
+    "linux": {
+      "target": "AppImage",
+      "category": "Development"
+    },
+    "publish": null
   }
 }

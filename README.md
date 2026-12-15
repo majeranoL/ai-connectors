@@ -49,6 +49,28 @@ ai-connectors run "Add rate limiting to the login endpoint" --office
 
 `--office` prints a local address (http://127.0.0.1:4317). Open it to watch the run.
 
+## The desktop app
+
+Rather not use a terminal? The app does the same things from a window:
+
+- **Projects:** add a project folder from the sidebar, and set it up with one button.
+- **Office:** type a task, pick a quick ask or a full run, and watch it in the 3D office underneath. If a run stops, Pick up where it stopped resumes it.
+- **Agents and models:** each side's model, its extra agents (0 to 2) and their models, and whether the CLI may use its own subagents.
+- **Memory:** read and edit the notes both agents share, or add a rule or a lesson in one line.
+- **Settings:** the steps of a full run, when to warn and hand over on usage, the test command and the Obsidian vault.
+- **Checks:** whether `claude`, `codex` and git are ready.
+
+Everything it saves goes to the same `ai-connectors.yaml` and brain, so the commands keep working alongside it.
+
+```sh
+npm run app              # from a clone: builds, then opens the app window (Electron)
+ai-connectors app        # or open the same screens in your browser
+```
+
+`ai-connectors app` prints a link with a one-time key; open it once and the browser keeps the key as a cookie. The app only listens on 127.0.0.1, and only the window that opened that link can use it. The app still starts the real `claude` and `codex` CLIs, so they need to be installed and signed in as above.
+
+**Installers:** `npm run dist:app` builds a `.dmg`, an `.exe` installer or an `.AppImage` into `release/` for the system you run it on, and the Desktop app workflow builds all three when started from the Actions tab. They are not code-signed yet, so macOS and Windows warn the first time you open them.
+
 ## Commands
 
 | Command | What it does |
@@ -61,6 +83,7 @@ ai-connectors run "Add rate limiting to the login endpoint" --office
 | `ai-connectors status [run]` | Lists runs, or shows one: phase, round, steps, cost, usage, open findings, branch. |
 | `ai-connectors resume [run]` | Continues a paused, failed or stopped run. `--extra-rounds <n>` gives a stopped run more review rounds. |
 | `ai-connectors usage` | Shows how much of Claude's and Codex's plan limits are used, as a percentage, with when each window resets. |
+| `ai-connectors app [--port <n>]` | Opens the app's screens in your browser (port 4318 by default). |
 | `ai-connectors office [--port <n>]` | Opens the AI Office for this repo. It only reads run files, so it can watch a run started in another terminal. |
 | `ai-connectors doctor` | Checks both CLIs, git and the recipe, and lists each desk's model. |
 
@@ -267,7 +290,7 @@ Drag to turn the room, scroll or use the buttons to zoom, and press Reset view t
 
 This is version 0.1. What is solid:
 
-- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, helper agents and split builds, the brain and the office, shared memory and quick asks, covered by 95 tests, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
+- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, helper agents and split builds, the brain and the office, shared memory and quick asks, and the app's local server, covered by 103 tests, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
 
 What to know:
 
@@ -275,6 +298,7 @@ What to know:
 - Usage limits are spotted from the CLIs' error messages, which is best-effort.
 - The usage percentages follow the formats documented for Claude Code's Agent SDK and seen in Codex session logs. Neither CLI promises those formats will stay the same, so a reading can go missing after an update; the tracker then shows no percentage rather than a wrong one.
 - Codex reports tokens, not dollars, so the office shows tokens for Codex.
+- The desktop app's screens and server are tested, but the Electron window itself has not been opened in CI, and the installers are unsigned.
 
 ## Roadmap
 
@@ -291,7 +315,10 @@ npm install
 npm run build
 npm test          # builds, then runs the tests
 npm run typecheck
+npm run app       # the desktop app (downloads Electron on npm install)
 ```
+
+Set `ELECTRON_SKIP_BINARY_DOWNLOAD=1` before `npm install` if you only need the CLI and tests.
 
 ## Contributing
 

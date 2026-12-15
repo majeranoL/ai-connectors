@@ -1,0 +1,182 @@
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { RunStore } from "../core/store.js";
+import { officeApi } from "../office/server.js";
+import { OFFICE_PAGE } from "../office/page.js";
+import { AppEngine, AppError, type EngineOptions } from "./engine.js";
+import { APP_PAGE } from "./ui.js";
+
+export interface AppServer {
+  /** The app's address, without the key. */
+  origin: string;
+  /** Open this once: it hands the browser or window its key, then shows the app. */
+  launchUrl: string;
+  engine: AppEngine;
+  close(): Promise<void>;
+}
+
+export interface AppServerOptions extends EngineOptions {
+  /** 0 picks a free port. */
+  port?: number;
+  /** For tests. Normally a fresh random key each start. */
+  key?: string;
+}
+
+const COOKIE = "aic_key";
+const MAX_BODY = 1_000_000;
+const PAGE_CSP =
+  "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'";
+
+function sameKey(a: string | undefined, b: string): boolean {
+  if (!a) return false;
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+
+function cookieKey(req: IncomingMessage): string | undefined {
+  for (const part of (req.headers.cookie ?? "").split(";")) {
+    const [k, ...v] = part.trim().split("=");
+    if (k === COOKIE) return v.join("=");
+  }
+  return undefined;
+}
+
+async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+  if (!(req.headers["content-type"] ?? "").startsWith("application/json")) throw new AppError("Send JSON.", 415);
+  let size = 0;
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length;
+    if (size > MAX_BODY) throw new AppError("That's too much to send at once.", 413);
+    chunks.push(chunk as Buffer);
+  }
+  if (!size) return {};
+  try {
+    const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+    if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error();
+    return body as Record<string, unknown>;
+  } catch {
+    throw new AppError("That wasn't valid JSON.");
+  }
+}
+
+/**
+ * The desktop app's engine, served on 127.0.0.1 to its own window.
+ *
+ * Only the window that opened launchUrl can use it: that first visit swaps the one-time key in the
+ * address for a cookie that other sites can't send (SameSite=Strict, HttpOnly). Every request must
+ * also name this exact host, which stops a web page from reaching it through a look-alike domain,
+ * and every change must come from this origin.
+ */
+export async function startApp(opts: AppServerOptions): Promise<AppServer> {
+  const engine = new AppEngine(opts);
+  const key = opts.key ?? randomBytes(24).toString("base64url");
+  let origin = "";
+  let host = "";
+
+  const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
+    const send = (code: number, body: unknown, headers: Record<string, string> = {}) => {
+      const isText = typeof body === "string";
+      res.writeHead(code, {
+        "content-type": isText ? "text/html; charset=utf-8" : "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "no-referrer",
+        ...(isText ? { "content-security-policy": PAGE_CSP, "x-frame-options": "SAMEORIGIN" } : {}),
+        ...headers,
+      });
+      res.end(isText ? body : JSON.stringify(body));
+    };
+    try {
+      if (req.headers.host !== host) return send(403, { error: "wrong host" });
+      const url = new URL(req.url ?? "/", origin);
+      const method = req.method ?? "GET";
+
+      if (url.pathname === "/" && url.searchParams.has("key")) {
+        if (!sameKey(url.searchParams.get("key") ?? undefined, key)) return send(403, "<p>That link has an old key. Open ai-connectors again.</p>");
+        return send(303, "", { location: "/", "set-cookie": `${COOKIE}=${key}; HttpOnly; SameSite=Strict; Path=/` });
+      }
+      if (!sameKey(cookieKey(req), key)) return send(401, "<p>Open ai-connectors from the app, or from the link <code>ai-connectors app</code> printed.</p>");
+      if (method !== "GET" && req.headers.origin !== origin) return send(403, { error: "wrong origin" });
+
+      if (method === "GET" && url.pathname === "/") return send(200, APP_PAGE);
+
+      // The office, one per project, reading that project's runs.
+      const office = /^\/p\/([a-f0-9]{12})\/office(\/.*)?$/.exec(url.pathname);
+      if (office && method === "GET") {
+        const p = await engine.project(office[1]!);
+        const rest = office[2] ?? "";
+        if (rest === "") return send(301, "", { location: `/p/${p.id}/office/` });
+        if (rest === "/") return send(200, OFFICE_PAGE);
+        const out = await officeApi(new RunStore(p.path), rest.slice(1));
+        return send(out.code, out.body);
+      }
+
+      if (url.pathname === "/api/projects") {
+        if (method === "GET") return send(200, await engine.projects());
+        if (method === "POST") return send(200, await engine.addProject(String((await readJson(req)).path ?? "")));
+      }
+      const m = /^\/api\/projects\/([a-f0-9]{12})(?:\/([a-z]+)(?:\/(.+))?)?$/.exec(url.pathname);
+      if (m) {
+        const [, id, what, extra] = m as unknown as [string, string, string | undefined, string | undefined];
+        const route = `${method} ${what ?? ""}${extra ? "/*" : ""}`;
+        switch (route) {
+          case "DELETE ":
+            await engine.removeProject(id);
+            return send(200, { ok: true });
+          case "GET settings":
+            return send(200, await engine.settings(id));
+          case "PUT settings":
+            return send(200, await engine.saveSettings(id, (await readJson(req)).recipe));
+          case "POST setup":
+            return send(200, { lines: await engine.setUp(id) });
+          case "GET memory":
+            return send(200, await engine.memory(id));
+          case "POST memory": {
+            const b = await readJson(req);
+            return send(200, { lines: await engine.remember(id, String(b.text ?? ""), b.kind === "rule" ? "rule" : "lesson") });
+          }
+          case "PUT memory/*": {
+            const b = await readJson(req);
+            return send(200, { lines: await engine.saveMemoryFile(id, decodeURIComponent(extra!), String(b.text ?? "")) });
+          }
+          case "GET checks":
+            return send(200, await engine.checks(id));
+          case "POST runs": {
+            const b = await readJson(req);
+            const by = b.by === "claude" || b.by === "codex" ? b.by : undefined;
+            return send(200, await engine.start(id, { task: String(b.task ?? ""), quick: b.quick === true, by, review: b.review !== false, here: b.here === true }));
+          }
+          case "POST resume": {
+            const b = await readJson(req);
+            return send(200, await engine.resume(id, typeof b.run === "string" ? b.run : undefined));
+          }
+        }
+      }
+      return send(404, { error: "not found" });
+    } catch (err) {
+      const status = err instanceof AppError ? err.status : 500;
+      return send(status, { error: (err as Error).message });
+    }
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(opts.port ?? 0, "127.0.0.1", () => resolve());
+  });
+  const address = server.address();
+  const port = typeof address === "object" && address ? address.port : opts.port ?? 0;
+  host = `127.0.0.1:${port}`;
+  origin = `http://${host}`;
+  return {
+    origin,
+    launchUrl: `${origin}/?key=${key}`,
+    engine,
+    close: () =>
+      new Promise((resolve) => {
+        server.closeAllConnections?.();
+        server.close(() => resolve());
+      }),
+  };
+}

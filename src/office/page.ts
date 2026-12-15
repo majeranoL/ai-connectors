@@ -290,7 +290,7 @@ ${OFFICE_SCENE}
   function clip(t, n) { t = String(t || ""); return t.length > n ? t.slice(0, n - 1) + "…" : t; }
 
   function refreshList() {
-    return fetch("/api/runs").then(function (r) { return r.json(); }).then(function (runs) {
+    return fetch("api/runs").then(function (r) { return r.json(); }).then(function (runs) {
       var sel = $("runs");
       var current = selected || (runs[0] && runs[0].id);
       sel.innerHTML = runs.map(function (r) {
@@ -303,7 +303,7 @@ ${OFFICE_SCENE}
   function tick() {
     refreshList().then(function (id) {
       if (!id) return;
-      return fetch("/api/runs/" + encodeURIComponent(id)).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) { if (d) render(d); });
+      return fetch("api/runs/" + encodeURIComponent(id)).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) { if (d) render(d); });
     }).catch(function () {}).then(function () { setTimeout(tick, 1500); });
   }
 

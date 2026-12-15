@@ -1,0 +1,274 @@
+import { createHash } from "node:crypto";
+import { existsSync, statSync } from "node:fs";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { basename, join, resolve } from "node:path";
+import type { AgentAdapter } from "../adapters/types.js";
+import { applyQuick, deskList, doctorCommand, initCommand, makeAdapters, memoryCommand, repoDirFor } from "../cli/commands.js";
+import { syncAgentFiles } from "../core/agentfiles.js";
+import { Brain, stripFrontmatter } from "../core/brain.js";
+import { CLAUDE_ALIASES, CODEX_SHORT_NAMES } from "../core/models.js";
+import { checkModels, loadRecipe, Recipe, RECIPE_FILE, RecipeError, recipeToYaml } from "../core/recipe.js";
+import { Runner } from "../core/runner.js";
+import type { AgentName } from "../core/schemas.js";
+import { RunStore } from "../core/store.js";
+
+/** A problem to show the person, with the HTTP status the server should answer with. */
+export class AppError extends Error {
+  constructor(
+    message: string,
+    readonly status = 400,
+  ) {
+    super(message);
+  }
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  path: string;
+}
+
+export interface StartOptions {
+  task: string;
+  /** One agent does it with no plan step; the other reviews it once. */
+  quick?: boolean;
+  by?: AgentName;
+  review?: boolean;
+  here?: boolean;
+}
+
+export interface EngineOptions {
+  /** Where the app keeps its list of projects. */
+  configDir: string;
+  /** Stand-in CLIs for tests. */
+  adapters?: (recipe: Recipe) => Record<AgentName, AgentAdapter>;
+}
+
+const MEMORY_FILE = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,80}\.md$/;
+const MAX_TASK = 4000;
+const MAX_NOTE = 200_000;
+
+/**
+ * Everything the desktop app can do, without any HTTP or Electron in the way.
+ * Each method takes a project id from the app's own list, never a raw path,
+ * so the window can only touch folders the person added.
+ */
+export class AppEngine {
+  private running = new Map<string, { run: string | null; error: string | null }>();
+  /** Projects with a run starting or going. Checked and set in one step, so two clicks can't start two runs. */
+  private busy = new Set<string>();
+
+  constructor(private readonly opts: EngineOptions) {}
+
+  private get listFile(): string {
+    return join(this.opts.configDir, "projects.json");
+  }
+
+  private async load(): Promise<Project[]> {
+    if (!existsSync(this.listFile)) return [];
+    try {
+      const data = JSON.parse(await readFile(this.listFile, "utf8")) as { projects?: Project[] };
+      return Array.isArray(data.projects) ? data.projects : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private async save(projects: Project[]): Promise<void> {
+    await mkdir(this.opts.configDir, { recursive: true });
+    await writeFile(this.listFile, JSON.stringify({ projects }, null, 2) + "\n");
+  }
+
+  async projects(): Promise<Array<Project & { exists: boolean; setUp: boolean; running: string | null; error: string | null }>> {
+    return (await this.load()).map((p) => ({
+      ...p,
+      exists: existsSync(p.path),
+      setUp: existsSync(join(p.path, RECIPE_FILE)),
+      running: this.running.get(p.id)?.run ?? null,
+      error: this.running.get(p.id)?.error ?? null,
+    }));
+  }
+
+  async addProject(path: string): Promise<Project> {
+    if (typeof path !== "string" || !path.trim()) throw new AppError("Choose a project folder.");
+    const dir = resolve(path.trim());
+    if (!existsSync(dir) || !statSync(dir).isDirectory()) throw new AppError(`There's no folder at ${dir}.`);
+    const root = await repoDirFor(dir);
+    const projects = await this.load();
+    const found = projects.find((p) => p.path === root);
+    if (found) return found;
+    const project = { id: createHash("sha256").update(root).digest("hex").slice(0, 12), name: basename(root) || root, path: root };
+    projects.push(project);
+    await this.save(projects);
+    return project;
+  }
+
+  async removeProject(id: string): Promise<void> {
+    const projects = await this.load();
+    await this.save(projects.filter((p) => p.id !== id));
+  }
+
+  async project(id: string): Promise<Project> {
+    const p = (await this.load()).find((x) => x.id === id);
+    if (!p) throw new AppError("That project isn't in the app's list.", 404);
+    if (!existsSync(p.path)) throw new AppError(`The folder ${p.path} isn't there any more.`, 404);
+    return p;
+  }
+
+  async settings(id: string) {
+    const p = await this.project(id);
+    const recipe = await loadRecipe(p.path);
+    return {
+      recipe,
+      fromFile: existsSync(join(p.path, RECIPE_FILE)),
+      desks: deskList(recipe),
+      models: { claude: [...CLAUDE_ALIASES], codex: Object.keys(CODEX_SHORT_NAMES) },
+    };
+  }
+
+  /** Check a whole recipe from the settings screens and write it to ai-connectors.yaml. */
+  async saveSettings(id: string, raw: unknown) {
+    const p = await this.project(id);
+    const parsed = Recipe.safeParse(raw);
+    if (!parsed.success) {
+      throw new AppError(parsed.error.issues.map((i) => `${i.path.join(".") || "settings"}: ${i.message}`).join("\n"));
+    }
+    try {
+      checkModels(parsed.data, "This setup");
+    } catch (err) {
+      throw new AppError((err as Error).message);
+    }
+    await writeFile(join(p.path, RECIPE_FILE), recipeToYaml(parsed.data));
+    return this.settings(id);
+  }
+
+  async setUp(id: string): Promise<string[]> {
+    const p = await this.project(id);
+    const lines: string[] = [];
+    await initCommand(p.path, {}, (l) => lines.push(l));
+    return lines;
+  }
+
+  async memory(id: string) {
+    const p = await this.project(id);
+    const recipe = await loadRecipe(p.path);
+    const brain = new Brain(p.path, recipe.brain);
+    await brain.ensure();
+    const dir = join(brain.baseDir, "Memory");
+    const names = (await readdir(dir)).filter((f) => MEMORY_FILE.test(f)).sort();
+    const files = await Promise.all(names.map(async (name) => ({ name, text: await readFile(join(dir, name), "utf8") })));
+    return { folder: dir, agentFiles: recipe.brain.agentFiles, files: files.map((f) => ({ ...f, lines: countLines(f.text) })) };
+  }
+
+  async saveMemoryFile(id: string, name: string, text: string): Promise<string[]> {
+    if (!MEMORY_FILE.test(name)) throw new AppError("A memory note's name can use letters, numbers, spaces, dots, dashes and underscores, and must end in .md.");
+    if (typeof text !== "string" || text.length > MAX_NOTE) throw new AppError("That note is too long.");
+    const p = await this.project(id);
+    const recipe = await loadRecipe(p.path);
+    const brain = new Brain(p.path, recipe.brain);
+    await brain.ensure();
+    await writeFile(join(brain.baseDir, "Memory", name), text.endsWith("\n") ? text : text + "\n");
+    if (!recipe.brain.agentFiles) return [`Saved ${name}.`];
+    const { changed } = await syncAgentFiles(p.path, brain);
+    return [`Saved ${name}.`, ...(changed.length ? [`Copied the shared memory into ${changed.join(" and ")}.`] : [])];
+  }
+
+  async remember(id: string, text: string, kind: "lesson" | "rule"): Promise<string[]> {
+    if (typeof text !== "string" || !text.trim()) throw new AppError("Write the line to remember.");
+    const p = await this.project(id);
+    const lines: string[] = [];
+    await memoryCommand(p.path, "add", [text], { rule: kind === "rule", from: "you" }, (l) => lines.push(l)).catch((err: Error) => {
+      throw err instanceof RecipeError ? new AppError(err.message) : err;
+    });
+    return lines;
+  }
+
+  async checks(id: string): Promise<{ ok: boolean; lines: string[] }> {
+    const p = await this.project(id);
+    const lines: string[] = [];
+    const recipe = await loadRecipe(p.path).catch(() => null);
+    const ok = await doctorCommand(p.path, (l) => lines.push(l), recipe ? this.adaptersFor(recipe) : undefined);
+    return { ok, lines };
+  }
+
+  private adaptersFor(recipe: Recipe): Record<AgentName, AgentAdapter> {
+    return this.opts.adapters ? this.opts.adapters(recipe) : makeAdapters(recipe);
+  }
+
+  /** Start a task in the background. Answers with the run id as soon as the run exists. */
+  async start(id: string, opts: StartOptions): Promise<{ run: string }> {
+    const task = typeof opts.task === "string" ? opts.task.trim() : "";
+    if (!task) throw new AppError("Say what you want done.");
+    if (task.length > MAX_TASK) throw new AppError(`Keep the task under ${MAX_TASK} characters.`);
+    const p = await this.project(id);
+    if (this.busy.has(id)) throw new AppError("A task is already running in this project. Wait for it to finish first.", 409);
+    let recipe: Recipe;
+    try {
+      recipe = await loadRecipe(p.path);
+      applyQuick(recipe, { quick: !!opts.quick, by: opts.quick ? opts.by : undefined, review: opts.quick ? opts.review : undefined, here: opts.quick ? opts.here : undefined });
+    } catch (err) {
+      throw new AppError((err as Error).message);
+    }
+    return this.launch(id, p.path, recipe, (runner) => runner.start(task, recipe));
+  }
+
+  /** Pick up a paused, failed or stopped run. */
+  async resume(id: string, run?: string, extraRounds?: number): Promise<{ run: string }> {
+    const p = await this.project(id);
+    if (this.busy.has(id)) throw new AppError("A task is already running in this project.", 409);
+    const store = new RunStore(p.path);
+    const target = run ?? (await store.list()).find((r) => r.status !== "done")?.id;
+    if (!target) throw new AppError("There's nothing to pick up.");
+    const saved = await store.load(target).catch(() => null);
+    if (!saved) throw new AppError("That run isn't in this project.", 404);
+    return this.launch(id, p.path, saved.recipe, (runner) => runner.resume(target, { extraRounds }));
+  }
+
+  private async launch(id: string, repoDir: string, recipe: Recipe, go: (runner: Runner) => Promise<unknown>): Promise<{ run: string }> {
+    if (this.busy.has(id)) throw new AppError("A task is already running in this project. Wait for it to finish first.", 409);
+    this.busy.add(id);
+    const slot = { run: null as string | null, error: null as string | null };
+    this.running.set(id, slot);
+    let gotId!: (run: string) => void;
+    const started = new Promise<string>((r) => (gotId = r));
+    const runner = new Runner({
+      repoDir,
+      adapters: this.adaptersFor(recipe),
+      onEvent: (e) => {
+        if (e.type === "run.started" || e.type === "run.resumed") {
+          slot.run = e.run;
+          gotId(e.run);
+        }
+      },
+    });
+    const done = go(runner)
+      .then(() => undefined)
+      .catch((err: Error) => {
+        slot.error = err.message;
+      })
+      .finally(() => {
+        slot.run = null;
+        this.busy.delete(id);
+      });
+    const first = await Promise.race([started, done.then(() => null)]);
+    if (!first) {
+      this.running.delete(id);
+      throw new AppError(slot.error ?? "The run stopped before it started.");
+    }
+    this.finished.set(id, done);
+    return { run: first };
+  }
+
+  private finished = new Map<string, Promise<void>>();
+
+  /** For tests and for quitting: wait until a project's current run ends. */
+  async settle(id: string): Promise<void> {
+    await this.finished.get(id);
+  }
+}
+
+function countLines(text: string): number {
+  return stripFrontmatter(text)
+    .split("\n")
+    .filter((l) => l.startsWith("- ")).length;
+}

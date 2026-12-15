@@ -1,0 +1,193 @@
+import { existsSync, readFileSync } from "node:fs";
+import { request } from "node:http";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { initCommand } from "../src/cli/commands.js";
+import { startApp, type AppServer } from "../src/desktop/server.js";
+import { FakeAgent, ok, review, tempDir, tempGitRepo, work } from "./helpers.js";
+
+let app: AppServer | undefined;
+afterEach(async () => {
+  await app?.close();
+  app = undefined;
+});
+
+const KEY = "test-key-123";
+
+interface Res {
+  status: number;
+  headers: Record<string, string | string[] | undefined>;
+  body: string;
+}
+
+/** A raw request, so tests can send any Host, Origin or cookie they like. */
+function call(
+  path: string,
+  opts: { method?: string; body?: unknown; host?: string; origin?: string | null; cookie?: string | null; type?: string } = {},
+): Promise<Res> {
+  const url = new URL(app!.origin);
+  const headers: Record<string, string> = { host: opts.host ?? url.host };
+  if (opts.cookie !== null) headers.cookie = opts.cookie ?? `aic_key=${KEY}`;
+  if (opts.origin !== null && opts.method && opts.method !== "GET") headers.origin = opts.origin ?? app!.origin;
+  let data: string | undefined;
+  if (opts.body !== undefined) {
+    data = JSON.stringify(opts.body);
+    headers["content-type"] = opts.type ?? "application/json";
+  }
+  return new Promise((resolve, reject) => {
+    const req = request({ host: "127.0.0.1", port: Number(url.port), path, method: opts.method ?? "GET", headers }, (res) => {
+      let body = "";
+      res.setEncoding("utf8");
+      res.on("data", (c: string) => (body += c));
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body }));
+    });
+    req.on("error", reject);
+    if (data) req.write(data);
+    req.end();
+  });
+}
+const json = (r: Res) => JSON.parse(r.body) as any;
+
+function quickAgents() {
+  // A quick ask: Codex builds it, Claude reviews it once.
+  const claude = new FakeAgent("claude").then(ok(review()));
+  const codex = new FakeAgent("codex").then(ok(work({ summary: "Fixed the typo", lessons: ["Run the linter before committing"] })));
+  return { claude, codex };
+}
+
+async function open(adapters = quickAgents()) {
+  app = await startApp({ configDir: tempDir(), key: KEY, adapters: () => adapters });
+  return adapters;
+}
+
+async function addRepo(setUp = true) {
+  const dir = tempGitRepo();
+  if (setUp) await initCommand(dir, {}, () => {});
+  const r = await call("/api/projects", { method: "POST", body: { path: dir } });
+  expect(r.status).toBe(200);
+  return { dir, id: json(r).id as string };
+}
+
+describe("desktop app server", () => {
+  it("swaps the one-time key for a cookie the window keeps", async () => {
+    await open();
+    const first = await call(`/?key=${KEY}`, { cookie: null });
+    expect(first.status).toBe(303);
+    expect(first.headers.location).toBe("/");
+    expect(String(first.headers["set-cookie"])).toContain(`aic_key=${KEY}; HttpOnly; SameSite=Strict`);
+
+    const page = await call("/");
+    expect(page.status).toBe(200);
+    expect(page.body).toContain("Add a project folder");
+    expect(String(page.headers["content-security-policy"])).toContain("default-src 'self'");
+    expect(app!.launchUrl).toBe(`${app!.origin}/?key=${KEY}`);
+  });
+
+  it("turns away a wrong key, a missing cookie, another host and another origin", async () => {
+    await open();
+    expect((await call("/?key=nope", { cookie: null })).status).toBe(403);
+    expect((await call("/api/projects", { cookie: null })).status).toBe(401);
+    expect((await call("/api/projects", { cookie: "aic_key=wrong" })).status).toBe(401);
+    expect((await call("/api/projects", { host: "evil.example:80" })).status).toBe(403);
+    expect((await call("/api/projects", { method: "POST", body: { path: "/" }, origin: "http://evil.example" })).status).toBe(403);
+    expect((await call("/api/projects", { method: "POST", body: { path: "/" }, origin: null })).status).toBe(403);
+    expect((await call("/api/projects", { method: "POST", body: { path: "/" }, type: "text/plain" })).status).toBe(415);
+  });
+
+  it("adds a project once, lists it, and refuses a folder that isn't there", async () => {
+    await open();
+    const { dir, id } = await addRepo(false);
+    expect((await call("/api/projects", { method: "POST", body: { path: dir } })).status).toBe(200);
+    const list = json(await call("/api/projects"));
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ id, path: dir, exists: true, setUp: false, running: null });
+    const bad = await call("/api/projects", { method: "POST", body: { path: join(dir, "nope") } });
+    expect(bad.status).toBe(400);
+    expect(json(bad).error).toBeTruthy();
+    expect((await call("/api/projects/0123456789ab/settings")).status).toBe(404);
+  });
+
+  it("sets up a project from the app", async () => {
+    await open();
+    const { dir, id } = await addRepo(false);
+    const r = await call(`/api/projects/${id}/setup`, { method: "POST", body: {} });
+    expect(r.status).toBe(200);
+    expect(existsSync(join(dir, "ai-connectors.yaml"))).toBe(true);
+    expect(json(await call("/api/projects"))[0].setUp).toBe(true);
+  });
+
+  it("saves agents and models to ai-connectors.yaml, and refuses a model from the other side", async () => {
+    await open();
+    const { dir, id } = await addRepo();
+    const s = json(await call(`/api/projects/${id}/settings`));
+    expect(s.models.claude).toContain("haiku");
+    expect(s.models.codex).toContain("luna");
+    s.recipe.agents.claude.model = "haiku";
+    s.recipe.agents.codex.helpers = 1;
+    s.recipe.agents.codex.helperModels = ["luna"];
+    const saved = await call(`/api/projects/${id}/settings`, { method: "PUT", body: { recipe: s.recipe } });
+    expect(saved.status).toBe(200);
+    const yaml = readFileSync(join(dir, "ai-connectors.yaml"), "utf8");
+    expect(yaml).toContain("model: haiku");
+    expect(yaml).toContain("helpers: 1");
+
+    s.recipe.agents.claude.model = "luna";
+    const wrong = await call(`/api/projects/${id}/settings`, { method: "PUT", body: { recipe: s.recipe } });
+    expect(wrong.status).toBe(400);
+    expect(readFileSync(join(dir, "ai-connectors.yaml"), "utf8")).toContain("model: haiku");
+  });
+
+  it("shows, edits and adds to the shared memory, and keeps edits inside the memory folder", async () => {
+    await open();
+    const { dir, id } = await addRepo();
+    const mem = json(await call(`/api/projects/${id}/memory`));
+    expect(mem.files.map((f: { name: string }) => f.name)).toContain("Conventions.md");
+
+    const add = await call(`/api/projects/${id}/memory`, { method: "POST", body: { text: "Use pnpm, not npm", kind: "rule" } });
+    expect(add.status).toBe(200);
+    expect(readFileSync(join(dir, "AGENTS.md"), "utf8")).toContain("Use pnpm, not npm");
+
+    const edit = await call(`/api/projects/${id}/memory/Conventions.md`, { method: "PUT", body: { text: "# Conventions\n\n- Tabs, not spaces\n" } });
+    expect(edit.status).toBe(200);
+    expect(readFileSync(join(dir, "AGENTS.md"), "utf8")).toContain("Tabs, not spaces");
+
+    for (const name of ["..%2F..%2Fevil.md", "notes.txt", "%2Etmp.md"]) {
+      expect((await call(`/api/projects/${id}/memory/${name}`, { method: "PUT", body: { text: "x" } })).status).toBe(400);
+    }
+    expect(existsSync(join(dir, ".ai-connectors", "evil.md"))).toBe(false);
+  });
+
+  it("runs a quick ask, shows it in that project's office, and allows one run at a time", async () => {
+    const agents = await open();
+    const { id } = await addRepo();
+    const started = await call(`/api/projects/${id}/runs`, { method: "POST", body: { task: "Fix the typo", quick: true, here: true } });
+    expect(started.status).toBe(200);
+    const run = json(started).run as string;
+    const again = await call(`/api/projects/${id}/runs`, { method: "POST", body: { task: "Another", quick: true } });
+    expect([200, 409]).toContain(again.status);
+    if (again.status === 200) throw new Error("a second run started while the first was going");
+
+    await app!.engine.settle(id);
+    expect(agents.codex.calls).toHaveLength(1);
+    expect(agents.claude.calls).toHaveLength(1);
+
+    const office = await call(`/p/${id}/office/`);
+    expect(office.status).toBe(200);
+    const runs = json(await call(`/p/${id}/office/api/runs`));
+    expect(runs[0]).toMatchObject({ id: run, status: "done" });
+    expect((await call(`/p/${id}/office/api/runs/${encodeURIComponent(run)}`)).status).toBe(200);
+    expect((await call(`/p/${id}/office`)).status).toBe(301);
+
+    const mem = json(await call(`/api/projects/${id}/memory`));
+    const lessons = mem.files.find((f: { name: string }) => f.name === "Lessons.md");
+    expect(lessons.text).toContain("Run the linter before committing");
+  });
+
+  it("refuses an empty task and says what to do", async () => {
+    await open();
+    const { id } = await addRepo();
+    const r = await call(`/api/projects/${id}/runs`, { method: "POST", body: { task: "   " } });
+    expect(r.status).toBe(400);
+    expect(json(r).error).toBe("Say what you want done.");
+  });
+});

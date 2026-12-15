@@ -1,0 +1,99 @@
+// The Electron shell: one window showing the app, served by its own engine on 127.0.0.1.
+import { execFile } from "node:child_process";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
+import { startApp, type AppServer } from "./server.js";
+
+const here = dirname(fileURLToPath(import.meta.url));
+
+/**
+ * Apps opened from the Dock or Finder get a bare PATH, so `claude`, `codex` and `git` from
+ * Homebrew or npm wouldn't be found. Ask the login shell for the PATH it would give a terminal.
+ */
+function loginPath(): Promise<void> {
+  if (process.platform === "win32") return Promise.resolve();
+  const sh = process.env.SHELL || "/bin/sh";
+  return new Promise((resolve) => {
+    execFile(sh, ["-ilc", 'printf "%s" "$PATH"'], { timeout: 5000, encoding: "utf8" }, (err, out) => {
+      const path = (out ?? "").trim().split("\n").pop() ?? "";
+      if (!err && path.includes("/")) process.env.PATH = path;
+      resolve();
+    });
+  });
+}
+
+function isExternal(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" || u.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+async function main(): Promise<void> {
+  if (!app.requestSingleInstanceLock()) {
+    app.quit();
+    return;
+  }
+  await app.whenReady();
+  await loginPath();
+
+  let server: AppServer;
+  try {
+    server = await startApp({ configDir: join(homedir(), ".ai-connectors", "app") });
+  } catch (err) {
+    dialog.showErrorBox("ai-connectors couldn't start", (err as Error).message);
+    app.quit();
+    return;
+  }
+  const fromApp = (url: string) => {
+    try {
+      return new URL(url).origin === server.origin;
+    } catch {
+      return false;
+    }
+  };
+
+  ipcMain.handle("aic:pick-folder", async (event) => {
+    if (!fromApp(event.senderFrame?.url ?? "")) return null;
+    const win = BrowserWindow.fromWebContents(event.sender);
+    const opts = { title: "Pick a project folder", properties: ["openDirectory" as const, "createDirectory" as const] };
+    const res = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
+    return res.canceled ? null : (res.filePaths[0] ?? null);
+  });
+
+  const win = new BrowserWindow({
+    width: 1360,
+    height: 880,
+    minWidth: 900,
+    minHeight: 600,
+    title: "ai-connectors",
+    backgroundColor: "#0d171d",
+    webPreferences: {
+      preload: join(here, "..", "..", "desktop", "preload.cjs"),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+    },
+  });
+  // Links out of the app open in the person's browser; nothing else may open a window.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (!fromApp(url) && isExternal(url)) void shell.openExternal(url);
+    return { action: "deny" };
+  });
+  win.webContents.on("will-navigate", (event, url) => {
+    if (!fromApp(url)) event.preventDefault();
+  });
+  app.on("second-instance", () => {
+    if (win.isMinimized()) win.restore();
+    win.focus();
+  });
+  app.on("window-all-closed", () => app.quit());
+  app.on("before-quit", () => void server.close());
+  await win.loadURL(server.launchUrl);
+}
+
+void main();
