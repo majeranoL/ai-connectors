@@ -13,6 +13,7 @@ import {
   hasCommits,
   removePartWorktree,
 } from "./git.js";
+import { deskModel } from "./models.js";
 import { agentLabel, buildPrompt, type PromptContext } from "./prompts.js";
 import type { Phase, Recipe } from "./recipe.js";
 import {
@@ -340,6 +341,7 @@ export class Runner {
         // Helpers start fresh each step: the baton tells them what they need.
         sessionId: lead ? state.sessions[agent] : undefined,
         allowedCommands: state.recipe.test ? [state.recipe.test] : [],
+        model: deskModel(state.recipe.agents[agent], desk.worker),
       });
       if (lead && outcome.sessionId) state.sessions[agent] = outcome.sessionId;
       await this.recordLimits(state, agent, outcome.limits);
@@ -365,6 +367,12 @@ export class Runner {
       }
       return { kind: "ok", report: parsed.data, ...(outcome.subagents ? { subagents: outcome.subagents } : {}) };
     }
+  }
+
+  /** The desk's model for its step.started event, when one is set. */
+  private modelOf(state: RunState, agent: AgentName, worker: number): { model?: string } {
+    const m = deskModel(state.recipe.agents[agent], worker);
+    return m ? { model: m } : {};
   }
 
   private workerBucket(state: RunState, agent: AgentName, worker: number): { usd: number; tokens: number; steps: number } {
@@ -405,10 +413,10 @@ export class Runner {
     // A review with helpers: every reviewer on this side looks at the same work at once, each with its own focus.
     const helpers = isReview && agent === assigned ? this.helperCount(state, agent) : 0;
     const focus = phase.kind === "plan" ? PLAN_FOCUS : BUILD_FOCUS;
-    await this.emit(state, { type: "step.started", step: stepNo, phase: phase.name, role, agent, round });
+    await this.emit(state, { type: "step.started", step: stepNo, phase: phase.name, role, agent, round, ...this.modelOf(state, agent, 1) });
     const helperRuns: Array<Promise<{ worker: number; result: Attempt }>> = [];
     for (let w = 2; w <= helpers + 1; w++) {
-      await this.emit(state, { type: "step.started", step: stepNo, phase: phase.name, role, agent, round, worker: w });
+      await this.emit(state, { type: "step.started", step: stepNo, phase: phase.name, role, agent, round, worker: w, ...this.modelOf(state, agent, w) });
       helperRuns.push(
         this.attempt(state, phase, role, round, agent, { worker: w, cwd, extra: { focus: focus[w - 1] } }, shared).then((result) => ({ worker: w, result })),
       );
@@ -570,7 +578,7 @@ export class Runner {
 
     const runs = desks.filter((d) => d.cwd).map(async (d) => {
       const others = desks.filter((o) => o !== d).map((o) => ({ title: o.part.title, who: agentLabel(lead, o.worker) }));
-      await this.emit(state, { type: "step.started", step: stepNo, phase: phase.name, role: "author", agent: lead, round: 0, worker: d.worker, part: d.part.title });
+      await this.emit(state, { type: "step.started", step: stepNo, phase: phase.name, role: "author", agent: lead, round: 0, worker: d.worker, part: d.part.title, ...this.modelOf(state, lead, d.worker) });
       const result = await this.attempt(state, phase, "author", 0, lead, { worker: d.worker, cwd: d.cwd, extra: { part: { part: d.part, index: d.worker, others } } }, shared);
       return { d, result };
     });

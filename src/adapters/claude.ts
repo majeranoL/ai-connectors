@@ -1,6 +1,7 @@
 import type { AgentSettings } from "../core/recipe.js";
 import { epochToIso, type LimitReading, type LimitWindow } from "../core/usage.js";
 import { execFileCapture, type Exec } from "./process.js";
+import { resolveModel } from "../core/models.js";
 import {
   extractJson,
   looksLikeLimit,
@@ -53,7 +54,8 @@ export class ClaudeAdapter implements AgentAdapter {
       args.push("--permission-mode", "acceptEdits", "--allowedTools", ...READ_TOOLS, ...EDIT_TOOLS, ...commands, ...allowSub);
       if (denySub.length) args.push("--disallowedTools", ...denySub);
     }
-    if (this.settings.model) args.push("--model", this.settings.model);
+    const model = resolveModel("claude", req.model ?? this.settings.model);
+    if (model) args.push("--model", model);
     args.push(...(this.settings.extraArgs ?? []));
     return args;
   }

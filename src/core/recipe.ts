@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { modelProblem } from "./models.js";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { z } from "zod";
 import { AgentName } from "./schemas.js";
@@ -23,7 +24,10 @@ export type Phase = z.infer<typeof Phase>;
 
 export const AgentSettings = z
   .object({
+    /** Model for this agent's lead desk, passed to the CLI's --model. null uses the CLI's default. */
     model: z.string().nullable().default(null),
+    /** Models for helper desks 2 and 3, in order. A missing or null entry uses the lead's model. */
+    helperModels: z.array(z.string().nullable()).max(2).default([]),
     /** Extra CLI arguments, added as given. */
     extraArgs: z.array(z.string()).default([]),
     /** Kill a step that runs longer than this. */
@@ -80,13 +84,13 @@ export const Recipe = z
     test: z.string().nullable().default(null),
     agents: z
       .object({
-        claude: AgentSettings.default(AgentSettings.parse({})),
-        codex: AgentSettings.default(AgentSettings.parse({})),
+        claude: AgentSettings.default(() => AgentSettings.parse({})),
+        codex: AgentSettings.default(() => AgentSettings.parse({})),
       })
       .strict()
-      .default({ claude: AgentSettings.parse({}), codex: AgentSettings.parse({}) }),
-    brain: BrainSettings.default(BrainSettings.parse({})),
-    usage: UsageSettings.default(UsageSettings.parse({})),
+      .default(() => ({ claude: AgentSettings.parse({}), codex: AgentSettings.parse({}) })),
+    brain: BrainSettings.default(() => BrainSettings.parse({})),
+    usage: UsageSettings.default(() => UsageSettings.parse({})),
   })
   .strict();
 export type Recipe = z.infer<typeof Recipe>;
@@ -117,7 +121,23 @@ export function parseRecipe(text: string, source = RECIPE_FILE): Recipe {
     const lines = result.error.issues.map((i) => `  - ${i.path.join(".") || "(root)"}: ${i.message}`);
     throw new RecipeError(`${source} has problems:\n${lines.join("\n")}`);
   }
+  checkModels(result.data, source);
   return result.data;
+}
+
+/** Refuse model names that clearly belong to the other CLI, like haiku for Codex or luna for Claude. */
+export function checkModels(recipe: Recipe, source = RECIPE_FILE): void {
+  const lines: string[] = [];
+  for (const agent of ["claude", "codex"] as const) {
+    const a = recipe.agents[agent];
+    const problem = modelProblem(agent, a.model);
+    if (problem) lines.push(`  - agents.${agent}.model: ${problem}`);
+    a.helperModels.forEach((m, i) => {
+      const p = modelProblem(agent, m);
+      if (p) lines.push(`  - agents.${agent}.helperModels[${i}]: ${p}`);
+    });
+  }
+  if (lines.length) throw new RecipeError(`${source} has problems:\n${lines.join("\n")}`);
 }
 
 export async function loadRecipe(dir: string, file?: string): Promise<Recipe> {

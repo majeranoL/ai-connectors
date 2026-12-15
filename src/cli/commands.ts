@@ -7,7 +7,8 @@ import type { AgentAdapter } from "../adapters/types.js";
 import { renderFinding } from "../core/baton.js";
 import { Brain } from "../core/brain.js";
 import { gitRoot, hasCommits } from "../core/git.js";
-import { defaultRecipe, loadRecipe, RECIPE_FILE, recipeToYaml, type Recipe } from "../core/recipe.js";
+import { checkModels, defaultRecipe, loadRecipe, RECIPE_FILE, RecipeError, recipeToYaml, type Recipe } from "../core/recipe.js";
+import { deskModel, isKnownModel, modelLabel } from "../core/models.js";
 import { Runner } from "../core/runner.js";
 import { agentLabel } from "../core/prompts.js";
 import type { AgentName } from "../core/schemas.js";
@@ -34,7 +35,8 @@ export function describeEvent(e: RunEvent): string | null {
     case "step.started": {
       const doing = e.role === "review" ? "reviewing" : e.role === "fix" ? "fixing" : "working on";
       const what = e.part ? `"${e.part}" (${e.phase})` : e.phase;
-      return `> ${agentLabel(e.agent, e.worker)} is ${doing} ${what}${e.round ? ` (round ${e.round})` : ""}...`;
+      const on = e.model ? ` [${e.model}]` : "";
+      return `> ${agentLabel(e.agent, e.worker)}${on} is ${doing} ${what}${e.round ? ` (round ${e.round})` : ""}...`;
     }
     case "step.finished": {
       const used = e.subagents ? ` (used ${e.subagents} subagent${e.subagents === 1 ? "" : "s"})` : "";
@@ -75,6 +77,7 @@ export function describeRun(s: RunState): string {
     `  steps:   ${s.step} (Claude ${s.cost.claude.steps}, Codex ${s.cost.codex.steps})`,
     `  cost:    Claude $${s.cost.claude.usd.toFixed(2)}, Codex ${s.cost.codex.tokens.toLocaleString("en-US")} tokens`,
   ];
+  lines.push(`  models:  ${deskList(s.recipe).map((d) => `${d.label} ${modelLabel(d.agent, d.model)}`).join("; ")}`);
   const desks = Object.entries(s.workerCost ?? {}).filter(([k]) => !k.endsWith("#1"));
   if (desks.length) {
     const share = Object.entries(s.workerCost ?? {})
@@ -152,7 +155,43 @@ export async function initCommand(cwd: string, opts: { vault?: string; force?: b
   print('Next: ai-connectors run "describe your task"');
 }
 
-export interface RunCommandOptions {
+/** Every desk the recipe sets up: each side's lead, then its helpers. */
+export function deskList(recipe: Recipe): Array<{ agent: AgentName; worker: number; label: string; model: string | null }> {
+  const out: Array<{ agent: AgentName; worker: number; label: string; model: string | null }> = [];
+  for (const agent of ["claude", "codex"] as const) {
+    const a = recipe.agents[agent];
+    for (let w = 1; w <= 1 + a.helpers; w++) out.push({ agent, worker: w, label: agentLabel(agent, w), model: deskModel(a, w) });
+  }
+  return out;
+}
+
+/** Command-line choices that override the recipe for one run. */
+export interface AgentFlags {
+  claudeModel?: string;
+  codexModel?: string;
+  claudeHelpers?: number;
+  codexHelpers?: number;
+  claudeHelperModel?: string;
+  codexHelperModel?: string;
+}
+
+export function applyAgentFlags(recipe: Recipe, flags: AgentFlags): void {
+  for (const agent of ["claude", "codex"] as const) {
+    const a = recipe.agents[agent];
+    const model = flags[`${agent}Model`];
+    const helpers = flags[`${agent}Helpers`];
+    const helperModel = flags[`${agent}HelperModel`];
+    if (model !== undefined) a.model = model === "default" && agent === "codex" ? null : model;
+    if (helpers !== undefined) {
+      if (helpers > 2) throw new RecipeError(`--${agent}-helpers: at most 2 helpers per side`);
+      a.helpers = helpers;
+    }
+    if (helperModel !== undefined) a.helperModels = [helperModel, helperModel];
+  }
+  checkModels(recipe, "the command line");
+}
+
+export interface RunCommandOptions extends AgentFlags {
   recipe?: string;
   maxRounds?: number;
   swap?: boolean;
@@ -164,6 +203,12 @@ export async function runCommand(cwd: string, task: string, opts: RunCommandOpti
   const recipe = await loadRecipe(repoDir, opts.recipe);
   if (opts.maxRounds) for (const p of recipe.phases) p.maxRounds = opts.maxRounds;
   if (opts.swap === false) recipe.swapOnLimit = false;
+  applyAgentFlags(recipe, opts);
+  for (const d of deskList(recipe)) {
+    if (d.model && !isKnownModel(d.agent, d.model)) {
+      print(`Note: ${d.label}'s model "${d.model}" isn't one ai-connectors knows; ${d.agent === "claude" ? "Claude Code" : "Codex"} will say if it can't use it.`);
+    }
+  }
   if (!(await gitRoot(repoDir)) || !(await hasCommits(repoDir))) {
     print("Note: not a git repository with commits, so the build runs in this folder instead of its own worktree.");
   }
@@ -253,6 +298,12 @@ export async function doctorCommand(cwd: string, print: Print, adapters?: Record
     print(`FAIL recipe: ${(err as Error).message}`);
     return false;
   }
+  print(`ok   desks: ${deskList(recipe).map((d) => `${d.label} on ${modelLabel(d.agent, d.model)}`).join("; ")}`);
+  for (const d of deskList(recipe)) {
+    if (d.model && !isKnownModel(d.agent, d.model)) {
+      print(`note ${d.label}'s model "${d.model}" isn't one ai-connectors knows; ${d.agent === "claude" ? "Claude Code" : "Codex"} will say on the first step if it can't use it.`);
+    }
+  }
   const checks = adapters ?? makeAdapters(recipe);
   for (const name of ["claude", "codex"] as const) {
     const c = await checks[name].check();
@@ -268,4 +319,93 @@ export async function doctorCommand(cwd: string, print: Print, adapters?: Record
   const brain = new Brain(repoDir, recipe.brain);
   print(`ok   brain at ${brain.baseDir}${existsSync(brain.baseDir) ? "" : " (created on first run)"}`);
   return ok;
+}
+
+const SIDE: Record<string, AgentName> = { claude: "claude", codex: "codex" };
+
+/** Reads "claude", "Claude 2", "codex#3" or "codex-2" as a desk. */
+export function parseDesk(text: string): { agent: AgentName; worker: number } | null {
+  const m = /^\s*(claude|codex)\s*[#-]?\s*([123])?\s*$/i.exec(text);
+  if (!m) return null;
+  return { agent: SIDE[m[1]!.toLowerCase()]!, worker: m[2] ? Number(m[2]) : 1 };
+}
+
+async function editRecipe(repoDir: string, change: (r: Recipe) => string): Promise<string> {
+  const recipe = await loadRecipe(repoDir);
+  const said = change(recipe);
+  checkModels(recipe, "that change");
+  await writeFile(join(repoDir, RECIPE_FILE), recipeToYaml(recipe));
+  return said;
+}
+
+/** `ai-connectors agents`: list the desks, add or remove a helper, or set a desk's model. */
+export async function agentsCommand(
+  cwd: string,
+  action: string | undefined,
+  args: string[],
+  opts: { model?: string },
+  print: Print,
+): Promise<void> {
+  const repoDir = await repoDirFor(cwd);
+  const list = (r: Recipe) => {
+    for (const d of deskList(r)) print(`  ${d.label.padEnd(9)} ${modelLabel(d.agent, d.model)}${d.worker > 1 ? "  (helper)" : ""}`);
+  };
+  if (!action || action === "list") {
+    list(await loadRecipe(repoDir));
+    return;
+  }
+  const side = SIDE[(args[0] ?? "").toLowerCase()];
+  if (action === "add") {
+    if (!side) throw new RecipeError("Say which side gets the new agent: ai-connectors agents add claude --model haiku");
+    print(
+      await editRecipe(repoDir, (r) => {
+        const a = r.agents[side];
+        if (a.helpers >= 2) throw new RecipeError(`${agentLabel(side)} already has 2 helpers, the most a side can have.`);
+        a.helpers += 1;
+        const models = [...a.helperModels];
+        while (models.length < a.helpers) models.push(null);
+        models[a.helpers - 1] = opts.model ?? null;
+        a.helperModels = models;
+        const label = agentLabel(side, a.helpers + 1);
+        return `Added ${label} (${modelLabel(side, deskModel(a, a.helpers + 1))}). It reviews alongside ${agentLabel(side)} and builds parts of plans that split. It uses the same account, so usage rises faster.`;
+      }),
+    );
+    return;
+  }
+  if (action === "remove") {
+    if (!side) throw new RecipeError("Say which side loses a helper: ai-connectors agents remove codex");
+    print(
+      await editRecipe(repoDir, (r) => {
+        const a = r.agents[side];
+        if (a.helpers === 0) throw new RecipeError(`${agentLabel(side)} has no helpers to remove.`);
+        const label = agentLabel(side, a.helpers + 1);
+        a.helpers -= 1;
+        a.helperModels = a.helperModels.slice(0, a.helpers);
+        return `Removed ${label}.`;
+      }),
+    );
+    return;
+  }
+  if (action === "model") {
+    const desk = parseDesk(args[0] ?? "");
+    const model = args[1];
+    if (!desk || !model) throw new RecipeError('Say the desk and the model: ai-connectors agents model "claude 2" haiku (or default)');
+    print(
+      await editRecipe(repoDir, (r) => {
+        const a = r.agents[desk.agent];
+        const value = model === "default" ? null : model;
+        if (desk.worker === 1) a.model = value;
+        else {
+          if (desk.worker - 1 > a.helpers) throw new RecipeError(`There is no ${agentLabel(desk.agent, desk.worker)} yet. Add it with: ai-connectors agents add ${desk.agent} --model ${model}`);
+          const models = [...a.helperModels];
+          while (models.length < desk.worker - 1) models.push(null);
+          models[desk.worker - 2] = value;
+          a.helperModels = models;
+        }
+        return `${agentLabel(desk.agent, desk.worker)} now uses ${modelLabel(desk.agent, deskModel(a, desk.worker))}.`;
+      }),
+    );
+    return;
+  }
+  throw new RecipeError(`Unknown agents action "${action}". Use list, add, remove or model.`);
 }

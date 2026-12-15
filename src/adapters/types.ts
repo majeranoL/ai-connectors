@@ -13,6 +13,8 @@ export interface StepRequest {
   sessionId?: string | undefined;
   /** Shell commands a write step may run without asking (Claude only). */
   allowedCommands?: string[];
+  /** Model for this desk; falls back to the agent's settings. */
+  model?: string | null | undefined;
 }
 
 /** Plan-limit reading the CLI reported during the step, if any. */

@@ -45,6 +45,7 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   .lbl.agent .say { color: var(--muted); white-space: normal; font-size: 11px; margin-top: 2px; }
   .lbl.agent.helper { min-width: 90px; max-width: 150px; font-size: 11px; padding: 3px 7px; }
   .lbl.agent.helper .say { font-size: 10px; }
+  .lbl.agent .md { color: var(--muted); font-size: 10px; letter-spacing: .02em; }
   .pc { font-weight: 700; } .pc.ok { color: var(--ok); } .pc.warn { color: var(--warn); } .pc.high { color: var(--bad); }
   .mb { height: 5px; background: #26333d; border-radius: 3px; margin: 3px 0 2px; overflow: hidden; }
   .mb i { display: block; height: 100%; background: var(--ok); transition: width .6s; } .mb i.warn { background: var(--warn); } .mb i.high { background: var(--bad); }
@@ -207,7 +208,9 @@ ${OFFICE_SCENE}
       else if (state === "waiting" && lastFinished && seatOf(lastFinished) === id) say = clip(lastFinished.summary, id === a ? 110 : 60);
       // Helpers draw on the same plan limits as their lead, so they show the side's percentage.
       var u = (data.usage || []).filter(function (v) { return v.agent === a; })[0];
-      return { state: state, doing: doing, say: say, percent: u && u.percent != null ? u.percent : null, level: u ? u.level : "unknown" };
+      var cfg = s.recipe.agents[a] || {}, w = id === a ? 1 : Number(id.split("#")[1]);
+      var model = w > 1 ? ((cfg.helperModels || [])[w - 2] || cfg.model) : cfg.model;
+      return { state: state, doing: doing, say: say, model: model || null, percent: u && u.percent != null ? u.percent : null, level: u ? u.level : "unknown" };
     }
     ["claude", "codex"].forEach(function (a) {
       agents[a] = seatState(a, a);

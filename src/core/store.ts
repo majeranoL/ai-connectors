@@ -55,7 +55,7 @@ export function workerKey(agent: AgentName, worker = 1): string {
 export type RunEvent = { at: string; run: string } & (
   | { type: "run.started"; task: string }
   | { type: "run.resumed" }
-  | { type: "step.started"; step: number; phase: string; role: Role; agent: AgentName; round: number; worker?: number; part?: string }
+  | { type: "step.started"; step: number; phase: string; role: Role; agent: AgentName; round: number; worker?: number; part?: string; model?: string }
   | {
       type: "step.finished";
       step: number;

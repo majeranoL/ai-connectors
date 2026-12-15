@@ -3,10 +3,26 @@ import { readFileSync } from "node:fs";
 import { Command, InvalidArgumentError } from "commander";
 import { startOffice } from "../office/server.js";
 import { RecipeError } from "../core/recipe.js";
-import { doctorCommand, initCommand, repoDirFor, resumeCommand, runCommand, statusCommand, usageCommand } from "./commands.js";
+import {
+  agentsCommand,
+  doctorCommand,
+  initCommand,
+  repoDirFor,
+  resumeCommand,
+  runCommand,
+  statusCommand,
+  usageCommand,
+  type AgentFlags,
+} from "./commands.js";
 
 const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version: string };
 const print = (line: string) => console.log(line);
+
+function wholeNumber(value: string): number {
+  const n = Number.parseInt(value, 10);
+  if (!Number.isInteger(n) || n < 0) throw new InvalidArgumentError("must be a whole number of 0 or more");
+  return n;
+}
 
 function positiveInt(value: string): number {
   const n = Number.parseInt(value, 10);
@@ -48,9 +64,29 @@ program
   .option("--no-swap", "Pause instead of swapping agents when one hits a usage limit")
   .option("--office", "Open the AI Office view while it runs")
   .option("--port <n>", "Port for the office view", positiveInt)
-  .action(async (task: string, opts: { recipe?: string; maxRounds?: number; swap?: boolean; office?: boolean; port?: number }) => {
+  .option("--claude-model <name>", "Model for Claude's lead, e.g. opus, sonnet or haiku")
+  .option("--codex-model <name>", "Model for Codex's lead, e.g. sol, terra or luna")
+  .option("--claude-helpers <n>", "Extra Claude agents for this run (0 to 2)", wholeNumber)
+  .option("--codex-helpers <n>", "Extra Codex agents for this run (0 to 2)", wholeNumber)
+  .option("--claude-helper-model <name>", "Model for Claude's helpers")
+  .option("--codex-helper-model <name>", "Model for Codex's helpers")
+  .action(async (task: string, opts: { recipe?: string; maxRounds?: number; swap?: boolean; office?: boolean; port?: number } & AgentFlags) => {
     const state = await withOffice(opts.office, opts.port, () => runCommand(process.cwd(), task, opts, print));
     if (!opts.office) process.exitCode = state.status === "done" ? 0 : 1;
+  });
+
+program
+  .command("agents")
+  .description("List each desk and its model, add or remove a helper, or set a desk's model")
+  .argument("[action]", "list, add, remove or model")
+  .argument("[args...]", 'add/remove: claude or codex; model: a desk like "claude 2", then a model name or default')
+  .option("--model <name>", "With add: the new agent's model, e.g. haiku or luna")
+  .addHelpText(
+    "after",
+    '\nExamples:\n  ai-connectors agents\n  ai-connectors agents add claude --model haiku\n  ai-connectors agents add codex --model luna\n  ai-connectors agents model codex sol\n  ai-connectors agents remove claude',
+  )
+  .action(async (action: string | undefined, args: string[], opts: { model?: string }) => {
+    await agentsCommand(process.cwd(), action, args, opts, print);
   });
 
 program

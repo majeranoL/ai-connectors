@@ -54,12 +54,13 @@ ai-connectors run "Add rate limiting to the login endpoint" --office
 | Command | What it does |
 | --- | --- |
 | `ai-connectors init [--vault <path>]` | Writes `ai-connectors.yaml`, sets up `AGENTS.md`/`CLAUDE.md`, creates the brain. `--vault` points the brain at an existing Obsidian vault. |
-| `ai-connectors run "<task>"` | Runs the recipe. `--max-rounds <n>` caps review rounds, `--no-swap` pauses instead of swapping on limits, `--office` opens the office view. |
+| `ai-connectors run "<task>"` | Runs the recipe. `--max-rounds <n>` caps review rounds, `--no-swap` pauses instead of swapping on limits, `--office` opens the office view. `--claude-model`/`--codex-model` and the helper flags pick models and helpers for this run. |
+| `ai-connectors agents [list\|add\|remove\|model]` | Lists each desk and its model, adds or removes a helper (`add claude --model haiku`), or sets a desk's model (`model "codex 2" luna`). |
 | `ai-connectors status [run]` | Lists runs, or shows one: phase, round, steps, cost, usage, open findings, branch. |
 | `ai-connectors resume [run]` | Continues a paused, failed or stopped run. `--extra-rounds <n>` gives a stopped run more review rounds. |
 | `ai-connectors usage` | Shows how much of Claude's and Codex's plan limits are used, as a percentage, with when each window resets. |
 | `ai-connectors office [--port <n>]` | Opens the AI Office for this repo. It only reads run files, so it can watch a run started in another terminal. |
-| `ai-connectors doctor` | Checks both CLIs, git and the recipe. |
+| `ai-connectors doctor` | Checks both CLIs, git and the recipe, and lists each desk's model. |
 
 ## The recipe: `ai-connectors.yaml`
 
@@ -80,8 +81,8 @@ phases:
 swapOnLimit: true
 test: npm test          # the author is asked to run it; Claude may run it without asking
 agents:
-  claude: { model: null, extraArgs: [], timeoutMinutes: 30, budgetTokens: null, budgetUsd: null, helpers: 0, subagents: null }
-  codex: { model: null, extraArgs: [], timeoutMinutes: 30, budgetTokens: null, budgetUsd: null, helpers: 0, subagents: null }
+  claude: { model: null, extraArgs: [], timeoutMinutes: 30, budgetTokens: null, budgetUsd: null, helpers: 0, helperModels: [], subagents: null }
+  codex: { model: null, extraArgs: [], timeoutMinutes: 30, budgetTokens: null, budgetUsd: null, helpers: 0, helperModels: [], subagents: null }
 usage:
   warnAt: 80            # warn when an agent passes this % of its limit or budget
   swapAt: 95            # hand the next step to the other agent past this %; null turns it off
@@ -101,6 +102,38 @@ Swap the agents around, drop a review, or add phases (for example a second `plan
 | Build, fix | Edits accepted automatically, plus your `test` command. Nothing else in the shell. | `--sandbox workspace-write` |
 
 Each agent keeps its own session across the run (`--resume` for Claude, `codex exec resume` for Codex), so it remembers its own earlier steps. The baton is how it learns what the other one did.
+
+## Choosing models
+
+Every desk can run its own model. `model` is the lead's; `helperModels` lists the helpers' in order, and a helper without one uses its lead's. `null` leaves the choice to the CLI.
+
+```yaml
+agents:
+  claude: { model: opus, helpers: 1, helperModels: [haiku] }
+  codex: { model: sol, helpers: 1, helperModels: [luna] }
+```
+
+Or from the terminal, which writes the recipe for you:
+
+```bash
+ai-connectors agents                            # list each desk and its model
+ai-connectors agents add claude --model haiku   # a new Claude helper on Haiku
+ai-connectors agents add codex --model luna     # a new Codex helper on Luna
+ai-connectors agents model "claude 2" sonnet    # change one desk's model
+ai-connectors agents remove codex               # drop the last Codex helper
+```
+
+For one run only: `run --claude-model haiku --codex-model luna`, plus `--claude-helpers`, `--codex-helpers`, `--claude-helper-model` and `--codex-helper-model`.
+
+| Side | Names you can use | Passed to |
+| --- | --- | --- |
+| Claude Code | `opus`, `sonnet`, `haiku`, `fable`, `opusplan`, `default`, or a full name like `claude-opus-5-5` | `claude --model` |
+| Codex | `astra`, `sol`, `terra`, `luna`, which become `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.1-terra` and `gpt-6-luna`, or any full model id | `codex exec --model` |
+
+- A model on the wrong side, like `haiku` for Codex or `luna` for Claude, is refused before anything runs.
+- Any other name is passed through as written, with a note, because both CLIs add models over time. Claude Code says on the first step if it doesn't know a name; Codex does the same.
+- The short Codex names follow Codex's model list as of December 2026. Some models only show for some accounts, and Codex is retiring older ones, so check `codex` itself if a name stops working.
+- The usage percentage is whatever the CLI reports for your account. Neither CLI reports a separate number per model, so a cheaper model shows up only as the shared percentage rising more slowly.
 
 ## More agents per side
 
@@ -202,6 +235,7 @@ The readings update after each step, since that's when the CLIs report them. `ai
 - **The brain** in the middle stands for your Obsidian notes. When a step finishes, a spark flies from that agent's desk into it.
 - **The whiteboard** has a sticky note per phase: green when done, yellow for the current one.
 - **The desk light** next to each agent turns from green to amber to red as they near their limit.
+- **Each tag** names the desk's model when one is set.
 - **Helpers** get their own desks when a side has them: the first next to its lead, the second in the front row. Their tags are smaller and show the side's shared usage.
 - **The side panel** shows where the run stands, a usage card for each agent, and every hand-off, summary, finding and usage warning.
 
@@ -211,7 +245,7 @@ Drag to turn the room, scroll or use the buttons to zoom, and press Reset view t
 
 This is version 0.1. What is solid:
 
-- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, helper agents and split builds, the brain and the office, covered by 75 tests, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
+- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, helper agents and split builds, the brain and the office, covered by 85 tests, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
 
 What to know:
 

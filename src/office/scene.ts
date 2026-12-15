@@ -680,6 +680,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
         tags[id].className = "lbl agent helper " + seat.a + " " + (st.state || "waiting");
         tags[id].innerHTML = '<div class="nm"><b>' + (seat.a === "claude" ? "Claude " : "Codex ") + seat.n + "</b>" +
           (pct == null ? "" : '<span class="pc ' + esc(st.level) + '">' + pct + "%</span>") + "</div>" +
+          (st.model ? '<div class="md">' + esc(st.model) + "</div>" : "") +
           '<div class="say">' + esc(st.say || st.doing || "") + "</div>";
       });
       ["claude", "codex"].forEach(function (a) {
@@ -689,6 +690,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
         tags[a].innerHTML = '<div class="nm"><b>' + (a === "claude" ? "Claude" : "Codex") + "</b>" +
           (model.holder === a ? '<span class="has">baton</span>' : "") +
           (pct == null ? "" : '<span class="pc ' + esc(st.level) + '">' + pct + "%</span>") + "</div>" +
+          (st.model ? '<div class="md">' + esc(st.model) + "</div>" : "") +
           (pct == null ? "" : '<div class="mb"><i class="' + esc(st.level) + '" style="width:' + Math.min(100, pct) + '%"></i></div>') +
           '<div class="say">' + esc(st.say || st.doing || "") + "</div>";
       });
