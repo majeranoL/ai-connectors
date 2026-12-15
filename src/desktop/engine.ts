@@ -8,9 +8,11 @@ import { syncAgentFiles } from "../core/agentfiles.js";
 import { Brain, stripFrontmatter } from "../core/brain.js";
 import { CLAUDE_ALIASES, CODEX_SHORT_NAMES } from "../core/models.js";
 import { checkModels, loadRecipe, Recipe, RECIPE_FILE, RecipeError, recipeToYaml } from "../core/recipe.js";
+import { chatTurn } from "../core/chat.js";
+import { ConversationStore } from "../core/conversation.js";
 import { Runner } from "../core/runner.js";
 import type { AgentName } from "../core/schemas.js";
-import { RunStore } from "../core/store.js";
+import { RunStore, type RunEvent } from "../core/store.js";
 
 /** A problem to show the person, with the HTTP status the server should answer with. */
 export class AppError extends Error {
@@ -37,6 +39,14 @@ export interface StartOptions {
   here?: boolean;
 }
 
+/** What a project is busy with right now. */
+interface Slot {
+  run: string | null;
+  error: string | null;
+  /** For a chat message: which conversation, and who the router gave it to. */
+  chat: { conversation: string; message: string; agent: AgentName; reviewer: AgentName | null; reason: string } | null;
+}
+
 export interface EngineOptions {
   /** Where the app keeps its list of projects. */
   configDir: string;
@@ -54,7 +64,7 @@ const MAX_NOTE = 200_000;
  * so the window can only touch folders the person added.
  */
 export class AppEngine {
-  private running = new Map<string, { run: string | null; error: string | null }>();
+  private running = new Map<string, Slot>();
   /** Projects with a run starting or going. Checked and set in one step, so two clicks can't start two runs. */
   private busy = new Set<string>();
 
@@ -209,7 +219,7 @@ export class AppEngine {
     } catch (err) {
       throw new AppError((err as Error).message);
     }
-    return this.launch(id, p.path, recipe, (runner) => runner.start(task, recipe));
+    return this.launch(id, (onEvent) => new Runner({ repoDir: p.path, adapters: this.adaptersFor(recipe), onEvent }).start(task, recipe));
   }
 
   /** Pick up a paused, failed or stopped run. */
@@ -221,33 +231,92 @@ export class AppEngine {
     if (!target) throw new AppError("There's nothing to pick up.");
     const saved = await store.load(target).catch(() => null);
     if (!saved) throw new AppError("That run isn't in this project.", 404);
-    return this.launch(id, p.path, saved.recipe, (runner) => runner.resume(target, { extraRounds }));
+    return this.launch(id, (onEvent) => new Runner({ repoDir: p.path, adapters: this.adaptersFor(saved.recipe), onEvent }).resume(target, { extraRounds }));
   }
 
-  private async launch(id: string, repoDir: string, recipe: Recipe, go: (runner: Runner) => Promise<unknown>): Promise<{ run: string }> {
+  /** The project's conversations, one of them in full, and what the chat is busy with. */
+  async chats(id: string, conversation?: string) {
+    const p = await this.project(id);
+    const store = new ConversationStore(p.path);
+    const list = await store.list();
+    const pick = conversation ?? list[0]?.id;
+    let current = null;
+    if (pick) {
+      try {
+        current = await store.load(pick);
+      } catch {
+        throw new AppError("That conversation isn't in this project.", 404);
+      }
+    }
+    const slot = this.running.get(id);
+    return { conversations: list, current, pending: slot?.chat ?? null, error: slot?.error ?? null };
+  }
+
+  /** Send one chat message. Answers once the router has picked who handles it; the reply lands in the conversation. */
+  async chat(id: string, message: string, conversation?: string | null): Promise<{ conversation: string; run: string }> {
+    const text = typeof message === "string" ? message.trim() : "";
+    if (!text) throw new AppError("Type a message first.");
+    if (text.length > MAX_TASK) throw new AppError(`Keep the message under ${MAX_TASK} characters.`);
+    const p = await this.project(id);
+    if (this.busy.has(id)) throw new AppError("I'm still working on the last message in this project.", 409);
+    if (conversation) {
+      try {
+        await new ConversationStore(p.path).load(conversation);
+      } catch {
+        throw new AppError("That conversation isn't in this project.", 404);
+      }
+    }
+    let recipe: Recipe;
+    try {
+      recipe = await loadRecipe(p.path);
+    } catch (err) {
+      throw new AppError((err as Error).message);
+    }
+    let convId = conversation ?? "";
+    const result = await this.launch(id, (onEvent) =>
+      chatTurn(text, {
+        repoDir: p.path,
+        recipe,
+        adapters: this.adaptersFor(recipe),
+        conversation: conversation ?? null,
+        onEvent,
+        onRoute: ({ conversation: c, route: r }) => {
+          convId = c.id;
+          const slot = this.running.get(id);
+          if (slot) slot.chat = { conversation: c.id, message: text, agent: r.agent, reviewer: r.reviewer, reason: r.reason };
+        },
+      }),
+    );
+    return { conversation: convId, run: result.run };
+  }
+
+  /**
+   * Run work in the background, one piece of work per project. `go` gets an event handler to pass on
+   * to its Runner, and the promise answers with the run id as soon as the run exists.
+   */
+  private async launch(id: string, go: (onEvent: (e: RunEvent) => void) => Promise<unknown>, slotExtra: Partial<Slot> = {}): Promise<{ run: string }> {
     if (this.busy.has(id)) throw new AppError("A task is already running in this project. Wait for it to finish first.", 409);
     this.busy.add(id);
-    const slot = { run: null as string | null, error: null as string | null };
+    const slot: Slot = { run: null, error: null, chat: null, ...slotExtra };
     this.running.set(id, slot);
     let gotId!: (run: string) => void;
     const started = new Promise<string>((r) => (gotId = r));
-    const runner = new Runner({
-      repoDir,
-      adapters: this.adaptersFor(recipe),
-      onEvent: (e) => {
-        if (e.type === "run.started" || e.type === "run.resumed") {
-          slot.run = e.run;
-          gotId(e.run);
-        }
-      },
-    });
-    const done = go(runner)
+    const done = Promise.resolve()
+      .then(() =>
+        go((e) => {
+          if (e.type === "run.started" || e.type === "run.resumed") {
+            slot.run = e.run;
+            gotId(e.run);
+          }
+        }),
+      )
       .then(() => undefined)
       .catch((err: Error) => {
         slot.error = err.message;
       })
       .finally(() => {
         slot.run = null;
+        slot.chat = null;
         this.busy.delete(id);
       });
     const first = await Promise.race([started, done.then(() => null)]);

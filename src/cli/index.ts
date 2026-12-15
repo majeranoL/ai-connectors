@@ -5,8 +5,10 @@ import { join } from "node:path";
 import { Command, InvalidArgumentError } from "commander";
 import { startOffice } from "../office/server.js";
 import { RecipeError } from "../core/recipe.js";
+import { createInterface } from "node:readline/promises";
 import {
   agentsCommand,
+  chatCommand,
   doctorCommand,
   initCommand,
   memoryCommand,
@@ -100,6 +102,44 @@ program
   .action(async (task: string, opts: RunFlags) => {
     const state = await withOffice(opts.office, opts.port, () => runCommand(process.cwd(), task, { ...opts, quick: true }, print));
     if (!opts.office) process.exitCode = state.status === "done" ? 0 : 1;
+  });
+
+program
+  .command("chat")
+  .description("Talk to Claude and Codex as one AI: each message goes to whichever fits, and both share one conversation and memory")
+  .argument("[message...]", "Send one message and exit; leave out to keep chatting")
+  .option("--new", "Start a new conversation instead of continuing the last one")
+  .option("--conversation <id>", "Continue a particular conversation")
+  .addHelpText(
+    "after",
+    "\nEach message goes to the agent that fits it: questions to the answerer, changes to the builder (the other one checks),\nbig tasks to the full plan, build and review. Start a message with @claude or @codex to pick, or /ask, /do or /plan to say what kind it is.\n\nExamples:\n  ai-connectors chat\n  ai-connectors chat \"How does the login work?\"\n  ai-connectors chat \"@claude /do add a test for parseDate\"",
+  )
+  .action(async (words: string[], opts: { new?: boolean; conversation?: string }) => {
+    let conversation = opts.conversation;
+    let fresh = opts.new;
+    if (words.length) {
+      const res = await chatCommand(process.cwd(), words.join(" "), { new: fresh, conversation }, print);
+      process.exitCode = res.ok ? 0 : 1;
+      return;
+    }
+    print("Chat with Claude and Codex as one AI. Type exit to leave.");
+    const rl = createInterface({ input: process.stdin, output: process.stdout });
+    try {
+      for (;;) {
+        const line = (await rl.question("you > ").catch(() => "exit")).trim();
+        if (!line) continue;
+        if (/^(exit|quit|bye)$/i.test(line)) break;
+        try {
+          const res = await chatCommand(process.cwd(), line, { new: fresh, conversation }, print);
+          conversation = res.conversation;
+          fresh = false;
+        } catch (err) {
+          print(`ai-connectors: ${(err as Error).message}`);
+        }
+      }
+    } finally {
+      rl.close();
+    }
   });
 
 program

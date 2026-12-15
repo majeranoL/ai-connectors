@@ -43,6 +43,8 @@ export interface RunState {
   parts?: Part[] | null;
   /** Set after a split build, until the lead's joining step has run. */
   join?: JoinInfo | null;
+  /** For a chat message: the conversation so far, shown to every agent in this run. */
+  conversation?: string | null;
   /** What each desk spent, keyed like "claude#1" (the lead) or "codex#2" (a helper). */
   workerCost?: Record<string, { usd: number; tokens: number; steps: number }>;
 }

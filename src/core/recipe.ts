@@ -9,8 +9,11 @@ import { AgentName } from "./schemas.js";
 export const Phase = z
   .object({
     name: z.string().min(1),
-    /** plan: the author only reads the repo and writes a plan. build: the author edits files. */
-    kind: z.enum(["plan", "build"]),
+    /**
+     * plan: the author only reads the repo and writes a plan. build: the author edits files.
+     * answer: the author only reads the repo and answers the person (used by chat for questions).
+     */
+    kind: z.enum(["plan", "build", "answer"]),
     author: AgentName,
     /** Leave out to skip review for this phase. */
     reviewer: AgentName.nullable().default(null),
@@ -79,6 +82,25 @@ export const UsageSettings = z
   .strict();
 export type UsageSettings = z.infer<typeof UsageSettings>;
 
+/** How the one-AI chat decides who handles each message. */
+export const ChatSettings = z
+  .object({
+    /** Who answers questions. "auto" picks whoever has more usage left. */
+    answer: z.enum(["claude", "codex", "auto"]).default("claude"),
+    /** Who makes code changes. */
+    change: z.enum(["claude", "codex", "auto"]).default("codex"),
+    /** The other agent checks every change before the answer comes back. */
+    review: z.boolean().default(true),
+    /** Changes go straight into your checkout, like Claude Code or Codex on their own. false gives each change its own branch. */
+    here: z.boolean().default(true),
+    /** What to do with a big task: "plan" runs the full plan, build and review steps; "change" treats it like any change. */
+    bigTasks: z.enum(["plan", "change"]).default("plan"),
+    /** How many earlier messages of the conversation each agent sees. */
+    history: z.number().int().min(0).max(50).default(12),
+  })
+  .strict();
+export type ChatSettings = z.infer<typeof ChatSettings>;
+
 export const Recipe = z
   .object({
     version: z.literal(1).default(1),
@@ -96,6 +118,7 @@ export const Recipe = z
       .default(() => ({ claude: AgentSettings.parse({}), codex: AgentSettings.parse({}) })),
     brain: BrainSettings.default(() => BrainSettings.parse({})),
     usage: UsageSettings.default(() => UsageSettings.parse({})),
+    chat: ChatSettings.default(() => ChatSettings.parse({})),
   })
   .strict();
 export type Recipe = z.infer<typeof Recipe>;

@@ -10,6 +10,8 @@ import { Brain, CONVENTIONS_FILE, LESSONS_FILE } from "../core/brain.js";
 import { gitRoot, hasCommits } from "../core/git.js";
 import { checkModels, defaultRecipe, loadRecipe, RECIPE_FILE, RecipeError, recipeToYaml, type Recipe } from "../core/recipe.js";
 import { deskModel, isKnownModel, modelLabel } from "../core/models.js";
+import { chatTurn } from "../core/chat.js";
+import { ConversationStore } from "../core/conversation.js";
 import { Runner } from "../core/runner.js";
 import { agentLabel } from "../core/prompts.js";
 import type { AgentName } from "../core/schemas.js";
@@ -266,6 +268,45 @@ export async function runCommand(cwd: string, task: string, opts: RunCommandOpti
   print(describeRun(state));
   print(`Baton: ${join(new RunStore(repoDir).dir(state.id), "baton.md")}`);
   return state;
+}
+
+export interface ChatCommandOptions {
+  /** Start a new conversation instead of continuing the latest one. */
+  new?: boolean;
+  /** Continue this conversation. */
+  conversation?: string;
+  recipe?: string;
+  adapters?: Record<AgentName, AgentAdapter>;
+}
+
+const AGENT_NAME: Record<AgentName, string> = { claude: "Claude", codex: "Codex" };
+const PROGRESS = new Set(["step.started", "swap", "handoff", "retry", "usage.warning"]);
+
+/** Send one message to the one-AI chat and print the reply. Returns the conversation id. */
+export async function chatCommand(cwd: string, message: string, opts: ChatCommandOptions, print: Print): Promise<{ conversation: string; ok: boolean }> {
+  const repoDir = await repoDirFor(cwd);
+  const recipe = await loadRecipe(repoDir, opts.recipe);
+  const store = new ConversationStore(repoDir);
+  const conversation = opts.conversation ?? (opts.new ? null : (await store.list())[0]?.id ?? null);
+  const res = await chatTurn(message, {
+    repoDir,
+    recipe,
+    adapters: opts.adapters ?? makeAdapters(recipe),
+    conversation,
+    onRoute: ({ route: r }) => {
+      const check = r.reviewer ? `, ${AGENT_NAME[r.reviewer]} checks it` : "";
+      print(`  > ${AGENT_NAME[r.agent]}${check} (${r.reason})`);
+    },
+    onEvent: (e) => {
+      if (!PROGRESS.has(e.type)) return;
+      const line = describeEvent(e);
+      if (line) print(`  ${line}`);
+    },
+  });
+  print("");
+  for (const line of res.reply.text.split("\n")) print(line);
+  print("");
+  return { conversation: res.conversation.id, ok: res.state.status === "done" };
 }
 
 export async function resumeCommand(

@@ -4,6 +4,8 @@ import type { AgentName, Baton, Part, Role } from "./schemas.js";
 
 export interface PromptContext {
   task: string;
+  /** For a chat message: the conversation so far. */
+  conversation?: string | null;
   phase: Phase;
   role: Role;
   round: number;
@@ -47,6 +49,7 @@ function inlineBaton(b: Baton, path: string): string {
 function header(ctx: PromptContext): string {
   const partner = ctx.agent === "claude" ? "Codex" : "Claude";
   const me = agentLabel(ctx.agent, ctx.worker ?? 1);
+  if (ctx.conversation !== undefined && ctx.conversation !== null) return chatHeader(ctx, me, partner);
   const lines = [
     `You are ${me}, working with ${partner} through ai-connectors.`,
     "ai-connectors passes the work between you two. The baton below is the shared record of what was decided and what is still open.",
@@ -68,6 +71,30 @@ function header(ctx: PromptContext): string {
   return lines.join("\n");
 }
 
+/** In chat, the person talks to one assistant: Claude and Codex take turns behind it and share one memory. */
+function chatHeader(ctx: PromptContext, me: string, partner: string): string {
+  const lines = [
+    `You are ${me}. You and ${partner} take turns behind one assistant called ai-connectors, which the person chats with as if it were one AI.`,
+    "Speak as ai-connectors: say \"I\", not your own name, and don't mention the hand-over unless the person asks.",
+    "The conversation so far is below, oldest first. Some earlier answers were written by the other agent; treat them as your own and build on them.",
+    "",
+    "<conversation>",
+    ctx.conversation!.trim() || "(this is the first message)",
+    "</conversation>",
+    "",
+    `The person's new message: ${ctx.task}`,
+    "",
+    inlineBaton(ctx.baton, ctx.batonPath),
+  ];
+  if (ctx.subagents) {
+    lines.push("", "You may hand pieces of this step to your own subagents when they can run in parallel. They share your usage limits, so use them only when it clearly saves time.");
+  }
+  if (ctx.memory.trim()) {
+    lines.push("", "<shared-memory>", "Notes from the shared brain (an Obsidian vault): rules and lessons that you, the other agent and the person saved. Follow them unless the message says otherwise.", ctx.memory, "</shared-memory>");
+  }
+  return lines.join("\n");
+}
+
 function findingsList(b: Baton): string {
   return b.openFindings.map((f) => `- ${renderFinding(f)}`).join("\n");
 }
@@ -76,6 +103,11 @@ const LESSONS_NOTE =
   " lessons go into the project's shared memory, which both of you read before every step from now on:" +
   " only things worth knowing next time in this project, like a project rule, a gotcha, or a command that works, one short line each." +
   " Don't repeat what's already in shared memory, and leave lessons empty when there's nothing new, which is usual.";
+
+const ANSWER_FORMAT =
+  "When you finish, answer only with JSON matching the given schema. Put your whole reply to the person in summary, in Markdown; it is shown to them as is, so write it for them, not for another agent. " +
+  "Set plan and parts to null, filesChanged to [], tests to {command: null, passed: null}, and decisions and openQuestions to [] unless something is worth keeping. Set next to what you'd suggest doing next, or \"\". Also give lessons." +
+  LESSONS_NOTE;
 
 const WORK_FORMAT =
   "When you finish, answer only with JSON matching the given schema: summary (what you did, two or three sentences), " +
@@ -106,7 +138,13 @@ export function buildPrompt(ctx: PromptContext): string {
   const parts = [header(ctx), ""];
   const { phase, role } = ctx;
 
-  if (phase.kind === "plan" && role === "author") {
+  if (phase.kind === "answer") {
+    parts.push(
+      "Your job: reply to the person's new message. Look around the repository as much as you need to answer well, but do not edit any files or run commands that change anything.",
+      "If they asked for a change, explain what you would do; they can ask for it to be done.",
+      ANSWER_FORMAT,
+    );
+  } else if (phase.kind === "plan" && role === "author") {
     parts.push(
       `Your job (${phase.name}): write an implementation plan for the task. Look around the repository as much as you need, but do not edit any files.`,
       "The plan should name the files to change, the steps in order, and how to check the result.",

@@ -82,7 +82,7 @@ export class Runner {
     this.now = opts.now ?? (() => new Date());
   }
 
-  async start(task: string, recipe: Recipe): Promise<RunState> {
+  async start(task: string, recipe: Recipe, extra: { conversation?: string | null } = {}): Promise<RunState> {
     const at = this.now();
     const id = makeRunId(task, at);
     await this.store.init(id);
@@ -109,6 +109,7 @@ export class Runner {
       usageWarned: {},
       worktree: null,
       baton: emptyBaton(id, task, at.toISOString()),
+      conversation: extra.conversation ?? null,
     };
     await this.emit(state, { type: "run.started", task });
     await this.persist(state);
@@ -312,13 +313,14 @@ export class Runner {
     shared: { memory: string; batonPath: string },
   ): Promise<Attempt> {
     const isReview = role === "review";
-    const access = isReview || phase.kind === "plan" ? "read" : "write";
+    const access = isReview || phase.kind !== "build" ? "read" : "write";
     const lead = desk.worker === 1;
     let schemaError: string | undefined;
     let schemaRetried = false;
     for (;;) {
       const prompt = buildPrompt({
         task: state.task,
+        conversation: state.conversation ?? null,
         phase,
         role,
         round,

@@ -49,12 +49,35 @@ ai-connectors run "Add rate limiting to the login endpoint" --office
 
 `--office` prints a local address (http://127.0.0.1:4317). Open it to watch the run.
 
+## One AI: chat
+
+Rather than pick an agent and a command, just talk to it. Claude and Codex answer as one assistant, called ai-connectors, with one conversation and one memory:
+
+```sh
+ai-connectors chat "How does the login endpoint check passwords?"
+ai-connectors chat "Add a 5-per-minute rate limit to it"
+ai-connectors chat          # no message: keep chatting until you type exit
+```
+
+Each message is routed for you:
+
+- **Questions** go to Claude (by default), which reads the repo and answers without editing anything.
+- **Changes** go to Codex (by default), which edits your checkout, and then Claude checks the work once.
+- **Big tasks** (a long message, a list of steps, or words like "migrate", "redesign" or "from scratch") run the full recipe: plan, build and review.
+- **Usage limits:** when one agent is near its limit, the other one takes the message, so you keep going. If the reviewer is near its limit, the change goes through without a review.
+
+You can steer it: start a message with `@claude` or `@codex` to pick who does it, or with `/ask`, `/do` or `/plan` to pick the kind of work. Say "go on" to pick up a message that stopped on a limit.
+
+Every answer carries a small tag with who wrote it and who checked it. Both agents see the recent conversation and the shared memory, so a switch from one to the other keeps the context. Conversations are saved in `.ai-connectors/chat/`, and a readable copy goes in the brain under `Conversations/`. `--new` starts a fresh conversation, and `--conversation <id>` goes back to an older one.
+
+The idea is close to a gateway like [OmniRoute](https://github.com/diegosouzapw/OmniRoute), which routes requests across providers and falls back on quota. The difference is the level it works at: ai-connectors routes whole tasks between the two coding agents, each signed in with its own CLI, and shares the repo, the conversation and the memory between them. It isn't an API proxy.
+
 ## The desktop app
 
 Rather not use a terminal? The app does the same things from a window:
 
 - **Projects:** add a project folder from the sidebar, and set it up with one button.
-- **Office:** type a task, pick a quick ask or a full run, and watch it in the 3D office underneath. If a run stops, Pick up where it stopped resumes it.
+- **Office:** chat with Claude and Codex as one assistant, with the 3D office beside the chat so you can watch who is working. Pick who does it and what kind of work it is, or leave both on auto. Older conversations are in the picker, and Resume picks up a message that stopped.
 - **Agents and models:** each side's model, its extra agents (0 to 2) and their models, and whether the CLI may use its own subagents.
 - **Memory:** read and edit the notes both agents share, or add a rule or a lesson in one line.
 - **Settings:** the steps of a full run, when to warn and hand over on usage, the test command and the Obsidian vault.
@@ -76,6 +99,7 @@ ai-connectors app        # or open the same screens in your browser
 | Command | What it does |
 | --- | --- |
 | `ai-connectors init [--vault <path>]` | Writes `ai-connectors.yaml`, sets up `AGENTS.md`/`CLAUDE.md`, creates the brain. `--vault` points the brain at an existing Obsidian vault. |
+| `ai-connectors chat ["<message>"]` | Talks to Claude and Codex as one assistant (see One AI: chat). With no message it keeps chatting. `--new` starts a new conversation, `--conversation <id>` continues an older one. |
 | `ai-connectors ask "<task>"` | A quick task: one agent does it and the other reviews it once, with no plan step. `--by claude` picks who does it, `--no-review` skips the review, `--here` works in your checkout instead of a separate branch. Same as `run --quick`. |
 | `ai-connectors memory [show\|add\|sync]` | Shows the memory both agents share, saves a line to it (`add "Use pnpm" --rule`, or a lesson with `--from claude`), or copies it into `AGENTS.md`/`CLAUDE.md` again. |
 | `ai-connectors run "<task>"` | Runs the recipe. `--max-rounds <n>` caps review rounds, `--no-swap` pauses instead of swapping on limits, `--office` opens the office view. `--claude-model`/`--codex-model` and the helper flags pick models and helpers for this run. |
@@ -116,6 +140,13 @@ brain:
   folder: AI Office
   memoryBudget: 12000   # characters of memory notes put in each prompt
   agentFiles: true      # keep a copy of the memory in AGENTS.md and CLAUDE.md
+chat:
+  answer: claude        # who answers questions: claude, codex, or auto (whoever has more usage left)
+  change: codex         # who makes changes: claude, codex, or auto
+  review: true          # the other agent checks each change once
+  here: true            # changes go into your checkout; false uses a separate branch
+  bigTasks: plan        # plan: big tasks run the phases above; change: treat them as a normal change
+  history: 12           # how many recent messages both agents see
 ```
 
 Swap the agents around, drop a review, or add phases (for example a second `plan` phase for a design review).
@@ -229,6 +260,7 @@ AI Office/
   Runs/<run>/Baton.md         the baton for one run, linked to its plan and steps
   Runs/<run>/Plan.md
   Runs/<run>/Steps/01 plan author (claude).md …
+  Conversations/<id>.md       each chat, with who wrote and who checked every answer
 ```
 
 Put how you like things done in `Memory/` ("use pnpm", "never touch the billing module"). Both agents get it, along with the latest entries from `Decisions.md`, so a decision made in one run carries into the next.
@@ -290,7 +322,7 @@ Drag to turn the room, scroll or use the buttons to zoom, and press Reset view t
 
 This is version 0.1. What is solid:
 
-- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, helper agents and split builds, the brain and the office, shared memory and quick asks, and the app's local server, covered by 103 tests, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
+- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, helper agents and split builds, the brain and the office, shared memory and quick asks, the app's local server, and the one-AI chat, covered by 114 tests, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
 
 What to know:
 

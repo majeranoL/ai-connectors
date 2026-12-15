@@ -183,6 +183,36 @@ describe("desktop app server", () => {
     expect(lessons.text).toContain("Run the linter before committing");
   });
 
+  it("chats as one AI: routes the message, shows who's on it, and keeps the conversation", async () => {
+    const claude = new FakeAgent("claude").then(ok(work({ summary: "It's in `src/app.ts`." })), ok(review([], "Fine.")));
+    const codex = new FakeAgent("codex").then(ok(work({ summary: "Added the check." })));
+    await open({ claude, codex });
+    const { id } = await addRepo();
+
+    const first = await call(`/api/projects/${id}/chat`, { method: "POST", body: { message: "Where does the app start?" } });
+    expect(first.status).toBe(200);
+    const convId = json(first).conversation as string;
+    await app!.engine.settle(id);
+
+    const second = await call(`/api/projects/${id}/chat`, { method: "POST", body: { message: "Add a null check there", conversation: convId } });
+    expect(second.status).toBe(200);
+    const busy = await call(`/api/projects/${id}/chat`, { method: "POST", body: { message: "and another", conversation: convId } });
+    expect([200, 409]).toContain(busy.status);
+    if (busy.status === 200) throw new Error("a second message started while the first was going");
+    await app!.engine.settle(id);
+
+    const d = json(await call(`/api/projects/${id}/chat?conversation=${convId}`));
+    expect(d.pending).toBeNull();
+    expect(d.conversations).toHaveLength(1);
+    expect(d.current.turns.map((t: { from: string; agent?: string }) => `${t.from}:${t.agent ?? ""}`)).toEqual(["you:", "ai:claude", "you:", "ai:codex"]);
+    expect(d.current.turns[3].text).toContain("Claude checked it: Fine.");
+    expect(codex.calls[0]!.prompt).toContain("Person: Where does the app start?");
+
+    expect((await call(`/api/projects/${id}/chat?conversation=20990101-000000-abcdef`)).status).toBe(404);
+    expect((await call(`/api/projects/${id}/chat?conversation=..%2F..%2Fx`)).status).toBe(404);
+    expect((await call(`/api/projects/${id}/chat`, { method: "POST", body: { message: "  " } })).status).toBe(400);
+  });
+
   it("refuses an empty task and says what to do", async () => {
     await open();
     const { id } = await addRepo();

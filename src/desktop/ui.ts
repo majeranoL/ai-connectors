@@ -62,10 +62,25 @@ export const APP_PAGE = String.raw`<!doctype html>
   .msg { white-space: pre-wrap; margin-top: 10px; font-size: 13px; }
   .msg.bad { color: var(--bad); } .msg.good { color: var(--ok); }
   .banner { background: #2a2210; border: 1px solid #5a4614; border-radius: 10px; padding: 10px 14px; display: flex; gap: 12px; align-items: center; }
-  #ask textarea { min-height: 62px; }
-  #ask .opts { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; margin-top: 10px; color: var(--muted); }
-  #ask .opts label { display: flex; gap: 6px; align-items: center; }
-  #office { flex: 1; min-height: 420px; width: 100%; border: 1px solid var(--line); border-radius: 12px 12px 0 0; background: #0d171d; }
+  .work { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-height: 0; }
+  @media (min-width: 1250px) { .work { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); } }
+  #chat { display: flex; flex-direction: column; min-height: 460px; margin: 0; padding: 0; overflow: hidden; }
+  .chathead { display: flex; gap: 8px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  .chathead select { flex: 1; min-width: 0; }
+  #messages { flex: 1; overflow: auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+  .bubble { max-width: 88%; padding: 10px 13px; border-radius: 12px; white-space: normal; overflow-wrap: anywhere; }
+  .bubble.you { align-self: flex-end; background: #233746; border-bottom-right-radius: 4px; white-space: pre-wrap; }
+  .bubble.ai { align-self: flex-start; background: var(--panel2); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
+  .bubble.ai pre { background: #0b151b; padding: 8px 10px; border-radius: 8px; overflow: auto; white-space: pre; }
+  .bubble.ai p { margin: 0 0 8px; } .bubble.ai p:last-child { margin: 0; }
+  .who { font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .who .c { color: var(--claude); } .who .x { color: var(--codex); }
+  .bubble.pending { color: var(--muted); font-style: italic; }
+  .hello { color: var(--muted); margin: auto; text-align: center; max-width: 420px; }
+  #composer { border-top: 1px solid var(--line); padding: 10px 12px; }
+  #composer textarea { min-height: 58px; max-height: 220px; }
+  #composer .row { margin-top: 8px; color: var(--muted); }
+  #office { width: 100%; height: 100%; min-height: 460px; border: 1px solid var(--line); border-radius: 12px; background: #0d171d; }
   .note { border: 1px solid var(--line); border-radius: 10px; margin-bottom: 12px; }
   .note summary { padding: 9px 12px; cursor: pointer; display: flex; justify-content: space-between; }
   .note summary small { color: var(--muted); }
@@ -110,23 +125,27 @@ export const APP_PAGE = String.raw`<!doctype html>
       <div style="flex:1">This project isn't set up yet. Setting it up adds <code>ai-connectors.yaml</code>, the shared memory, and <code>AGENTS.md</code> and <code>CLAUDE.md</code> if they're missing.</div>
       <button id="dosetup" class="primary">Set it up</button>
     </div>
-    <form id="ask" class="card" style="margin:0">
-      <textarea id="task" placeholder="What do you want done? For example: Fix the typo on the signup page" aria-label="Task"></textarea>
-      <div class="opts">
-        <label><input type="radio" name="mode" value="quick" checked> Quick ask</label>
-        <label><input type="radio" name="mode" value="full"> Full run: plan, build and review</label>
-        <span id="quickopts" class="row">
-          <label>Who does it <select id="by"><option value="">The builder in Settings</option><option value="claude">Claude</option><option value="codex">Codex</option></select></label>
-          <label><input type="checkbox" id="review" checked> The other one reviews it</label>
-          <label><input type="checkbox" id="here"> Work in my checkout, no separate branch</label>
-        </span>
-        <span style="flex:1"></span>
-        <button id="resume" type="button" hidden>Pick up where it stopped</button>
-        <button id="go" class="primary" type="submit">Start</button>
+    <div class="work">
+      <div id="chat" class="card">
+        <div class="chathead">
+          <select id="convs" aria-label="Conversation"></select>
+          <button id="newconv" type="button">New conversation</button>
+          <button id="resume" type="button" hidden>Pick up where it stopped</button>
+        </div>
+        <div id="messages" aria-live="polite"></div>
+        <form id="composer">
+          <textarea id="message" placeholder="Ask a question or say what to change. Enter sends, Shift+Enter adds a line." aria-label="Message"></textarea>
+          <div class="row">
+            <select id="who" aria-label="Who handles it"><option value="">Let ai-connectors pick</option><option value="claude">Claude</option><option value="codex">Codex</option></select>
+            <select id="kind" aria-label="What kind of message"><option value="">Work out what I need</option><option value="ask">Just answer, no changes</option><option value="do">Make the change</option><option value="plan">Big task: plan, build and review</option></select>
+            <span style="flex:1"></span>
+            <button id="send" class="primary" type="submit">Send</button>
+          </div>
+          <div id="chatmsg" class="msg"></div>
+        </form>
       </div>
-      <div id="askmsg" class="msg"></div>
-    </form>
-    <iframe id="office" title="AI Office"></iframe>
+      <iframe id="office" title="AI Office"></iframe>
+    </div>
   </section>
 
   <section id="view-agents" class="view">
@@ -235,7 +254,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     select(li.getAttribute("data-id"));
   });
   function select(id) {
-    current = id; localStorage.setItem("aic.project", id); settings = null;
+    current = id; localStorage.setItem("aic.project", id); settings = null; conv = null; pending = null;
     renderProjects(); $("office").src = "/p/" + encodeURIComponent(id) + "/office/"; show(view);
   }
   function addPath(path) {
@@ -261,31 +280,73 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (!current) return;
     if (v === "agents" || v === "settings") loadSettings();
     if (v === "memory") loadMemory();
-    if (v === "office") refreshRuns();
+    if (v === "office") { refreshRuns(); loadChat(conv && conv.id); }
   }
 
-  // ---- office and tasks ----
-  function syncMode() { $("quickopts").hidden = document.querySelector("input[name=mode]:checked").value !== "quick"; }
-  document.querySelectorAll("input[name=mode]").forEach(function (r) { r.addEventListener("change", syncMode); });
-  $("ask").addEventListener("submit", function (e) {
-    e.preventDefault();
-    var quick = document.querySelector("input[name=mode]:checked").value === "quick";
-    var body = { task: $("task").value, quick: quick };
-    if (quick) { body.by = $("by").value || undefined; body.review = $("review").checked; body.here = $("here").checked; }
-    $("go").disabled = true; say("askmsg", "");
-    api("POST", "/api/projects/" + current + "/runs", body).then(function () {
-      $("task").value = ""; say("askmsg", "Started. Watch it in the office below.", true);
-      return loadProjects();
-    }).catch(function (err) { say("askmsg", err.message); }).then(function () { $("go").disabled = false; });
-  });
+  // ---- chat ----
+  var conv = null, pending = null, chatTimer = null;
+  var AG = { claude: "Claude", codex: "Codex" };
+  function md(text) {
+    // Small, safe Markdown: escape first, then code blocks, inline code, bold and paragraphs.
+    var blocks = String(text || "").split(/\x60\x60\x60/);
+    return blocks.map(function (b, i) {
+      if (i % 2) return "<pre><code>" + esc(b.replace(/^[a-zA-Z0-9_-]*\n/, "")) + "</code></pre>";
+      return esc(b).split(/\n{2,}/).filter(function (p) { return p.trim(); }).map(function (p) {
+        return "<p>" + p.trim().replace(/\x60([^\x60]+)\x60/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/\n/g, "<br>") + "</p>";
+      }).join("");
+    }).join("");
+  }
+  function tag(a) { return '<span class="' + (a === "codex" ? "x" : "c") + '">' + AG[a] + "</span>"; }
+  var KIND = { question: "answered", change: "changed it", big: "planned, built and reviewed" };
+  function renderChat() {
+    var turns = conv ? conv.turns : [];
+    var html = turns.map(function (t) {
+      if (t.from === "you") return '<div class="bubble you">' + esc(t.text) + "</div>";
+      var who = tag(t.agent) + " " + (KIND[t.kind] || "answered") + (t.reviewer ? " · checked by " + tag(t.reviewer) : "");
+      return '<div class="bubble ai">' + md(t.text) + '<div class="who" title="' + esc(t.reason || "") + '">' + who + "</div></div>";
+    }).join("");
+    if (pending && (!conv || pending.conversation === conv.id)) {
+      if (!turns.length || turns[turns.length - 1].from !== "you") html += '<div class="bubble you">' + esc(pending.message) + "</div>";
+      html += '<div class="bubble ai pending">' + AG[pending.agent] + " is working on it" + (pending.reviewer ? ", then " + AG[pending.reviewer] + " checks it" : "") + "...<div class=\"who\">" + esc(pending.reason) + "</div></div>";
+    }
+    if (!html) html = '<div class="hello">Ask anything about this project or say what to change. Questions, changes and big tasks each go to whoever fits, Claude or Codex, and both remember the whole conversation.</div>';
+    var box = $("messages"); box.innerHTML = html; box.scrollTop = box.scrollHeight;
+    $("send").disabled = !!pending;
+  }
+  function loadChat(which) {
+    if (!current) return Promise.resolve();
+    var q = which ? "?conversation=" + encodeURIComponent(which) : "";
+    return api("GET", "/api/projects/" + current + "/chat" + q).then(function (d) {
+      conv = d.current; pending = d.pending;
+      $("convs").innerHTML = (d.conversations.length ? "" : '<option value="">New conversation</option>') + d.conversations.map(function (c) {
+        return '<option value="' + esc(c.id) + '"' + (conv && conv.id === c.id ? " selected" : "") + ">" + esc(c.title) + "</option>";
+      }).join("");
+      if (d.error && !pending) say("chatmsg", d.error);
+      renderChat();
+      clearTimeout(chatTimer);
+      if (pending) chatTimer = setTimeout(function () { loadChat(pending.conversation); }, 2500);
+    }).catch(function (err) { say("chatmsg", err.message); });
+  }
+  $("convs").addEventListener("change", function () { loadChat($("convs").value); });
+  $("newconv").addEventListener("click", function () { conv = null; $("convs").insertAdjacentHTML("afterbegin", '<option value="" selected>New conversation</option>'); renderChat(); $("message").focus(); });
+  $("message").addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("composer").requestSubmit ? $("composer").requestSubmit() : send(); } });
+  function send() {
+    var text = $("message").value.trim(); if (!text || pending) return;
+    var prefix = ($("who").value ? "@" + $("who").value + " " : "") + ($("kind").value ? "/" + $("kind").value + " " : "");
+    say("chatmsg", ""); $("send").disabled = true;
+    api("POST", "/api/projects/" + current + "/chat", { message: prefix + text, conversation: conv ? conv.id : null }).then(function (d) {
+      $("message").value = ""; return loadChat(d.conversation).then(loadProjects);
+    }).catch(function (err) { say("chatmsg", err.message); $("send").disabled = false; });
+  }
+  $("composer").addEventListener("submit", function (e) { e.preventDefault(); send(); });
   $("resume").addEventListener("click", function () {
-    api("POST", "/api/projects/" + current + "/resume", {}).then(function () { say("askmsg", "Picked the task back up.", true); return loadProjects(); })
-      .catch(function (err) { say("askmsg", err.message); });
+    api("POST", "/api/projects/" + current + "/resume", {}).then(function () { say("chatmsg", "Picked the last task back up. Watch it in the office.", true); return loadProjects(); })
+      .catch(function (err) { say("chatmsg", err.message); });
   });
   $("dosetup").addEventListener("click", function () {
     api("POST", "/api/projects/" + current + "/setup", {}).then(function (d) {
-      say("askmsg", d.lines.join("\n"), true); settings = null; return loadProjects();
-    }).catch(function (err) { say("askmsg", err.message); });
+      say("chatmsg", d.lines.join("\n"), true); settings = null; return loadProjects();
+    }).catch(function (err) { say("chatmsg", err.message); });
   });
   function refreshRuns() {
     if (!current) return;
@@ -420,7 +481,6 @@ export const APP_PAGE = String.raw`<!doctype html>
     }).catch(function (err) { $("checklines").textContent = err.message; }).then(function () { $("runchecks").disabled = false; });
   });
 
-  syncMode();
   loadProjects().then(function () { if (current) select(current); }).catch(function (err) { say("addmsg", err.message); });
 })();
 </script>

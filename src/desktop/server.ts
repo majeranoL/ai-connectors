@@ -141,6 +141,14 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
             const b = await readJson(req);
             return send(200, { lines: await engine.saveMemoryFile(id, decodeURIComponent(extra!), String(b.text ?? "")) });
           }
+          case "GET chat": {
+            const c = url.searchParams.get("conversation");
+            return send(200, await engine.chats(id, c || undefined));
+          }
+          case "POST chat": {
+            const b = await readJson(req);
+            return send(200, await engine.chat(id, String(b.message ?? ""), typeof b.conversation === "string" && b.conversation ? b.conversation : null));
+          }
           case "GET checks":
             return send(200, await engine.checks(id));
           case "POST runs": {

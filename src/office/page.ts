@@ -147,7 +147,7 @@ ${OFFICE_SCENE}
   function roleWord(role, kind) {
     if (role === "review") return kind === "plan" ? "reviewing the plan" : "reviewing the code";
     if (role === "fix") return kind === "plan" ? "revising the plan" : "fixing review findings";
-    return kind === "plan" ? "writing the plan" : "building";
+    return kind === "plan" ? "writing the plan" : kind === "answer" ? "answering" : "building";
   }
   function stepDone(role, phase) {
     if (role === "review") return "reviewed the " + phase;
