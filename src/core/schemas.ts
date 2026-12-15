@@ -1,0 +1,88 @@
+import { z } from "zod";
+
+export const AgentName = z.enum(["claude", "codex"]);
+export type AgentName = z.infer<typeof AgentName>;
+
+export const AGENTS: readonly AgentName[] = ["claude", "codex"] as const;
+
+export function otherAgent(agent: AgentName): AgentName {
+  return agent === "claude" ? "codex" : "claude";
+}
+
+export const Severity = z.enum(["blocking", "minor"]);
+export type Severity = z.infer<typeof Severity>;
+
+/**
+ * Structured-output schemas are written so they work for both CLIs:
+ * every field is required and optional values are `null` instead of missing,
+ * which is what OpenAI structured outputs expect.
+ */
+export const Finding = z.object({
+  severity: Severity,
+  file: z.string().nullable(),
+  note: z.string(),
+});
+export type Finding = z.infer<typeof Finding>;
+
+export const TestResult = z.object({
+  command: z.string().nullable(),
+  passed: z.boolean().nullable(),
+});
+export type TestResult = z.infer<typeof TestResult>;
+
+/** What an author step (plan, build, fix) hands back. */
+export const WorkReport = z.object({
+  summary: z.string(),
+  plan: z.string().nullable(),
+  decisions: z.array(z.string()),
+  filesChanged: z.array(z.string()),
+  tests: TestResult,
+  openQuestions: z.array(z.string()),
+  next: z.string(),
+});
+export type WorkReport = z.infer<typeof WorkReport>;
+
+/** What a review step hands back. */
+export const ReviewReport = z.object({
+  summary: z.string(),
+  findings: z.array(Finding),
+});
+export type ReviewReport = z.infer<typeof ReviewReport>;
+
+export type Role = "author" | "review" | "fix";
+
+/** The baton: the shared record every agent reads first. */
+export const Baton = z.object({
+  run: z.string(),
+  goal: z.string(),
+  step: z.number().int(),
+  phase: z.string(),
+  role: z.enum(["author", "review", "fix"]),
+  round: z.number().int(),
+  agent: AgentName,
+  at: z.string(),
+  summary: z.string(),
+  plan: z.string().nullable(),
+  decisions: z.array(z.string()),
+  filesChanged: z.array(z.string()),
+  tests: TestResult,
+  openFindings: z.array(Finding),
+  openQuestions: z.array(z.string()),
+  next: z.string(),
+  history: z.array(
+    z.object({
+      step: z.number().int(),
+      phase: z.string(),
+      role: z.enum(["author", "review", "fix"]),
+      agent: AgentName,
+      summary: z.string(),
+    }),
+  ),
+});
+export type Baton = z.infer<typeof Baton>;
+
+export function jsonSchemaFor(schema: z.ZodType): Record<string, unknown> {
+  const out = z.toJSONSchema(schema, { target: "draft-7" }) as Record<string, unknown>;
+  delete out["$schema"];
+  return out;
+}

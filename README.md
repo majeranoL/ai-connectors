@@ -1,0 +1,184 @@
+# ai-connectors
+
+**Plan with Claude, build with Codex, review with Claude, without being the message bus.**
+
+ai-connectors is the hand-off layer between [Claude Code](https://code.claude.com/docs) and [Codex](https://developers.openai.com/codex). You give it one task. It has one agent plan, the other review the plan, one build, the other review the code, and the builder fix what the reviewer flagged. Every step writes a **baton**: a short shared record of what was decided, what changed and what is still open, so neither agent starts cold.
+
+You watch it happen in the **AI Office**, a local page where Claude and Codex sit at their desks and pass the baton. Everything they learn goes into a shared **brain**: a folder of Markdown notes you can open as an [Obsidian](https://obsidian.md) vault.
+
+```
+ you ──task──▶ Claude plans ──baton──▶ Codex reviews the plan
+                                            │ blocking findings? back to Claude (capped)
+                                            ▼
+               Claude reviews the code ◀──baton── Codex builds (own git worktree)
+                    │ blocking findings? back to Codex (capped)
+                    ▼
+                  done: changes waiting on a branch for you
+```
+
+## Why
+
+Tools like Orca and Emdash run many agents side by side. Making two different agents work on **one** task together is still done by hand: you copy the plan from one window to the other, paste review comments back, and re-explain decisions every time. ai-connectors does that relay for you, and adds what the hand-made version lacks:
+
+- **A baton, not a chat log.** Each step ends with a structured summary (checked against a schema). The next agent gets it first, in its prompt and as `baton.md` / `baton.json` on disk.
+- **Review in both directions, plans included.** Codex can review Claude's plan, Claude can review Codex's code, or any mix you set in `ai-connectors.yaml`.
+- **A budget on every loop.** Findings are `blocking` or `minor`. The loop stops when no blocking findings are left, or at `maxRounds` (default 2), so a review loop can't quietly use up your plan.
+- **Swap on limits.** When one agent reports a usage limit, the other picks up the baton. If both are out, the run pauses and `ai-connectors resume` continues it later.
+- **Its own worktree.** The building agent works on an `ai-connectors/<run>` branch in a separate git worktree, never in your checkout.
+- **One set of instructions.** `ai-connectors init` makes `AGENTS.md` the source and a `CLAUDE.md` that imports it, so the two agents stop drifting apart.
+
+## Requirements
+
+- Node.js 20 or newer
+- The official [Claude Code](https://code.claude.com/docs) CLI (`claude`) and [Codex](https://developers.openai.com/codex) CLI (`codex`), installed and signed in
+- git (optional, but needed for the separate worktree)
+
+ai-connectors only starts the official CLIs on your machine. It never reads, stores or forwards your login tokens. Check each provider's current terms for how you may use your subscription or API key with automation.
+
+## Quick start
+
+```sh
+# not on npm yet: install from source
+git clone https://github.com/majeranoL/ai-connectors.git && cd ai-connectors && npm install && npm run build && npm link
+
+cd your-project
+ai-connectors init          # ai-connectors.yaml, AGENTS.md + CLAUDE.md, and the brain
+ai-connectors doctor        # checks claude, codex, git and the recipe
+ai-connectors run "Add rate limiting to the login endpoint" --office
+```
+
+`--office` prints a local address (http://127.0.0.1:4317). Open it to watch the run.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `ai-connectors init [--vault <path>]` | Writes `ai-connectors.yaml`, sets up `AGENTS.md`/`CLAUDE.md`, creates the brain. `--vault` points the brain at an existing Obsidian vault. |
+| `ai-connectors run "<task>"` | Runs the recipe. `--max-rounds <n>` caps review rounds, `--no-swap` pauses instead of swapping on limits, `--office` opens the office view. |
+| `ai-connectors status [run]` | Lists runs, or shows one: phase, round, steps, cost, open findings, branch. |
+| `ai-connectors resume [run]` | Continues a paused, failed or stopped run. `--extra-rounds <n>` gives a stopped run more review rounds. |
+| `ai-connectors office [--port <n>]` | Opens the AI Office for this repo. It only reads run files, so it can watch a run started in another terminal. |
+| `ai-connectors doctor` | Checks both CLIs, git and the recipe. |
+
+## The recipe: `ai-connectors.yaml`
+
+```yaml
+version: 1
+phases:
+  - name: plan
+    kind: plan          # the author only reads the repo and writes a plan
+    author: claude
+    reviewer: codex     # leave out (or null) to skip review
+    maxRounds: 2
+  - name: build
+    kind: build         # the author edits files, in its own worktree
+    author: codex
+    reviewer: claude
+    maxRounds: 2
+    worktree: true
+swapOnLimit: true
+test: npm test          # the author is asked to run it; Claude may run it without asking
+agents:
+  claude: { model: null, extraArgs: [], timeoutMinutes: 30 }
+  codex: { model: null, extraArgs: [], timeoutMinutes: 30 }
+brain:
+  vault: null           # e.g. ~/Documents/Obsidian/Work. Default: .ai-connectors/brain
+  folder: AI Office
+  memoryBudget: 12000   # characters of memory notes put in each prompt
+```
+
+Swap the agents around, drop a review, or add phases (for example a second `plan` phase for a design review).
+
+## What each agent may do
+
+| Step | Claude Code | Codex |
+| --- | --- | --- |
+| Plan, any review | Read, Grep, Glob and read-only `git` commands. Edit and Write are blocked. | `--sandbox read-only` |
+| Build, fix | Edits accepted automatically, plus your `test` command. Nothing else in the shell. | `--sandbox workspace-write` |
+
+Each agent keeps its own session across the run (`--resume` for Claude, `codex exec resume` for Codex), so it remembers its own earlier steps. The baton is how it learns what the other one did.
+
+## The baton
+
+Every step updates `.ai-connectors/runs/<run>/`:
+
+```
+run.json        the run's state, used by status and resume
+baton.json      the shared record, checked with zod
+baton.md        the same record for people
+plan.md         the latest plan
+steps/*.json    each step's raw answer
+log.jsonl       every event, which the office view reads
+```
+
+```json
+{
+  "goal": "Add rate limiting to the login endpoint",
+  "phase": "build", "role": "review", "round": 1, "agent": "claude",
+  "decisions": ["Use the existing Redis client", "Limit by IP and by email"],
+  "filesChanged": ["src/auth/login.ts", "src/auth/login.test.ts"],
+  "tests": { "command": "npm test", "passed": true },
+  "openFindings": [{ "severity": "blocking", "file": "src/auth/login.ts", "note": "The limit resets on every deploy" }],
+  "next": "Fix the 1 blocking finding below."
+}
+```
+
+Files changed in a build come from `git`, not only from what the agent says it changed.
+
+## The brain (Obsidian)
+
+The brain is a folder of plain Markdown notes with YAML frontmatter and `[[wikilinks]]`, so Obsidian's graph, search and Dataview work on it. By default it lives in `.ai-connectors/brain`; open that folder as a vault, or set `brain.vault` to a vault you already use.
+
+```
+AI Office/
+  Office.md                   every run, with status and a link to its baton
+  Memory/                     notes YOU write; both agents read them before every step
+    Conventions.md
+  Decisions.md                decisions the agents made, across all runs
+  Runs/<run>/Baton.md         the baton for one run, linked to its plan and steps
+  Runs/<run>/Plan.md
+  Runs/<run>/Steps/01 plan author (claude).md …
+```
+
+Put how you like things done in `Memory/` ("use pnpm", "never touch the billing module"). Both agents get it, along with the latest entries from `Decisions.md`, so a decision made in one run carries into the next.
+
+## The AI Office
+
+`ai-connectors office` (or `run --office`) serves a single page on 127.0.0.1. Claude and Codex sit at desks; the baton slides to whoever is working; a whiteboard shows the phase and review round; the feed lists every hand-off, summary and finding; the stats show Claude's reported cost and Codex's token use. It has no dependencies and makes no requests beyond its own local API.
+
+## Status
+
+This is version 0.1. What is solid:
+
+- The hand-off loop, round cap, limit swap, pause and resume, worktrees, the brain and the office, covered by 39 tests, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
+
+What to know:
+
+- The adapters follow each CLI's documented headless output (`claude -p --output-format json --json-schema`, and `codex exec --json --output-schema`). They have not yet been run against live CLIs in CI, because that would spend real usage. If a CLI's output changes, `test/fixtures` is where to update the samples.
+- Usage limits are spotted from the CLIs' error messages, which is best-effort.
+- Codex reports tokens, not dollars, so the office shows tokens for Codex.
+
+## Roadmap
+
+1. An MCP server (`connectors_handoff`, `connectors_review`) so either agent can call the other from inside its own session.
+2. A Claude Code plugin with `/ai-connectors` commands.
+3. A Codex adapter on `codex app-server` for streaming progress into the office.
+4. A richer office view in React, with live agent output.
+5. A recipe gallery: "second opinion on a PR", "refactor with a reviewer", "write tests first".
+
+## Development
+
+```sh
+npm install
+npm run build
+npm test          # builds, then runs the tests
+npm run typecheck
+```
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Contributions are accepted under the Developer Certificate of Origin: sign off your commits with `git commit -s`.
+
+## License
+
+[Apache-2.0](LICENSE)

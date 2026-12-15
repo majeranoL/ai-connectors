@@ -1,0 +1,153 @@
+import { appendFile, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { renderBatonMarkdown } from "./baton.js";
+import type { Recipe } from "./recipe.js";
+import type { AgentName, Baton, Finding, Role } from "./schemas.js";
+
+export type RunStatus = "running" | "done" | "stopped" | "paused" | "failed";
+
+export interface RunState {
+  id: string;
+  task: string;
+  repoDir: string;
+  createdAt: string;
+  updatedAt: string;
+  status: RunStatus;
+  /** Why the run stopped, paused or failed. */
+  reason: string | null;
+  recipe: Recipe;
+  phaseIndex: number;
+  stage: Role;
+  round: number;
+  /** Number of steps finished so far. */
+  step: number;
+  sessions: Partial<Record<AgentName, string>>;
+  /** Agents that reported a usage limit during this run. */
+  exhausted: AgentName[];
+  cost: Record<AgentName, { usd: number; tokens: number; steps: number }>;
+  worktree: { path: string; branch: string; base: string } | null;
+  baton: Baton;
+}
+
+export type RunEvent = { at: string; run: string } & (
+  | { type: "run.started"; task: string }
+  | { type: "run.resumed" }
+  | { type: "step.started"; step: number; phase: string; role: Role; agent: AgentName; round: number }
+  | {
+      type: "step.finished";
+      step: number;
+      phase: string;
+      role: Role;
+      agent: AgentName;
+      round: number;
+      summary: string;
+      findings?: Finding[];
+    }
+  | { type: "handoff"; from: AgentName; to: AgentName; phase: string; note: string }
+  | { type: "swap"; from: AgentName; to: AgentName; reason: string }
+  | { type: "retry"; agent: AgentName; reason: string }
+  | { type: "run.finished"; status: RunStatus; reason: string | null }
+);
+
+/** Distributes Omit over a union, so each event variant keeps its own fields. */
+export type NewRunEvent = RunEvent extends infer E ? (E extends RunEvent ? Omit<E, "at" | "run"> : never) : never;
+
+export const STATE_DIR = ".ai-connectors";
+
+export function runsDir(repoDir: string): string {
+  return join(repoDir, STATE_DIR, "runs");
+}
+
+export function runDir(repoDir: string, id: string): string {
+  return join(runsDir(repoDir), id);
+}
+
+async function writeAtomic(path: string, content: string): Promise<void> {
+  const tmp = `${path}.${process.pid}.tmp`;
+  await writeFile(tmp, content);
+  await rename(tmp, path);
+}
+
+export function makeRunId(task: string, now = new Date()): string {
+  const stamp = now.toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
+  const slug = task
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40)
+    .replace(/-+$/g, "");
+  return slug ? `${stamp}-${slug}` : stamp;
+}
+
+export class RunStore {
+  constructor(readonly repoDir: string) {}
+
+  dir(id: string): string {
+    return runDir(this.repoDir, id);
+  }
+
+  async init(id: string): Promise<void> {
+    await mkdir(join(this.dir(id), "steps"), { recursive: true });
+    const ignore = join(this.repoDir, STATE_DIR, ".gitignore");
+    if (!existsSync(ignore)) await writeFile(ignore, "worktrees/\nbrain/.obsidian/\n");
+  }
+
+  async save(state: RunState): Promise<void> {
+    const dir = this.dir(state.id);
+    await writeAtomic(join(dir, "run.json"), JSON.stringify(state, null, 2) + "\n");
+    await writeAtomic(join(dir, "baton.json"), JSON.stringify(state.baton, null, 2) + "\n");
+    await writeAtomic(join(dir, "baton.md"), renderBatonMarkdown(state.baton));
+    if (state.baton.plan) await writeAtomic(join(dir, "plan.md"), state.baton.plan + "\n");
+  }
+
+  async saveStep(id: string, step: number, phase: string, role: Role, agent: AgentName, output: unknown): Promise<string> {
+    const name = `${String(step).padStart(2, "0")}-${phase}-${role}-${agent}.json`;
+    await writeFile(join(this.dir(id), "steps", name), JSON.stringify(output, null, 2) + "\n");
+    return name;
+  }
+
+  async event(id: string, ev: NewRunEvent): Promise<RunEvent> {
+    const full = { at: new Date().toISOString(), run: id, ...ev } as RunEvent;
+    await appendFile(join(this.dir(id), "log.jsonl"), JSON.stringify(full) + "\n");
+    return full;
+  }
+
+  async load(id: string): Promise<RunState> {
+    const path = join(this.dir(id), "run.json");
+    if (!existsSync(path)) throw new Error(`No run called "${id}" in ${runsDir(this.repoDir)}`);
+    return JSON.parse(await readFile(path, "utf8")) as RunState;
+  }
+
+  async events(id: string): Promise<RunEvent[]> {
+    const path = join(this.dir(id), "log.jsonl");
+    if (!existsSync(path)) return [];
+    const text = await readFile(path, "utf8");
+    return text
+      .split("\n")
+      .filter((l) => l.trim())
+      .flatMap((l) => {
+        try {
+          return [JSON.parse(l) as RunEvent];
+        } catch {
+          return [];
+        }
+      });
+  }
+
+  /** All runs, newest first. */
+  async list(): Promise<RunState[]> {
+    const dir = runsDir(this.repoDir);
+    if (!existsSync(dir)) return [];
+    const ids = (await readdir(dir, { withFileTypes: true })).filter((d) => d.isDirectory()).map((d) => d.name);
+    const states: RunState[] = [];
+    for (const id of ids) {
+      try {
+        states.push(await this.load(id));
+      } catch {
+        // half-written run; skip
+      }
+    }
+    return states.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+}

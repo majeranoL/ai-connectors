@@ -1,0 +1,108 @@
+import { readFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
+import { z } from "zod";
+import { AgentName } from "./schemas.js";
+
+export const Phase = z
+  .object({
+    name: z.string().min(1),
+    /** plan: the author only reads the repo and writes a plan. build: the author edits files. */
+    kind: z.enum(["plan", "build"]),
+    author: AgentName,
+    /** Leave out to skip review for this phase. */
+    reviewer: AgentName.nullable().default(null),
+    /** Cap on review rounds. The loop also stops as soon as no blocking findings are left. */
+    maxRounds: z.number().int().min(1).max(10).default(2),
+    /** Build in a separate git worktree and branch (git repos only). */
+    worktree: z.boolean().default(true),
+  })
+  .strict();
+export type Phase = z.infer<typeof Phase>;
+
+export const AgentSettings = z
+  .object({
+    model: z.string().nullable().default(null),
+    /** Extra CLI arguments, added as given. */
+    extraArgs: z.array(z.string()).default([]),
+    /** Kill a step that runs longer than this. */
+    timeoutMinutes: z.number().positive().default(30),
+  })
+  .strict();
+export type AgentSettings = z.infer<typeof AgentSettings>;
+
+export const BrainSettings = z
+  .object({
+    /** Path to an Obsidian vault. Defaults to .ai-connectors/brain, which you can open as a vault. */
+    vault: z.string().nullable().default(null),
+    /** Folder inside the vault that ai-connectors owns. */
+    folder: z.string().default("AI Office"),
+    /** How many characters of shared memory notes to put in each prompt. */
+    memoryBudget: z.number().int().min(0).default(12000),
+  })
+  .strict();
+export type BrainSettings = z.infer<typeof BrainSettings>;
+
+export const Recipe = z
+  .object({
+    version: z.literal(1).default(1),
+    phases: z.array(Phase).min(1),
+    /** When one agent reports a usage limit, give its work to the other agent. */
+    swapOnLimit: z.boolean().default(true),
+    /** Test command the author is asked to run (and that Claude is allowed to run). */
+    test: z.string().nullable().default(null),
+    agents: z
+      .object({
+        claude: AgentSettings.default(AgentSettings.parse({})),
+        codex: AgentSettings.default(AgentSettings.parse({})),
+      })
+      .strict()
+      .default({ claude: AgentSettings.parse({}), codex: AgentSettings.parse({}) }),
+    brain: BrainSettings.default(BrainSettings.parse({})),
+  })
+  .strict();
+export type Recipe = z.infer<typeof Recipe>;
+
+export const RECIPE_FILE = "ai-connectors.yaml";
+
+/** Plan with Claude, review with Codex, build with Codex, review with Claude. */
+export function defaultRecipe(): Recipe {
+  return Recipe.parse({
+    phases: [
+      { name: "plan", kind: "plan", author: "claude", reviewer: "codex", maxRounds: 2 },
+      { name: "build", kind: "build", author: "codex", reviewer: "claude", maxRounds: 2 },
+    ],
+  });
+}
+
+export class RecipeError extends Error {}
+
+export function parseRecipe(text: string, source = RECIPE_FILE): Recipe {
+  let raw: unknown;
+  try {
+    raw = parseYaml(text);
+  } catch (err) {
+    throw new RecipeError(`${source}: not valid YAML (${(err as Error).message})`);
+  }
+  const result = Recipe.safeParse(raw ?? {});
+  if (!result.success) {
+    const lines = result.error.issues.map((i) => `  - ${i.path.join(".") || "(root)"}: ${i.message}`);
+    throw new RecipeError(`${source} has problems:\n${lines.join("\n")}`);
+  }
+  return result.data;
+}
+
+export async function loadRecipe(dir: string, file?: string): Promise<Recipe> {
+  const path = file ?? join(dir, RECIPE_FILE);
+  if (!file && !existsSync(path)) return defaultRecipe();
+  return parseRecipe(await readFile(path, "utf8"), path);
+}
+
+export function recipeToYaml(recipe: Recipe): string {
+  const header =
+    "# ai-connectors recipe: who plans, who builds, who reviews.\n" +
+    "# Each phase: an author does the work, a reviewer checks it, and the loop\n" +
+    "# stops when no blocking findings are left or maxRounds is reached.\n";
+  return header + stringifyYaml(recipe);
+}

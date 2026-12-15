@@ -1,0 +1,143 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { ClaudeAdapter, parseClaudeOutput } from "../src/adapters/claude.js";
+import { CodexAdapter, parseCodexOutput } from "../src/adapters/codex.js";
+import type { Exec } from "../src/adapters/process.js";
+import { extractJson, looksLikeLimit, type StepRequest } from "../src/adapters/types.js";
+
+// These samples follow the documented output formats of both CLIs.
+// They are hand-written, not recorded from live runs.
+const fixture = (name: string) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
+
+const req = (over: Partial<StepRequest> = {}): StepRequest => ({
+  prompt: "Do it",
+  cwd: "/repo",
+  access: "read",
+  schema: { type: "object" },
+  ...over,
+});
+
+function recordingExec(stdout: string, code = 0, stderr = ""): { exec: Exec; calls: Array<{ cmd: string; args: string[]; schema?: string }> } {
+  const calls: Array<{ cmd: string; args: string[]; schema?: string }> = [];
+  const exec: Exec = async (cmd, args) => {
+    const i = args.indexOf("--output-schema");
+    const schemaPath = i >= 0 ? args[i + 1] : undefined;
+    calls.push({ cmd, args, schema: schemaPath ? readFileSync(schemaPath, "utf8") : undefined });
+    return { code, stdout, stderr, timedOut: false };
+  };
+  return { exec, calls };
+}
+
+describe("Claude adapter", () => {
+  it("runs read-only steps without edit tools and passes the schema and session", () => {
+    const args = new ClaudeAdapter().buildArgs(req({ sessionId: "s-1" }));
+    expect(args.slice(0, 5)).toEqual(["-p", "Do it", "--output-format", "json", "--json-schema"]);
+    expect(args).toContain("--resume");
+    expect(args[args.indexOf("--resume") + 1]).toBe("s-1");
+    expect(args).toContain("--disallowedTools");
+    expect(args).not.toContain("--permission-mode");
+  });
+
+  it("lets write steps edit files and run only the test command", () => {
+    const args = new ClaudeAdapter({ settings: { model: "opus", extraArgs: ["--verbose"] } }).buildArgs(
+      req({ access: "write", allowedCommands: ["npm test"] }),
+    );
+    expect(args).toContain("acceptEdits");
+    expect(args).toContain("Bash(npm test:*)");
+    expect(args).not.toContain("Bash");
+    expect(args.slice(-3)).toEqual(["--model", "opus", "--verbose"]);
+  });
+
+  it("reads structured output, session and cost", async () => {
+    const { exec } = recordingExec(fixture("claude-success.json"));
+    const out = await new ClaudeAdapter({ exec }).run(req());
+    expect(out).toEqual({
+      kind: "ok",
+      sessionId: "7f3c2a10-5b1e-4c55-9f0e-2d7b8c1a9e44",
+      costUsd: 0.0412,
+      output: { summary: "Reviewed the plan.", findings: [] },
+    });
+  });
+
+  it("falls back to JSON in the result text", () => {
+    const out = parseClaudeOutput(JSON.stringify({ type: "result", subtype: "success", result: 'Here:\n```json\n{"a":1}\n```', session_id: "s" }), "", 0);
+    expect(out).toMatchObject({ kind: "ok", output: { a: 1 } });
+  });
+
+  it("reports a usage limit so the runner can swap", () => {
+    const out = parseClaudeOutput(fixture("claude-limit.json"), "", 1);
+    expect(out.kind).toBe("limit");
+  });
+
+  it("reports other errors as errors", () => {
+    expect(parseClaudeOutput("", "Error: not logged in", 1)).toEqual({ kind: "error", message: "Error: not logged in" });
+  });
+
+  it("explains when the CLI isn't installed", async () => {
+    const exec: Exec = async () => ({ code: null, stdout: "", stderr: "", timedOut: false, spawnError: "spawn claude ENOENT" });
+    const out = await new ClaudeAdapter({ exec }).run(req());
+    expect(out.kind).toBe("error");
+    expect(out.kind === "error" && out.message).toContain("Is Claude Code installed?");
+  });
+});
+
+describe("Codex adapter", () => {
+  it("puts options before resume and writes the schema to a file", async () => {
+    const { exec, calls } = recordingExec(fixture("codex-success.jsonl"));
+    await new CodexAdapter({ exec }).run(req({ access: "write", sessionId: "t-9", schema: { type: "object", title: "S" } }));
+    const args = calls[0]!.args;
+    expect(args[0]).toBe("exec");
+    expect(args).toContain("--json");
+    expect(args[args.indexOf("--sandbox") + 1]).toBe("workspace-write");
+    expect(args[args.indexOf("-C") + 1]).toBe("/repo");
+    expect(args.slice(-3)).toEqual(["resume", "t-9", "Do it"]);
+    expect(args.indexOf("--sandbox")).toBeLessThan(args.indexOf("resume"));
+    expect(JSON.parse(calls[0]!.schema!)).toEqual({ type: "object", title: "S" });
+  });
+
+  it("uses the read-only sandbox for read steps", () => {
+    const args = new CodexAdapter().buildArgs(req(), "/tmp/s.json");
+    expect(args[args.indexOf("--sandbox") + 1]).toBe("read-only");
+    expect(args).not.toContain("resume");
+    expect(args.at(-1)).toBe("Do it");
+  });
+
+  it("reads the thread id, the last agent message and token use", () => {
+    const out = parseCodexOutput(fixture("codex-success.jsonl"), "", 0);
+    expect(out).toEqual({
+      kind: "ok",
+      sessionId: "0199a213-81c0-7800-8aa1-bbab2a035a53",
+      tokens: 26000,
+      output: { summary: "Built it.", plan: null, decisions: [], filesChanged: ["src/a.ts"], tests: { command: "npm test", passed: true }, openQuestions: [], next: "Review" },
+    });
+  });
+
+  it("reports a usage limit from a failed turn", () => {
+    expect(parseCodexOutput(fixture("codex-limit.jsonl"), "", 1)).toMatchObject({ kind: "limit", sessionId: "0199a213-0000-7000-8000-000000000001" });
+  });
+
+  it("reports a non-JSON answer as an error", () => {
+    const stdout = [
+      JSON.stringify({ type: "thread.started", thread_id: "t" }),
+      JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "All done!" } }),
+      JSON.stringify({ type: "turn.completed", usage: { input_tokens: 1, output_tokens: 1 } }),
+    ].join("\n");
+    expect(parseCodexOutput(stdout, "", 0)).toMatchObject({ kind: "error", sessionId: "t" });
+  });
+});
+
+describe("helpers", () => {
+  it("spots usage-limit messages and nothing else", () => {
+    expect(looksLikeLimit("Claude AI usage limit reached|1734200000")).toBe(true);
+    expect(looksLikeLimit("429 Too Many Requests")).toBe(true);
+    expect(looksLikeLimit("You've hit your limit · resets 5pm")).toBe(true);
+    expect(looksLikeLimit("TypeError: cannot read properties of undefined")).toBe(false);
+  });
+
+  it("extracts JSON from fenced or surrounded text", () => {
+    expect(extractJson('{"a":1}')).toEqual({ a: 1 });
+    expect(extractJson('text\n```json\n{"b":2}\n```')).toEqual({ b: 2 });
+    expect(extractJson('Sure! {"c":3} hope that helps')).toEqual({ c: 3 });
+    expect(extractJson("no json")).toBeUndefined();
+  });
+});
