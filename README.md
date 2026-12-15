@@ -80,8 +80,8 @@ phases:
 swapOnLimit: true
 test: npm test          # the author is asked to run it; Claude may run it without asking
 agents:
-  claude: { model: null, extraArgs: [], timeoutMinutes: 30, budgetTokens: null, budgetUsd: null }
-  codex: { model: null, extraArgs: [], timeoutMinutes: 30, budgetTokens: null, budgetUsd: null }
+  claude: { model: null, extraArgs: [], timeoutMinutes: 30, budgetTokens: null, budgetUsd: null, helpers: 0, subagents: null }
+  codex: { model: null, extraArgs: [], timeoutMinutes: 30, budgetTokens: null, budgetUsd: null, helpers: 0, subagents: null }
 usage:
   warnAt: 80            # warn when an agent passes this % of its limit or budget
   swapAt: 95            # hand the next step to the other agent past this %; null turns it off
@@ -101,6 +101,33 @@ Swap the agents around, drop a review, or add phases (for example a second `plan
 | Build, fix | Edits accepted automatically, plus your `test` command. Nothing else in the shell. | `--sandbox workspace-write` |
 
 Each agent keeps its own session across the run (`--resume` for Claude, `codex exec resume` for Codex), so it remembers its own earlier steps. The baton is how it learns what the other one did.
+
+## More agents per side
+
+Each side can work as a small team instead of one agent. There are two separate switches, and it's worth knowing which is which.
+
+### `helpers: 0`, `1` or `2`: extra sessions that ai-connectors runs
+
+Each helper is another `claude -p` or `codex exec` session, started by ai-connectors at the same time as that side's lead, with its own desk in the office.
+
+- **Reviews.** The lead and its helpers review the same work at once, read-only. Each is asked to look hardest at one thing: the lead at correctness, helper 2 at tests and edge cases, helper 3 at safety and error handling (for a plan: whether it solves the task, missing steps, then risk). Their findings are merged, duplicates dropped, and the baton gets one review.
+- **Split builds.** When the builder has helpers, the plan author is asked to split the plan into `parts` that touch different files, or to say it can't be split safely. The lead builds part 1 in the run's worktree while each helper builds its part in its own worktree (`.ai-connectors/worktrees/<run>--part-<n>`). Each helper's changes come back as a patch (kept in `.ai-connectors/runs/<run>/parts/`) and are applied to the run's worktree. A patch that won't apply cleanly, or a part a helper couldn't finish, is left to the lead, which joins everything, runs the tests and writes the one baton entry the reviewer reads. Fixes after review are done by the lead alone.
+- **When a helper fails**, the run carries on without it and the feed says so. Helpers sit out once their side is near its limit (`swapAt`) or out of usage.
+- **Sessions.** Only leads resume their own session between steps. Helpers start fresh each time and work from the baton.
+
+### `subagents: null`, `true` or `false`: the CLI's own subagents
+
+Both CLIs can start subagents inside a single step on their own. `null` leaves that to the CLI's defaults.
+
+- **Claude Code** runs subagents through its `Agent` tool (called `Task` before 2.1.63). `true` allows that tool in every step, including read-only ones; `false` blocks it with `--disallowedTools Agent`. When Claude uses it, the step's summary says how many subagents it started.
+- **Codex** has subagents on by default. `false` turns them off with `-c agents.enabled=false`; there is nothing to turn on. ai-connectors can't count Codex's subagents.
+
+### What's real and what's limited
+
+- **More agents use your limits faster.** Claude Code's docs say subagent requests count toward the same usage limits as the main conversation, and every helper is a full session on the same account. Plan limits belong to the account, so a side's percentage is shared by its lead and helpers and climbs faster with each one. `status` shows each desk's own share of the cost.
+- **Codex subagents in `codex exec`.** Codex's docs describe subagents in the app, CLI and IDE, but don't say whether `codex exec` uses them, or how they count toward plan limits.
+- **Split builds depend on the plan.** If parts touch the same files their patches clash, and the lead has to join them by hand. Two helpers is the cap, because more parallel edits mostly mean more clashes.
+- **Not run against the real CLIs yet.** Helpers and subagent switches are covered by tests with stand-in agents, like the rest of the project.
 
 ## The baton
 
@@ -175,6 +202,7 @@ The readings update after each step, since that's when the CLIs report them. `ai
 - **The brain** in the middle stands for your Obsidian notes. When a step finishes, a spark flies from that agent's desk into it.
 - **The whiteboard** has a sticky note per phase: green when done, yellow for the current one.
 - **The desk light** next to each agent turns from green to amber to red as they near their limit.
+- **Helpers** get their own desks when a side has them: the first next to its lead, the second in the front row. Their tags are smaller and show the side's shared usage.
 - **The side panel** shows where the run stands, a usage card for each agent, and every hand-off, summary, finding and usage warning.
 
 Drag to turn the room, scroll or use the buttons to zoom, and press Reset view to go back. Arrow keys and +/- work when the room has focus. The office is drawn on a plain canvas by about 700 lines of code in `src/office/scene.ts`, so it needs no 3D library, no download and no network beyond its own local API. The look was inspired by the 3D office in [O2San Base Install](https://github.com/elronnaranja/O2San-Base-Install); no code or assets were copied from it.
@@ -183,7 +211,7 @@ Drag to turn the room, scroll or use the buttons to zoom, and press Reset view t
 
 This is version 0.1. What is solid:
 
-- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, the brain and the office, covered by 64 tests, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
+- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, helper agents and split builds, the brain and the office, covered by 75 tests, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
 
 What to know:
 

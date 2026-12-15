@@ -27,6 +27,8 @@ export type StepOutcome =
       output: unknown;
       costUsd?: number | undefined;
       tokens?: number | undefined;
+      /** Built-in subagents the step started, where the CLI's output shows them. */
+      subagents?: number | undefined;
     } & WithLimits)
   | ({ kind: "limit"; message: string; sessionId?: string | undefined } & WithLimits)
   | ({ kind: "error"; message: string; sessionId?: string | undefined } & WithLimits);

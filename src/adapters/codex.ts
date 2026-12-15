@@ -61,6 +61,8 @@ export class CodexAdapter implements AgentAdapter {
       "--skip-git-repo-check",
     ];
     if (this.settings.model) args.push("--model", this.settings.model);
+    // Codex turns its own subagents on by default; `agents.enabled` is the documented switch.
+    if (this.settings.subagents === false) args.push("-c", "agents.enabled=false");
     args.push(...(this.settings.extraArgs ?? []));
     // Options go before `resume` so they apply to the resumed session too.
     if (req.sessionId) args.push("resume", req.sessionId);

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ClaudeAdapter, parseClaudeOutput } from "../src/adapters/claude.js";
+import { ClaudeAdapter, countClaudeSubagents, parseClaudeOutput } from "../src/adapters/claude.js";
 import { CodexAdapter, parseCodexOutput, parseCodexSessionLog, readCodexSessionLimits } from "../src/adapters/codex.js";
 import { tempDir } from "./helpers.js";
 import type { Exec } from "../src/adapters/process.js";
@@ -209,5 +209,28 @@ describe("helpers", () => {
     expect(extractJson('text\n```json\n{"b":2}\n```')).toEqual({ b: 2 });
     expect(extractJson('Sure! {"c":3} hope that helps')).toEqual({ c: 3 });
     expect(extractJson("no json")).toBeUndefined();
+  });
+});
+
+describe("built-in subagents", () => {
+  it("lets Claude use its Agent tool when subagents is on, and blocks it when off", () => {
+    const on = new ClaudeAdapter({ settings: { subagents: true } }).buildArgs(req());
+    expect(on.slice(on.indexOf("--allowedTools"), on.indexOf("--disallowedTools"))).toContain("Agent");
+    const off = new ClaudeAdapter({ settings: { subagents: false } }).buildArgs(req({ access: "write" }));
+    expect(off.slice(off.indexOf("--disallowedTools"))).toContain("Agent");
+    expect(off.slice(off.indexOf("--allowedTools"), off.indexOf("--disallowedTools"))).not.toContain("Agent");
+    const unset = new ClaudeAdapter().buildArgs(req({ access: "write" }));
+    expect(unset.join(" ")).not.toContain("Agent");
+  });
+
+  it("turns Codex subagents off only when asked", () => {
+    const off = new CodexAdapter({ settings: { subagents: false } }).buildArgs(req(), "/tmp/s.json");
+    expect(off.join(" ")).toContain("-c agents.enabled=false");
+    expect(new CodexAdapter().buildArgs(req(), "/tmp/s.json").join(" ")).not.toContain("agents.enabled");
+  });
+
+  it("counts the subagents Claude started in a step", () => {
+    const msg = (name: string) => ({ type: "assistant", message: { content: [{ type: "tool_use", name }] } });
+    expect(countClaudeSubagents([msg("Agent"), msg("Task"), msg("Read"), { type: "result" }] as never)).toBe(2);
   });
 });

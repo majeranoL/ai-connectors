@@ -12,6 +12,7 @@ import {
 
 const READ_TOOLS = ["Read", "Grep", "Glob", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git status:*)", "Bash(git show:*)"];
 const EDIT_TOOLS = ["Edit", "Write", "MultiEdit", "NotebookEdit"];
+const SUBAGENT_TOOL = "Agent";
 
 export interface ClaudeAdapterOptions {
   command?: string;
@@ -41,11 +42,16 @@ export class ClaudeAdapter implements AgentAdapter {
   buildArgs(req: StepRequest): string[] {
     const args = ["-p", req.prompt, "--output-format", "stream-json", "--verbose", "--json-schema", JSON.stringify(req.schema)];
     if (req.sessionId) args.push("--resume", req.sessionId);
+    // Claude Code's own subagents run through the Agent tool (called Task before 2.1.63).
+    const sub = this.settings.subagents;
+    const allowSub = sub === true ? [SUBAGENT_TOOL] : [];
+    const denySub = sub === false ? [SUBAGENT_TOOL] : [];
     if (req.access === "read") {
-      args.push("--allowedTools", ...READ_TOOLS, "--disallowedTools", ...EDIT_TOOLS);
+      args.push("--allowedTools", ...READ_TOOLS, ...allowSub, "--disallowedTools", ...EDIT_TOOLS, ...denySub);
     } else {
       const commands = (req.allowedCommands ?? []).map((c) => `Bash(${c}:*)`);
-      args.push("--permission-mode", "acceptEdits", "--allowedTools", ...READ_TOOLS, ...EDIT_TOOLS, ...commands);
+      args.push("--permission-mode", "acceptEdits", "--allowedTools", ...READ_TOOLS, ...EDIT_TOOLS, ...commands, ...allowSub);
+      if (denySub.length) args.push("--disallowedTools", ...denySub);
     }
     if (this.settings.model) args.push("--model", this.settings.model);
     args.push(...(this.settings.extraArgs ?? []));
@@ -100,6 +106,17 @@ interface RateLimitInfo {
 
 interface ClaudeMessage extends ClaudeResult {
   rate_limit_info?: RateLimitInfo;
+  message?: { content?: Array<{ type?: string; name?: string }> };
+}
+
+/** Count the subagents Claude started: Agent (or the older Task) tool calls in the stream. */
+export function countClaudeSubagents(messages: ClaudeMessage[]): number {
+  let n = 0;
+  for (const m of messages) {
+    if (m.type !== "assistant" || !Array.isArray(m.message?.content)) continue;
+    for (const c of m.message.content) if (c?.type === "tool_use" && (c.name === "Agent" || c.name === "Task")) n++;
+  }
+  return n;
 }
 
 /** Fold Claude Code's rate_limit_event messages into one reading (newest value per window wins). */
@@ -176,5 +193,14 @@ export function parseClaudeOutput(stdout: string, stderr: string, code: number |
   if (output === undefined) {
     return { kind: "error", message: "Claude Code did not return structured output.", sessionId, limits };
   }
-  return { kind: "ok", output, sessionId, costUsd: parsed.total_cost_usd, tokens: tokensOf(parsed), limits };
+  const subagents = countClaudeSubagents(messages);
+  return {
+    kind: "ok",
+    output,
+    sessionId,
+    costUsd: parsed.total_cost_usd,
+    tokens: tokensOf(parsed),
+    limits,
+    ...(subagents ? { subagents } : {}),
+  };
 }

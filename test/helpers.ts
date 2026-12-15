@@ -25,6 +25,7 @@ export function work(partial: Partial<WorkReport> = {}): WorkReport {
   return {
     summary: "Did the work.",
     plan: null,
+    parts: null,
     decisions: [],
     filesChanged: [],
     tests: { command: null, passed: null },

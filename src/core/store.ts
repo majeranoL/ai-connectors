@@ -3,8 +3,14 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { renderBatonMarkdown } from "./baton.js";
 import type { Recipe } from "./recipe.js";
-import type { AgentName, Baton, Finding, Role } from "./schemas.js";
+import type { AgentName, Baton, Finding, Part, Role } from "./schemas.js";
 import type { LimitReading, UsageLevel } from "./usage.js";
+
+export interface JoinInfo {
+  built: Array<{ title: string; who: string; summary: string }>;
+  leftToJoin: Array<{ title: string; patch: string }>;
+  notBuilt: Array<{ title: string; reason: string }>;
+}
 
 export type RunStatus = "running" | "done" | "stopped" | "paused" | "failed";
 
@@ -33,12 +39,23 @@ export interface RunState {
   usageWarned?: Partial<Record<AgentName, UsageLevel>>;
   worktree: { path: string; branch: string; base: string } | null;
   baton: Baton;
+  /** The latest plan's parts, for a build split across helpers. */
+  parts?: Part[] | null;
+  /** Set after a split build, until the lead's joining step has run. */
+  join?: JoinInfo | null;
+  /** What each desk spent, keyed like "claude#1" (the lead) or "codex#2" (a helper). */
+  workerCost?: Record<string, { usd: number; tokens: number; steps: number }>;
+}
+
+/** Desk number: 1 is the lead, 2 and up are helpers. */
+export function workerKey(agent: AgentName, worker = 1): string {
+  return `${agent}#${worker}`;
 }
 
 export type RunEvent = { at: string; run: string } & (
   | { type: "run.started"; task: string }
   | { type: "run.resumed" }
-  | { type: "step.started"; step: number; phase: string; role: Role; agent: AgentName; round: number }
+  | { type: "step.started"; step: number; phase: string; role: Role; agent: AgentName; round: number; worker?: number; part?: string }
   | {
       type: "step.finished";
       step: number;
@@ -48,10 +65,19 @@ export type RunEvent = { at: string; run: string } & (
       round: number;
       summary: string;
       findings?: Finding[];
+      /** 1 (or missing) is the lead; 2 and up are helpers. */
+      worker?: number;
+      /** The part of a split build this step built. */
+      part?: string;
+      /** How many of the CLI's own subagents the step used, where the CLI reports it. */
+      subagents?: number;
     }
+  | { type: "split"; agent: AgentName; phase: string; parts: Array<{ title: string; worker: number }> }
+  | { type: "helper.dropped"; agent: AgentName; worker: number; reason: string }
+  | { type: "parts.merged"; agent: AgentName; applied: string[]; left: string[] }
   | { type: "handoff"; from: AgentName; to: AgentName; phase: string; note: string }
   | { type: "swap"; from: AgentName; to: AgentName; reason: string; early?: boolean }
-  | { type: "retry"; agent: AgentName; reason: string }
+  | { type: "retry"; agent: AgentName; reason: string; worker?: number }
   | { type: "usage.warning"; agent: AgentName; percent: number; label: string; level: "warn" | "high" }
   | { type: "run.finished"; status: RunStatus; reason: string | null }
 );
@@ -107,8 +133,8 @@ export class RunStore {
     if (state.baton.plan) await writeAtomic(join(dir, "plan.md"), state.baton.plan + "\n");
   }
 
-  async saveStep(id: string, step: number, phase: string, role: Role, agent: AgentName, output: unknown): Promise<string> {
-    const name = `${String(step).padStart(2, "0")}-${phase}-${role}-${agent}.json`;
+  async saveStep(id: string, step: number, phase: string, role: Role, agent: AgentName, output: unknown, suffix = ""): Promise<string> {
+    const name = `${String(step).padStart(2, "0")}-${phase}-${role}-${agent}${suffix}.json`;
     await writeFile(join(this.dir(id), "steps", name), JSON.stringify(output, null, 2) + "\n");
     return name;
   }

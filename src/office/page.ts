@@ -43,6 +43,8 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   .lbl.agent .nm b { flex: 1; }
   .lbl.agent .has { font-size: 10px; font-weight: 700; color: #1d1405; background: #f5c542; border-radius: 4px; padding: 0 5px; }
   .lbl.agent .say { color: var(--muted); white-space: normal; font-size: 11px; margin-top: 2px; }
+  .lbl.agent.helper { min-width: 90px; max-width: 150px; font-size: 11px; padding: 3px 7px; }
+  .lbl.agent.helper .say { font-size: 10px; }
   .pc { font-weight: 700; } .pc.ok { color: var(--ok); } .pc.warn { color: var(--warn); } .pc.high { color: var(--bad); }
   .mb { height: 5px; background: #26333d; border-radius: 3px; margin: 3px 0 2px; overflow: hidden; }
   .mb i { display: block; height: 100%; background: var(--ok); transition: width .6s; } .mb i.warn { background: var(--warn); } .mb i.high { background: var(--bad); }
@@ -139,7 +141,8 @@ ${OFFICE_SCENE}
   var heard = {};
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
   function $(id) { return document.getElementById(id); }
-  function label(a) { return a === "claude" ? "Claude" : "Codex"; }
+  function label(a, worker) { return (a === "claude" ? "Claude" : "Codex") + (worker > 1 ? " " + worker : ""); }
+  function seatOf(e) { return e.worker > 1 ? e.agent + "#" + e.worker : e.agent; }
   function roleWord(role, kind) {
     if (role === "review") return kind === "plan" ? "reviewing the plan" : "reviewing the code";
     if (role === "fix") return kind === "plan" ? "revising the plan" : "fixing review findings";
@@ -179,32 +182,40 @@ ${OFFICE_SCENE}
       return '<span class="chip ' + cls + '">' + esc(p.name) + " · " + esc(label(p.author)) + (p.reviewer ? " → " + esc(label(p.reviewer)) : "") + "</span>";
     }).join("");
 
-    // Who is working right now: a step that started and has not finished.
-    var open = null;
+    // Who is working right now: steps that started and have not finished, one per desk.
+    var open = {}, lead = null;
     events.forEach(function (e) {
-      if (e.type === "step.started") open = e;
-      if (e.type === "step.finished" || e.type === "run.finished") open = null;
+      if (e.type === "step.started") { open[seatOf(e)] = e; if (!(e.worker > 1)) lead = e; }
+      if (e.type === "step.finished") { delete open[seatOf(e)]; if (!(e.worker > 1)) lead = null; }
+      if (e.type === "helper.dropped") delete open[e.agent + "#" + e.worker];
+      if (e.type === "run.finished") { open = {}; lead = null; }
     });
-    var holder = open ? open.agent : s.baton.agent;
+    var holder = lead ? lead.agent : s.baton.agent;
     if (lastHolder && lastHolder !== holder) heard[holder] = { text: "Got the baton from " + label(lastHolder), until: Date.now() + 5000 };
     lastHolder = holder;
     var lastFinished = null, beats = 0;
     events.forEach(function (e) { if (e.type === "step.finished") { lastFinished = e; beats++; } });
 
-    var agents = {};
-    ["claude", "codex"].forEach(function (a) {
-      var kind = phase ? phase.kind : "build", state = "waiting", doing = "Waiting for the baton";
+    var agents = {}, kind = phase ? phase.kind : "build";
+    function seatState(a, id) {
+      var o = open[id], state = "waiting", doing = id === a ? "Waiting for the baton" : "Waiting to help";
       if (s.exhausted.indexOf(a) >= 0) { state = "out"; doing = "Out of usage for now"; }
-      else if (open && open.agent === a && s.status === "running") { state = "working"; doing = "Busy " + roleWord(open.role, kind); }
+      else if (o && s.status === "running") { state = "working"; doing = o.part ? "Building " + o.part : "Busy " + roleWord(o.role, kind); }
       else if (s.status === "done") { state = "done"; doing = "Done for this task"; }
       var say = doing;
-      if (state === "waiting" && holder === a && heard[a] && heard[a].until > Date.now()) say = heard[a].text;
-      else if (state === "waiting" && lastFinished && lastFinished.agent === a) say = clip(lastFinished.summary, 110);
+      if (state === "waiting" && id === a && holder === a && heard[a] && heard[a].until > Date.now()) say = heard[a].text;
+      else if (state === "waiting" && lastFinished && seatOf(lastFinished) === id) say = clip(lastFinished.summary, id === a ? 110 : 60);
+      // Helpers draw on the same plan limits as their lead, so they show the side's percentage.
       var u = (data.usage || []).filter(function (v) { return v.agent === a; })[0];
-      agents[a] = { state: state, doing: doing, say: say, percent: u && u.percent != null ? u.percent : null, level: u ? u.level : "unknown" };
+      return { state: state, doing: doing, say: say, percent: u && u.percent != null ? u.percent : null, level: u ? u.level : "unknown" };
+    }
+    ["claude", "codex"].forEach(function (a) {
+      agents[a] = seatState(a, a);
+      var n = Math.min(2, (s.recipe.agents[a] && s.recipe.agents[a].helpers) || 0);
+      for (var w = 2; w <= n + 1; w++) agents[a + "#" + w] = seatState(a, a + "#" + w);
     });
     scene.update({
-      status: s.status, holder: holder, agents: agents, beats: beats, lastBy: lastFinished ? lastFinished.agent : null,
+      status: s.status, holder: holder, agents: agents, beats: beats, lastBy: lastFinished ? seatOf(lastFinished) : null,
       phaseTitle: phase ? phase.name.charAt(0).toUpperCase() + phase.name.slice(1) + (s.round ? " · review round " + s.round : "") : "All phases done",
       phases: s.recipe.phases.map(function (p, i) { return { name: p.name, state: i < s.phaseIndex ? "past" : i === s.phaseIndex ? "now" : "next" }; })
     });
@@ -256,12 +267,16 @@ ${OFFICE_SCENE}
       '<span class="who ' + esc(e.to) + '">' + esc(label(e.to)) + "</span>: " + esc(e.note) + "</li>";
     if (e.type === "swap") return "<li>" + t + esc(label(e.from)) + (e.early ? " is close to its limit (" + esc(e.reason) + "), so " : " is out of usage, so ") + esc(label(e.to)) + " takes over</li>";
     if (e.type === "usage.warning") return "<li>" + t + '<span class="who ' + esc(e.agent) + '">' + esc(label(e.agent)) + "</span> has used <b>" + esc(e.percent) + "%</b> of " + (/^your /.test(e.label) ? "" : "the ") + esc(e.label) + "</li>";
-    if (e.type === "retry") return "<li>" + t + esc(label(e.agent)) + "'s answer was malformed; asked again</li>";
+    if (e.type === "retry") return "<li>" + t + esc(label(e.agent, e.worker)) + "'s answer was malformed; asked again</li>";
+    if (e.type === "split") return "<li>" + t + '<span class="who ' + esc(e.agent) + '">' + esc(label(e.agent)) + "</span> split " + esc(e.phase) + " into " + e.parts.length + " parts: " +
+      e.parts.map(function (p) { return esc(label(e.agent, p.worker)) + " takes " + esc(p.title); }).join(", ") + "</li>";
+    if (e.type === "helper.dropped") return "<li>" + t + esc(label(e.agent, e.worker)) + " stopped (" + esc(e.reason) + ")</li>";
+    if (e.type === "parts.merged") return "<li>" + t + "Parts joined: " + e.applied.length + " applied cleanly" + (e.left.length ? ", " + esc(label(e.agent)) + " joins " + e.left.map(esc).join(", ") + " by hand" : "") + "</li>";
     if (e.type === "step.finished") {
       var f = (e.findings || []).map(function (x) {
         return '<div class="finding"><span class="sev ' + esc(x.severity) + '">' + esc(x.severity) + "</span> " + (x.file ? "<code>" + esc(x.file) + "</code> " : "") + esc(x.note) + "</div>";
       }).join("");
-      return "<li>" + t + '<span class="who ' + esc(e.agent) + '">' + esc(label(e.agent)) + "</span> " + esc(stepDone(e.role, e.phase)) + ": " + esc(e.summary) + f + "</li>";
+      return "<li>" + t + '<span class="who ' + esc(e.agent) + '">' + esc(label(e.agent, e.worker)) + "</span> " + esc(e.part ? "built " + e.part : stepDone(e.role, e.phase)) + ": " + esc(e.summary) + (e.subagents ? " (used " + e.subagents + " subagent" + (e.subagents === 1 ? "" : "s") + ")" : "") + f + "</li>";
     }
     if (e.type === "run.finished") return "<li>" + t + "<b>Run " + esc(e.status) + "</b>" + (e.reason ? ": " + esc(e.reason) : "") + "</li>";
     return "";

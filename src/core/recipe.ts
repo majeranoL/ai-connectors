@@ -32,6 +32,18 @@ export const AgentSettings = z
     budgetTokens: z.number().int().positive().nullable().default(null),
     /** Optional cap you set for one run, in US dollars (Claude reports cost; Codex does not). */
     budgetUsd: z.number().positive().nullable().default(null),
+    /**
+     * Extra sessions of this agent that ai-connectors runs next to the lead, each at its own desk.
+     * They review in parallel and, when the plan splits into parts, build parts in their own worktrees.
+     * They share the account's plan limits with the lead, so usage climbs faster.
+     */
+    helpers: z.number().int().min(0).max(2).default(0),
+    /**
+     * The CLI's own built-in subagents (Claude Code's Agent tool, Codex's subagents).
+     * true allows them, false turns them off, null leaves the CLI's default.
+     * They run inside the agent's step, so the office can't show them at a desk.
+     */
+    subagents: z.boolean().nullable().default(null),
   })
   .strict();
 export type AgentSettings = z.infer<typeof AgentSettings>;

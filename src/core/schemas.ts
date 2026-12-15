@@ -30,10 +30,20 @@ export const TestResult = z.object({
 });
 export type TestResult = z.infer<typeof TestResult>;
 
+/** One piece of a plan that a helper can build on its own, in parallel with the others. */
+export const Part = z.object({
+  title: z.string(),
+  brief: z.string(),
+  files: z.array(z.string()),
+});
+export type Part = z.infer<typeof Part>;
+
 /** What an author step (plan, build, fix) hands back. */
 export const WorkReport = z.object({
   summary: z.string(),
   plan: z.string().nullable(),
+  /** A plan split into parts that can be built at the same time; null when it isn't split. */
+  parts: z.array(Part).nullable().default(null),
   decisions: z.array(z.string()),
   filesChanged: z.array(z.string()),
   tests: TestResult,
@@ -84,5 +94,16 @@ export type Baton = z.infer<typeof Baton>;
 export function jsonSchemaFor(schema: z.ZodType): Record<string, unknown> {
   const out = z.toJSONSchema(schema, { target: "draft-7" }) as Record<string, unknown>;
   delete out["$schema"];
-  return out;
+  return stripDefaults(out) as Record<string, unknown>;
+}
+
+/** Drop "default" keywords: every field is required anyway, and strict structured outputs reject them. */
+function stripDefaults(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(stripDefaults);
+  if (node && typeof node === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(node)) if (k !== "default") out[k] = stripDefaults(v);
+    return out;
+  }
+  return node;
 }

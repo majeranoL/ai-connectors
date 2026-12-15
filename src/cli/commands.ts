@@ -9,6 +9,7 @@ import { Brain } from "../core/brain.js";
 import { gitRoot, hasCommits } from "../core/git.js";
 import { defaultRecipe, loadRecipe, RECIPE_FILE, recipeToYaml, type Recipe } from "../core/recipe.js";
 import { Runner } from "../core/runner.js";
+import { agentLabel } from "../core/prompts.js";
 import type { AgentName } from "../core/schemas.js";
 import { RunStore, STATE_DIR, type RunEvent, type RunState } from "../core/store.js";
 import { computeUsage, describeUsage, usageBar, usageForRun, usageSettings, UsageStore } from "../core/usage.js";
@@ -32,10 +33,12 @@ export function describeEvent(e: RunEvent): string | null {
       return `Resuming ${e.run}`;
     case "step.started": {
       const doing = e.role === "review" ? "reviewing" : e.role === "fix" ? "fixing" : "working on";
-      return `> ${NAME[e.agent]} is ${doing} ${e.phase}${e.round ? ` (round ${e.round})` : ""}...`;
+      const what = e.part ? `"${e.part}" (${e.phase})` : e.phase;
+      return `> ${agentLabel(e.agent, e.worker)} is ${doing} ${what}${e.round ? ` (round ${e.round})` : ""}...`;
     }
     case "step.finished": {
-      const lines = [`  ${NAME[e.agent]}: ${e.summary}`];
+      const used = e.subagents ? ` (used ${e.subagents} subagent${e.subagents === 1 ? "" : "s"})` : "";
+      const lines = [`  ${agentLabel(e.agent, e.worker)}: ${e.summary}${used}`];
       for (const f of e.findings ?? []) lines.push(`    - ${renderFinding(f).replace(/\*\*/g, "")}`);
       return lines.join("\n");
     }
@@ -48,7 +51,15 @@ export function describeEvent(e: RunEvent): string | null {
     case "usage.warning":
       return `! ${NAME[e.agent]} has used ${e.percent}% of ${e.label.startsWith("your ") ? e.label : `its ${e.label}`}.`;
     case "retry":
-      return `! ${NAME[e.agent]}'s answer didn't match the format; asking once more.`;
+      return `! ${agentLabel(e.agent, e.worker)}'s answer didn't match the format; asking once more.`;
+    case "split":
+      return `  ${NAME[e.agent]} splits ${e.phase} into ${e.parts.length} parts: ${e.parts.map((p) => `${agentLabel(e.agent, p.worker)} takes "${p.title}"`).join(", ")}`;
+    case "helper.dropped":
+      return `! ${agentLabel(e.agent, e.worker)} stopped (${e.reason}); its share goes back to ${NAME[e.agent]}.`;
+    case "parts.merged":
+      return e.left.length
+        ? `  parts joined: ${e.applied.length} applied cleanly; ${NAME[e.agent]} joins the rest by hand (${e.left.map((t) => `"${t}"`).join(", ")}).`
+        : `  parts joined: all ${e.applied.length} applied cleanly.`;
     case "run.finished":
       return e.status === "done" ? "Done." : `Run ${e.status}: ${e.reason ?? ""}`;
   }
@@ -64,6 +75,17 @@ export function describeRun(s: RunState): string {
     `  steps:   ${s.step} (Claude ${s.cost.claude.steps}, Codex ${s.cost.codex.steps})`,
     `  cost:    Claude $${s.cost.claude.usd.toFixed(2)}, Codex ${s.cost.codex.tokens.toLocaleString("en-US")} tokens`,
   ];
+  const desks = Object.entries(s.workerCost ?? {}).filter(([k]) => !k.endsWith("#1"));
+  if (desks.length) {
+    const share = Object.entries(s.workerCost ?? {})
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([k, c]) => {
+        const [agent, w] = k.split("#") as [AgentName, string];
+        const spent = agent === "claude" ? `$${c.usd.toFixed(2)}` : `${c.tokens.toLocaleString("en-US")} tokens`;
+        return `${agentLabel(agent, Number(w))} ${c.steps} step${c.steps === 1 ? "" : "s"}, ${spent}`;
+      });
+    lines.push(`  desks:   ${share.join("; ")}`);
+  }
   for (const v of usageForRun(s)) {
     lines.push(`  usage:   ${v.percent !== null ? `${usageBar(v.percent)} ` : ""}${describeUsage(v)}`);
   }

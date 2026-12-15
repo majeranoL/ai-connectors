@@ -1,9 +1,19 @@
-import { join } from "node:path";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join, join as join_ } from "node:path";
 import type { AgentAdapter } from "../adapters/types.js";
 import { applyReview, applyWork, blockingFindings, emptyBaton, type StepInfo } from "./baton.js";
 import { Brain } from "./brain.js";
-import { changedFiles, createWorktree, gitRoot, hasCommits } from "./git.js";
-import { buildPrompt } from "./prompts.js";
+import {
+  applyPatch,
+  changedFiles,
+  createPartWorktree,
+  createWorktree,
+  diffSince,
+  gitRoot,
+  hasCommits,
+  removePartWorktree,
+} from "./git.js";
+import { agentLabel, buildPrompt, type PromptContext } from "./prompts.js";
 import type { Phase, Recipe } from "./recipe.js";
 import {
   jsonSchemaFor,
@@ -11,9 +21,17 @@ import {
   ReviewReport,
   WorkReport,
   type AgentName,
+  type Finding,
+  type Part,
   type Role,
 } from "./schemas.js";
-import { makeRunId, RunStore, STATE_DIR, type NewRunEvent, type RunEvent, type RunState, type RunStatus } from "./store.js";
+import {
+  makeRunId,
+  RunStore,
+  STATE_DIR,
+  workerKey,
+  type JoinInfo,
+  type NewRunEvent, type RunEvent, type RunState, type RunStatus } from "./store.js";
 import { computeUsage, usageSettings, UsageStore, type LimitReading, type UsageView } from "./usage.js";
 
 export interface RunnerOptions {
@@ -30,6 +48,25 @@ export interface ResumeOptions {
 
 const WORK_SCHEMA = jsonSchemaFor(WorkReport);
 const REVIEW_SCHEMA = jsonSchemaFor(ReviewReport);
+
+/** What each reviewer looks at hardest when a side reviews with helpers: lead, helper 2, helper 3. */
+const BUILD_FOCUS = ["correctness: does it do what the plan says", "tests and edge cases", "safety, security and error handling"];
+const PLAN_FOCUS = ["whether the plan solves the task", "missing steps and wrong assumptions about this repo", "risk: what could break, and the order of steps"];
+
+/** Where one agent works for one step: worker 1 is the lead, 2 and 3 are helpers. */
+interface Desk {
+  worker: number;
+  cwd: string;
+  extra: Partial<PromptContext>;
+}
+
+type Attempt =
+  | { kind: "ok"; report: WorkReport | ReviewReport; subagents?: number }
+  | { kind: "limit" | "error" | "format"; message: string };
+
+function findingKey(f: Finding): string {
+  return `${f.file ?? ""}|${f.note.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()}`;
+}
 
 /** Runs a recipe: each phase's author works, its reviewer checks, and the baton carries everything between them. */
 export class Runner {
@@ -111,8 +148,19 @@ export class Runner {
         if (state.stage === "author" && phase.kind === "build" && phase.worktree && !state.worktree) {
           await this.setUpWorktree(state);
         }
-        const report = await this.step(state, phase, state.stage, state.round, brain);
+        let extra: Partial<PromptContext> = {};
+        if (state.stage === "author" && phase.kind === "build") {
+          if (!state.join && state.parts) {
+            const join = await this.splitBuild(state, phase, brain);
+            state.parts = null;
+            if (join) state.join = join;
+            await this.persist(state);
+          }
+          if (state.join) extra = { join: state.join };
+        }
+        const report = await this.step(state, phase, state.stage, state.round, brain, extra);
         if (!report) break;
+        state.join = null;
         if (phase.reviewer) {
           state.stage = "review";
           await this.handoff(state, phase.reviewer, phase.name, `${phase.name} is ready for review`);
@@ -236,12 +284,101 @@ export class Runner {
     }
   }
 
+  /** Helpers that can work next to this agent's lead right now: none once it is near or at its limit. */
+  private helperCount(state: RunState, agent: AgentName): number {
+    const n = state.recipe.agents[agent].helpers ?? 0;
+    if (n < 1 || state.exhausted.includes(agent) || this.nearLimit(state, agent)) return 0;
+    return n;
+  }
+
+  /** How many agents the next build phase can be split across, for the plan's parts. */
+  private splitInto(state: RunState): number | null {
+    const build = state.recipe.phases.slice(state.phaseIndex + 1).find((p) => p.kind === "build");
+    if (!build || !build.worktree) return null;
+    const n = state.recipe.agents[build.author].helpers ?? 0;
+    return n > 0 ? n + 1 : null;
+  }
+
+  /** One agent at one desk does one step: call the CLI, keep its session, count usage, retry once on a bad answer. */
+  private async attempt(
+    state: RunState,
+    phase: Phase,
+    role: Role,
+    round: number,
+    agent: AgentName,
+    desk: Desk,
+    shared: { memory: string; batonPath: string },
+  ): Promise<Attempt> {
+    const isReview = role === "review";
+    const access = isReview || phase.kind === "plan" ? "read" : "write";
+    const lead = desk.worker === 1;
+    let schemaError: string | undefined;
+    let schemaRetried = false;
+    for (;;) {
+      const prompt = buildPrompt({
+        task: state.task,
+        phase,
+        role,
+        round,
+        agent,
+        baton: state.baton,
+        batonPath: shared.batonPath,
+        memory: shared.memory,
+        testCommand: state.recipe.test,
+        reviewBase: state.worktree?.base ?? null,
+        schemaError,
+        worker: desk.worker,
+        subagents: state.recipe.agents[agent].subagents === true,
+        splitInto: phase.kind === "plan" && !isReview ? this.splitInto(state) : null,
+        ...desk.extra,
+      });
+      const outcome = await this.opts.adapters[agent].run({
+        prompt,
+        cwd: desk.cwd,
+        access,
+        schema: isReview ? REVIEW_SCHEMA : WORK_SCHEMA,
+        // Helpers start fresh each step: the baton tells them what they need.
+        sessionId: lead ? state.sessions[agent] : undefined,
+        allowedCommands: state.recipe.test ? [state.recipe.test] : [],
+      });
+      if (lead && outcome.sessionId) state.sessions[agent] = outcome.sessionId;
+      await this.recordLimits(state, agent, outcome.limits);
+      if (outcome.kind === "limit" || outcome.kind === "error") return { kind: outcome.kind, message: outcome.message };
+
+      for (const bucket of [state.cost[agent], this.workerBucket(state, agent, desk.worker)]) {
+        bucket.steps += 1;
+        bucket.usd += outcome.costUsd ?? 0;
+        bucket.tokens += outcome.tokens ?? 0;
+      }
+      await this.checkUsage(state, agent);
+
+      const parsed = isReview ? ReviewReport.safeParse(outcome.output) : WorkReport.safeParse(outcome.output);
+      if (!parsed.success) {
+        const issue = parsed.error.issues.slice(0, 3).map((i) => `${i.path.join(".") || "answer"}: ${i.message}`).join("; ");
+        if (!schemaRetried) {
+          schemaRetried = true;
+          schemaError = issue;
+          await this.emit(state, { type: "retry", agent, reason: issue, ...(lead ? {} : { worker: desk.worker }) });
+          continue;
+        }
+        return { kind: "format", message: `${agentLabel(agent, desk.worker)}'s answer did not match the expected format twice (${issue}).` };
+      }
+      return { kind: "ok", report: parsed.data, ...(outcome.subagents ? { subagents: outcome.subagents } : {}) };
+    }
+  }
+
+  private workerBucket(state: RunState, agent: AgentName, worker: number): { usd: number; tokens: number; steps: number } {
+    state.workerCost ??= {};
+    return (state.workerCost[workerKey(agent, worker)] ??= { usd: 0, tokens: 0, steps: 0 });
+  }
+
   private async step(
     state: RunState,
     phase: Phase,
     role: Role,
     round: number,
     brain: Brain,
+    extra: Partial<PromptContext> = {},
   ): Promise<WorkReport | ReviewReport | null> {
     const assigned = role === "review" ? (phase.reviewer as AgentName) : phase.author;
     const pick = this.pickAgent(state, assigned);
@@ -261,115 +398,240 @@ export class Runner {
     }
 
     const isReview = role === "review";
-    const access = isReview || phase.kind === "plan" ? "read" : "write";
     const cwd = state.worktree?.path ?? this.opts.repoDir;
-    const memory = await brain.readMemory();
-    const batonPath = join(this.store.dir(state.id), "baton.md");
-    let schemaError: string | undefined;
-    let schemaRetried = false;
+    const shared = { memory: await brain.readMemory(), batonPath: join(this.store.dir(state.id), "baton.md") };
+    const stepNo = state.step + 1;
 
-    await this.emit(state, { type: "step.started", step: state.step + 1, phase: phase.name, role, agent, round });
+    // A review with helpers: every reviewer on this side looks at the same work at once, each with its own focus.
+    const helpers = isReview && agent === assigned ? this.helperCount(state, agent) : 0;
+    const focus = phase.kind === "plan" ? PLAN_FOCUS : BUILD_FOCUS;
+    await this.emit(state, { type: "step.started", step: stepNo, phase: phase.name, role, agent, round });
+    const helperRuns: Array<Promise<{ worker: number; result: Attempt }>> = [];
+    for (let w = 2; w <= helpers + 1; w++) {
+      await this.emit(state, { type: "step.started", step: stepNo, phase: phase.name, role, agent, round, worker: w });
+      helperRuns.push(
+        this.attempt(state, phase, role, round, agent, { worker: w, cwd, extra: { focus: focus[w - 1] } }, shared).then((result) => ({ worker: w, result })),
+      );
+    }
+    const settleHelpers = () => Promise.all(helperRuns);
 
+    let result: Attempt;
     for (;;) {
-      const prompt = buildPrompt({
-        task: state.task,
-        phase,
-        role,
-        round,
-        agent,
-        baton: state.baton,
-        batonPath,
-        memory,
-        testCommand: state.recipe.test,
-        reviewBase: state.worktree?.base ?? null,
-        schemaError,
-      });
-      const outcome = await this.opts.adapters[agent].run({
-        prompt,
-        cwd,
-        access,
-        schema: isReview ? REVIEW_SCHEMA : WORK_SCHEMA,
-        sessionId: state.sessions[agent],
-        allowedCommands: state.recipe.test ? [state.recipe.test] : [],
-      });
-      if (outcome.sessionId) state.sessions[agent] = outcome.sessionId;
-      await this.recordLimits(state, agent, outcome.limits);
-
-      if (outcome.kind === "limit") {
+      result = await this.attempt(state, phase, role, round, agent, { worker: 1, cwd, extra: { ...extra, ...(helpers ? { focus: focus[0] } : {}) } }, shared);
+      if (result.kind === "limit") {
         if (!state.exhausted.includes(agent)) state.exhausted.push(agent);
         const next = this.pickAgent(state, agent);
         if (!next) {
+          await settleHelpers();
           await this.pauseForLimits(state);
           return null;
         }
-        await this.emit(state, { type: "swap", from: agent, to: next.agent, reason: outcome.message });
+        await this.emit(state, { type: "swap", from: agent, to: next.agent, reason: result.message });
         agent = next.agent;
-        schemaError = undefined;
-        schemaRetried = false;
         continue;
       }
+      break;
+    }
+    const helperResults = await settleHelpers();
+    if (result.kind === "error") {
+      await this.finish(state, "failed", `${agent} could not finish the ${phase.name} ${role} step: ${result.message}`);
+      return null;
+    }
+    if (result.kind !== "ok") {
+      await this.finish(state, "failed", result.message);
+      return null;
+    }
 
-      if (outcome.kind === "error") {
-        await this.finish(state, "failed", `${agent} could not finish the ${phase.name} ${role} step: ${outcome.message}`);
-        return null;
-      }
-
-      const usage = state.cost[agent];
-      usage.steps += 1;
-      usage.usd += outcome.costUsd ?? 0;
-      usage.tokens += outcome.tokens ?? 0;
-      await this.checkUsage(state, agent);
-
-      const parsed = isReview ? ReviewReport.safeParse(outcome.output) : WorkReport.safeParse(outcome.output);
-      if (!parsed.success) {
-        const issue = parsed.error.issues.slice(0, 3).map((i) => `${i.path.join(".") || "answer"}: ${i.message}`).join("; ");
-        if (!schemaRetried) {
-          schemaRetried = true;
-          schemaError = issue;
-          await this.emit(state, { type: "retry", agent, reason: issue });
+    let report = result.report;
+    const helperSide = assigned;
+    if (isReview && helperResults.length) {
+      const merged = [...(report as ReviewReport).findings];
+      const seen = new Set(merged.map(findingKey));
+      const joined: string[] = [];
+      for (const { worker, result: r } of helperResults) {
+        if (r.kind !== "ok") {
+          if (r.kind === "limit" && !state.exhausted.includes(helperSide)) state.exhausted.push(helperSide);
+          await this.emit(state, { type: "helper.dropped", agent: helperSide, worker, reason: r.message });
           continue;
         }
-        await this.finish(state, "failed", `${agent}'s answer did not match the expected format twice (${issue}).`);
-        return null;
-      }
-
-      state.step += 1;
-      const info: StepInfo = {
-        run: state.id,
-        goal: state.task,
-        step: state.step,
-        phase: phase.name,
-        role,
-        round,
-        agent,
-        at: this.now().toISOString(),
-      };
-      let report = parsed.data;
-      if (isReview) {
-        state.baton = applyReview(state.baton, info, report as ReviewReport);
-      } else {
-        const work = report as WorkReport;
-        if (access === "write" && state.worktree) {
-          // Trust git over the agent's own list of changed files.
-          const actual = await changedFiles(state.worktree.path, state.worktree.base).catch(() => [] as string[]);
-          report = { ...work, filesChanged: [...new Set([...work.filesChanged, ...actual])] };
+        const hr = r.report as ReviewReport;
+        await this.store.saveStep(state.id, stepNo, phase.name, role, helperSide, hr, `-helper-${worker}`);
+        await this.emit(state, {
+          type: "step.finished",
+          step: stepNo,
+          phase: phase.name,
+          role,
+          agent: helperSide,
+          round,
+          summary: hr.summary,
+          findings: hr.findings,
+          worker,
+          ...(r.subagents ? { subagents: r.subagents } : {}),
+        });
+        joined.push(agentLabel(helperSide, worker));
+        for (const f of hr.findings) {
+          const key = findingKey(f);
+          if (!seen.has(key)) {
+            seen.add(key);
+            merged.push(f);
+          }
         }
-        state.baton = applyWork(state.baton, info, report as WorkReport);
       }
-      await this.store.saveStep(state.id, state.step, phase.name, role, agent, report);
-      await brain.writeStep(state, role, report);
-      await this.emit(state, {
-        type: "step.finished",
-        step: state.step,
-        phase: phase.name,
-        role,
-        agent,
-        round,
-        summary: report.summary,
-        ...(isReview ? { findings: (report as ReviewReport).findings } : {}),
-      });
-      return report;
+      if (joined.length) {
+        report = { ...(report as ReviewReport), summary: `${report.summary} (Also reviewed by ${joined.join(" and ")}.)`, findings: merged };
+      }
     }
+
+    state.step = stepNo;
+    const info: StepInfo = {
+      run: state.id,
+      goal: state.task,
+      step: state.step,
+      phase: phase.name,
+      role,
+      round,
+      agent,
+      at: this.now().toISOString(),
+    };
+    if (isReview) {
+      state.baton = applyReview(state.baton, info, report as ReviewReport);
+    } else {
+      let work = report as WorkReport;
+      if (phase.kind === "build" && state.worktree) {
+        // Trust git over the agent's own list of changed files.
+        const actual = await changedFiles(state.worktree.path, state.worktree.base).catch(() => [] as string[]);
+        work = { ...work, filesChanged: [...new Set([...work.filesChanged, ...actual])] };
+      }
+      if (phase.kind === "plan") state.parts = work.parts && work.parts.length > 1 ? work.parts : null;
+      report = work;
+      state.baton = applyWork(state.baton, info, work);
+    }
+    await this.store.saveStep(state.id, state.step, phase.name, role, agent, report);
+    await brain.writeStep(state, role, report);
+    await this.emit(state, {
+      type: "step.finished",
+      step: state.step,
+      phase: phase.name,
+      role,
+      agent,
+      round,
+      summary: report.summary,
+      ...(isReview ? { findings: (report as ReviewReport).findings } : {}),
+      ...(result.subagents ? { subagents: result.subagents } : {}),
+    });
+    return report;
+  }
+
+  /**
+   * A build split across helpers: each agent builds one part of the plan at the same time,
+   * helpers in their own worktrees. Their changes come back as patches; whatever won't apply
+   * cleanly is left for the lead's joining step. Returns null when the build isn't split.
+   */
+  private async splitBuild(state: RunState, phase: Phase, brain: Brain): Promise<JoinInfo | null> {
+    const lead = phase.author;
+    const parts = state.parts ?? [];
+    const worktree = state.worktree;
+    const helpers = this.helperCount(state, lead);
+    if (!worktree || helpers < 1 || parts.length < 2) return null;
+    const pick = this.pickAgent(state, lead);
+    if (!pick || pick.agent !== lead) return null;
+
+    const workers = Math.min(parts.length, helpers + 1);
+    const shares: Array<{ worker: number; part: Part }> = [];
+    for (let w = 1; w <= workers; w++) shares.push({ worker: w, part: parts[w - 1]! });
+    // More parts than desks: the lead takes the rest too.
+    for (const extra of parts.slice(workers)) {
+      const mine = shares[0]!.part;
+      shares[0]!.part = {
+        title: `${mine.title} + ${extra.title}`,
+        brief: `${mine.brief}\n\n${extra.title}: ${extra.brief}`,
+        files: [...mine.files, ...extra.files],
+      };
+    }
+    await this.emit(state, { type: "split", agent: lead, phase: phase.name, parts: shares.map((s) => ({ title: s.part.title, worker: s.worker })) });
+
+    const shared = { memory: await brain.readMemory(), batonPath: join(this.store.dir(state.id), "baton.md") };
+    const stepNo = state.step + 1;
+    const desks: Array<{ worker: number; part: Part; cwd: string; branch: string | null }> = [];
+    for (const share of shares) {
+      if (share.worker === 1) {
+        desks.push({ ...share, cwd: worktree.path, branch: null });
+        continue;
+      }
+      try {
+        const made = await createPartWorktree(this.opts.repoDir, state.id, share.worker, worktree.base);
+        desks.push({ ...share, cwd: made.path, branch: made.branch });
+      } catch (err) {
+        // No worktree for this helper: its part goes back to the lead.
+        await this.emit(state, { type: "helper.dropped", agent: lead, worker: share.worker, reason: `could not make its worktree (${(err as Error).message})` });
+        desks.push({ ...share, cwd: "", branch: null });
+      }
+    }
+
+    const runs = desks.filter((d) => d.cwd).map(async (d) => {
+      const others = desks.filter((o) => o !== d).map((o) => ({ title: o.part.title, who: agentLabel(lead, o.worker) }));
+      await this.emit(state, { type: "step.started", step: stepNo, phase: phase.name, role: "author", agent: lead, round: 0, worker: d.worker, part: d.part.title });
+      const result = await this.attempt(state, phase, "author", 0, lead, { worker: d.worker, cwd: d.cwd, extra: { part: { part: d.part, index: d.worker, others } } }, shared);
+      return { d, result };
+    });
+    const results = await Promise.all(runs);
+
+    const joined: JoinInfo = { built: [], leftToJoin: [], notBuilt: [] };
+    for (const d of desks) if (!d.cwd) joined.notBuilt.push({ title: d.part.title, reason: `${agentLabel(lead, d.worker)} could not start` });
+    const partsDir = join_(this.store.dir(state.id), "parts");
+    await mkdir(partsDir, { recursive: true });
+    for (const { d, result } of results) {
+      const who = agentLabel(lead, d.worker);
+      if (result.kind !== "ok") {
+        if (result.kind === "limit" && !state.exhausted.includes(lead)) state.exhausted.push(lead);
+        if (d.worker > 1) await this.emit(state, { type: "helper.dropped", agent: lead, worker: d.worker, reason: result.message });
+        joined.notBuilt.push({
+          title: d.part.title,
+          reason:
+            result.kind === "format"
+              ? `${who} worked on it, but its report couldn't be read; check what it changed`
+              : `${who} stopped: ${result.message}`,
+        });
+      } else {
+        const work = result.report as WorkReport;
+        await this.store.saveStep(state.id, stepNo, phase.name, "author", lead, work, `-part-${d.worker}`);
+        await this.emit(state, {
+          type: "step.finished",
+          step: stepNo,
+          phase: phase.name,
+          role: "author",
+          agent: lead,
+          round: 0,
+          summary: work.summary,
+          worker: d.worker,
+          part: d.part.title,
+          ...(result.subagents ? { subagents: result.subagents } : {}),
+        });
+        if (d.worker === 1) {
+          joined.built.push({ title: d.part.title, who, summary: work.summary });
+        } else {
+          const patch = await diffSince(d.cwd, worktree.base).catch(() => null);
+          const file = join_(partsDir, `part-${d.worker}.patch`);
+          if (patch === null) {
+            joined.notBuilt.push({ title: d.part.title, reason: `${who}'s changes couldn't be read from its worktree` });
+          } else if (!patch.trim()) {
+            joined.built.push({ title: d.part.title, who, summary: `${work.summary} (It changed no files.)` });
+          } else {
+            await writeFile(file, patch);
+            if (await applyPatch(worktree.path, file)) joined.built.push({ title: d.part.title, who, summary: work.summary });
+            else joined.leftToJoin.push({ title: d.part.title, patch: file });
+          }
+        }
+      }
+      if (d.branch) await removePartWorktree(this.opts.repoDir, d.cwd, d.branch);
+    }
+    await this.emit(state, {
+      type: "parts.merged",
+      agent: lead,
+      applied: joined.built.map((b) => b.title),
+      left: [...joined.leftToJoin.map((l) => l.title), ...joined.notBuilt.map((n) => n.title)],
+    });
+    return joined;
   }
 
   private async pauseForLimits(state: RunState): Promise<void> {

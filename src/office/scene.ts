@@ -12,6 +12,13 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     codex: { x: 3.3, shirt: "#3c7be0", pants: "#2c3550", hair: "#1f2433", skin: "#e9b98f", glow: "130,200,255", mug: "#3c7be0", side: -1, shades: true }
   };
   var DESK = { z0: -3.0, z1: -2.1, top: 0.76, chairZ: -3.5 };
+  // Helper desks: the first helper sits beside its lead, the second in the front row.
+  var SEATS = {
+    claude: { a: "claude", x: AG.claude.x, dz: 0 }, codex: { a: "codex", x: AG.codex.x, dz: 0 },
+    "claude#2": { a: "claude", x: -1.2, dz: 0, n: 2 }, "codex#2": { a: "codex", x: 1.2, dz: 0, n: 2 },
+    "claude#3": { a: "claude", x: -3.6, dz: 4.3, n: 3 }, "codex#3": { a: "codex", x: 3.6, dz: 4.3, n: 3 }
+  };
+  var HELPERS = ["claude#2", "codex#2", "claude#3", "codex#3"];
   var BRAIN = { x: 0, z: 0.9, orbY: 1.6 };
   var LEVEL = { ok: "#3fd07a", warn: "#f3b33d", high: "#ef5b5b", unknown: "#8a93a6" };
   var STICKY = { past: "#7ad67a", now: "#ffd84d", next: "#e9ecf1" };
@@ -199,20 +206,21 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     blob(out, x + 0.1 * s, 1.32 * s, z - 0.06 * s, 0.33 * s, 0.3 * s, 0.33 * s, "#4dc27c", x + z * 2);
     blob(out, x - 0.15 * s, 1.17 * s, z + 0.13 * s, 0.28 * s, 0.26 * s, 0.28 * s, "#379a5d", x * 2 - z);
   }
-  function desk(out, x) {
-    var z0 = DESK.z0, z1 = DESK.z1, y = DESK.top, wood = "#b5805a", leg = "#5b3f2c";
+  function desk(out, x, dz) {
+    dz = dz || 0;
+    var z0 = DESK.z0 + dz, z1 = DESK.z1 + dz, y = DESK.top, wood = "#b5805a", leg = "#5b3f2c";
     box(out, x - 1.0, y - 0.06, z0, x + 1.0, y, z1, wood, { top: "#c8916a" });
     [[-0.95, z0 + 0.05], [0.88, z0 + 0.05], [-0.95, z1 - 0.12], [0.88, z1 - 0.12]].forEach(function (l) {
       box(out, x + l[0], 0, l[1], x + l[0] + 0.07, y - 0.06, l[1] + 0.07, leg);
     });
     box(out, x - 0.28, y, z0 + 0.05, x + 0.28, y + 0.03, z0 + 0.22, "#d9dde3");
-    box(out, x + MON - 0.18, y, -2.6, x + MON + 0.18, y + 0.02, -2.42, "#2a2e38");
-    box(out, x + MON - 0.05, y + 0.02, -2.52, x + MON + 0.05, y + 0.18, -2.46, "#2a2e38");
-    box(out, x + 0.1, y, -2.6, x + 0.38, y + 0.05, -2.36, "#f4f4f0");
-    box(out, x + 0.12, y + 0.05, -2.58, x + 0.36, y + 0.07, -2.38, "#fafaf7");
+    box(out, x + MON - 0.18, y, -2.6 + dz, x + MON + 0.18, y + 0.02, -2.42 + dz, "#2a2e38");
+    box(out, x + MON - 0.05, y + 0.02, -2.52 + dz, x + MON + 0.05, y + 0.18, -2.46 + dz, "#2a2e38");
+    box(out, x + 0.1, y, -2.6 + dz, x + 0.38, y + 0.05, -2.36 + dz, "#f4f4f0");
+    box(out, x + 0.12, y + 0.05, -2.58 + dz, x + 0.36, y + 0.07, -2.38 + dz, "#fafaf7");
   }
-  function chair(out, x) {
-    var z = DESK.chairZ, c = "#343b57";
+  function chair(out, x, dz) {
+    var z = DESK.chairZ + (dz || 0), c = "#343b57";
     box(out, x - 0.3, 0.42, z - 0.3, x + 0.3, 0.52, z + 0.25, c, { top: "#424a6b" });
     box(out, x - 0.3, 0.52, z - 0.36, x + 0.3, 1.25, z - 0.27, c);
     prism(out, x, z, 0.08, 0.42, 0.05, 0.05, 6, "#20242f");
@@ -332,8 +340,9 @@ export const OFFICE_SCENE = String.raw`(function (root) {
 
   // ---------- people and moving things ----------
   function deskSpot(a) { return [AG[a].x + 0.55, 1.04, -2.3]; }
-  function character(out, a, st, t, motion) {
-    var c = AG[a], x = c.x, z = DESK.chairZ + 0.02, off = st.state === "out", work = st.state === "working";
+  function character(out, a, st, t, motion, seat) {
+    seat = seat || SEATS[a];
+    var c = AG[a], x = seat.x, z = DESK.chairZ + 0.02 + seat.dz, off = st.state === "out", work = st.state === "working";
     var shirt = off ? "#7a7f8c" : c.shirt, skin = off ? "#c9b8aa" : c.skin, pants = c.pants, hair = c.hair;
     var bob = motion && work ? Math.sin(t * 3.2) * 0.012 : 0, ty = off ? 0.58 : 0.62;
     box(out, x - 0.21, 0, z + 0.32, x - 0.04, 0.08, z + 0.52, "#23252e");
@@ -366,29 +375,30 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       box(out, x - 0.15, hy + 0.23, ef + 0.02, x - 0.1, hy + 0.26, ef + 0.025, "#bfe6ff", { flat: true });
       box(out, x + 0.05, hy + 0.23, ef + 0.02, x + 0.1, hy + 0.26, ef + 0.025, "#bfe6ff", { flat: true });
     } else {
-      var blink = motion && Math.floor(t * 8 + (a === "codex" ? 13 : 0)) % 37 === 0;
+      var blink = motion && Math.floor(t * 8 + (a === "codex" ? 13 : 0) + (seat.n || 0) * 5) % 37 === 0;
       var eh = off || blink ? 0.02 : 0.07;
       box(out, x - 0.12, hy + 0.18, ef, x - 0.06, hy + 0.18 + eh, ef + 0.015, "#1b1d26");
       box(out, x + 0.06, hy + 0.18, ef, x + 0.12, hy + 0.18 + eh, ef + 0.015, "#1b1d26");
     }
     if (!off) box(out, x - 0.06, hy + 0.08, ef, x + 0.06, hy + 0.11, ef + 0.012, "#a0523d");
   }
-  function monitor(out, a, st, t, motion) {
-    var ax = AG[a].x, x = ax + MON, y = DESK.top + 0.16, work = st.state === "working";
-    box(out, x - 0.42, y, -2.55, x + 0.42, y + 0.5, -2.49, "#20242e");
+  function monitor(out, a, st, t, motion, seat) {
+    seat = seat || SEATS[a];
+    var dz = seat.dz, ax = seat.x, x = ax + MON, y = DESK.top + 0.16, work = st.state === "working";
+    box(out, x - 0.42, y, -2.55 + dz, x + 0.42, y + 0.5, -2.49 + dz, "#20242e");
     var scr = work ? "#7fd8ff" : st.state === "out" ? "#161a22" : "#36405a";
-    face(out, [[x + 0.38, y + 0.04, -2.555], [x - 0.38, y + 0.04, -2.555], [x - 0.38, y + 0.46, -2.555], [x + 0.38, y + 0.46, -2.555]], [0, 0, -1], scr, { flat: true, whole: true });
+    face(out, [[x + 0.38, y + 0.04, -2.555 + dz], [x - 0.38, y + 0.04, -2.555 + dz], [x - 0.38, y + 0.46, -2.555 + dz], [x + 0.38, y + 0.46, -2.555 + dz]], [0, 0, -1], scr, { flat: true, whole: true });
     if (work) {
       for (var i = 0; i < 5; i++) {
         var ly = y + 0.1 + ((i * 0.075 + (motion ? t * 0.06 : 0)) % 0.34), lw = 0.18 + ((i * 37) % 5) * 0.08;
-        face(out, [[x + 0.32, ly, -2.558], [x + 0.32 - lw, ly, -2.558], [x + 0.32 - lw, ly + 0.025, -2.558], [x + 0.32, ly + 0.025, -2.558]], [0, 0, -1], "#1f5f80", { flat: true, whole: true });
+        face(out, [[x + 0.32, ly, -2.558 + dz], [x + 0.32 - lw, ly, -2.558 + dz], [x + 0.32 - lw, ly + 0.025, -2.558 + dz], [x + 0.32, ly + 0.025, -2.558 + dz]], [0, 0, -1], "#1f5f80", { flat: true, whole: true });
       }
-      sprite(out, [x, y + 0.28, -2.5], function (ctx, cam) { halo(ctx, cam, [x, y + 0.3, -2.52], 0.95, AG[a].glow, 0.5 + (motion ? 0.12 * Math.sin(t * 4) : 0)); }, -0.25);
+      sprite(out, [x, y + 0.28, -2.5 + dz], function (ctx, cam) { halo(ctx, cam, [x, y + 0.3, -2.52 + dz], 0.95, AG[a].glow, 0.5 + (motion ? 0.12 * Math.sin(t * 4) : 0)); }, -0.25);
     }
-    prism(out, ax + 0.45, -2.75, DESK.top, DESK.top + 0.13, 0.06, 0.06, 8, AG[a].mug);
+    prism(out, ax + 0.45, -2.75 + dz, DESK.top, DESK.top + 0.13, 0.06, 0.06, 8, AG[a].mug);
     var lv = LEVEL[st.level] || LEVEL.unknown, lx = ax + 0.82;
-    box(out, lx - 0.06, DESK.top, -2.3, lx + 0.06, DESK.top + 0.1, -2.18, lv, { flat: true });
-    if (st.percent != null) sprite(out, [lx, DESK.top + 0.1, -2.24], function (ctx, cam) { halo(ctx, cam, [lx, DESK.top + 0.08, -2.24], 0.3, hexToRgb(lv), 0.55); }, 0.05);
+    box(out, lx - 0.06, DESK.top, -2.3 + dz, lx + 0.06, DESK.top + 0.1, -2.18 + dz, lv, { flat: true });
+    if (st.percent != null) sprite(out, [lx, DESK.top + 0.1, -2.24 + dz], function (ctx, cam) { halo(ctx, cam, [lx, DESK.top + 0.08, -2.24 + dz], 0.3, hexToRgb(lv), 0.55); }, 0.05);
   }
   function hexToRgb(h) { var c = rgb(h); return c[0] + "," + c[1] + "," + c[2]; }
 
@@ -402,7 +412,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     if (an.beats == null) an.beats = beats;
     else if (beats > an.beats) {
       an.beats = beats;
-      if (model.lastBy && AG[model.lastBy]) an.parts.push({ a: model.lastBy, t0: t });
+      if (model.lastBy && SEATS[model.lastBy]) an.parts.push({ a: SEATS[model.lastBy].a, seat: model.lastBy, t0: t });
       an.pulse = t + 1.2;
     } else if (beats < an.beats) an.beats = beats;
     an.parts = an.parts.filter(function (p) { return t - p.t0 < 1.4; });
@@ -528,6 +538,12 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     ellipse(ctx, cam, BRAIN.x, 0.064, BRAIN.z, 1.52, 1.52, "rgba(74,128,171,1)");
     ctx.restore();
     SHADOWS.forEach(function (s) { ellipse(ctx, cam, s[0], 0.005, s[1], s[2], s[3], "rgba(18,8,24,0.18)"); });
+    HELPERS.forEach(function (id) {
+      var seat = SEATS[id];
+      if (!(model.agents && model.agents[id])) return;
+      ellipse(ctx, cam, seat.x, 0.005, -2.6 + seat.dz, 1.25, 0.7, "rgba(18,8,24,0.18)");
+      ellipse(ctx, cam, seat.x, 0.005, DESK.chairZ + seat.dz, 0.45, 0.45, "rgba(18,8,24,0.18)");
+    });
     var keys = ["n", "e", "s", "w"], far = keys.filter(function (k) { return facing(cam, WALLS[k].n) > -0.02; });
     var near = keys.filter(function (k) { return far.indexOf(k) < 0; });
     var wallFaces = [];
@@ -545,6 +561,13 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       character(list, a, st, t, motion);
       monitor(list, a, st, t, motion);
     });
+    HELPERS.forEach(function (id) {
+      var st = model.agents && model.agents[id], seat = SEATS[id];
+      if (!st) return;
+      desk(list, seat.x, seat.dz); chair(list, seat.x, seat.dz);
+      character(list, seat.a, st, t, motion, seat);
+      monitor(list, seat.a, st, t, motion, seat);
+    });
     var bp = batonPos(an, t, motion);
     if (bp) {
       blob(list, bp[0], bp[1], bp[2], 0.11, 0.17, 0.11, "#f5c542", 1, motion ? t * 1.5 : 0.4);
@@ -557,7 +580,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     paint(ctx, cam, rims);
     an.parts.forEach(function (p) {
       var k = (t - p.t0) / 1.2; if (k < 0 || k > 1) return;
-      var from = [AG[p.a].x + MON, DESK.top + 0.7, -2.52], to = [BRAIN.x, BRAIN.orbY, BRAIN.z];
+      var ps = SEATS[p.seat] || SEATS[p.a], from = [ps.x + MON, DESK.top + 0.7, -2.52 + ps.dz], to = [BRAIN.x, BRAIN.orbY, BRAIN.z];
       for (var q = 0; q < 6; q++) {
         var kk = Math.max(0, k - q * 0.04), e = kk * kk * (3 - 2 * kk);
         var at = [lerp(from[0], to[0], e), lerp(from[1], to[1], e) + Math.sin(Math.PI * e) * 0.9, lerp(from[2], to[2], e)];
@@ -634,6 +657,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
         if (ctx) { ctx.setTransform(dpr, 0, 0, dpr, 0, 0); cam = draw(ctx, w, h, view, model, t, an, motion); }
         else cam = makeCam(view, w, h);
         Object.keys(ANCHORS).forEach(function (id) {
+          if (!tags[id]) return;
           var p = proj(cam, ANCHORS[id]);
           tags[id].style.transform = "translate(" + p[0].toFixed(1) + "px," + p[1].toFixed(1) + "px) translate(-50%,-100%)";
         });
@@ -641,8 +665,23 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       raf(frame);
     }
     raf(frame);
+    HELPERS.forEach(function (id) {
+      var seat = SEATS[id];
+      ANCHORS[id] = [seat.x, 2.3, DESK.chairZ + seat.dz];
+    });
     function update(m) {
       model = m || model;
+      HELPERS.forEach(function (id) {
+        var st = model.agents && model.agents[id], seat = SEATS[id];
+        if (!st) { if (tags[id]) tags[id].hidden = true; return; }
+        if (!tags[id]) tag(id, "agent helper " + seat.a, "");
+        var pct = st.percent == null ? null : Math.round(st.percent);
+        tags[id].hidden = false;
+        tags[id].className = "lbl agent helper " + seat.a + " " + (st.state || "waiting");
+        tags[id].innerHTML = '<div class="nm"><b>' + (seat.a === "claude" ? "Claude " : "Codex ") + seat.n + "</b>" +
+          (pct == null ? "" : '<span class="pc ' + esc(st.level) + '">' + pct + "%</span>") + "</div>" +
+          '<div class="say">' + esc(st.say || st.doing || "") + "</div>";
+      });
       ["claude", "codex"].forEach(function (a) {
         var st = (model.agents && model.agents[a]) || {};
         var pct = st.percent == null ? null : Math.round(st.percent);

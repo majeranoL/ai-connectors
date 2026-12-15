@@ -55,6 +55,27 @@ describe("office scene", () => {
     expect(anim.parts).toHaveLength(1);
   });
 
+  it("adds a desk for each helper and sends a helper's work to the brain", () => {
+    const scene = load();
+    const view = { yaw: scene.DEF.yaw, pitch: scene.DEF.pitch, zoom: 1, panX: 0, panY: 0 };
+    const plain = recorder();
+    scene.draw(plain.ctx, 900, 600, view, model, 3, scene.newAnim(), false);
+    const helpers = {
+      ...model.agents,
+      "claude#2": { state: "working", percent: 62, level: "ok" },
+      "codex#2": { state: "waiting", percent: 91, level: "warn" },
+      "codex#3": { state: "out", percent: 100, level: "high" },
+    };
+    const busy = recorder();
+    scene.draw(busy.ctx, 900, 600, view, { ...model, agents: helpers }, 3, scene.newAnim(), false);
+    expect(busy.counts.fill).toBeGreaterThan(plain.counts.fill + 150);
+
+    const anim = scene.newAnim();
+    scene.draw(recorder().ctx, 900, 600, view, { ...model, agents: helpers, beats: 1 }, 1, anim, true);
+    scene.draw(recorder().ctx, 900, 600, view, { ...model, agents: helpers, beats: 2, lastBy: "claude#2" }, 2, anim, true);
+    expect(anim.parts).toHaveLength(1);
+  });
+
   it("is inlined in the office page", () => {
     expect(OFFICE_PAGE).toContain("window.OfficeScene.mount");
     expect(OFFICE_PAGE).toContain("root.OfficeScene =");
