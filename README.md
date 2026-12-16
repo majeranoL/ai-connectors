@@ -33,6 +33,8 @@ Tools like Orca and Emdash run many agents side by side. Making two different ag
 - The official [Claude Code](https://code.claude.com/docs) CLI (`claude`) and [Codex](https://developers.openai.com/codex) CLI (`codex`), installed and signed in
 - git (optional, but needed for the separate worktree)
 
+Windows is the main platform, and every change is tested on Windows as well as Linux. Claude Code and Codex installed with npm work as they are: ai-connectors reads npm's `claude.cmd` and `codex.cmd` wrappers and runs the program behind them directly, so no shell ever sees your prompt. Native installs (`claude.exe`) work too. If yours lives somewhere unusual, set `AI_CONNECTORS_CLAUDE_BIN` or `AI_CONNECTORS_CODEX_BIN` to the program's path. Prompts go to the agents on standard input, so long ones fit Windows' command-line limit.
+
 ai-connectors only starts the official CLIs on your machine. It never reads, stores or forwards your login tokens. Check each provider's current terms for how you may use your subscription or API key with automation.
 
 ## Quick start
@@ -44,6 +46,7 @@ git clone https://github.com/majeranoL/ai-connectors.git && cd ai-connectors && 
 cd your-project
 ai-connectors init          # ai-connectors.yaml, AGENTS.md + CLAUDE.md, and the brain
 ai-connectors doctor        # checks claude, codex, git and the recipe
+ai-connectors doctor --live # tries a real step with each agent (uses a little of each plan)
 ai-connectors run "Add rate limiting to the login endpoint" --office
 ```
 
@@ -109,7 +112,7 @@ ai-connectors app        # or open the same screens in your browser
 | `ai-connectors usage` | Shows how much of Claude's and Codex's plan limits are used, as a percentage, with when each window resets. |
 | `ai-connectors app [--port <n>]` | Opens the app's screens in your browser (port 4318 by default). |
 | `ai-connectors office [--port <n>]` | Opens the AI Office for this repo. It only reads run files, so it can watch a run started in another terminal. |
-| `ai-connectors doctor` | Checks both CLIs, git and the recipe, and lists each desk's model. |
+| `ai-connectors doctor [--live]` | Checks both CLIs, git and the recipe, and lists each desk's model. `--live` also sends each agent two tiny prompts in an empty folder, one of them resuming the session, to prove a real step works. It uses a little of each plan. The app's Checks tab has the same thing as Try the real agents. |
 
 ## The recipe: `ai-connectors.yaml`
 
@@ -322,11 +325,11 @@ Drag to turn the room, scroll or use the buttons to zoom, and press Reset view t
 
 This is version 0.1. What is solid:
 
-- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, helper agents and split builds, the brain and the office, shared memory and quick asks, the app's local server, and the one-AI chat, covered by 114 tests, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
+- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, helper agents and split builds, the brain and the office, shared memory and quick asks, the app's local server, the one-AI chat, and starting the agents on Windows, covered by 128 tests that run on Windows and Linux, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
 
 What to know:
 
-- The adapters follow each CLI's documented headless output (`claude -p --output-format stream-json --verbose --json-schema`, and `codex exec --json --output-schema` plus Codex's session log for rate limits). They have not yet been run against live CLIs in CI, because that would spend real usage. If a CLI's output changes, `test/fixtures` is where to update the samples.
+- The adapters follow each CLI's documented headless output (`claude -p --output-format stream-json --verbose --json-schema`, and `codex exec --json --output-schema` plus Codex's session log for rate limits). They aren't run against the live CLIs in CI, because that would spend real usage; `ai-connectors doctor --live` is how you check them on your own machine. If a CLI's output changes, `test/fixtures` is where to update the samples.
 - Usage limits are spotted from the CLIs' error messages, which is best-effort.
 - The usage percentages follow the formats documented for Claude Code's Agent SDK and seen in Codex session logs. Neither CLI promises those formats will stay the same, so a reading can go missing after an update; the tracker then shows no percentage rather than a wrong one.
 - Codex reports tokens, not dollars, so the office shows tokens for Codex.
