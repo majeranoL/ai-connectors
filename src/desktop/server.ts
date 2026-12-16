@@ -113,6 +113,9 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
         return send(out.code, out.body);
       }
 
+      // The first-run check. ?again=1 re-reads PATH on Windows first.
+      if (url.pathname === "/api/tools" && method === "GET") return send(200, await engine.tools(url.searchParams.get("again") === "1"));
+
       if (url.pathname === "/api/projects") {
         if (method === "GET") return send(200, await engine.projects());
         if (method === "POST") return send(200, await engine.addProject(String((await readJson(req)).path ?? "")));

@@ -29,3 +29,11 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      # The package people get from npm: pack it, install it like they would, and run it.
+      - name: Install the npm package and run it
+        shell: bash
+        run: |
+          npm pack --silent
+          npm install -g ./ai-connectors-*.tgz
+          ai-connectors --version
+          ai-connectors --help > /dev/null

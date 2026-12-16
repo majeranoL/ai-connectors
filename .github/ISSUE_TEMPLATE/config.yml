@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Claude Code itself
+    url: https://github.com/anthropics/claude-code/issues
+    about: Problems inside Claude Code that also happen without ai-connectors.
+  - name: Codex itself
+    url: https://github.com/openai/codex/issues
+    about: Problems inside Codex that also happen without ai-connectors.

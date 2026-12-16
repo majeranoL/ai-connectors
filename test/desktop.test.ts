@@ -141,6 +141,14 @@ describe("desktop app server", () => {
     expect(readFileSync(join(dir, "ai-connectors.yaml"), "utf8")).toContain("model: haiku");
   });
 
+  it("answers the first-run check with each tool's version", async () => {
+    await open();
+    const r = json(await call("/api/tools"));
+    expect(r.ok).toBe(true);
+    expect(r.tools.slice(0, 2).map((t: { version: string }) => t.version)).toEqual(["fake-claude 1.0", "fake-codex 1.0"]);
+    expect((await call("/api/tools", { cookie: null })).status).toBe(401);
+  });
+
   it("shows, edits and adds to the shared memory, and keeps edits inside the memory folder", async () => {
     await open();
     const { dir, id } = await addRepo();

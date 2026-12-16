@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
+import { execFileCapture, type Exec } from "../adapters/process.js";
 import type { AgentAdapter } from "../adapters/types.js";
 import { applyQuick, describeEvent, deskList, doctorCommand, initCommand, makeAdapters, memoryCommand, repoDirFor } from "../cli/commands.js";
 import { syncAgentFiles } from "../core/agentfiles.js";
@@ -9,7 +10,8 @@ import { Brain, stripFrontmatter } from "../core/brain.js";
 import { CLAUDE_ALIASES, CODEX_SHORT_NAMES } from "../core/models.js";
 import { teamFromAgents, teamNotes } from "../core/team.js";
 import { describeDisagreement } from "../core/memory.js";
-import { checkModels, loadRecipe, Recipe, RECIPE_FILE, RecipeError, recipeToYaml } from "../core/recipe.js";
+import { findTools, freshWindowsPath, type ToolStatus } from "../core/tools.js";
+import { checkModels, defaultRecipe, loadRecipe, Recipe, RECIPE_FILE, RecipeError, recipeToYaml } from "../core/recipe.js";
 import { chatTurn, rememberRequest } from "../core/chat.js";
 import { ConversationStore } from "../core/conversation.js";
 import { Runner } from "../core/runner.js";
@@ -92,6 +94,9 @@ export interface EngineOptions {
   configDir: string;
   /** Stand-in CLIs for tests. */
   adapters?: (recipe: Recipe) => Record<AgentName, AgentAdapter>;
+  /** Runs git and PowerShell for the first-run check; a stand-in for tests. */
+  exec?: Exec;
+  platform?: NodeJS.Platform;
 }
 
 const MEMORY_FILE = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,80}\.md$/;
@@ -276,6 +281,21 @@ export class AppEngine {
     const recipe = await loadRecipe(p.path).catch(() => null);
     const ok = await doctorCommand(p.path, (l) => lines.push(l), recipe ? this.adaptersFor(recipe) : undefined, { live });
     return { ok, lines };
+  }
+
+  /**
+   * The first-run check: Claude Code, Codex and git, each with how to install it if missing.
+   * Asking again on Windows first picks up tools installed since the app opened.
+   */
+  async tools(again = false): Promise<{ ok: boolean; platform: NodeJS.Platform; tools: ToolStatus[] }> {
+    const exec = this.opts.exec ?? execFileCapture;
+    const platform = this.opts.platform ?? process.platform;
+    if (again && platform === "win32") {
+      const path = await freshWindowsPath(exec, process.env.PATH ?? process.env.Path ?? "");
+      if (path) process.env.PATH = path;
+    }
+    const tools = await findTools({ adapters: this.adaptersFor(defaultRecipe()), exec, platform });
+    return { ok: tools.every((t) => t.ok || !t.required), platform, tools };
   }
 
   private adaptersFor(recipe: Recipe): Record<AgentName, AgentAdapter> {

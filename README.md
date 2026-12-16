@@ -39,8 +39,12 @@ ai-connectors only starts the official CLIs on your machine. It never reads, sto
 
 ## Quick start
 
+**The app on Windows:** download `ai-connectors-Setup-<version>.exe` from the [releases page](https://github.com/majeranoL/ai-connectors/releases) and run it. On first launch it checks for Claude Code, Codex and Git, and shows how to install whatever is missing. The installer isn't code-signed yet, so Windows SmartScreen says it "protected your PC" the first time: press **More info**, then **Run anyway**. Each release lists the files' SHA-256 checksums in `SHA256SUMS.txt` if you'd like to check the download.
+
+**The command:**
+
 ```sh
-# not on npm yet: install from source
+# not on npm yet: install from source (once it's published, npm install -g ai-connectors)
 git clone https://github.com/majeranoL/ai-connectors.git && cd ai-connectors && npm install && npm run build && npm link
 
 cd your-project
@@ -88,7 +92,8 @@ Rather not use a terminal? The app does the same things from a window:
 - **Agents and models:** each side's model, its extra agents (0 to 2) and their models, and whether the CLI may use its own subagents.
 - **Memory:** read and edit the notes both agents share, add a rule or a lesson in one line, search the memory, decisions, runs and conversations, see notes that may disagree, and see who changed what, with an Undo button on each change.
 - **Settings:** the steps of a full run, when to warn and hand over on usage, the test command and the Obsidian vault.
-- **Checks:** whether `claude`, `codex` and git are ready.
+- **Checks:** whether `claude`, `codex` and git are ready, and a button that tries a real step with each agent.
+- **First run:** on first launch, or from the sidebar, a screen shows whether Claude Code, Codex and Git are on this computer, with the install commands for any that are missing (copy them with one click) and the sign-in step for each. Check again picks up a tool installed while the app is open, without restarting it.
 
 Everything it saves goes to the same `ai-connectors.yaml` and brain, so the commands keep working alongside it.
 
@@ -99,7 +104,7 @@ ai-connectors app        # or open the same screens in your browser
 
 `ai-connectors app` prints a link with a one-time key; open it once and the browser keeps the key as a cookie. The app only listens on 127.0.0.1, and only the window that opened that link can use it. The app still starts the real `claude` and `codex` CLIs, so they need to be installed and signed in as above.
 
-**Installers:** `npm run dist:app` builds a `.dmg`, an `.exe` installer or an `.AppImage` into `release/` for the system you run it on, and the Desktop app workflow builds all three when started from the Actions tab. They are not code-signed yet, so macOS and Windows warn the first time you open them.
+**Installers:** every release on GitHub has a Windows installer (`.exe`, which lets you pick the install folder and adds Start menu and desktop shortcuts), a macOS `.dmg` and a Linux `.AppImage`. `npm run dist:app` builds the one for your own system into `release/`, and the Release workflow builds all three when started from the Actions tab. They are not code-signed yet, so macOS and Windows warn the first time you open them.
 
 ## Commands
 
@@ -376,7 +381,7 @@ Drag to turn the room, scroll or use the buttons to zoom, and press Reset view t
 
 This is version 0.1. What is solid:
 
-- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, helper agents and split builds, the brain and the office, shared memory and quick asks, the app's local server, the one-AI chat, and starting the agents on Windows, team roles, backups and chat by role, Stop, memory search, history and undo, covered by 168 tests that run on Windows and Linux, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
+- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, helper agents and split builds, the brain and the office, shared memory and quick asks, the app's local server, the one-AI chat, and starting the agents on Windows, team roles, backups and chat by role, Stop, memory search, history and undo, the first-run check and the npm package, covered by 174 tests that run on Windows and Linux, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
 
 What to know:
 
@@ -384,7 +389,7 @@ What to know:
 - Usage limits are spotted from the CLIs' error messages, which is best-effort.
 - The usage percentages follow the formats documented for Claude Code's Agent SDK and seen in Codex session logs. Neither CLI promises those formats will stay the same, so a reading can go missing after an update; the tracker then shows no percentage rather than a wrong one.
 - Codex reports tokens, not dollars, so the office shows tokens for Codex.
-- The desktop app's screens and server are tested, but the Electron window itself has not been opened in CI, and the installers are unsigned.
+- The desktop app's screens and server are tested and the installers are built on every release, but the Electron window itself has not been opened in CI, and the installers are unsigned.
 
 ## Roadmap
 

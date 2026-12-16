@@ -1,0 +1,22 @@
+name: An idea or a recipe
+description: Something ai-connectors could do, or a recipe that worked well for you.
+labels: [idea]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you're trying to do
+      description: The task or the moment where ai-connectors gets in the way, or could help more.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help
+      description: How you picture it working. A recipe (ai-connectors.yaml) is welcome too.
+  - type: checkboxes
+    id: neutral
+    attributes:
+      label: Fair to both agents
+      options:
+        - label: This would work for Claude Code and Codex alike.

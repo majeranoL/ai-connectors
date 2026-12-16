@@ -4,3 +4,4 @@ coverage/
 .ai-connectors/worktrees/
 *.log
 release/
+*.tgz

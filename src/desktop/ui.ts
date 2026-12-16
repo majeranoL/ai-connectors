@@ -104,6 +104,18 @@ export const APP_PAGE = String.raw`<!doctype html>
   .lines .ok { color: var(--ok); } .lines .FAIL { color: var(--bad); } .lines .warn, .lines .note { color: var(--warn); }
   .empty { margin: auto; text-align: center; color: var(--muted); max-width: 420px; padding: 60px 20px; }
   .empty h2 { color: var(--ink); }
+  #firstrun { flex: 1; overflow: auto; padding: 24px; max-width: 820px; }
+  #firstrun h2 { margin: 0 0 6px; }
+  .tool { border: 1px solid var(--line); border-left: 4px solid var(--bad); border-radius: 10px; padding: 12px 14px; margin: 10px 0; background: var(--panel); }
+  .tool.ok { border-left-color: var(--ok); } .tool.optional { border-left-color: var(--warn); }
+  .tool .head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+  .tool .state { font-size: 12.5px; color: var(--muted); }
+  .tool.ok .state { color: var(--ok); }
+  .tool .cmd { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
+  .tool .cmd code { flex: 1; padding: 7px 9px; overflow-x: auto; white-space: nowrap; }
+  .tool a { color: var(--codex); }
+  #toolsbtn { background: transparent; border: 0; color: var(--muted); text-align: left; padding: 2px 0; font-size: 12.5px; }
+  #toolsbtn:hover { color: var(--ink); }
 </style>
 </head>
 <body>
@@ -118,6 +130,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       <button id="addpath">Add</button>
     </div>
     <div id="addmsg" class="msg bad"></div>
+    <button id="toolsbtn" type="button">Check Claude Code, Codex and Git</button>
   </div>
 </aside>
 <main>
@@ -130,6 +143,21 @@ export const APP_PAGE = String.raw`<!doctype html>
     <button data-view="settings">Settings</button>
     <button data-view="checks">Checks</button>
   </nav>
+  <section id="firstrun" hidden>
+    <h2>Before you start</h2>
+    <p class="help">ai-connectors works through the Claude Code and Codex programs on this computer, each signed in to your own plan. It only asks them for their version here; nothing is sent to Claude or Codex.</p>
+    <div id="toolsum" class="msg"></div>
+    <div id="tools"></div>
+    <h3 style="margin:18px 0 4px;font-size:15px">Then</h3>
+    <ol class="help" style="margin-top:4px">
+      <li>Press <b>Add a project folder</b> on the left and pick a code project.</li>
+      <li>On its <b>Checks</b> tab, press <b>Try the real agents</b> once. It sends each agent two tiny prompts to prove that signing in worked, and uses a little of each plan.</li>
+    </ol>
+    <div class="row" style="margin-top:14px">
+      <button id="toolsagain" type="button">Check again</button>
+      <button id="toolsdone" class="primary" type="button">Continue</button>
+    </div>
+  </section>
   <div id="none" class="empty">
     <h2>Add a project to start</h2>
     <p>Pick the folder of a code project. Claude Code and Codex will work in it together and share one memory.</p>
@@ -298,7 +326,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   function timeOf(iso) { try { var d = new Date(iso); return d.toLocaleDateString([], { month: "short", day: "numeric" }) + " " + d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); } catch (e) { return ""; } }
   function say(id, text, good) { var el = $(id); el.textContent = text || ""; el.className = "msg " + (good ? "good" : text ? "bad" : ""); }
 
-  var projects = [], current = null, view = "office", settings = null;
+  var projects = [], current = null, view = "office", settings = null, firstrun = false;
   var desktop = window.aic && window.aic.desktop;
 
   // ---- projects ----
@@ -317,8 +345,9 @@ export const APP_PAGE = String.raw`<!doctype html>
       return '<li data-id="' + esc(p.id) + '" class="' + (p.id === current ? "on" : "") + '" title="' + esc(p.path) + '"><span>' + esc(p.name) + '</span><span class="path">' + esc(p.path) + "</span>" + tag + "</li>";
     }).join("");
     var p = proj();
-    $("nav").hidden = !p; $("none").hidden = !!p;
-    document.querySelectorAll(".view").forEach(function (v) { v.classList.toggle("on", !!p && v.id === "view-" + view); });
+    $("firstrun").hidden = !firstrun;
+    $("nav").hidden = !p || firstrun; $("none").hidden = !!p || firstrun;
+    document.querySelectorAll(".view").forEach(function (v) { v.classList.toggle("on", !!p && !firstrun && v.id === "view-" + view); });
     if (p) { $("pname").textContent = p.name; $("setup").hidden = p.setUp; }
     if ($("stop")) showStop();
   }
@@ -327,6 +356,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     select(li.getAttribute("data-id"));
   });
   function select(id) {
+    if (firstrun) { firstrun = false; localStorage.setItem("aic.firstrun", "done"); }
     current = id; localStorage.setItem("aic.project", id); settings = null; conv = null; pending = null;
     renderProjects(); $("office").src = "/p/" + encodeURIComponent(id) + "/office/"; show(view);
   }
@@ -343,6 +373,44 @@ export const APP_PAGE = String.raw`<!doctype html>
   });
   $("addpath").addEventListener("click", function () { addPath($("path").value); });
   $("path").addEventListener("keydown", function (e) { if (e.key === "Enter") addPath($("path").value); });
+
+  // ---- first run: are Claude Code, Codex and Git here? ----
+  function loadTools(again) {
+    return api("GET", "/api/tools" + (again ? "?again=1" : "")).then(function (r) {
+      var shell = r.platform === "win32" ? "PowerShell" : "a terminal";
+      var missing = r.tools.filter(function (t) { return !t.ok && t.required; }).map(function (t) { return t.label; });
+      $("toolsum").className = "msg " + (r.ok ? "good" : "bad");
+      $("toolsum").textContent = r.ok ? "Claude Code and Codex are both here." : "Not found yet: " + missing.join(" and ") + ". Install " + (missing.length > 1 ? "them" : "it") + ", then press Check again.";
+      $("tools").innerHTML = r.tools.map(function (t) {
+        var cls = t.ok ? "ok" : t.required ? "" : "optional";
+        var state = t.ok ? "Found" + (t.version ? ", " + t.version : "") : t.required ? "Not found" : "Not found (recommended)";
+        var body = t.ok ? '<div class="help">' + esc(t.why) + "</div>" :
+          '<div class="help">' + esc(t.why) + "</div><div>Install it in " + shell + (t.install.length > 1 ? " with either command" : "") + ":</div>" +
+          t.install.map(function (c) { return '<div class="cmd"><code>' + esc(c) + '</code><button type="button" data-copy="' + esc(c) + '">Copy</button></div>'; }).join("") +
+          '<div class="help">' + esc(t.after) + ' <a href="' + esc(t.link) + '" target="_blank" rel="noreferrer">Full steps</a></div>' +
+          (t.problem && !/not found|ENOENT/i.test(t.problem) ? '<div class="help">It answered: ' + esc(t.problem) + "</div>" : "");
+        return '<div class="tool ' + cls + '"><div class="head"><b>' + esc(t.label) + '</b><span class="state">' + esc(state) + "</span></div>" + body + "</div>";
+      }).join("");
+      return r;
+    });
+  }
+  function openFirstRun(on) {
+    firstrun = on; renderProjects();
+    if (on) loadTools(false).catch(function (err) { say("toolsum", err.message); });
+  }
+  $("tools").addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-copy]"); if (!b) return;
+    navigator.clipboard.writeText(b.getAttribute("data-copy")).then(function () { b.textContent = "Copied"; setTimeout(function () { b.textContent = "Copy"; }, 1500); });
+  });
+  $("toolsbtn").addEventListener("click", function () { openFirstRun(true); });
+  $("toolsagain").addEventListener("click", function () {
+    say("toolsum", "Checking...", true);
+    loadTools(true).catch(function (err) { say("toolsum", err.message); });
+  });
+  $("toolsdone").addEventListener("click", function () {
+    localStorage.setItem("aic.firstrun", "done"); firstrun = false; renderProjects();
+    if (current) select(current); else $("pick").focus();
+  });
 
   // ---- tabs ----
   $("nav").addEventListener("click", function (e) { var b = e.target.closest("button[data-view]"); if (b) show(b.getAttribute("data-view")); });
@@ -749,7 +817,12 @@ export const APP_PAGE = String.raw`<!doctype html>
   }
   $("runchecks").addEventListener("click", function () { runChecks(false); });
   $("livechecks").addEventListener("click", function () { runChecks(true); });
-  loadProjects().then(function () { if (current) select(current); }).catch(function (err) { say("addmsg", err.message); });
+  loadProjects().then(function () {
+    if (current) select(current);
+    // First launch, or a tool went missing since: show what's here and how to get the rest.
+    if (!projects.length) return openFirstRun(true);
+    return loadTools(false).then(function (r) { if (!r.ok && localStorage.getItem("aic.firstrun") !== "done") openFirstRun(true); });
+  }).catch(function (err) { say("addmsg", err.message); });
 })();
 </script>
 </body>
