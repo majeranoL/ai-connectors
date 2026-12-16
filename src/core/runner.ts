@@ -14,9 +14,9 @@ import {
   hasCommits,
   removePartWorktree,
 } from "./git.js";
-import { deskModel } from "./models.js";
 import { agentLabel, buildPrompt, type PromptContext } from "./prompts.js";
-import type { Phase, Recipe } from "./recipe.js";
+import type { Phase, Recipe, TeamRole } from "./recipe.js";
+import { deskModelFor, deskName, isReviewed, membersFor, roleFor, teamDesks, type TeamDesk } from "./team.js";
 import {
   jsonSchemaFor,
   otherAgent,
@@ -30,6 +30,7 @@ import {
 import {
   makeRunId,
   RunStore,
+  sessionKey,
   STATE_DIR,
   workerKey,
   type JoinInfo,
@@ -46,6 +47,8 @@ export interface RunnerOptions {
 export interface ResumeOptions {
   /** Extra review rounds for a run that stopped at its round cap. */
   extraRounds?: number;
+  /** For a run waiting on you to choose a plan: the plan's number, from 1. Leave out to have the lead planner merge them. */
+  pick?: number;
 }
 
 const WORK_SCHEMA = jsonSchemaFor(WorkReport);
@@ -55,11 +58,28 @@ const REVIEW_SCHEMA = jsonSchemaFor(ReviewReport);
 const BUILD_FOCUS = ["correctness: does it do what the plan says", "tests and edge cases", "safety, security and error handling"];
 const PLAN_FOCUS = ["whether the plan solves the task", "missing steps and wrong assumptions about this repo", "risk: what could break, and the order of steps"];
 
-/** Where one agent works for one step: worker 1 is the lead, 2 and 3 are helpers. */
+/** Where one agent works for one step. The lead keeps its CLI session between steps; the others start fresh. */
 interface Desk {
   worker: number;
   cwd: string;
   extra: Partial<PromptContext>;
+  lead?: boolean;
+  name?: string;
+}
+
+/** Who works on a step: an agent at a desk, with its team name when there is a team. */
+interface Seat {
+  agent: AgentName;
+  worker: number;
+  name?: string;
+}
+
+/** The members picked for a team step, lead first, and the swap that picked them if their role ran out. */
+type Named = Seat & { name: string };
+
+interface Crew {
+  desks: TeamDesk[];
+  swap?: { from: AgentName; to: AgentName; reason: string; early?: boolean };
 }
 
 type Attempt =
@@ -134,6 +154,14 @@ export class Runner {
     state.status = "running";
     state.reason = null;
     await this.emit(state, { type: "run.resumed" });
+    if (state.plans?.length) {
+      if (options.pick !== undefined && !(options.pick >= 1 && options.pick <= state.plans.length)) {
+        throw new Error(`There are ${state.plans.length} plans; pick a number from 1 to ${state.plans.length}.`);
+      }
+      const settled = await this.settlePlans(state, options.pick);
+      await this.persist(state);
+      if (!settled) return state;
+    }
     await this.persist(state);
     return this.advance(state);
   }
@@ -164,12 +192,7 @@ export class Runner {
         const report = await this.step(state, phase, state.stage, state.round, brain, extra);
         if (!report) break;
         state.join = null;
-        if (phase.reviewer) {
-          state.stage = "review";
-          await this.handoff(state, phase.reviewer, phase.name, `${phase.name} is ready for review`);
-        } else {
-          await this.nextPhase(state);
-        }
+        await this.afterWork(state, phase);
       } else {
         const round = state.round + 1;
         const review = await this.step(state, phase, "review", round, brain);
@@ -187,7 +210,7 @@ export class Runner {
           );
         } else {
           state.stage = "fix";
-          await this.handoff(state, phase.author, phase.name, `${blocking.length} blocking finding${blocking.length === 1 ? "" : "s"} to fix`);
+          await this.handoff(state, this.holder(state, phase, "fix"), phase.name, `${blocking.length} blocking finding${blocking.length === 1 ? "" : "s"} to fix`);
         }
       }
       await this.persist(state);
@@ -196,12 +219,28 @@ export class Runner {
     return state;
   }
 
+  /** After the work of a phase: on to its review, or to the next phase. */
+  private async afterWork(state: RunState, phase: Phase): Promise<void> {
+    if (isReviewed(state.recipe, phase)) {
+      state.stage = "review";
+      await this.handoff(state, this.holder(state, phase, "review"), phase.name, `${phase.name} is ready for review`);
+    } else {
+      await this.nextPhase(state);
+    }
+  }
+
   private async nextPhase(state: RunState): Promise<void> {
     state.phaseIndex += 1;
     state.stage = "author";
     state.round = 0;
     const next = state.recipe.phases[state.phaseIndex];
-    if (next) await this.handoff(state, next.author, next.name, `on to ${next.name}`);
+    if (next) await this.handoff(state, this.holder(state, next, "author"), next.name, `on to ${next.name}`);
+  }
+
+  /** Which agent is expected to take the baton for this stage of a phase. */
+  private holder(state: RunState, phase: Phase, stage: Role): AgentName {
+    if (!state.recipe.team) return (stage === "review" ? phase.reviewer : phase.author) ?? "claude";
+    return this.crew(state, roleFor(phase.kind, stage), false)?.desks[0]?.agent ?? state.baton.agent;
   }
 
   private async setUpWorktree(state: RunState): Promise<void> {
@@ -298,8 +337,43 @@ export class Runner {
   private splitInto(state: RunState): number | null {
     const build = state.recipe.phases.slice(state.phaseIndex + 1).find((p) => p.kind === "build");
     if (!build || !build.worktree) return null;
-    const n = state.recipe.agents[build.author].helpers ?? 0;
+    if (state.recipe.team) {
+      const n = this.crew(state, "code", true)?.desks.length ?? 0;
+      return n > 1 ? n : null;
+    }
+    const n = state.recipe.agents[build.author ?? "codex"].helpers ?? 0;
     return n > 0 ? n + 1 : null;
+  }
+
+  /**
+   * The team members for a role right now, lead first. With parallel, everyone with the role who has
+   * usage to spare joins, up to the team's cap. When nobody with the role can work, anyone in the
+   * team with usage left takes over, if swapping is on.
+   */
+  private crew(state: RunState, role: TeamRole, parallel: boolean): Crew | null {
+    const team = state.recipe.team;
+    if (!team) return null;
+    const all = membersFor(team, role);
+    const free = all.filter((d) => !state.exhausted.includes(d.agent));
+    if (!free.length) {
+      if (!state.recipe.swapOnLimit) return null;
+      const stand = teamDesks(team).find((d) => !state.exhausted.includes(d.agent));
+      if (!stand) return null;
+      return { desks: [stand], swap: { from: all[0]?.agent ?? stand.agent, to: stand.agent, reason: `${all[0]?.name ?? "the team"} is out of usage, so ${stand.name} stands in` } };
+    }
+    const near = (d: TeamDesk) => !!(state.recipe.swapOnLimit && this.nearLimit(state, d.agent));
+    const lead = free.find((d) => !near(d)) ?? free[0]!;
+    let swap: Crew["swap"];
+    if (lead !== all[0] && lead.agent !== all[0]!.agent) {
+      const first = all[0]!;
+      const view = this.nearLimit(state, first.agent);
+      swap = state.exhausted.includes(first.agent)
+        ? { from: first.agent, to: lead.agent, reason: `${first.name} is out of usage` }
+        : { from: first.agent, to: lead.agent, reason: `${first.name} is at ${view?.percent ?? "?"}% of its limit`, early: true };
+    }
+    if (!parallel) return { desks: [lead], ...(swap ? { swap } : {}) };
+    const others = free.filter((d) => d !== lead && !near(d)).slice(0, Math.max(0, team.maxAtOnce - 1));
+    return { desks: [lead, ...others], ...(swap ? { swap } : {}) };
   }
 
   /** One agent at one desk does one step: call the CLI, keep its session, count usage, retry once on a bad answer. */
@@ -314,7 +388,8 @@ export class Runner {
   ): Promise<Attempt> {
     const isReview = role === "review";
     const access = isReview || phase.kind !== "build" ? "read" : "write";
-    const lead = desk.worker === 1;
+    const lead = desk.lead ?? desk.worker === 1;
+    const key = sessionKey(agent, desk.worker);
     let schemaError: string | undefined;
     let schemaRetried = false;
     for (;;) {
@@ -342,11 +417,11 @@ export class Runner {
         access,
         schema: isReview ? REVIEW_SCHEMA : WORK_SCHEMA,
         // Helpers start fresh each step: the baton tells them what they need.
-        sessionId: lead ? state.sessions[agent] : undefined,
+        sessionId: lead ? state.sessions[key] : undefined,
         allowedCommands: state.recipe.test ? [state.recipe.test] : [],
-        model: deskModel(state.recipe.agents[agent], desk.worker),
+        model: deskModelFor(state.recipe, agent, desk.worker),
       });
-      if (lead && outcome.sessionId) state.sessions[agent] = outcome.sessionId;
+      if (lead && outcome.sessionId) state.sessions[key] = outcome.sessionId;
       await this.recordLimits(state, agent, outcome.limits);
       if (outcome.kind === "limit" || outcome.kind === "error") return { kind: outcome.kind, message: outcome.message };
 
@@ -363,10 +438,10 @@ export class Runner {
         if (!schemaRetried) {
           schemaRetried = true;
           schemaError = issue;
-          await this.emit(state, { type: "retry", agent, reason: issue, ...(lead ? {} : { worker: desk.worker }) });
+          await this.emit(state, { type: "retry", agent, reason: issue, ...(desk.worker > 1 ? { worker: desk.worker } : {}), ...(desk.name ? { name: desk.name } : {}) });
           continue;
         }
-        return { kind: "format", message: `${agentLabel(agent, desk.worker)}'s answer did not match the expected format twice (${issue}).` };
+        return { kind: "format", message: `${desk.name ?? agentLabel(agent, desk.worker)}'s answer did not match the expected format twice (${issue}).` };
       }
       return { kind: "ok", report: parsed.data, ...(outcome.subagents ? { subagents: outcome.subagents } : {}) };
     }
@@ -374,8 +449,13 @@ export class Runner {
 
   /** The desk's model for its step.started event, when one is set. */
   private modelOf(state: RunState, agent: AgentName, worker: number): { model?: string } {
-    const m = deskModel(state.recipe.agents[agent], worker);
+    const m = deskModelFor(state.recipe, agent, worker);
     return m ? { model: m } : {};
+  }
+
+  /** What a seat is called in events and prompts. */
+  private label(state: RunState, seat: Seat): string {
+    return seat.name ?? deskName(state.recipe, seat.agent, seat.worker);
   }
 
   private workerBucket(state: RunState, agent: AgentName, worker: number): { usd: number; tokens: number; steps: number } {
@@ -391,7 +471,8 @@ export class Runner {
     brain: Brain,
     extra: Partial<PromptContext> = {},
   ): Promise<WorkReport | ReviewReport | null> {
-    const assigned = role === "review" ? (phase.reviewer as AgentName) : phase.author;
+    if (state.recipe.team) return this.teamStep(state, phase, role, round, brain, extra);
+    const assigned = (role === "review" ? phase.reviewer : phase.author) as AgentName;
     const pick = this.pickAgent(state, assigned);
     if (!pick) {
       await this.pauseForLimits(state);
@@ -417,11 +498,11 @@ export class Runner {
     const helpers = isReview && agent === assigned ? this.helperCount(state, agent) : 0;
     const focus = phase.kind === "plan" ? PLAN_FOCUS : BUILD_FOCUS;
     await this.emit(state, { type: "step.started", step: stepNo, phase: phase.name, role, agent, round, ...this.modelOf(state, agent, 1) });
-    const helperRuns: Array<Promise<{ worker: number; result: Attempt }>> = [];
+    const helperRuns: Array<Promise<{ seat: Seat; result: Attempt }>> = [];
     for (let w = 2; w <= helpers + 1; w++) {
       await this.emit(state, { type: "step.started", step: stepNo, phase: phase.name, role, agent, round, worker: w, ...this.modelOf(state, agent, w) });
       helperRuns.push(
-        this.attempt(state, phase, role, round, agent, { worker: w, cwd, extra: { focus: focus[w - 1] } }, shared).then((result) => ({ worker: w, result })),
+        this.attempt(state, phase, role, round, agent, { worker: w, cwd, extra: { focus: focus[w - 1] } }, shared).then((result) => ({ seat: { agent, worker: w }, result })),
       );
     }
     const settleHelpers = () => Promise.all(helperRuns);
@@ -454,52 +535,253 @@ export class Runner {
     }
 
     let report = result.report;
-    const helperSide = assigned;
-    if (isReview && helperResults.length) {
-      const merged = [...(report as ReviewReport).findings];
-      const seen = new Set(merged.map(findingKey));
-      const joined: string[] = [];
-      for (const { worker, result: r } of helperResults) {
+    if (isReview && helperResults.length) report = await this.mergeReviews(state, phase, round, stepNo, report as ReviewReport, helperResults);
+    return this.record(state, phase, role, round, stepNo, { agent, worker: 1 }, report, result.subagents, brain);
+  }
+
+  /**
+   * A step with a team: everyone with the step's role who has usage to spare. Reviewers review at
+   * the same time, each with a focus. Planners each write a plan at the same time, then the lead
+   * planner merges them, or the run waits for you to pick one. Coders and answerers work one at a
+   * time here; a plan that splits shares the build among the coders.
+   */
+  private async teamStep(
+    state: RunState,
+    phase: Phase,
+    role: Role,
+    round: number,
+    brain: Brain,
+    extra: Partial<PromptContext>,
+  ): Promise<WorkReport | ReviewReport | null> {
+    const want = roleFor(phase.kind, role);
+    const isReview = role === "review";
+    const planning = role === "author" && phase.kind === "plan";
+    const crew = this.crew(state, want, isReview || planning);
+    if (!crew) {
+      await this.pauseForLimits(state);
+      return null;
+    }
+    if (crew.swap) await this.emit(state, { type: "swap", ...crew.swap });
+
+    const cwd = state.worktree?.path ?? this.opts.repoDir;
+    const shared = { memory: await brain.readMemory(), batonPath: join(this.store.dir(state.id), "baton.md") };
+    const stepNo = state.step + 1;
+    const focus = phase.kind === "plan" ? PLAN_FOCUS : BUILD_FOCUS;
+    let [lead, ...others] = crew.desks as [TeamDesk, ...TeamDesk[]];
+    const names = crew.desks.map((d) => d.name);
+    const together = (d: TeamDesk) => names.filter((n) => n !== d.name);
+    const started = (d: TeamDesk, isLead: boolean) =>
+      this.emit(state, { type: "step.started", step: stepNo, phase: phase.name, role, agent: d.agent, round, worker: d.worker, name: d.name, lead: isLead, ...this.modelOf(state, d.agent, d.worker) });
+
+    await started(lead, true);
+    const runs: Array<Promise<{ seat: Seat; result: Attempt }>> = [];
+    for (const [i, d] of others.entries()) {
+      await started(d, false);
+      const own: Partial<PromptContext> = { name: d.name, together: together(d), ...(isReview ? { focus: focus[(i + 1) % focus.length] } : {}) };
+      runs.push(this.attempt(state, phase, role, round, d.agent, { worker: d.worker, cwd, lead: false, name: d.name, extra: own }, shared).then((result) => ({ seat: d, result })));
+    }
+
+    let result: Attempt;
+    for (;;) {
+      const own: Partial<PromptContext> = { ...extra, name: lead.name, together: together(lead), ...(isReview && others.length ? { focus: focus[0] } : {}) };
+      result = await this.attempt(state, phase, role, round, lead.agent, { worker: lead.worker, cwd, lead: true, name: lead.name, extra: own }, shared);
+      if (result.kind !== "limit") break;
+      if (!state.exhausted.includes(lead.agent)) state.exhausted.push(lead.agent);
+      const next = this.crew(state, want, false);
+      if (!next) {
+        await Promise.all(runs);
+        await this.pauseForLimits(state);
+        return null;
+      }
+      await this.emit(state, { type: "swap", from: lead.agent, to: next.desks[0]!.agent, reason: result.message });
+      lead = next.desks[0]!;
+      await started(lead, true);
+    }
+    const otherResults = await Promise.all(runs);
+    if (result.kind === "error") {
+      await this.finish(state, "failed", `${lead.name} could not finish the ${phase.name} ${role} step: ${result.message}`);
+      return null;
+    }
+    if (result.kind !== "ok") {
+      await this.finish(state, "failed", result.message);
+      return null;
+    }
+
+    let report = result.report;
+    let merged = false;
+    if (isReview && otherResults.length) report = await this.mergeReviews(state, phase, round, stepNo, report as ReviewReport, otherResults);
+    if (planning && otherResults.length) {
+      const plans: Array<{ seat: Named; report: WorkReport }> = [{ seat: lead, report: report as WorkReport }];
+      for (const { seat, result: r } of otherResults) {
         if (r.kind !== "ok") {
-          if (r.kind === "limit" && !state.exhausted.includes(helperSide)) state.exhausted.push(helperSide);
-          await this.emit(state, { type: "helper.dropped", agent: helperSide, worker, reason: r.message });
+          if (r.kind === "limit" && !state.exhausted.includes(seat.agent)) state.exhausted.push(seat.agent);
+          await this.emit(state, { type: "helper.dropped", agent: seat.agent, worker: seat.worker, reason: r.message, name: this.label(state, seat) });
           continue;
         }
-        const hr = r.report as ReviewReport;
-        await this.store.saveStep(state.id, stepNo, phase.name, role, helperSide, hr, `-helper-${worker}`);
+        const work = r.report as WorkReport;
+        await this.store.saveStep(state.id, stepNo, phase.name, role, seat.agent, work, `-desk-${seat.worker}`);
         await this.emit(state, {
           type: "step.finished",
           step: stepNo,
           phase: phase.name,
           role,
-          agent: helperSide,
+          agent: seat.agent,
           round,
-          summary: hr.summary,
-          findings: hr.findings,
-          worker,
+          summary: work.summary,
+          worker: seat.worker,
+          name: this.label(state, seat),
+          lead: false,
           ...(r.subagents ? { subagents: r.subagents } : {}),
         });
-        joined.push(agentLabel(helperSide, worker));
-        for (const f of hr.findings) {
-          const key = findingKey(f);
-          if (!seen.has(key)) {
-            seen.add(key);
-            merged.push(f);
-          }
-        }
+        if (work.plan) plans.push({ seat: { ...seat, name: this.label(state, seat) }, report: work });
       }
-      if (joined.length) {
-        const lessons = [...(report.lessons ?? [])];
-        for (const { result: r } of helperResults) if (r.kind === "ok") lessons.push(...((r.report as ReviewReport).lessons ?? []));
-        report = {
-          ...(report as ReviewReport),
-          summary: `${report.summary} (Also reviewed by ${joined.join(" and ")}.)`,
-          findings: merged,
-          lessons: [...new Set(lessons)],
-        };
+      if (plans.length > 1) {
+        const own = report as WorkReport;
+        await this.store.saveStep(state.id, stepNo, phase.name, role, lead.agent, own, `-desk-${lead.worker}`);
+        await this.emit(state, { type: "step.finished", step: stepNo, phase: phase.name, role, agent: lead.agent, round, summary: own.summary, worker: lead.worker, name: lead.name, lead: true });
+        if (state.recipe.team!.mergePlans === "pick") {
+          state.plans = plans.map((p) => ({ agent: p.seat.agent, worker: p.seat.worker, name: p.seat.name, report: p.report }));
+          await this.emit(state, { type: "plans.ready", names: plans.map((p) => p.seat.name) });
+          const list = plans.map((p, i) => `${i + 1} by ${p.seat.name}`).join(", ");
+          await this.finish(
+            state,
+            "paused",
+            `${plans.length} plans are ready to pick from: ${list}. Pick one with \`ai-connectors resume ${state.id} --pick <number>\`, ` +
+              `or leave out --pick to have ${lead.name} merge them.`,
+          );
+          return null;
+        }
+        const m = await this.mergePlans(state, phase, lead, plans, cwd, shared, stepNo);
+        report = m.report;
+        merged = m.merged;
       }
     }
+    return this.record(state, phase, role, round, stepNo, lead, report, result.subagents, brain, merged);
+  }
 
+  /** The lead planner turns everyone's plans into one. If that fails, its own plan stands. */
+  private async mergePlans(
+    state: RunState,
+    phase: Phase,
+    lead: Named,
+    plans: Array<{ seat: Named; report: WorkReport }>,
+    cwd: string,
+    shared: { memory: string; batonPath: string },
+    stepNo: number,
+  ): Promise<{ report: WorkReport; merged: boolean }> {
+    await this.emit(state, { type: "step.started", step: stepNo, phase: phase.name, role: "author", agent: lead.agent, round: 0, worker: lead.worker, name: lead.name, lead: true, merge: true, ...this.modelOf(state, lead.agent, lead.worker) });
+    const from = plans.map((p) => p.seat.name);
+    const mergePlans = plans.map((p) => ({ who: p.seat.name, summary: p.report.summary, plan: p.report.plan ?? "" }));
+    const r = await this.attempt(state, phase, "author", 0, lead.agent, { worker: lead.worker, cwd, lead: true, name: lead.name, extra: { name: lead.name, mergePlans } }, shared);
+    if (r.kind === "ok") {
+      await this.emit(state, { type: "plans.merged", agent: lead.agent, name: lead.name, from });
+      return { report: r.report as WorkReport, merged: true };
+    }
+    if (r.kind === "limit" && !state.exhausted.includes(lead.agent)) state.exhausted.push(lead.agent);
+    await this.emit(state, { type: "plans.merged", agent: lead.agent, name: lead.name, from, failed: r.message });
+    const own = plans.find((p) => p.seat.agent === lead.agent && p.seat.worker === lead.worker) ?? plans[0]!;
+    return { report: own.report, merged: false };
+  }
+
+  /** A run that waited for you to choose a plan: use the one you picked, or have the lead planner merge them. */
+  private async settlePlans(state: RunState, pick: number | undefined): Promise<boolean> {
+    const plans = state.plans ?? [];
+    const phase = state.recipe.phases[state.phaseIndex]!;
+    const brain = new Brain(this.opts.repoDir, state.recipe.brain);
+    const stepNo = state.step + 1;
+    let seat: Named;
+    let report: WorkReport;
+    let merged = false;
+    if (pick !== undefined) {
+      const chosen = plans[pick - 1]!;
+      seat = chosen;
+      report = chosen.report;
+      await this.emit(state, { type: "plan.picked", name: chosen.name });
+    } else {
+      const crew = this.crew(state, "plan", false);
+      if (!crew) {
+        await this.pauseForLimits(state);
+        return false;
+      }
+      seat = crew.desks[0]!;
+      const cwd = state.worktree?.path ?? this.opts.repoDir;
+      const shared = { memory: await brain.readMemory(), batonPath: join(this.store.dir(state.id), "baton.md") };
+      const m = await this.mergePlans(state, phase, seat, plans.map((p) => ({ seat: p, report: p.report })), cwd, shared, stepNo);
+      report = m.report;
+      merged = m.merged;
+    }
+    state.plans = null;
+    await this.record(state, phase, "author", 0, stepNo, seat, report, undefined, brain, merged);
+    await this.afterWork(state, phase);
+    return true;
+  }
+
+  /** Put every reviewer's findings together, once each, and say who else reviewed. */
+  private async mergeReviews(
+    state: RunState,
+    phase: Phase,
+    round: number,
+    stepNo: number,
+    report: ReviewReport,
+    results: Array<{ seat: Seat; result: Attempt }>,
+  ): Promise<ReviewReport> {
+    const merged = [...report.findings];
+    const seen = new Set(merged.map(findingKey));
+    const joined: string[] = [];
+    const lessons = [...(report.lessons ?? [])];
+    const team = !!state.recipe.team;
+    for (const { seat, result: r } of results) {
+      const name = this.label(state, seat);
+      if (r.kind !== "ok") {
+        if (r.kind === "limit" && !state.exhausted.includes(seat.agent)) state.exhausted.push(seat.agent);
+        await this.emit(state, { type: "helper.dropped", agent: seat.agent, worker: seat.worker, reason: r.message, ...(team ? { name } : {}) });
+        continue;
+      }
+      const hr = r.report as ReviewReport;
+      await this.store.saveStep(state.id, stepNo, phase.name, "review", seat.agent, hr, team ? `-desk-${seat.worker}` : `-helper-${seat.worker}`);
+      await this.emit(state, {
+        type: "step.finished",
+        step: stepNo,
+        phase: phase.name,
+        role: "review",
+        agent: seat.agent,
+        round,
+        summary: hr.summary,
+        findings: hr.findings,
+        worker: seat.worker,
+        ...(team ? { name, lead: false } : {}),
+        ...(r.subagents ? { subagents: r.subagents } : {}),
+      });
+      joined.push(name);
+      lessons.push(...(hr.lessons ?? []));
+      for (const f of hr.findings) {
+        const key = findingKey(f);
+        if (!seen.has(key)) {
+          seen.add(key);
+          merged.push(f);
+        }
+      }
+    }
+    if (!joined.length) return report;
+    return { ...report, summary: `${report.summary} (Also reviewed by ${joined.join(" and ")}.)`, findings: merged, lessons: [...new Set(lessons)] };
+  }
+
+  /** Write a finished step into the baton, the run's files and the shared brain, and tell everyone. */
+  private async record(
+    state: RunState,
+    phase: Phase,
+    role: Role,
+    round: number,
+    stepNo: number,
+    seat: Seat,
+    reportIn: WorkReport | ReviewReport,
+    subagents: number | undefined,
+    brain: Brain,
+    merge = false,
+  ): Promise<WorkReport | ReviewReport> {
+    let report = reportIn;
+    const isReview = role === "review";
+    const agent = seat.agent;
     state.step = stepNo;
     const info: StepInfo = {
       run: state.id,
@@ -526,6 +808,7 @@ export class Runner {
     }
     await this.store.saveStep(state.id, state.step, phase.name, role, agent, report);
     const learned = await brain.writeStep(state, role, report);
+    const team = state.recipe.team ? { worker: seat.worker, name: this.label(state, seat), lead: true } : {};
     await this.emit(state, {
       type: "step.finished",
       step: state.step,
@@ -535,29 +818,44 @@ export class Runner {
       round,
       summary: report.summary,
       ...(isReview ? { findings: (report as ReviewReport).findings } : {}),
-      ...(result.subagents ? { subagents: result.subagents } : {}),
+      ...(subagents ? { subagents } : {}),
+      ...team,
+      ...(merge ? { merge: true } : {}),
     });
     if (learned.length) await this.emit(state, { type: "memory.saved", agent, lessons: learned });
     return report;
   }
 
   /**
-   * A build split across helpers: each agent builds one part of the plan at the same time,
-   * helpers in their own worktrees. Their changes come back as patches; whatever won't apply
-   * cleanly is left for the lead's joining step. Returns null when the build isn't split.
+   * A build split across agents: each builds one part of the plan at the same time, all but the
+   * lead in their own worktrees. Their changes come back as patches; whatever won't apply cleanly
+   * is left for the lead's joining step. Returns null when the build isn't split.
+   * Without a team the agents are one side's lead and helpers; with a team, the coders.
    */
   private async splitBuild(state: RunState, phase: Phase, brain: Brain): Promise<JoinInfo | null> {
-    const lead = phase.author;
     const parts = state.parts ?? [];
     const worktree = state.worktree;
-    const helpers = this.helperCount(state, lead);
-    if (!worktree || helpers < 1 || parts.length < 2) return null;
-    const pick = this.pickAgent(state, lead);
-    if (!pick || pick.agent !== lead) return null;
+    if (!worktree || parts.length < 2) return null;
+    const team = !!state.recipe.team;
+    let seats: Seat[];
+    if (team) {
+      const crew = this.crew(state, "code", true);
+      if (!crew || crew.swap || crew.desks.length < 2) return null;
+      seats = crew.desks;
+    } else {
+      const lead = phase.author ?? "codex";
+      const helpers = this.helperCount(state, lead);
+      if (helpers < 1) return null;
+      const pick = this.pickAgent(state, lead);
+      if (!pick || pick.agent !== lead) return null;
+      seats = Array.from({ length: helpers + 1 }, (_, i) => ({ agent: lead, worker: i + 1 }));
+    }
+    const leadSeat = seats[0]!;
+    const named = (s: Seat) => (team ? { name: this.label(state, s) } : {});
 
-    const workers = Math.min(parts.length, helpers + 1);
-    const shares: Array<{ worker: number; part: Part }> = [];
-    for (let w = 1; w <= workers; w++) shares.push({ worker: w, part: parts[w - 1]! });
+    const workers = Math.min(parts.length, seats.length);
+    const shares: Array<{ n: number; seat: Seat; part: Part }> = [];
+    for (let i = 0; i < workers; i++) shares.push({ n: i + 1, seat: seats[i]!, part: parts[i]! });
     // More parts than desks: the lead takes the rest too.
     for (const extra of parts.slice(workers)) {
       const mine = shares[0]!.part;
@@ -567,43 +865,62 @@ export class Runner {
         files: [...mine.files, ...extra.files],
       };
     }
-    await this.emit(state, { type: "split", agent: lead, phase: phase.name, parts: shares.map((s) => ({ title: s.part.title, worker: s.worker })) });
+    await this.emit(state, {
+      type: "split",
+      agent: leadSeat.agent,
+      phase: phase.name,
+      parts: shares.map((s) => ({ title: s.part.title, worker: s.seat.worker, ...(team ? { agent: s.seat.agent, name: this.label(state, s.seat) } : {}) })),
+    });
 
     const shared = { memory: await brain.readMemory(), batonPath: join(this.store.dir(state.id), "baton.md") };
     const stepNo = state.step + 1;
-    const desks: Array<{ worker: number; part: Part; cwd: string; branch: string | null }> = [];
+    const desks: Array<{ n: number; seat: Seat; part: Part; cwd: string; branch: string | null }> = [];
     for (const share of shares) {
-      if (share.worker === 1) {
+      if (share.n === 1) {
         desks.push({ ...share, cwd: worktree.path, branch: null });
         continue;
       }
       try {
-        const made = await createPartWorktree(this.opts.repoDir, state.id, share.worker, worktree.base);
+        const made = await createPartWorktree(this.opts.repoDir, state.id, share.n, worktree.base);
         desks.push({ ...share, cwd: made.path, branch: made.branch });
       } catch (err) {
-        // No worktree for this helper: its part goes back to the lead.
-        await this.emit(state, { type: "helper.dropped", agent: lead, worker: share.worker, reason: `could not make its worktree (${(err as Error).message})` });
+        // No worktree for this desk: its part goes back to the lead.
+        await this.emit(state, { type: "helper.dropped", agent: share.seat.agent, worker: share.seat.worker, reason: `could not make its worktree (${(err as Error).message})`, ...named(share.seat) });
         desks.push({ ...share, cwd: "", branch: null });
       }
     }
 
     const runs = desks.filter((d) => d.cwd).map(async (d) => {
-      const others = desks.filter((o) => o !== d).map((o) => ({ title: o.part.title, who: agentLabel(lead, o.worker) }));
-      await this.emit(state, { type: "step.started", step: stepNo, phase: phase.name, role: "author", agent: lead, round: 0, worker: d.worker, part: d.part.title, ...this.modelOf(state, lead, d.worker) });
-      const result = await this.attempt(state, phase, "author", 0, lead, { worker: d.worker, cwd: d.cwd, extra: { part: { part: d.part, index: d.worker, others } } }, shared);
+      const others = desks.filter((o) => o !== d).map((o) => ({ title: o.part.title, who: this.label(state, o.seat) }));
+      const { agent, worker } = d.seat;
+      await this.emit(state, {
+        type: "step.started",
+        step: stepNo,
+        phase: phase.name,
+        role: "author",
+        agent,
+        round: 0,
+        worker,
+        part: d.part.title,
+        ...this.modelOf(state, agent, worker),
+        ...(team ? { name: this.label(state, d.seat), lead: d.n === 1 } : {}),
+      });
+      const extra: Partial<PromptContext> = { part: { part: d.part, index: d.n, others }, ...named(d.seat) };
+      const result = await this.attempt(state, phase, "author", 0, agent, { worker, cwd: d.cwd, lead: d.n === 1, ...named(d.seat), extra }, shared);
       return { d, result };
     });
     const results = await Promise.all(runs);
 
     const joined: JoinInfo = { built: [], leftToJoin: [], notBuilt: [] };
-    for (const d of desks) if (!d.cwd) joined.notBuilt.push({ title: d.part.title, reason: `${agentLabel(lead, d.worker)} could not start` });
+    for (const d of desks) if (!d.cwd) joined.notBuilt.push({ title: d.part.title, reason: `${this.label(state, d.seat)} could not start` });
     const partsDir = join_(this.store.dir(state.id), "parts");
     await mkdir(partsDir, { recursive: true });
     for (const { d, result } of results) {
-      const who = agentLabel(lead, d.worker);
+      const who = this.label(state, d.seat);
+      const { agent, worker } = d.seat;
       if (result.kind !== "ok") {
-        if (result.kind === "limit" && !state.exhausted.includes(lead)) state.exhausted.push(lead);
-        if (d.worker > 1) await this.emit(state, { type: "helper.dropped", agent: lead, worker: d.worker, reason: result.message });
+        if (result.kind === "limit" && !state.exhausted.includes(agent)) state.exhausted.push(agent);
+        if (d.n > 1) await this.emit(state, { type: "helper.dropped", agent, worker, reason: result.message, ...named(d.seat) });
         joined.notBuilt.push({
           title: d.part.title,
           reason:
@@ -613,24 +930,25 @@ export class Runner {
         });
       } else {
         const work = result.report as WorkReport;
-        await this.store.saveStep(state.id, stepNo, phase.name, "author", lead, work, `-part-${d.worker}`);
+        await this.store.saveStep(state.id, stepNo, phase.name, "author", agent, work, `-part-${d.n}`);
         await this.emit(state, {
           type: "step.finished",
           step: stepNo,
           phase: phase.name,
           role: "author",
-          agent: lead,
+          agent,
           round: 0,
           summary: work.summary,
-          worker: d.worker,
+          worker,
           part: d.part.title,
           ...(result.subagents ? { subagents: result.subagents } : {}),
+          ...(team ? { name: who, lead: d.n === 1 } : {}),
         });
-        if (d.worker === 1) {
+        if (d.n === 1) {
           joined.built.push({ title: d.part.title, who, summary: work.summary });
         } else {
           const patch = await diffSince(d.cwd, worktree.base).catch(() => null);
-          const file = join_(partsDir, `part-${d.worker}.patch`);
+          const file = join_(partsDir, `part-${d.n}.patch`);
           if (patch === null) {
             joined.notBuilt.push({ title: d.part.title, reason: `${who}'s changes couldn't be read from its worktree` });
           } else if (!patch.trim()) {
@@ -646,7 +964,7 @@ export class Runner {
     }
     await this.emit(state, {
       type: "parts.merged",
-      agent: lead,
+      agent: leadSeat.agent,
       applied: joined.built.map((b) => b.title),
       left: [...joined.leftToJoin.map((l) => l.title), ...joined.notBuilt.map((n) => n.title)],
     });

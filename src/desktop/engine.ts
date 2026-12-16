@@ -7,6 +7,7 @@ import { applyQuick, deskList, doctorCommand, initCommand, makeAdapters, memoryC
 import { syncAgentFiles } from "../core/agentfiles.js";
 import { Brain, stripFrontmatter } from "../core/brain.js";
 import { CLAUDE_ALIASES, CODEX_SHORT_NAMES } from "../core/models.js";
+import { teamFromAgents, teamNotes } from "../core/team.js";
 import { checkModels, loadRecipe, Recipe, RECIPE_FILE, RecipeError, recipeToYaml } from "../core/recipe.js";
 import { chatTurn } from "../core/chat.js";
 import { ConversationStore } from "../core/conversation.js";
@@ -132,6 +133,8 @@ export class AppEngine {
       recipe,
       fromFile: existsSync(join(p.path, RECIPE_FILE)),
       desks: deskList(recipe),
+      teamNotes: recipe.team ? teamNotes(recipe) : [],
+      fromAgents: teamFromAgents(recipe),
       models: { claude: [...CLAUDE_ALIASES], codex: Object.keys(CODEX_SHORT_NAMES) },
     };
   }
@@ -224,7 +227,7 @@ export class AppEngine {
   }
 
   /** Pick up a paused, failed or stopped run. */
-  async resume(id: string, run?: string, extraRounds?: number): Promise<{ run: string }> {
+  async resume(id: string, run?: string, extraRounds?: number, pick?: number): Promise<{ run: string }> {
     const p = await this.project(id);
     if (this.busy.has(id)) throw new AppError("A task is already running in this project.", 409);
     const store = new RunStore(p.path);
@@ -232,7 +235,8 @@ export class AppEngine {
     if (!target) throw new AppError("There's nothing to pick up.");
     const saved = await store.load(target).catch(() => null);
     if (!saved) throw new AppError("That run isn't in this project.", 404);
-    return this.launch(id, (onEvent) => new Runner({ repoDir: p.path, adapters: this.adaptersFor(saved.recipe), onEvent }).resume(target, { extraRounds }));
+    if (pick !== undefined && (!saved.plans || pick < 1 || pick > saved.plans.length)) throw new AppError("That plan isn't one of the ones waiting.");
+    return this.launch(id, (onEvent) => new Runner({ repoDir: p.path, adapters: this.adaptersFor(saved.recipe), onEvent }).resume(target, { extraRounds, pick }));
   }
 
   /** The project's conversations, one of them in full, and what the chat is busy with. */

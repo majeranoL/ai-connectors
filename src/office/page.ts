@@ -142,7 +142,18 @@ ${OFFICE_SCENE}
   var heard = {};
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
   function $(id) { return document.getElementById(id); }
-  function label(a, worker) { return (a === "claude" ? "Claude" : "Codex") + (worker > 1 ? " " + worker : ""); }
+  // With a team, desks are numbered per CLI in member order and carry the member's name.
+  var teamDesks = {};
+  function setTeam(team) {
+    teamDesks = {};
+    if (!team) return;
+    var n = { claude: 0, codex: 0 };
+    team.members.forEach(function (m) { n[m.cli]++; teamDesks[n[m.cli] > 1 ? m.cli + "#" + n[m.cli] : m.cli] = m; });
+  }
+  function label(a, worker) {
+    var m = teamDesks[worker > 1 ? a + "#" + worker : a];
+    return m ? m.name : (a === "claude" ? "Claude" : "Codex") + (worker > 1 ? " " + worker : "");
+  }
   function seatOf(e) { return e.worker > 1 ? e.agent + "#" + e.worker : e.agent; }
   function roleWord(role, kind) {
     if (role === "review") return kind === "plan" ? "reviewing the plan" : "reviewing the code";
@@ -176,19 +187,27 @@ ${OFFICE_SCENE}
     var pill = $("status");
     pill.hidden = false; pill.className = "pill " + s.status; pill.textContent = s.status;
 
+    setTeam(s.recipe.team);
     var phase = s.recipe.phases[s.phaseIndex];
     $("phaseTitle").textContent = phase ? (phase.name + (s.round ? " · review round " + s.round + " of " + phase.maxRounds : "")) : "All phases done";
     $("phases").innerHTML = s.recipe.phases.map(function (p, i) {
       var cls = i === s.phaseIndex ? "now" : i < s.phaseIndex ? "past" : "";
+      if (s.recipe.team) {
+        var want = p.kind === "plan" ? "plan" : p.kind === "answer" ? "answer" : "code";
+        var by = s.recipe.team.members.filter(function (m) { return m.roles.indexOf(want) >= 0; }).map(function (m) { return m.name; });
+        var checks = p.review === false ? [] : s.recipe.team.members.filter(function (m) { return m.roles.indexOf("review") >= 0; }).map(function (m) { return m.name; });
+        return '<span class="chip ' + cls + '">' + esc(p.name) + " · " + esc(by.join(" + ") || "nobody") + (checks.length ? " → " + esc(checks.join(" + ")) : "") + "</span>";
+      }
       return '<span class="chip ' + cls + '">' + esc(p.name) + " · " + esc(label(p.author)) + (p.reviewer ? " → " + esc(label(p.reviewer)) : "") + "</span>";
     }).join("");
 
     // Who is working right now: steps that started and have not finished, one per desk.
     var open = {}, lead = null;
     events.forEach(function (e) {
-      if (e.type === "step.started") { open[seatOf(e)] = e; if (!(e.worker > 1)) lead = e; }
-      if (e.type === "step.finished") { delete open[seatOf(e)]; if (!(e.worker > 1)) lead = null; }
-      if (e.type === "helper.dropped") delete open[e.agent + "#" + e.worker];
+      var isLead = e.lead !== undefined ? e.lead : !(e.worker > 1);
+      if (e.type === "step.started") { open[seatOf(e)] = e; if (isLead) lead = e; }
+      if (e.type === "step.finished") { delete open[seatOf(e)]; if (isLead) lead = null; }
+      if (e.type === "helper.dropped") delete open[seatOf(e)];
       if (e.type === "run.finished") { open = {}; lead = null; }
     });
     var holder = lead ? lead.agent : s.baton.agent;
@@ -201,7 +220,8 @@ ${OFFICE_SCENE}
     function seatState(a, id) {
       var o = open[id], state = "waiting", doing = id === a ? "Waiting for the baton" : "Waiting to help";
       if (s.exhausted.indexOf(a) >= 0) { state = "out"; doing = "Out of usage for now"; }
-      else if (o && s.status === "running") { state = "working"; doing = o.part ? "Building " + o.part : "Busy " + roleWord(o.role, kind); }
+      else if (o && s.status === "running") { state = "working"; doing = o.merge ? "Merging the plans" : o.part ? "Building " + o.part : "Busy " + roleWord(o.role, kind); }
+      else if (s.recipe.team && !teamDesks[id]) { doing = "Not in the team"; }
       else if (s.status === "done") { state = "done"; doing = "Done for this task"; }
       var say = doing;
       if (state === "waiting" && id === a && holder === a && heard[a] && heard[a].until > Date.now()) say = heard[a].text;
@@ -210,11 +230,14 @@ ${OFFICE_SCENE}
       var u = (data.usage || []).filter(function (v) { return v.agent === a; })[0];
       var cfg = s.recipe.agents[a] || {}, w = id === a ? 1 : Number(id.split("#")[1]);
       var model = w > 1 ? ((cfg.helperModels || [])[w - 2] || cfg.model) : cfg.model;
-      return { state: state, doing: doing, say: say, model: model || null, percent: u && u.percent != null ? u.percent : null, level: u ? u.level : "unknown" };
+      if (s.recipe.team) model = teamDesks[id] ? teamDesks[id].model : null;
+      return { name: label(a, w), state: state, doing: doing, say: say, model: model || null, percent: u && u.percent != null ? u.percent : null, level: u ? u.level : "unknown" };
     }
     ["claude", "codex"].forEach(function (a) {
       agents[a] = seatState(a, a);
-      var n = Math.min(2, (s.recipe.agents[a] && s.recipe.agents[a].helpers) || 0);
+      var n = s.recipe.team
+        ? Math.min(2, Math.max(0, s.recipe.team.members.filter(function (m) { return m.cli === a; }).length - 1))
+        : Math.min(2, (s.recipe.agents[a] && s.recipe.agents[a].helpers) || 0);
       for (var w = 2; w <= n + 1; w++) agents[a + "#" + w] = seatState(a, a + "#" + w);
     });
     scene.update({
@@ -272,7 +295,10 @@ ${OFFICE_SCENE}
     if (e.type === "usage.warning") return "<li>" + t + '<span class="who ' + esc(e.agent) + '">' + esc(label(e.agent)) + "</span> has used <b>" + esc(e.percent) + "%</b> of " + (/^your /.test(e.label) ? "" : "the ") + esc(e.label) + "</li>";
     if (e.type === "retry") return "<li>" + t + esc(label(e.agent, e.worker)) + "'s answer was malformed; asked again</li>";
     if (e.type === "split") return "<li>" + t + '<span class="who ' + esc(e.agent) + '">' + esc(label(e.agent)) + "</span> split " + esc(e.phase) + " into " + e.parts.length + " parts: " +
-      e.parts.map(function (p) { return esc(label(e.agent, p.worker)) + " takes " + esc(p.title); }).join(", ") + "</li>";
+      e.parts.map(function (p) { return esc(label(p.agent || e.agent, p.worker)) + " takes " + esc(p.title); }).join(", ") + "</li>";
+    if (e.type === "plans.merged") return "<li>" + t + (e.failed ? esc(e.name) + " couldn't merge the plans (" + esc(e.failed) + "), so its own plan stands" : esc(e.name) + " merged the plans by " + e.from.map(esc).join(", ")) + "</li>";
+    if (e.type === "plans.ready") return "<li>" + t + e.names.length + " plans are ready to pick from: " + e.names.map(esc).join(", ") + "</li>";
+    if (e.type === "plan.picked") return "<li>" + t + "You picked the plan by " + esc(e.name) + "</li>";
     if (e.type === "helper.dropped") return "<li>" + t + esc(label(e.agent, e.worker)) + " stopped (" + esc(e.reason) + ")</li>";
     if (e.type === "parts.merged") return "<li>" + t + "Parts joined: " + e.applied.length + " applied cleanly" + (e.left.length ? ", " + esc(label(e.agent)) + " joins " + e.left.map(esc).join(", ") + " by hand" : "") + "</li>";
     if (e.type === "step.finished") {

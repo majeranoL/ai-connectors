@@ -105,10 +105,11 @@ ai-connectors app        # or open the same screens in your browser
 | `ai-connectors chat ["<message>"]` | Talks to Claude and Codex as one assistant (see One AI: chat). With no message it keeps chatting. `--new` starts a new conversation, `--conversation <id>` continues an older one. |
 | `ai-connectors ask "<task>"` | A quick task: one agent does it and the other reviews it once, with no plan step. `--by claude` picks who does it, `--no-review` skips the review, `--here` works in your checkout instead of a separate branch. Same as `run --quick`. |
 | `ai-connectors memory [show\|add\|sync]` | Shows the memory both agents share, saves a line to it (`add "Use pnpm" --rule`, or a lesson with `--from claude`), or copies it into `AGENTS.md`/`CLAUDE.md` again. |
+| `ai-connectors team` | Shows or changes your team: who plans, codes, reviews and answers, on which CLI and model. See below. |
 | `ai-connectors run "<task>"` | Runs the recipe. `--max-rounds <n>` caps review rounds, `--no-swap` pauses instead of swapping on limits, `--office` opens the office view. `--claude-model`/`--codex-model` and the helper flags pick models and helpers for this run. |
 | `ai-connectors agents [list\|add\|remove\|model]` | Lists each desk and its model, adds or removes a helper (`add claude --model haiku`), or sets a desk's model (`model "codex 2" luna`). |
 | `ai-connectors status [run]` | Lists runs, or shows one: phase, round, steps, cost, usage, open findings, branch. |
-| `ai-connectors resume [run]` | Continues a paused, failed or stopped run. `--extra-rounds <n>` gives a stopped run more review rounds. |
+| `ai-connectors resume [run]` | Continues a paused, failed or stopped run. `--extra-rounds <n>` gives a stopped run more review rounds; `--pick <n>` chooses one of the plans a team wrote. |
 | `ai-connectors usage` | Shows how much of Claude's and Codex's plan limits are used, as a percentage, with when each window resets. |
 | `ai-connectors app [--port <n>]` | Opens the app's screens in your browser (port 4318 by default). |
 | `ai-connectors office [--port <n>]` | Opens the AI Office for this repo. It only reads run files, so it can watch a run started in another terminal. |
@@ -194,6 +195,39 @@ For one run only: `run --claude-model haiku --codex-model luna`, plus `--claude-
 - Any other name is passed through as written, with a note, because both CLIs add models over time. Claude Code says on the first step if it doesn't know a name; Codex does the same.
 - The short Codex names follow Codex's model list as of December 2026. Some models only show for some accounts, and Codex is retiring older ones, so check `codex` itself if a name stops working.
 - The usage percentage is whatever the CLI reports for your account. Neither CLI reports a separate number per model, so a cheaper model shows up only as the shared percentage rising more slowly.
+
+## Your team: who plans, codes, reviews and answers
+
+Instead of one Claude and one Codex, you can set up a team: each member has a name, the CLI that runs it, a model, and one or more roles. For example, one Opus that codes, another Opus that plans, and Astra on Codex planning at the same time:
+
+```bash
+ai-connectors team set "Opus coder:claude:opus:code" "Opus planner:claude:opus:plan,review" "Astra:codex:astra:plan,review"
+```
+
+That writes this to `ai-connectors.yaml`:
+
+```yaml
+team:
+  members:
+    - { name: Opus coder, cli: claude, model: opus, roles: [code] }
+    - { name: Opus planner, cli: claude, model: opus, roles: [plan, review] }
+    - { name: Astra, cli: codex, model: astra, roles: [plan, review] }
+  leadPlanner: Opus planner   # null: the first planner
+  mergePlans: auto            # or pick
+  maxAtOnce: 4                # most members on one step at once
+```
+
+How a run uses the team:
+
+- **Plan.** Every planner writes its own plan at the same time. Then the lead planner reads all of them and merges them into one, saying which disagreements it settled. With `mergePlans: pick` the run waits instead, and you choose: `ai-connectors resume <run> --pick 2`, or the plan cards in the app. Leave out `--pick` to have them merged after all. Every planner's own plan is kept with the run.
+- **Review.** Everyone with the review role checks the work at the same time, each with a focus, and their findings are merged.
+- **Build.** The first coder builds. With two or more coders, the plan is split into parts and each coder builds one, on whichever CLI it runs on, as with helpers below.
+- **Answer.** Chat questions go to a member with the answer role on the CLI the chat picks, with that member's model.
+- **Limits.** A member whose CLI is near or at its limit sits out; when nobody with a role is left, anyone in the team takes over if `swapOnLimit` is on.
+
+The `team` command: `list`, `set`, `add "<name>" --cli codex --model luna --roles review`, `remove`, `model`, `roles`, `lead`, `merge auto|pick`, `max <n>`, `from-agents` (turns today's Claude, Codex and helpers into an equal team) and `off`. The app has a Team page with the same choices. `doctor` lists the team and warns about gaps, like nobody reviewing.
+
+Each member is its own session, so a team of five uses your plan limits like five sessions. The office shows up to three desks per CLI. Without a `team`, everything below works as before.
 
 ## More agents per side
 

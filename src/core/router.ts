@@ -1,4 +1,5 @@
-import type { ChatSettings, Recipe } from "./recipe.js";
+import type { ChatSettings, Recipe, TeamRole } from "./recipe.js";
+import { withoutTeam } from "./team.js";
 import { AGENTS, type AgentName, otherAgent } from "./schemas.js";
 import { liveWindows, type LimitReading } from "./usage.js";
 
@@ -114,20 +115,31 @@ export function route(message: string, recipe: Pick<Recipe, "chat" | "usage">, o
   return { kind, agent, reviewer, text, reason: why.join("; ") };
 }
 
-/** The recipe for one chat message. Big tasks keep the project's own steps. */
+/**
+ * The recipe for one chat message. Big tasks keep the project's own steps (and team).
+ * Questions and small changes go to the routed agent alone, with the model its team member uses.
+ */
 export function recipeForRoute(recipe: Recipe, r: Route): Recipe {
-  const copy: Recipe = JSON.parse(JSON.stringify(recipe)) as Recipe;
   if (r.kind === "question") {
+    const copy = withoutTeam(recipe, [[r.agent, "answer"]]);
     copy.phases = [{ name: "answer", kind: "answer", author: r.agent, reviewer: null, maxRounds: 1, worktree: false }];
-  } else if (r.kind === "change") {
+    return copy;
+  }
+  if (r.kind === "change") {
+    const picks: Array<[AgentName, TeamRole]> = [[r.agent, "code"]];
+    if (r.reviewer) picks.push([r.reviewer, "review"]);
+    const copy = withoutTeam(recipe, picks);
     copy.phases = [{ name: "change", kind: "build", author: r.agent, reviewer: r.reviewer, maxRounds: 2, worktree: !recipe.chat.here }];
-  } else {
-    // The first step goes to whoever the router picked, so usage and @mentions still count.
-    const first = copy.phases[0];
-    if (first && first.author !== r.agent) {
-      const swap = (a: AgentName) => (a === first.author ? r.agent : a === r.agent ? first.author : a);
-      copy.phases = copy.phases.map((p) => ({ ...p, author: swap(p.author), reviewer: p.reviewer ? swap(p.reviewer) : null }));
-    }
+    return copy;
+  }
+  const copy: Recipe = JSON.parse(JSON.stringify(recipe)) as Recipe;
+  if (copy.team) return copy;
+  // The first step goes to whoever the router picked, so usage and @mentions still count.
+  const first = copy.phases[0];
+  const from = first?.author;
+  if (from && from !== r.agent) {
+    const swap = (a: AgentName) => (a === from ? r.agent : a === r.agent ? from : a);
+    copy.phases = copy.phases.map((p) => ({ ...p, author: p.author ? swap(p.author) : p.author, reviewer: p.reviewer ? swap(p.reviewer) : null }));
   }
   return copy;
 }

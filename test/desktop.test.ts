@@ -234,4 +234,40 @@ describe("desktop app server", () => {
     expect(r.status).toBe(400);
     expect(json(r).error).toBe("Say what you want done.");
   });
+
+  it("saves a team from the Team page and refuses one that can't build", async () => {
+    await open();
+    const { dir, id } = await addRepo();
+    const s = json(await call(`/api/projects/${id}/settings`));
+    expect(s.recipe.team).toBeNull();
+    expect(s.fromAgents.members.length).toBeGreaterThan(1);
+    const recipe = s.recipe;
+    recipe.team = {
+      members: [
+        { name: "Opus coder", cli: "claude", model: "opus", roles: ["code"] },
+        { name: "Opus planner", cli: "claude", model: "opus", roles: ["plan", "review"] },
+        { name: "Astra", cli: "codex", model: "astra", roles: ["plan", "review"] },
+      ],
+      leadPlanner: "Opus planner",
+      mergePlans: "pick",
+      maxAtOnce: 4,
+    };
+    const saved = await call(`/api/projects/${id}/settings`, { method: "PUT", body: { recipe } });
+    expect(saved.status).toBe(200);
+    expect(json(saved).desks.map((d: { label: string }) => d.label)).toEqual(["Opus coder", "Opus planner", "Astra"]);
+    expect(readFileSync(join(dir, "ai-connectors.yaml"), "utf8")).toContain("name: Opus planner");
+
+    recipe.team.members = recipe.team.members.slice(1);
+    const bad = await call(`/api/projects/${id}/settings`, { method: "PUT", body: { recipe } });
+    expect(bad.status).toBe(400);
+    expect(json(bad).error).toMatch(/code role/);
+    expect((await call(`/api/projects/${id}/resume`, { method: "POST", body: { pick: 1 } })).status).toBe(400);
+  });
+
+  it("serves a page whose script parses", async () => {
+    const { APP_PAGE } = await import("../src/desktop/ui.js");
+    const script = /<script>([\s\S]*)<\/script>/.exec(APP_PAGE)![1]!;
+    expect(() => new Function(script)).not.toThrow();
+    expect(APP_PAGE).toContain('data-view="team"');
+  });
 });

@@ -9,7 +9,8 @@ import { renderFinding } from "../core/baton.js";
 import { syncAgentFiles } from "../core/agentfiles.js";
 import { Brain, CONVENTIONS_FILE, LESSONS_FILE } from "../core/brain.js";
 import { gitRoot, hasCommits } from "../core/git.js";
-import { checkModels, defaultRecipe, loadRecipe, RECIPE_FILE, RecipeError, recipeToYaml, type Recipe } from "../core/recipe.js";
+import { checkModels, defaultRecipe, loadRecipe, parseRecipe, RECIPE_FILE, RecipeError, recipeToYaml, type Recipe, type Team, type TeamMember, type TeamRole } from "../core/recipe.js";
+import { describeTeam, membersFor, phasesForTeam, teamDesks, teamFromAgents, teamNotes, withoutTeam } from "../core/team.js";
 import { deskModel, isKnownModel, modelLabel } from "../core/models.js";
 import { chatTurn } from "../core/chat.js";
 import { usedPercent } from "../core/router.js";
@@ -41,11 +42,12 @@ export function describeEvent(e: RunEvent): string | null {
       const doing = e.role === "review" ? "reviewing" : e.role === "fix" ? "fixing" : "working on";
       const what = e.part ? `"${e.part}" (${e.phase})` : e.phase;
       const on = e.model ? ` [${e.model}]` : "";
-      return `> ${agentLabel(e.agent, e.worker)}${on} is ${doing} ${what}${e.round ? ` (round ${e.round})` : ""}...`;
+      if (e.merge) return `> ${e.name ?? agentLabel(e.agent, e.worker)}${on} is merging the plans...`;
+      return `> ${e.name ?? agentLabel(e.agent, e.worker)}${on} is ${doing} ${what}${e.round ? ` (round ${e.round})` : ""}...`;
     }
     case "step.finished": {
       const used = e.subagents ? ` (used ${e.subagents} subagent${e.subagents === 1 ? "" : "s"})` : "";
-      const lines = [`  ${agentLabel(e.agent, e.worker)}: ${e.summary}${used}`];
+      const lines = [`  ${e.name ?? agentLabel(e.agent, e.worker)}${e.merge ? " (merged plan)" : ""}: ${e.summary}${used}`];
       for (const f of e.findings ?? []) lines.push(`    - ${renderFinding(f).replace(/\*\*/g, "")}`);
       return lines.join("\n");
     }
@@ -58,11 +60,21 @@ export function describeEvent(e: RunEvent): string | null {
     case "usage.warning":
       return `! ${NAME[e.agent]} has used ${e.percent}% of ${e.label.startsWith("your ") ? e.label : `its ${e.label}`}.`;
     case "retry":
-      return `! ${agentLabel(e.agent, e.worker)}'s answer didn't match the format; asking once more.`;
+      return `! ${e.name ?? agentLabel(e.agent, e.worker)}'s answer didn't match the format; asking once more.`;
     case "split":
-      return `  ${NAME[e.agent]} splits ${e.phase} into ${e.parts.length} parts: ${e.parts.map((p) => `${agentLabel(e.agent, p.worker)} takes "${p.title}"`).join(", ")}`;
+      return `  ${NAME[e.agent]} splits ${e.phase} into ${e.parts.length} parts: ${e.parts.map((p) => `${p.name ?? agentLabel(p.agent ?? e.agent, p.worker)} takes "${p.title}"`).join(", ")}`;
     case "helper.dropped":
-      return `! ${agentLabel(e.agent, e.worker)} stopped (${e.reason}); its share goes back to ${NAME[e.agent]}.`;
+      return e.name
+        ? `! ${e.name} stopped (${e.reason}); the others carry on without it.`
+        : `! ${agentLabel(e.agent, e.worker)} stopped (${e.reason}); its share goes back to ${NAME[e.agent]}.`;
+    case "plans.merged":
+      return e.failed
+        ? `! ${e.name} couldn't merge the plans (${e.failed}), so its own plan stands.`
+        : `  ${e.name} merged the plans by ${e.from.join(", ")} into one.`;
+    case "plans.ready":
+      return `  ${e.names.length} plans are ready: ${e.names.map((n, i) => `${i + 1}. ${n}`).join(", ")}.`;
+    case "plan.picked":
+      return `  You picked the plan by ${e.name}.`;
     case "parts.merged":
       return e.left.length
         ? `  parts joined: ${e.applied.length} applied cleanly; ${NAME[e.agent]} joins the rest by hand (${e.left.map((t) => `"${t}"`).join(", ")}).`
@@ -168,9 +180,10 @@ export async function initCommand(cwd: string, opts: { vault?: string; force?: b
   print('Next: ai-connectors run "describe your task"');
 }
 
-/** Every desk the recipe sets up: each side's lead, then its helpers. */
+/** Every desk the recipe sets up: each side's lead, then its helpers, or each team member. */
 export function deskList(recipe: Recipe): Array<{ agent: AgentName; worker: number; label: string; model: string | null }> {
   const out: Array<{ agent: AgentName; worker: number; label: string; model: string | null }> = [];
+  if (recipe.team) return teamDesks(recipe.team).map((d) => ({ agent: d.agent, worker: d.worker, label: d.name, model: d.model }));
   for (const agent of ["claude", "codex"] as const) {
     const a = recipe.agents[agent];
     for (let w = 1; w <= 1 + a.helpers; w++) out.push({ agent, worker: w, label: agentLabel(agent, w), model: deskModel(a, w) });
@@ -189,6 +202,9 @@ export interface AgentFlags {
 }
 
 export function applyAgentFlags(recipe: Recipe, flags: AgentFlags): void {
+  if (recipe.team && Object.values(flags).some((v) => v !== undefined)) {
+    throw new RecipeError("This project has a team, so models and helpers come from it. Change them with `ai-connectors team`, or turn the team off with `ai-connectors team off`.");
+  }
   for (const agent of ["claude", "codex"] as const) {
     const a = recipe.agents[agent];
     const model = flags[`${agent}Model`];
@@ -220,9 +236,16 @@ export function applyQuick(recipe: Recipe, opts: QuickOptions): void {
     if (opts.by || opts.here || opts.review === false) throw new RecipeError("--by, --here and --no-review only work with --quick (or ai-connectors ask).");
     return;
   }
-  const by = (opts.by ?? recipe.phases.find((p) => p.kind === "build")?.author ?? "codex").toLowerCase();
+  const firstCoder = recipe.team ? membersFor(recipe.team, "code")[0]?.agent : undefined;
+  const by = (opts.by ?? firstCoder ?? recipe.phases.find((p) => p.kind === "build")?.author ?? "codex").toLowerCase();
   if (by !== "claude" && by !== "codex") throw new RecipeError(`--by: "${opts.by}" isn't an agent; use claude or codex.`);
   const build = recipe.phases.find((p) => p.kind === "build");
+  if (recipe.team) {
+    // A quick ask is one agent and at most one check: the team member with that role lends its model.
+    const picks: Array<[AgentName, TeamRole]> = [[by, "code"]];
+    if (opts.review !== false) picks.push([by === "claude" ? "codex" : "claude", "review"]);
+    Object.assign(recipe, withoutTeam(recipe, picks));
+  }
   recipe.phases = [
     {
       name: "quick",
@@ -314,7 +337,7 @@ export async function chatCommand(cwd: string, message: string, opts: ChatComman
 export async function resumeCommand(
   cwd: string,
   id: string | undefined,
-  opts: { extraRounds?: number; adapters?: Record<AgentName, AgentAdapter> },
+  opts: { extraRounds?: number; pick?: number; adapters?: Record<AgentName, AgentAdapter> },
   print: Print,
 ): Promise<RunState | null> {
   const repoDir = await repoDirFor(cwd);
@@ -333,7 +356,7 @@ export async function resumeCommand(
       if (line) print(line);
     },
   });
-  const state = await runner.resume(runId, { extraRounds: opts.extraRounds });
+  const state = await runner.resume(runId, { extraRounds: opts.extraRounds, pick: opts.pick });
   print("");
   print(describeRun(state));
   return state;
@@ -392,7 +415,13 @@ export async function doctorCommand(
     print(`FAIL recipe: ${(err as Error).message}`);
     return false;
   }
-  print(`ok   desks: ${deskList(recipe).map((d) => `${d.label} on ${modelLabel(d.agent, d.model)}`).join("; ")}`);
+  if (recipe.team) {
+    print("ok   team:");
+    for (const line of describeTeam(recipe.team)) print(`       ${line}`);
+    for (const note of teamNotes(recipe)) print(`note ${note}`);
+  } else {
+    print(`ok   desks: ${deskList(recipe).map((d) => `${d.label} on ${modelLabel(d.agent, d.model)}`).join("; ")}`);
+  }
   for (const d of deskList(recipe)) {
     if (d.model && !isKnownModel(d.agent, d.model)) {
       print(`note ${d.label}'s model "${d.model}" isn't one ai-connectors knows; ${d.agent === "claude" ? "Claude Code" : "Codex"} will say on the first step if it can't use it.`);
@@ -500,11 +529,18 @@ export async function agentsCommand(
 ): Promise<void> {
   const repoDir = await repoDirFor(cwd);
   const list = (r: Recipe) => {
-    for (const d of deskList(r)) print(`  ${d.label.padEnd(9)} ${modelLabel(d.agent, d.model)}${d.worker > 1 ? "  (helper)" : ""}`);
+    const desks = deskList(r);
+    const width = Math.max(9, ...desks.map((d) => d.label.length));
+    for (const d of desks) print(`  ${d.label.padEnd(width)} ${modelLabel(d.agent, d.model)}${r.team ? `  (${d.agent === "claude" ? "Claude Code" : "Codex"})` : d.worker > 1 ? "  (helper)" : ""}`);
   };
   if (!action || action === "list") {
-    list(await loadRecipe(repoDir));
+    const r = await loadRecipe(repoDir);
+    list(r);
+    if (r.team) print("These are your team's members. Change them with `ai-connectors team`.");
     return;
+  }
+  if ((await loadRecipe(repoDir)).team) {
+    throw new RecipeError("This project has a team, so add, remove or change members with `ai-connectors team` instead.");
   }
   const side = SIDE[(args[0] ?? "").toLowerCase()];
   if (action === "add") {
@@ -560,6 +596,182 @@ export async function agentsCommand(
     return;
   }
   throw new RecipeError(`Unknown agents action "${action}". Use list, add, remove or model.`);
+}
+
+const ROLE_NAMES: Record<string, TeamRole> = { plan: "plan", planning: "plan", code: "code", coding: "code", build: "code", review: "review", reviewing: "review", answer: "answer", answers: "answer", questions: "answer" };
+
+function parseRoles(text: string | undefined): TeamRole[] {
+  const words = (text ?? "").split(/[\s,+]+/).filter(Boolean);
+  const roles = words.map((w) => {
+    const r = ROLE_NAMES[w.toLowerCase()];
+    if (!r) throw new RecipeError(`"${w}" isn't a role. Use plan, code, review or answer, separated by commas.`);
+    return r;
+  });
+  if (!roles.length) throw new RecipeError("Give at least one role: plan, code, review or answer.");
+  return [...new Set(roles)];
+}
+
+function parseCli(text: string | undefined): AgentName {
+  const cli = SIDE[(text ?? "").toLowerCase()];
+  if (!cli) throw new RecipeError(`Say which CLI runs it: claude or codex${text ? ` (not "${text}")` : ""}.`);
+  return cli;
+}
+
+/** "Opus planner:claude:opus:plan,review"; the model can be "default". */
+function parseMember(spec: string): TeamMember {
+  const bits = spec.split(":");
+  if (bits.length !== 4 || !bits[0]!.trim()) {
+    throw new RecipeError(`"${spec}" should read name:cli:model:roles, like "Opus planner:claude:opus:plan,review".`);
+  }
+  const [name, cli, model, roles] = bits as [string, string, string, string];
+  return { name: name.trim(), cli: parseCli(cli.trim()), model: model.trim() === "default" || !model.trim() ? null : model.trim(), roles: parseRoles(roles) };
+}
+
+function findMember(team: Team, name: string | undefined): TeamMember {
+  const m = team.members.find((x) => x.name.toLowerCase() === (name ?? "").trim().toLowerCase());
+  if (!m) throw new RecipeError(`There's no member called "${name ?? ""}". Members: ${team.members.map((x) => x.name).join(", ")}.`);
+  return m;
+}
+
+/** Write the recipe only if the team still makes a whole, valid recipe. */
+async function editTeam(repoDir: string, change: (r: Recipe) => string): Promise<string> {
+  const recipe = await loadRecipe(repoDir);
+  const said = change(recipe);
+  let checked: Recipe;
+  try {
+    checked = parseRecipe(recipeToYaml(recipe));
+  } catch (err) {
+    throw new RecipeError(`That would leave the team unable to run: ${(err as Error).message.replace(/^.*?:\s*/s, "").replace(/^- (phases\.\d+|team[.\w]*): /gm, "")}`);
+  }
+  checkModels(checked, "that change");
+  await writeFile(join(repoDir, RECIPE_FILE), recipeToYaml(checked));
+  return said;
+}
+
+/** `ai-connectors team`: who plans, codes, reviews and answers, and on which CLI and model. */
+export async function teamCommand(
+  cwd: string,
+  action: string | undefined,
+  args: string[],
+  opts: { cli?: string; model?: string; roles?: string },
+  print: Print,
+): Promise<void> {
+  const repoDir = await repoDirFor(cwd);
+  const show = (r: Recipe) => {
+    if (!r.team) {
+      print("No team yet: Claude and Codex share the work the classic way.");
+      print('Set one up in one go:  ai-connectors team set "Opus coder:claude:opus:code" "Opus planner:claude:opus:plan,review" "Astra:codex:astra:plan,review"');
+      print("Or start from today's agents:  ai-connectors team from-agents");
+      return;
+    }
+    for (const line of describeTeam(r.team)) print(`  ${line}`);
+    print(`Plans: ${r.team.mergePlans === "auto" ? "merged by the lead planner" : "you pick one"}. At most ${r.team.maxAtOnce} at once on one step.`);
+    for (const note of teamNotes(r)) print(`note ${note}`);
+  };
+  const needTeam = (r: Recipe): Team => {
+    if (!r.team) throw new RecipeError("There's no team yet. Make one with `ai-connectors team set ...` or `ai-connectors team from-agents`.");
+    return r.team;
+  };
+  const done = async (change: (r: Recipe) => string) => {
+    print(await editTeam(repoDir, change));
+    show(await loadRecipe(repoDir));
+  };
+
+  switch (action ?? "list") {
+    case "list":
+    case "show":
+      show(await loadRecipe(repoDir));
+      return;
+    case "set":
+      if (!args.length) throw new RecipeError('Give each member as name:cli:model:roles, like "Opus planner:claude:opus:plan,review".');
+      return done((r) => {
+        const members = args.map(parseMember);
+        r.team = { members, leadPlanner: r.team?.leadPlanner && members.some((m) => m.name === r.team!.leadPlanner) ? r.team.leadPlanner : null, mergePlans: r.team?.mergePlans ?? "auto", maxAtOnce: r.team?.maxAtOnce ?? 4 };
+        r.phases = phasesForTeam(r.phases);
+        return `Saved a team of ${members.length}.`;
+      });
+    case "from-agents":
+      return done((r) => {
+        r.team = teamFromAgents(r);
+        r.phases = phasesForTeam(r.phases);
+        return "Made a team from your current agents. Runs work the same until you change it.";
+      });
+    case "add":
+      return done((r) => {
+        const team = needTeam(r);
+        const name = args.join(" ").trim();
+        if (!name) throw new RecipeError('Name the new member: ai-connectors team add "Opus planner" --cli claude --model opus --roles plan,review');
+        team.members.push({ name, cli: parseCli(opts.cli), model: !opts.model || opts.model === "default" ? null : opts.model, roles: parseRoles(opts.roles) });
+        return `Added ${name}.`;
+      });
+    case "remove":
+      return done((r) => {
+        const team = needTeam(r);
+        const m = findMember(team, args.join(" "));
+        team.members = team.members.filter((x) => x !== m);
+        if (team.leadPlanner === m.name) team.leadPlanner = null;
+        return `Removed ${m.name}.`;
+      });
+    case "model":
+      return done((r) => {
+        const m = findMember(needTeam(r), args.slice(0, -1).join(" "));
+        const model = args.at(-1);
+        if (!model) throw new RecipeError('Say the member and the model: ai-connectors team model "Opus planner" sonnet');
+        m.model = model === "default" ? null : model;
+        return `${m.name} now uses ${modelLabel(m.cli, m.model)}.`;
+      });
+    case "roles":
+      return done((r) => {
+        const m = findMember(needTeam(r), args.slice(0, -1).join(" "));
+        m.roles = parseRoles(args.at(-1));
+        return `${m.name} now does: ${m.roles.join(", ")}.`;
+      });
+    case "lead":
+      return done((r) => {
+        const team = needTeam(r);
+        const m = findMember(team, args.join(" "));
+        team.leadPlanner = m.name;
+        return `${m.name} now leads planning and merges the plans.`;
+      });
+    case "merge":
+      return done((r) => {
+        const team = needTeam(r);
+        const how = (args[0] ?? "").toLowerCase();
+        if (how !== "auto" && how !== "pick") throw new RecipeError("Use `team merge auto` (the lead planner merges) or `team merge pick` (you choose one).");
+        team.mergePlans = how;
+        return how === "auto" ? "The lead planner will merge the plans." : "Runs will wait for you to pick a plan.";
+      });
+    case "max":
+      return done((r) => {
+        const team = needTeam(r);
+        const n = Number(args[0]);
+        if (!Number.isInteger(n) || n < 1 || n > 12) throw new RecipeError("Give a number from 1 to 12.");
+        team.maxAtOnce = n;
+        return `At most ${n} members will work on one step at once.`;
+      });
+    case "off":
+      print(
+        await editTeam(repoDir, (r) => {
+          if (!r.team) return "There was no team.";
+          Object.assign(r, withoutTeam(r, []));
+          r.phases = defaultPhasesFor(r.phases);
+          return "Turned the team off. Claude and Codex share the work the classic way again.";
+        }),
+      );
+      return;
+    default:
+      throw new RecipeError(`Unknown team action "${action}". Use list, set, add, remove, model, roles, lead, merge, max, from-agents or off.`);
+  }
+}
+
+/** Phases without a team need an author on each; fill in the classic one where it's missing. */
+function defaultPhasesFor(phases: Recipe["phases"]): Recipe["phases"] {
+  return phases.map((p) => {
+    const author = p.author ?? (p.kind === "build" ? "codex" : "claude");
+    const reviewer = p.review === false ? null : p.reviewer ?? (author === "claude" ? "codex" : "claude");
+    const { review: _drop, ...rest } = p;
+    return { ...rest, author, reviewer };
+  });
 }
 
 const FROM: Record<string, string> = { claude: "claude", codex: "codex", you: "you", me: "you" };

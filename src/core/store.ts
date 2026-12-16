@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { renderBatonMarkdown } from "./baton.js";
 import type { Recipe } from "./recipe.js";
-import type { AgentName, Baton, Finding, Part, Role } from "./schemas.js";
+import type { AgentName, Baton, Finding, Part, Role, WorkReport } from "./schemas.js";
 import type { LimitReading, UsageLevel } from "./usage.js";
 
 export interface JoinInfo {
@@ -29,7 +29,8 @@ export interface RunState {
   round: number;
   /** Number of steps finished so far. */
   step: number;
-  sessions: Partial<Record<AgentName, string>>;
+  /** Each desk's CLI session: "claude" and "codex" for desk 1, "claude#2" and so on for the rest. */
+  sessions: Partial<Record<string, string>>;
   /** Agents that reported a usage limit during this run. */
   exhausted: AgentName[];
   cost: Record<AgentName, { usd: number; tokens: number; steps: number }>;
@@ -45,8 +46,15 @@ export interface RunState {
   join?: JoinInfo | null;
   /** For a chat message: the conversation so far, shown to every agent in this run. */
   conversation?: string | null;
+  /** With a team that picks plans by hand: the plans waiting for you to choose one. */
+  plans?: Array<{ agent: AgentName; worker: number; name: string; report: WorkReport }> | null;
   /** What each desk spent, keyed like "claude#1" (the lead) or "codex#2" (a helper). */
   workerCost?: Record<string, { usd: number; tokens: number; steps: number }>;
+}
+
+/** Where a desk keeps its CLI session between steps. */
+export function sessionKey(agent: AgentName, worker = 1): string {
+  return worker > 1 ? workerKey(agent, worker) : agent;
 }
 
 /** Desk number: 1 is the lead, 2 and up are helpers. */
@@ -57,7 +65,22 @@ export function workerKey(agent: AgentName, worker = 1): string {
 export type RunEvent = { at: string; run: string } & (
   | { type: "run.started"; task: string }
   | { type: "run.resumed" }
-  | { type: "step.started"; step: number; phase: string; role: Role; agent: AgentName; round: number; worker?: number; part?: string; model?: string }
+  | {
+      type: "step.started";
+      step: number;
+      phase: string;
+      role: Role;
+      agent: AgentName;
+      round: number;
+      worker?: number;
+      part?: string;
+      model?: string;
+      /** With a team: the member's name, and whether it leads this step. */
+      name?: string;
+      lead?: boolean;
+      /** The lead planner is merging everyone's plans into one. */
+      merge?: boolean;
+    }
   | {
       type: "step.finished";
       step: number;
@@ -73,13 +96,19 @@ export type RunEvent = { at: string; run: string } & (
       part?: string;
       /** How many of the CLI's own subagents the step used, where the CLI reports it. */
       subagents?: number;
+      name?: string;
+      lead?: boolean;
+      merge?: boolean;
     }
-  | { type: "split"; agent: AgentName; phase: string; parts: Array<{ title: string; worker: number }> }
-  | { type: "helper.dropped"; agent: AgentName; worker: number; reason: string }
+  | { type: "split"; agent: AgentName; phase: string; parts: Array<{ title: string; worker: number; agent?: AgentName; name?: string }> }
+  | { type: "helper.dropped"; agent: AgentName; worker: number; reason: string; name?: string }
+  | { type: "plans.merged"; agent: AgentName; name: string; from: string[]; failed?: string }
+  | { type: "plans.ready"; names: string[] }
+  | { type: "plan.picked"; name: string }
   | { type: "parts.merged"; agent: AgentName; applied: string[]; left: string[] }
   | { type: "handoff"; from: AgentName; to: AgentName; phase: string; note: string }
   | { type: "swap"; from: AgentName; to: AgentName; reason: string; early?: boolean }
-  | { type: "retry"; agent: AgentName; reason: string; worker?: number }
+  | { type: "retry"; agent: AgentName; reason: string; worker?: number; name?: string }
   | { type: "usage.warning"; agent: AgentName; percent: number; label: string; level: "warn" | "high" }
   | { type: "memory.saved"; agent: AgentName; lessons: string[] }
   | { type: "memory.synced"; files: string[] }

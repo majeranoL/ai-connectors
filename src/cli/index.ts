@@ -8,6 +8,7 @@ import { RecipeError } from "../core/recipe.js";
 import { createInterface } from "node:readline/promises";
 import {
   agentsCommand,
+  teamCommand,
   chatCommand,
   doctorCommand,
   initCommand,
@@ -172,11 +173,37 @@ program
   });
 
 program
+  .command("team")
+  .description("Choose who plans, codes, reviews and answers, and on which CLI and model")
+  .argument("[action]", "list, set, add, remove, model, roles, lead, merge, max, from-agents or off")
+  .argument("[args...]", "members as name:cli:model:roles for set; a member's name for the others")
+  .option("--cli <cli>", "With add: claude or codex")
+  .option("--model <name>", "With add: the member's model, e.g. opus, haiku, astra or luna")
+  .option("--roles <roles>", "With add: plan, code, review and/or answer, separated by commas")
+  .addHelpText(
+    "after",
+    [
+      "",
+      "Examples:",
+      '  ai-connectors team set "Opus coder:claude:opus:code" "Opus planner:claude:opus:plan,review" "Astra:codex:astra:plan,review"',
+      '  ai-connectors team add "Luna reviewer" --cli codex --model luna --roles review',
+      '  ai-connectors team lead "Opus planner"',
+      "  ai-connectors team merge pick",
+      "  ai-connectors team from-agents",
+      "  ai-connectors team off",
+    ].join("\n"),
+  )
+  .action(async (action: string | undefined, args: string[], opts: { cli?: string; model?: string; roles?: string }) => {
+    await teamCommand(process.cwd(), action, args, opts, print);
+  });
+
+program
   .command("resume")
   .description("Pick up a run where it stopped")
   .argument("[run]", "Run id (defaults to the newest unfinished run)")
   .option("--extra-rounds <n>", "Review rounds to add when a run stopped at its cap", positiveInt)
-  .action(async (run: string | undefined, opts: { extraRounds?: number }) => {
+  .option("--pick <n>", "When several plans wait for you: the number of the one to use (leave out to have them merged)", positiveInt)
+  .action(async (run: string | undefined, opts: { extraRounds?: number; pick?: number }) => {
     const state = await resumeCommand(process.cwd(), run, opts, print);
     if (state) process.exitCode = state.status === "done" ? 0 : 1;
   });

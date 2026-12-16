@@ -14,9 +14,12 @@ export const Phase = z
      * answer: the author only reads the repo and answers the person (used by chat for questions).
      */
     kind: z.enum(["plan", "build", "answer"]),
-    author: AgentName,
-    /** Leave out to skip review for this phase. */
+    /** Who writes this phase. Needed without a team; with a team, the members with the matching role do. */
+    author: AgentName.optional(),
+    /** Leave out to skip review for this phase. Not used with a team: see review. */
     reviewer: AgentName.nullable().default(null),
+    /** With a team: false skips the reviewers for this phase. Leave out to have it reviewed. */
+    review: z.boolean().optional(),
     /** Cap on review rounds. The loop also stops as soon as no blocking findings are left. */
     maxRounds: z.number().int().min(1).max(10).default(2),
     /** Build in a separate git worktree and branch (git repos only). */
@@ -101,10 +104,55 @@ export const ChatSettings = z
   .strict();
 export type ChatSettings = z.infer<typeof ChatSettings>;
 
+/** What a team member does: write plans, write code, review, or answer questions in the chat. */
+export const TeamRole = z.enum(["plan", "code", "review", "answer"]);
+export type TeamRole = z.infer<typeof TeamRole>;
+
+export const TeamMember = z
+  .object({
+    /** Shown in the office, the terminal and the app, like "Opus planner". */
+    name: z.string().trim().min(1).max(40),
+    /** Which CLI runs it. */
+    cli: AgentName,
+    /** Passed to the CLI's --model. null uses the CLI's default. */
+    model: z.string().nullable().default(null),
+    roles: z.array(TeamRole).min(1),
+  })
+  .strict();
+export type TeamMember = z.infer<typeof TeamMember>;
+
+/**
+ * Your own team: any mix of Claude Code and Codex agents, each with a model and roles.
+ * Every member with a role works on that role's steps at the same time.
+ */
+export const Team = z
+  .object({
+    members: z.array(TeamMember).min(1).max(12),
+    /** The planner who merges everyone's plans and fixes the plan after review. null is the first planner. */
+    leadPlanner: z.string().nullable().default(null),
+    /** auto: the lead planner merges the plans. pick: the run waits for you to choose one. */
+    mergePlans: z.enum(["auto", "pick"]).default("auto"),
+    /** The most members that work at the same time on one step. */
+    maxAtOnce: z.number().int().min(1).max(12).default(4),
+  })
+  .strict();
+export type Team = z.infer<typeof Team>;
+
+function defaultPhases(): Phase[] {
+  return [
+    { name: "plan", kind: "plan", author: "claude", reviewer: "codex", maxRounds: 2, worktree: true },
+    { name: "build", kind: "build", author: "codex", reviewer: "claude", maxRounds: 2, worktree: true },
+  ];
+}
+
+const KIND_ROLE: Record<Phase["kind"], TeamRole> = { plan: "plan", build: "code", answer: "answer" };
+
 export const Recipe = z
   .object({
     version: z.literal(1).default(1),
-    phases: z.array(Phase).min(1),
+    phases: z.array(Phase).min(1).default(defaultPhases),
+    /** Your own team of agents and roles. null keeps one Claude and one Codex, set up under agents. */
+    team: Team.nullable().default(null),
     /** When one agent reports a usage limit, give its work to the other agent. */
     swapOnLimit: z.boolean().default(true),
     /** Test command the author is asked to run (and that Claude is allowed to run). */
@@ -120,19 +168,40 @@ export const Recipe = z
     usage: UsageSettings.default(() => UsageSettings.parse({})),
     chat: ChatSettings.default(() => ChatSettings.parse({})),
   })
-  .strict();
+  .strict()
+  .superRefine((r, ctx) => {
+    if (!r.team) {
+      r.phases.forEach((p, i) => {
+        if (!p.author) ctx.addIssue({ code: "custom", path: ["phases", i, "author"], message: "say who does this step (claude or codex), or set up a team" });
+      });
+      return;
+    }
+    const seen = new Set<string>();
+    r.team.members.forEach((m, i) => {
+      const key = m.name.toLowerCase();
+      if (seen.has(key)) ctx.addIssue({ code: "custom", path: ["team", "members", i, "name"], message: `two members are called "${m.name}"; give each its own name` });
+      seen.add(key);
+    });
+    const lead = r.team.leadPlanner;
+    if (lead !== null) {
+      const m = r.team.members.find((x) => x.name.toLowerCase() === lead.toLowerCase());
+      if (!m) ctx.addIssue({ code: "custom", path: ["team", "leadPlanner"], message: `nobody in the team is called "${lead}"` });
+      else if (!m.roles.includes("plan")) ctx.addIssue({ code: "custom", path: ["team", "leadPlanner"], message: `${m.name} doesn't plan; give it the plan role or pick a planner` });
+    }
+    r.phases.forEach((p, i) => {
+      const role = KIND_ROLE[p.kind];
+      if (!r.team!.members.some((m) => m.roles.includes(role))) {
+        ctx.addIssue({ code: "custom", path: ["phases", i], message: `the ${p.name} step needs someone with the ${role} role in the team` });
+      }
+    });
+  });
 export type Recipe = z.infer<typeof Recipe>;
 
 export const RECIPE_FILE = "ai-connectors.yaml";
 
 /** Plan with Claude, review with Codex, build with Codex, review with Claude. */
 export function defaultRecipe(): Recipe {
-  return Recipe.parse({
-    phases: [
-      { name: "plan", kind: "plan", author: "claude", reviewer: "codex", maxRounds: 2 },
-      { name: "build", kind: "build", author: "codex", reviewer: "claude", maxRounds: 2 },
-    ],
-  });
+  return Recipe.parse({ phases: defaultPhases() });
 }
 
 export class RecipeError extends Error {}
@@ -156,6 +225,10 @@ export function parseRecipe(text: string, source = RECIPE_FILE): Recipe {
 /** Refuse model names that clearly belong to the other CLI, like haiku for Codex or luna for Claude. */
 export function checkModels(recipe: Recipe, source = RECIPE_FILE): void {
   const lines: string[] = [];
+  recipe.team?.members.forEach((m, i) => {
+    const problem = modelProblem(m.cli, m.model);
+    if (problem) lines.push(`  - team.members[${i}].model (${m.name}): ${problem.replace(/Put it under agents\.(claude|codex) instead\./, "Set that member's cli to $1 instead.")}`);
+  });
   for (const agent of ["claude", "codex"] as const) {
     const a = recipe.agents[agent];
     const problem = modelProblem(agent, a.model);
@@ -177,6 +250,7 @@ export async function loadRecipe(dir: string, file?: string): Promise<Recipe> {
 export function recipeToYaml(recipe: Recipe): string {
   const header =
     "# ai-connectors recipe: who plans, who builds, who reviews.\n" +
+    "# With a team, every member with a role works on that role's steps at the same time.\n" +
     "# Each phase: an author does the work, a reviewer checks it, and the loop\n" +
     "# stops when no blocking findings are left or maxRounds is reached.\n";
   return header + stringifyYaml(recipe);

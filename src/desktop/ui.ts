@@ -61,6 +61,8 @@ export const APP_PAGE = String.raw`<!doctype html>
   td input[type=number] { width: 70px; }
   .msg { white-space: pre-wrap; margin-top: 10px; font-size: 13px; }
   .msg.bad { color: var(--bad); } .msg.good { color: var(--ok); }
+  .plans { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; max-height: 45vh; overflow: auto; }
+  .plans h3 { font-size: 14px; margin: 0 0 8px; }
   .banner { background: #2a2210; border: 1px solid #5a4614; border-radius: 10px; padding: 10px 14px; display: flex; gap: 12px; align-items: center; }
   .work { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-height: 0; }
   @media (min-width: 1250px) { .work { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); } }
@@ -111,6 +113,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     <h1 id="pname"></h1>
     <button data-view="office" class="on">Office</button>
     <button data-view="agents">Agents and models</button>
+    <button data-view="team">Team</button>
     <button data-view="memory">Memory</button>
     <button data-view="settings">Settings</button>
     <button data-view="checks">Checks</button>
@@ -132,6 +135,7 @@ export const APP_PAGE = String.raw`<!doctype html>
           <button id="newconv" type="button">New conversation</button>
           <button id="resume" type="button" hidden>Pick up where it stopped</button>
         </div>
+        <div id="plans" class="plans" hidden></div>
         <div id="messages" aria-live="polite"></div>
         <form id="composer">
           <textarea id="message" placeholder="Ask a question or say what to change. Enter sends, Shift+Enter adds a line." aria-label="Message"></textarea>
@@ -149,11 +153,39 @@ export const APP_PAGE = String.raw`<!doctype html>
   </section>
 
   <section id="view-agents" class="view">
+    <div id="teamon" class="banner" hidden><div style="flex:1">This project has a team, so its members and their models are set on the Team page. The settings here come back if you turn the team off.</div></div>
     <div class="sides" id="sides"></div>
     <div class="row"><button id="saveagents" class="primary">Save agents and models</button></div>
     <div id="agentsmsg" class="msg"></div>
     <datalist id="models-claude"></datalist>
     <datalist id="models-codex"></datalist>
+  </section>
+
+  <section id="view-team" class="view">
+    <div class="card">
+      <h2>Your team</h2>
+      <p class="help">Give each member a name, the CLI that runs it, a model and what it does. Everyone with a role works on that role's steps at the same time: planners each write a plan, then the lead planner merges them; reviewers each check the work; coders share a build that splits into parts.</p>
+      <div id="noteam" class="help" hidden>No team yet, so Claude and Codex share the work the classic way. Start from your current agents, or add members one by one.</div>
+      <table><thead><tr><th>Name</th><th>CLI</th><th>Model</th><th>Plans</th><th>Codes</th><th>Reviews</th><th>Answers</th><th></th></tr></thead><tbody id="members"></tbody></table>
+      <div class="row" style="margin-top:10px">
+        <button id="addmember" type="button">Add a member</button>
+        <button id="fromagents" type="button">Start from my current agents</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>How they work together</h2>
+      <div class="grid">
+        <label for="leadplanner">Lead planner (merges the plans)</label><select id="leadplanner"></select>
+        <label for="mergeplans">When several plans are written</label><select id="mergeplans"><option value="auto">The lead planner merges them</option><option value="pick">I pick one myself</option></select>
+        <label for="maxatonce">Most members on one step at once</label><input id="maxatonce" type="number" min="1" max="12">
+      </div>
+      <ul id="teamnotes" class="help"></ul>
+    </div>
+    <div class="row">
+      <button id="saveteam" class="primary">Save team</button>
+      <button id="teamoff" type="button">Turn the team off</button>
+    </div>
+    <div id="teammsg" class="msg"></div>
   </section>
 
   <section id="view-memory" class="view">
@@ -178,7 +210,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     <div class="card">
       <h2>Steps of a full run</h2>
       <p class="help">Each step has one agent do the work and the other review it, until nothing blocking is left or the round limit is reached.</p>
-      <table><thead><tr><th>Name</th><th>Kind</th><th>Done by</th><th>Reviewed by</th><th>Review rounds</th><th>Own branch</th><th></th></tr></thead><tbody id="phases"></tbody></table>
+      <table><thead id="phasehead"></thead><tbody id="phases"></tbody></table>
       <div class="row" style="margin-top:10px"><button id="addphase" type="button">Add a step</button></div>
     </div>
     <div class="card">
@@ -280,7 +312,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     document.querySelectorAll("nav button[data-view]").forEach(function (b) { b.classList.toggle("on", b.getAttribute("data-view") === v); });
     renderProjects();
     if (!current) return;
-    if (v === "agents" || v === "settings") loadSettings();
+    if (v === "agents" || v === "settings" || v === "team") loadSettings();
     if (v === "memory") loadMemory();
     if (v === "office") { refreshRuns(); loadChat(conv && conv.id); }
   }
@@ -354,9 +386,35 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (!current) return;
     api("GET", "/p/" + current + "/office/api/runs").then(function (runs) {
       var p = proj(), last = runs[0];
-      $("resume").hidden = !last || last.status === "done" || last.status === "running" || (p && !!p.running);
+      var waiting = last && last.status === "paused" && last.plans && last.plans.length && !(p && p.running) ? last : null;
+      $("resume").hidden = !!waiting || !last || last.status === "done" || last.status === "running" || (p && !!p.running);
+      renderPlans(waiting);
     }).catch(function () {});
   }
+  var shownPlans = "";
+  function renderPlans(run) {
+    var key = run ? run.id + ":" + run.plans.length : "";
+    if (key === shownPlans) return;
+    shownPlans = key;
+    $("plans").hidden = !run;
+    if (!run) { $("plans").innerHTML = ""; return; }
+    $("plans").innerHTML = "<h3>" + run.plans.length + " plans are ready. Which one should the team build?</h3>" +
+      run.plans.map(function (pl, i) {
+        return '<details class="note"><summary><b>' + (i + 1) + ". " + esc(pl.name) + "</b><small>" + esc(pl.summary) + "</small></summary>" +
+          '<div class="body"><div class="md">' + md(pl.plan) + '</div></div>' +
+          '<div class="row"><button class="primary" data-pick="' + (i + 1) + '" data-run="' + esc(run.id) + '">Use ' + esc(pl.name) + "'s plan</button></div></details>";
+      }).join("") +
+      '<div class="row"><button data-merge="' + esc(run.id) + '">Have the lead planner merge them</button></div>';
+  }
+  $("plans").addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-pick],button[data-merge]"); if (!b) return;
+    var body = b.hasAttribute("data-pick") ? { run: b.getAttribute("data-run"), pick: Number(b.getAttribute("data-pick")) } : { run: b.getAttribute("data-merge") };
+    api("POST", "/api/projects/" + current + "/resume", body).then(function () {
+      shownPlans = ""; $("plans").hidden = true;
+      say("chatmsg", body.pick ? "Going on with that plan. Watch it in the office." : "The lead planner is merging the plans. Watch it in the office.", true);
+      return loadProjects();
+    }).catch(function (err) { say("chatmsg", err.message); });
+  });
   setInterval(function () { if (current && view === "office") loadProjects().then(refreshRuns).catch(function () {}); }, 4000);
 
   // ---- agents and models ----
@@ -365,11 +423,13 @@ export const APP_PAGE = String.raw`<!doctype html>
       settings = s;
       $("models-claude").innerHTML = s.models.claude.map(function (m) { return '<option value="' + esc(m) + '">'; }).join("");
       $("models-codex").innerHTML = s.models.codex.map(function (m) { return '<option value="' + esc(m) + '">'; }).join("");
-      renderAgents(); renderSettings();
-    }).catch(function (err) { say(view === "agents" ? "agentsmsg" : "settingsmsg", err.message); });
+      renderAgents(); renderSettings(); renderTeam();
+    }).catch(function (err) { say(view === "agents" ? "agentsmsg" : view === "team" ? "teammsg" : "settingsmsg", err.message); });
   }
   var NAMES = { claude: "Claude", codex: "Codex" };
   function renderAgents() {
+    $("teamon").hidden = !settings.recipe.team;
+    $("saveagents").disabled = !!settings.recipe.team;
     $("sides").innerHTML = ["claude", "codex"].map(function (a) {
       var s = settings.recipe.agents[a], hm = s.helperModels || [];
       var sub = s.subagents === true ? "on" : s.subagents === false ? "off" : "";
@@ -387,7 +447,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   function save(recipe, msgId) {
     say(msgId, "");
     return api("PUT", "/api/projects/" + current + "/settings", { recipe: recipe }).then(function (s) {
-      settings = s; renderAgents(); renderSettings(); say(msgId, "Saved to ai-connectors.yaml.", true); return loadProjects();
+      settings = s; renderAgents(); renderSettings(); renderTeam(); say(msgId, "Saved to ai-connectors.yaml.", true); return loadProjects();
     }).catch(function (err) { say(msgId, err.message); });
   }
   $("saveagents").addEventListener("click", function () {
@@ -411,6 +471,15 @@ export const APP_PAGE = String.raw`<!doctype html>
       ["claude", "codex"].map(function (a) { return '<option value="' + a + '"' + (v === a ? " selected" : "") + ">" + NAMES[a] + "</option>"; }).join("") + "</select>";
   }
   function phaseRow(p) {
+    if (settings && settings.recipe.team) {
+      return "<tr>" +
+        '<td><input data-k="name" value="' + esc(p.name) + '" aria-label="Step name"></td>' +
+        '<td><select data-k="kind"><option value="plan"' + (p.kind === "plan" ? " selected" : "") + '>Plan</option><option value="build"' + (p.kind === "build" ? " selected" : "") + ">Build</option></select></td>" +
+        '<td><input data-k="review" type="checkbox"' + (p.review === false ? "" : " checked") + ' aria-label="Reviewed"></td>' +
+        '<td><input data-k="maxRounds" type="number" min="1" max="10" value="' + esc(p.maxRounds) + '" aria-label="Review rounds"></td>' +
+        '<td><input data-k="worktree" type="checkbox"' + (p.worktree ? " checked" : "") + ' aria-label="Own branch"></td>' +
+        '<td><button type="button" data-remove>Remove</button></td></tr>';
+    }
     return "<tr>" +
       '<td><input data-k="name" value="' + esc(p.name) + '" aria-label="Step name"></td>' +
       '<td><select data-k="kind"><option value="plan"' + (p.kind === "plan" ? " selected" : "") + '>Plan</option><option value="build"' + (p.kind === "build" ? " selected" : "") + ">Build</option></select></td>" +
@@ -422,6 +491,9 @@ export const APP_PAGE = String.raw`<!doctype html>
   }
   function renderSettings() {
     var r = settings.recipe;
+    $("phasehead").innerHTML = r.team
+      ? "<tr><th>Name</th><th>Kind</th><th>Reviewed by the team</th><th>Review rounds</th><th>Own branch</th><th></th></tr>"
+      : "<tr><th>Name</th><th>Kind</th><th>Done by</th><th>Reviewed by</th><th>Review rounds</th><th>Own branch</th><th></th></tr>";
     $("phases").innerHTML = r.phases.map(phaseRow).join("");
     $("warnAt").value = r.usage.warnAt; $("swapAt").value = r.usage.swapAt == null ? "" : r.usage.swapAt;
     $("swapOnLimit").checked = r.swapOnLimit; $("testcmd").value = r.test || "";
@@ -436,6 +508,12 @@ export const APP_PAGE = String.raw`<!doctype html>
     var r = clone(settings.recipe);
     r.phases = Array.prototype.map.call($("phases").querySelectorAll("tr"), function (tr) {
       var get = function (k) { return tr.querySelector("[data-k=" + k + "]"); };
+      if (r.team) {
+        var old = r.phases.filter(function (p) { return p.name === get("name").value.trim(); })[0] || {};
+        var out = { name: get("name").value.trim(), kind: get("kind").value, review: get("review").checked, maxRounds: Number(get("maxRounds").value), worktree: get("worktree").checked, reviewer: old.reviewer || null };
+        if (old.author) out.author = old.author;
+        return out;
+      }
       return {
         name: get("name").value.trim(), kind: get("kind").value,
         author: get("author").querySelector("select").value, reviewer: get("reviewer").querySelector("select").value || null,
@@ -448,6 +526,80 @@ export const APP_PAGE = String.raw`<!doctype html>
     r.brain.vault = blank($("vault").value); r.brain.folder = $("folder").value.trim() || "AI Office";
     r.brain.memoryBudget = Number($("budget").value); r.brain.agentFiles = $("agentFiles").checked;
     save(r, "settingsmsg");
+  });
+
+  // ---- team ----
+  var ROLES = ["plan", "code", "review", "answer"];
+  var draft = null;
+  function memberRow(m, i) {
+    var cli = m.cli === "codex" ? "codex" : "claude";
+    return '<tr data-i="' + i + '">' +
+      '<td><input data-k="name" value="' + esc(m.name) + '" placeholder="For example: Opus planner" aria-label="Member name"></td>' +
+      '<td><select data-k="cli" aria-label="CLI"><option value="claude"' + (cli === "claude" ? " selected" : "") + '>Claude Code</option><option value="codex"' + (cli === "codex" ? " selected" : "") + ">Codex</option></select></td>" +
+      '<td><input data-k="model" list="models-' + cli + '" value="' + esc(m.model || "") + '" placeholder="The CLI\'s default" aria-label="Model"></td>' +
+      ROLES.map(function (r) { return '<td><input type="checkbox" data-role="' + r + '"' + (m.roles.indexOf(r) >= 0 ? " checked" : "") + ' aria-label="' + r + '"></td>'; }).join("") +
+      '<td><button type="button" data-drop>Remove</button></td></tr>';
+  }
+  function readMembers() {
+    return Array.prototype.map.call($("members").querySelectorAll("tr"), function (tr) {
+      var q = function (k) { return tr.querySelector("[data-k=" + k + "]"); };
+      return {
+        name: q("name").value.trim(), cli: q("cli").value, model: blank(q("model").value),
+        roles: ROLES.filter(function (r) { return tr.querySelector("[data-role=" + r + "]").checked; })
+      };
+    });
+  }
+  function renderLead(members, lead) {
+    var planners = members.filter(function (m) { return m.name && m.roles.indexOf("plan") >= 0; });
+    $("leadplanner").innerHTML = '<option value="">The first planner</option>' + planners.map(function (m) {
+      return '<option' + (m.name === lead ? " selected" : "") + ">" + esc(m.name) + "</option>";
+    }).join("");
+  }
+  function renderTeam(fresh) {
+    if (!settings) return;
+    var t = fresh || settings.recipe.team;
+    draft = t ? clone(t) : { members: [], leadPlanner: null, mergePlans: "auto", maxAtOnce: 4 };
+    $("noteam").hidden = !!t;
+    $("teamoff").hidden = !settings.recipe.team;
+    $("members").innerHTML = draft.members.map(memberRow).join("");
+    renderLead(draft.members, draft.leadPlanner);
+    $("mergeplans").value = draft.mergePlans; $("maxatonce").value = draft.maxAtOnce;
+    $("teamnotes").innerHTML = (fresh ? [] : settings.teamNotes || []).map(function (n) { return "<li>" + esc(n) + "</li>"; }).join("");
+  }
+  $("members").addEventListener("change", function (e) {
+    if (e.target.getAttribute("data-k") === "cli") e.target.closest("tr").querySelector("[data-k=model]").setAttribute("list", "models-" + e.target.value);
+    renderLead(readMembers(), $("leadplanner").value);
+  });
+  $("members").addEventListener("click", function (e) { if (e.target.hasAttribute("data-drop")) { e.target.closest("tr").remove(); renderLead(readMembers(), $("leadplanner").value); } });
+  $("addmember").addEventListener("click", function () {
+    var n = $("members").querySelectorAll("tr").length;
+    $("members").insertAdjacentHTML("beforeend", memberRow({ name: "", cli: "claude", model: null, roles: [] }, n));
+  });
+  $("fromagents").addEventListener("click", function () {
+    if (!settings) return;
+    renderTeam(settings.fromAgents);
+    say("teammsg", "Filled in from your current agents. Change anything, then save.", true);
+  });
+  $("saveteam").addEventListener("click", function () {
+    if (!settings) return;
+    var members = readMembers();
+    if (!members.length) return say("teammsg", "Add at least one member, or turn the team off.");
+    var r = clone(settings.recipe);
+    var had = !!r.team;
+    r.team = { members: members, leadPlanner: $("leadplanner").value || null, mergePlans: $("mergeplans").value, maxAtOnce: Number($("maxatonce").value) || 4 };
+    if (!had) r.phases = r.phases.map(function (p) { var q = clone(p); if (q.reviewer === null && q.review === undefined) q.review = false; return q; });
+    save(r, "teammsg");
+  });
+  $("teamoff").addEventListener("click", function () {
+    if (!settings || !settings.recipe.team) return;
+    var r = clone(settings.recipe);
+    r.team = null;
+    r.phases = r.phases.map(function (p) {
+      var author = p.author || (p.kind === "build" ? "codex" : "claude");
+      var reviewer = p.review === false ? null : p.reviewer || (author === "claude" ? "codex" : "claude");
+      return { name: p.name, kind: p.kind, author: author, reviewer: reviewer, maxRounds: p.maxRounds, worktree: p.worktree };
+    });
+    save(r, "teammsg");
   });
 
   // ---- memory ----

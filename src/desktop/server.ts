@@ -163,7 +163,8 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
           }
           case "POST resume": {
             const b = await readJson(req);
-            return send(200, await engine.resume(id, typeof b.run === "string" ? b.run : undefined));
+            const pick = typeof b.pick === "number" && Number.isInteger(b.pick) && b.pick > 0 ? b.pick : undefined;
+            return send(200, await engine.resume(id, typeof b.run === "string" ? b.run : undefined, undefined, pick));
           }
         }
       }

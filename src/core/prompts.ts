@@ -30,6 +30,12 @@ export interface PromptContext {
   join?: { built: Array<{ title: string; who: string; summary: string }>; leftToJoin: Array<{ title: string; patch: string }>; notBuilt: Array<{ title: string; reason: string }> };
   /** The CLI's own subagents are allowed in this step. */
   subagents?: boolean;
+  /** With a team: this member's name. */
+  name?: string;
+  /** With a team: the other members working on this step at the same time. */
+  together?: string[];
+  /** For the lead planner after a parallel plan: every planner's plan, its own included. */
+  mergePlans?: Array<{ who: string; summary: string; plan: string }>;
 }
 
 export function agentLabel(agent: AgentName, worker = 1): string {
@@ -39,6 +45,11 @@ export function agentLabel(agent: AgentName, worker = 1): string {
 
 /** Keep prompts well under the OS limit on a single argument. */
 const MAX_INLINE_BATON = 40_000;
+const MAX_PLAN = 30_000;
+
+function clip(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max)}\n…(cut for length)` : text;
+}
 
 function inlineBaton(b: Baton, path: string): string {
   const md = renderBatonMarkdown(b);
@@ -46,11 +57,33 @@ function inlineBaton(b: Baton, path: string): string {
   return `<baton path="${path}">\n${body}\n</baton>`;
 }
 
+function teamHeader(ctx: PromptContext): string[] {
+  const cli = ctx.agent === "claude" ? "Claude Code" : "Codex";
+  const lines = [
+    `You are ${ctx.name}, a ${cli} agent in a team that works on this task through ai-connectors.`,
+    "ai-connectors passes the work between the team. The baton below is the shared record of what was decided and what is still open.",
+    "Read it first and build on it: do not redo finished work or undo earlier decisions without saying why.",
+    "",
+    `Task: ${ctx.task}`,
+    "",
+    inlineBaton(ctx.baton, ctx.batonPath),
+  ];
+  if (ctx.together?.length) {
+    const planning = ctx.phase.kind === "plan" && ctx.role === "author" && !ctx.mergePlans;
+    lines.push(
+      "",
+      `${ctx.together.join(", ")} ${ctx.together.length === 1 ? "works" : "work"} on this step at the same time as you.` +
+        (planning ? " Each of you writes your own plan; the lead planner merges them afterwards, so write yours in full." : " Stay within your own share of the work."),
+    );
+  }
+  return lines;
+}
+
 function header(ctx: PromptContext): string {
   const partner = ctx.agent === "claude" ? "Codex" : "Claude";
   const me = agentLabel(ctx.agent, ctx.worker ?? 1);
   if (ctx.conversation !== undefined && ctx.conversation !== null) return chatHeader(ctx, me, partner);
-  const lines = [
+  const lines = ctx.name ? teamHeader(ctx) : [
     `You are ${me}, working with ${partner} through ai-connectors.`,
     "ai-connectors passes the work between you two. The baton below is the shared record of what was decided and what is still open.",
     "Read it first and build on it: do not redo finished work or undo earlier decisions without saying why.",
@@ -59,14 +92,14 @@ function header(ctx: PromptContext): string {
     "",
     inlineBaton(ctx.baton, ctx.batonPath),
   ];
-  if ((ctx.worker ?? 1) > 1) {
+  if (!ctx.name && (ctx.worker ?? 1) > 1) {
     lines.push("", `You are a helper: other ${ctx.agent === "claude" ? "Claude" : "Codex"} sessions work on this step at the same time. Stay within your own share of the work.`);
   }
   if (ctx.subagents) {
     lines.push("", "You may hand pieces of this step to your own subagents when they can run in parallel. They share your usage limits, so use them only when it clearly saves time.");
   }
   if (ctx.memory.trim()) {
-    lines.push("", "<shared-memory>", "Notes from the team's shared brain (an Obsidian vault): rules and lessons that you, the other agent and the user saved. Follow them unless the task says otherwise.", ctx.memory, "</shared-memory>");
+    lines.push("", "<shared-memory>", "Notes from the team's shared brain (an Obsidian vault): rules and lessons that the agents and the user saved. Follow them unless the task says otherwise.", ctx.memory, "</shared-memory>");
   }
   return lines.join("\n");
 }
@@ -143,6 +176,15 @@ export function buildPrompt(ctx: PromptContext): string {
       "Your job: reply to the person's new message. Look around the repository as much as you need to answer well, but do not edit any files or run commands that change anything.",
       "If they asked for a change, explain what you would do; they can ask for it to be done.",
       ANSWER_FORMAT,
+    );
+  } else if (phase.kind === "plan" && role === "author" && ctx.mergePlans) {
+    const plans = ctx.mergePlans;
+    parts.push(
+      `Your job (${phase.name}, merging): ${plans.length} planners wrote plans for this task at the same time, yours included. Merge them into one plan.`,
+      "Keep the strongest ideas, settle any disagreements, drop duplicates, and keep the plan buildable in order. Look around the repository if you need to settle a disagreement, but do not edit any files.",
+      "",
+      ...plans.flatMap((p) => [`<plan by="${p.who}">`, `Summary: ${p.summary}`, "", clip(p.plan, MAX_PLAN), "</plan>", ""]),
+      WORK_FORMAT + " Put the complete merged plan in the plan field, and say in decisions which disagreements you settled and how." + splitNote(ctx.splitInto),
     );
   } else if (phase.kind === "plan" && role === "author") {
     parts.push(

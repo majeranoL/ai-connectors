@@ -678,7 +678,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
         var pct = st.percent == null ? null : Math.round(st.percent);
         tags[id].hidden = false;
         tags[id].className = "lbl agent helper " + seat.a + " " + (st.state || "waiting");
-        tags[id].innerHTML = '<div class="nm"><b>' + (seat.a === "claude" ? "Claude " : "Codex ") + seat.n + "</b>" +
+        tags[id].innerHTML = '<div class="nm"><b>' + esc(st.name || (seat.a === "claude" ? "Claude " : "Codex ") + seat.n) + "</b>" +
           (pct == null ? "" : '<span class="pc ' + esc(st.level) + '">' + pct + "%</span>") + "</div>" +
           (st.model ? '<div class="md">' + esc(st.model) + "</div>" : "") +
           '<div class="say">' + esc(st.say || st.doing || "") + "</div>";
@@ -687,7 +687,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
         var st = (model.agents && model.agents[a]) || {};
         var pct = st.percent == null ? null : Math.round(st.percent);
         tags[a].className = "lbl agent " + a + " " + (st.state || "waiting");
-        tags[a].innerHTML = '<div class="nm"><b>' + (a === "claude" ? "Claude" : "Codex") + "</b>" +
+        tags[a].innerHTML = '<div class="nm"><b>' + esc(st.name || (a === "claude" ? "Claude" : "Codex")) + "</b>" +
           (model.holder === a ? '<span class="has">baton</span>' : "") +
           (pct == null ? "" : '<span class="pc ' + esc(st.level) + '">' + pct + "%</span>") + "</div>" +
           (st.model ? '<div class="md">' + esc(st.model) + "</div>" : "") +
