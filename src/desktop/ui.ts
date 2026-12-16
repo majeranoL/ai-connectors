@@ -402,7 +402,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       run.plans.map(function (pl, i) {
         return '<details class="note"><summary><b>' + (i + 1) + ". " + esc(pl.name) + "</b><small>" + esc(pl.summary) + "</small></summary>" +
           '<div class="body"><div class="md">' + md(pl.plan) + '</div></div>' +
-          '<div class="row"><button class="primary" data-pick="' + (i + 1) + '" data-run="' + esc(run.id) + '">Use this plan</button></div></details>";
+          '<div class="row"><button class="primary" data-pick="' + (i + 1) + '" data-run="' + esc(run.id) + '">Use this plan</button></div></details>';
       }).join("") +
       '<div class="row"><button data-merge="' + esc(run.id) + '">Have the lead planner merge them</button></div>';
   }
