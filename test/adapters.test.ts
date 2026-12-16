@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ClaudeAdapter, countClaudeSubagents, parseClaudeOutput } from "../src/adapters/claude.js";
+import { ClaudeAdapter, PIPED_INSTRUCTION, countClaudeSubagents, parseClaudeOutput } from "../src/adapters/claude.js";
 import { CodexAdapter, parseCodexOutput, parseCodexSessionLog, readCodexSessionLimits } from "../src/adapters/codex.js";
 import { tempDir } from "./helpers.js";
 import type { Exec } from "../src/adapters/process.js";
@@ -20,12 +20,12 @@ const req = (over: Partial<StepRequest> = {}): StepRequest => ({
   ...over,
 });
 
-function recordingExec(stdout: string, code = 0, stderr = ""): { exec: Exec; calls: Array<{ cmd: string; args: string[]; schema?: string }> } {
-  const calls: Array<{ cmd: string; args: string[]; schema?: string }> = [];
-  const exec: Exec = async (cmd, args) => {
+function recordingExec(stdout: string, code = 0, stderr = ""): { exec: Exec; calls: Array<{ cmd: string; args: string[]; schema?: string; input?: string }> } {
+  const calls: Array<{ cmd: string; args: string[]; schema?: string; input?: string }> = [];
+  const exec: Exec = async (cmd, args, opts) => {
     const i = args.indexOf("--output-schema");
     const schemaPath = i >= 0 ? args[i + 1] : undefined;
-    calls.push({ cmd, args, schema: schemaPath ? readFileSync(schemaPath, "utf8") : undefined });
+    calls.push({ cmd, args, schema: schemaPath ? readFileSync(schemaPath, "utf8") : undefined, input: opts.input });
     return { code, stdout, stderr, timedOut: false };
   };
   return { exec, calls };
@@ -34,7 +34,8 @@ function recordingExec(stdout: string, code = 0, stderr = ""): { exec: Exec; cal
 describe("Claude adapter", () => {
   it("runs read-only steps without edit tools and passes the schema and session", () => {
     const args = new ClaudeAdapter().buildArgs(req({ sessionId: "s-1" }));
-    expect(args.slice(0, 6)).toEqual(["-p", "Do it", "--output-format", "stream-json", "--verbose", "--json-schema"]);
+    expect(args.slice(0, 6)).toEqual(["-p", PIPED_INSTRUCTION, "--output-format", "stream-json", "--verbose", "--json-schema"]);
+    expect(args).not.toContain("Do it");
     expect(args).toContain("--resume");
     expect(args[args.indexOf("--resume") + 1]).toBe("s-1");
     expect(args).toContain("--disallowedTools");
@@ -127,7 +128,8 @@ describe("Codex adapter", () => {
     expect(args).toContain("--json");
     expect(args[args.indexOf("--sandbox") + 1]).toBe("workspace-write");
     expect(args[args.indexOf("-C") + 1]).toBe("/repo");
-    expect(args.slice(-3)).toEqual(["resume", "t-9", "Do it"]);
+    expect(args.slice(-3)).toEqual(["resume", "t-9", "-"]);
+    expect(calls[0]!.input).toBe("Do it");
     expect(args.indexOf("--sandbox")).toBeLessThan(args.indexOf("resume"));
     expect(JSON.parse(calls[0]!.schema!)).toEqual({ type: "object", title: "S" });
   });
@@ -136,7 +138,7 @@ describe("Codex adapter", () => {
     const args = new CodexAdapter().buildArgs(req(), "/tmp/s.json");
     expect(args[args.indexOf("--sandbox") + 1]).toBe("read-only");
     expect(args).not.toContain("resume");
-    expect(args.at(-1)).toBe("Do it");
+    expect(args.at(-1)).toBe("-");
   });
 
   it("reads the thread id, the last agent message and token use", () => {

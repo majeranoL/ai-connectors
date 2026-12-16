@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ClaudeAdapter } from "../adapters/claude.js";
 import { CodexAdapter } from "../adapters/codex.js";
@@ -11,10 +12,11 @@ import { gitRoot, hasCommits } from "../core/git.js";
 import { checkModels, defaultRecipe, loadRecipe, RECIPE_FILE, RecipeError, recipeToYaml, type Recipe } from "../core/recipe.js";
 import { deskModel, isKnownModel, modelLabel } from "../core/models.js";
 import { chatTurn } from "../core/chat.js";
+import { usedPercent } from "../core/router.js";
 import { ConversationStore } from "../core/conversation.js";
 import { Runner } from "../core/runner.js";
 import { agentLabel } from "../core/prompts.js";
-import type { AgentName } from "../core/schemas.js";
+import { AGENTS, type AgentName } from "../core/schemas.js";
 import { RunStore, STATE_DIR, type RunEvent, type RunState } from "../core/store.js";
 import { computeUsage, describeUsage, usageBar, usageForRun, usageSettings, UsageStore } from "../core/usage.js";
 
@@ -369,7 +371,17 @@ export async function usageCommand(cwd: string, print: Print): Promise<void> {
   print("These numbers come from the last step each agent ran here; they update after every step.");
 }
 
-export async function doctorCommand(cwd: string, print: Print, adapters?: Record<AgentName, AgentAdapter>): Promise<boolean> {
+export interface DoctorOptions {
+  /** Also send each agent two tiny prompts, to prove a real step and a resumed step work. */
+  live?: boolean;
+}
+
+export async function doctorCommand(
+  cwd: string,
+  print: Print,
+  adapters?: Record<AgentName, AgentAdapter>,
+  opts: DoctorOptions = {},
+): Promise<boolean> {
   const repoDir = await repoDirFor(cwd);
   let ok = true;
   let recipe: Recipe;
@@ -400,8 +412,66 @@ export async function doctorCommand(cwd: string, print: Print, adapters?: Record
   else print("warn not a git repository with commits; builds will edit this folder directly");
   const brain = new Brain(repoDir, recipe.brain);
   print(`ok   brain at ${brain.baseDir}${existsSync(brain.baseDir) ? "" : " (created on first run)"}`);
+  if (opts.live) {
+    print("Trying each agent for real. This uses a little of each plan.");
+    for (const name of AGENTS) {
+      if (!(await liveCheck(name, checks[name], print))) ok = false;
+    }
+  } else {
+    print("tip  run `ai-connectors doctor --live` to try a real step with each agent.");
+  }
   return ok;
 }
+
+const LIVE_SCHEMA = {
+  type: "object",
+  properties: { word: { type: "string" } },
+  required: ["word"],
+  additionalProperties: false,
+};
+
+/**
+ * One tiny read-only step, then the same session resumed, in an empty folder so the agent
+ * reads nothing of yours. Proves that the CLI starts, gets the prompt, returns structured
+ * output, and can pick a session up again, which every run relies on.
+ */
+async function liveCheck(name: AgentName, adapter: AgentAdapter, print: Print): Promise<boolean> {
+  const label = AGENT_NAME[name];
+  const dir = await mkdtemp(join(tmpdir(), "ai-connectors-live-"));
+  try {
+    const ask = (prompt: string, sessionId?: string) =>
+      adapter.run({ prompt, cwd: dir, access: "read", schema: LIVE_SCHEMA, sessionId });
+    const first = await ask('This is a connection check from ai-connectors. Don\'t read or change any files. Answer with the word "ready".');
+    if (first.kind !== "ok") {
+      print(`FAIL ${name} live: ${first.kind === "limit" ? "it's at its usage limit" : first.message}`);
+      return false;
+    }
+    const word = (first.output as { word?: unknown } | null)?.word;
+    if (typeof word !== "string") {
+      print(`FAIL ${name} live: ${label} answered, but not in the shape ai-connectors asked for.`);
+      return false;
+    }
+    if (!first.sessionId) {
+      print(`FAIL ${name} live: ${label} answered but didn't report a session, so a run couldn't pick its work up again.`);
+      return false;
+    }
+    const second = await ask('Still the connection check. Answer with the word "again".', first.sessionId);
+    if (second.kind !== "ok") {
+      print(`FAIL ${name} live: the first step worked, but resuming the session failed: ${second.kind === "limit" ? "usage limit" : second.message}`);
+      return false;
+    }
+    const cost = first.costUsd !== undefined || second.costUsd !== undefined ? `$${((first.costUsd ?? 0) + (second.costUsd ?? 0)).toFixed(3)}` : null;
+    const reading = second.limits ?? first.limits;
+    const used = usedPercent(reading, new Date());
+    const pct = used === null ? null : Math.round(used);
+    const extra = [cost, pct === null ? "no usage reading" : `${pct}% of a limit used`].filter(Boolean);
+    print(`ok   ${name} live: answered and picked its session up again (${extra.join(", ")})`);
+    return true;
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
 
 const SIDE: Record<string, AgentName> = { claude: "claude", codex: "codex" };
 

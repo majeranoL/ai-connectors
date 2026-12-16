@@ -193,11 +193,12 @@ export class AppEngine {
     return lines;
   }
 
-  async checks(id: string): Promise<{ ok: boolean; lines: string[] }> {
+  /** Runs the checks. With live, each agent also gets two tiny real prompts (uses a little of each plan). */
+  async checks(id: string, live = false): Promise<{ ok: boolean; lines: string[] }> {
     const p = await this.project(id);
     const lines: string[] = [];
     const recipe = await loadRecipe(p.path).catch(() => null);
-    const ok = await doctorCommand(p.path, (l) => lines.push(l), recipe ? this.adaptersFor(recipe) : undefined);
+    const ok = await doctorCommand(p.path, (l) => lines.push(l), recipe ? this.adaptersFor(recipe) : undefined, { live });
     return { ok, lines };
   }
 

@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { readFile, writeFile } from "node:fs/promises";
-import { isAbsolute, join, relative } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 import type { Brain } from "./brain.js";
 
 /**
@@ -27,7 +27,8 @@ function brainPath(repoDir: string, brain: Brain): string {
   const rel = relative(repoDir, brain.baseDir);
   if (rel && !rel.startsWith("..") && !isAbsolute(rel)) return rel.split("\\").join("/");
   const home = homedir();
-  return brain.baseDir.startsWith(home + "/") ? "~" + brain.baseDir.slice(home.length) : brain.baseDir;
+  const inHome = brain.baseDir.startsWith(home + sep) || brain.baseDir.startsWith(home + "/");
+  return inHome ? "~" + brain.baseDir.slice(home.length).split("\\").join("/") : brain.baseDir;
 }
 
 export async function memoryBlock(repoDir: string, brain: Brain): Promise<string> {

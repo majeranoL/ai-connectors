@@ -208,6 +208,8 @@ export const APP_PAGE = String.raw`<!doctype html>
       <h2>Is everything ready?</h2>
       <p class="help">Checks that Claude Code, Codex and git are installed, and that the settings are valid.</p>
       <button id="runchecks" class="primary">Run the checks</button>
+      <button id="livechecks">Try the real agents</button>
+      <p class="help">Try the real agents sends Claude Code and Codex two tiny prompts each, in an empty folder, to prove a real step works. It uses a little of each plan.</p>
       <div id="checklines" class="lines" style="margin-top:12px"></div>
     </div>
   </section>
@@ -473,14 +475,18 @@ export const APP_PAGE = String.raw`<!doctype html>
   });
 
   // ---- checks ----
-  $("runchecks").addEventListener("click", function () {
-    $("runchecks").disabled = true; $("checklines").textContent = "Checking...";
-    api("GET", "/api/projects/" + current + "/checks").then(function (c) {
-      $("checklines").innerHTML = c.lines.map(function (l) { var k = l.split(" ")[0]; return '<div class="' + esc(k) + '">' + esc(l) + "</div>"; }).join("") +
+  function runChecks(live) {
+    $("runchecks").disabled = true; $("livechecks").disabled = true;
+    $("checklines").textContent = live ? "Trying Claude Code and Codex for real. This can take a minute..." : "Checking...";
+    var call = live ? api("POST", "/api/projects/" + current + "/checks", { live: true }) : api("GET", "/api/projects/" + current + "/checks");
+    call.then(function (c) {
+      var shown = c.lines.filter(function (l) { return l.indexOf("tip ") !== 0; });
+      $("checklines").innerHTML = shown.map(function (l) { var k = l.split(" ")[0]; return '<div class="' + esc(k) + '">' + esc(l) + "</div>"; }).join("") +
         (c.ok ? '<div class="ok" style="margin-top:8px">Ready to go.</div>' : '<div class="FAIL" style="margin-top:8px">Fix the lines marked FAIL, then run the checks again.</div>');
-    }).catch(function (err) { $("checklines").textContent = err.message; }).then(function () { $("runchecks").disabled = false; });
-  });
-
+    }).catch(function (err) { $("checklines").textContent = err.message; }).then(function () { $("runchecks").disabled = false; $("livechecks").disabled = false; });
+  }
+  $("runchecks").addEventListener("click", function () { runChecks(false); });
+  $("livechecks").addEventListener("click", function () { runChecks(true); });
   loadProjects().then(function () { if (current) select(current); }).catch(function (err) { say("addmsg", err.message); });
 })();
 </script>

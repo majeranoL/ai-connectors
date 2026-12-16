@@ -14,6 +14,8 @@ import {
 const READ_TOOLS = ["Read", "Grep", "Glob", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git status:*)", "Bash(git show:*)"];
 const EDIT_TOOLS = ["Edit", "Write", "MultiEdit", "NotebookEdit"];
 const SUBAGENT_TOOL = "Agent";
+/** The instruction passed on the command line; the real prompt arrives on standard input. */
+export const PIPED_INSTRUCTION = "Follow the instructions in the piped input above.";
 
 export interface ClaudeAdapterOptions {
   command?: string;
@@ -23,7 +25,8 @@ export interface ClaudeAdapterOptions {
 
 /**
  * Drives the installed Claude Code CLI in print mode:
- * `claude -p <prompt> --output-format stream-json --verbose --json-schema <schema> [--resume <id>]`.
+ * `claude -p <short instruction> --output-format stream-json --verbose --json-schema <schema> [--resume <id>]`,
+ * with the full prompt piped on standard input.
  * Streaming output carries `rate_limit_event` messages, which is where Claude Code
  * reports how much of a claude.ai plan's limits are used.
  * It never reads or stores login tokens; the CLI signs in the way it normally does.
@@ -41,7 +44,9 @@ export class ClaudeAdapter implements AgentAdapter {
   }
 
   buildArgs(req: StepRequest): string[] {
-    const args = ["-p", req.prompt, "--output-format", "stream-json", "--verbose", "--json-schema", JSON.stringify(req.schema)];
+    // The full prompt goes on standard input (see run), so a long one fits on Windows too.
+    // Claude Code reads piped input together with this short instruction.
+    const args = ["-p", PIPED_INSTRUCTION, "--output-format", "stream-json", "--verbose", "--json-schema", JSON.stringify(req.schema)];
     if (req.sessionId) args.push("--resume", req.sessionId);
     // Claude Code's own subagents run through the Agent tool (called Task before 2.1.63).
     const sub = this.settings.subagents;
@@ -63,6 +68,7 @@ export class ClaudeAdapter implements AgentAdapter {
   async run(req: StepRequest): Promise<StepOutcome> {
     const res = await this.exec(this.command, this.buildArgs(req), {
       cwd: req.cwd,
+      input: req.prompt,
       timeoutMs: (this.settings.timeoutMinutes ?? 30) * 60_000,
     });
     if (res.spawnError) {

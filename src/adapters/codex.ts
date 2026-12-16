@@ -29,7 +29,8 @@ export function defaultCodexSessionsDir(): string {
 
 /**
  * Drives the installed Codex CLI non-interactively:
- * `codex exec --json --output-schema <file> --sandbox <mode> -C <dir> [resume <id>] <prompt>`.
+ * `codex exec --json --output-schema <file> --sandbox <mode> -C <dir> [resume <id>] -`,
+ * where `-` tells Codex to read the prompt from standard input.
  * Read-only steps use the read-only sandbox; write steps use workspace-write.
  * It never reads or stores login tokens; the CLI signs in the way it normally does.
  * After each step it reads only the rate-limit numbers from that session's own log,
@@ -68,7 +69,8 @@ export class CodexAdapter implements AgentAdapter {
     args.push(...(this.settings.extraArgs ?? []));
     // Options go before `resume` so they apply to the resumed session too.
     if (req.sessionId) args.push("resume", req.sessionId);
-    args.push(req.prompt);
+    // "-" reads the prompt from standard input (see run), so a long one fits on Windows too.
+    args.push("-");
     return args;
   }
 
@@ -79,6 +81,7 @@ export class CodexAdapter implements AgentAdapter {
       await writeFile(schemaFile, JSON.stringify(req.schema));
       const res = await this.exec(this.command, this.buildArgs(req, schemaFile), {
         cwd: req.cwd,
+        input: req.prompt,
         timeoutMs: (this.settings.timeoutMinutes ?? 30) * 60_000,
       });
       if (res.spawnError) {

@@ -2,16 +2,28 @@
 // Stands in for the `claude` CLI in end-to-end tests. Prints stream-json lines,
 // like `claude -p --output-format stream-json --verbose` does, ending with the result.
 // Set AI_CONNECTORS_FAKE_CLAUDE_UTILIZATION (0 to 1) to add a rate_limit_event.
-import { writeFileSync } from "node:fs";
+import { appendFileSync, writeFileSync } from "node:fs";
 const args = process.argv.slice(2);
 const delay = Number(process.env.AI_CONNECTORS_FAKE_DELAY_MS || 0);
 if (delay) await new Promise((r) => setTimeout(r, delay));
 if (args[0] === "--version") { console.log("9.9.9 (Fake Claude Code)"); process.exit(0); }
+// The prompt arrives on standard input, the way ai-connectors sends it.
+const prompt = await new Promise((resolve) => {
+  let text = "";
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (c) => (text += c));
+  process.stdin.on("end", () => resolve(text));
+});
+if (args[0] !== "-p" || !args[1] || !prompt.trim()) { console.error("fake: expected the prompt on standard input"); process.exit(2); }
+if (process.env.AI_CONNECTORS_FAKE_PROMPT_LOG) appendFileSync(process.env.AI_CONNECTORS_FAKE_PROMPT_LOG, prompt.length + "\n");
 const schema = JSON.parse(args[args.indexOf("--json-schema") + 1]);
 const writes = args.includes("acceptEdits");
 const isReview = "findings" in (schema.properties ?? {});
 if (writes) writeFileSync("from-claude.txt", "hello\n");
-const output = isReview
+const isCheck = "word" in (schema.properties ?? {});
+const output = isCheck
+  ? { word: prompt.includes('"again"') ? "again" : "ready" }
+  : isReview
   ? { summary: "Claude reviewed it.", findings: [] }
   : { summary: "Claude planned it.", plan: "1. Write from-codex.txt", decisions: ["One file is enough"], filesChanged: [], tests: { command: null, passed: null }, openQuestions: [], next: "Build" };
 const line = (o) => console.log(JSON.stringify(o));

@@ -219,8 +219,9 @@ program
 program
   .command("doctor")
   .description("Check that both CLIs, git and the recipe are ready")
-  .action(async () => {
-    process.exitCode = (await doctorCommand(process.cwd(), print)) ? 0 : 1;
+  .option("--live", "also send each agent two tiny prompts to prove a real step works (uses a little of each plan)")
+  .action(async (opts: { live?: boolean }) => {
+    process.exitCode = (await doctorCommand(process.cwd(), print, undefined, { live: opts.live })) ? 0 : 1;
   });
 
 program.parseAsync().catch((err: unknown) => {

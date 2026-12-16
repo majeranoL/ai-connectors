@@ -1,9 +1,15 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { resolveCommand } from "./resolve.js";
 
 export interface ExecOptions {
   cwd: string;
   timeoutMs?: number;
   env?: NodeJS.ProcessEnv;
+  /**
+   * Text to send on standard input, then close it. Prompts go this way rather than as an
+   * argument, because Windows caps a whole command line at about 32,000 characters.
+   */
+  input?: string;
   /** Called for each complete line of stdout, for live progress. */
   onLine?: (line: string) => void;
 }
@@ -28,11 +34,21 @@ export const execFileCapture: Exec = (command, args, opts) =>
     let timedOut = false;
     let settled = false;
 
-    const child = spawn(command, args, {
+    const launch = resolveCommand(command, { env: opts.env });
+    if (launch.error) {
+      resolve({ code: null, stdout, stderr, timedOut, spawnError: launch.error });
+      return;
+    }
+    const child = spawn(launch.command, [...launch.prefix, ...args], {
       cwd: opts.cwd,
       env: opts.env ?? process.env,
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: [opts.input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+      windowsHide: true,
     });
+    if (opts.input !== undefined && child.stdin) {
+      child.stdin.on("error", () => undefined); // the program may exit before reading it all
+      child.stdin.end(opts.input, "utf8");
+    }
 
     const finish = (result: ExecResult) => {
       if (settled) return;
@@ -44,13 +60,13 @@ export const execFileCapture: Exec = (command, args, opts) =>
     const timer = opts.timeoutMs
       ? setTimeout(() => {
           timedOut = true;
-          child.kill("SIGTERM");
+          stopTree(child.pid, () => child.kill("SIGTERM"));
           setTimeout(() => child.kill("SIGKILL"), 5000).unref();
         }, opts.timeoutMs)
       : undefined;
 
-    child.stdout.setEncoding("utf8");
-    child.stdout.on("data", (chunk: string) => {
+    child.stdout!.setEncoding("utf8");
+    child.stdout!.on("data", (chunk: string) => {
       stdout += chunk;
       if (!opts.onLine) return;
       pending += chunk;
@@ -61,8 +77,8 @@ export const execFileCapture: Exec = (command, args, opts) =>
         if (line.trim()) opts.onLine(line);
       }
     });
-    child.stderr.setEncoding("utf8");
-    child.stderr.on("data", (chunk: string) => {
+    child.stderr!.setEncoding("utf8");
+    child.stderr!.on("data", (chunk: string) => {
       stderr += chunk;
     });
     child.on("error", (err) => {
@@ -73,3 +89,14 @@ export const execFileCapture: Exec = (command, args, opts) =>
       finish({ code, stdout, stderr, timedOut });
     });
   });
+
+/**
+ * Stop a program and everything it started. On Windows, killing the process leaves the
+ * programs it started running, so ask taskkill to end the whole tree.
+ */
+function stopTree(pid: number | undefined, fallback: () => void): void {
+  if (process.platform !== "win32" || !pid) return fallback();
+  execFile("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true }, (err) => {
+    if (err) fallback();
+  });
+}

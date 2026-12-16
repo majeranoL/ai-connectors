@@ -1,6 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { ClaudeAdapter } from "../src/adapters/claude.js";
+import { CodexAdapter } from "../src/adapters/codex.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { initCommand } from "../src/cli/commands.js";
 import { startApp, type AppServer } from "../src/desktop/server.js";
@@ -211,6 +214,17 @@ describe("desktop app server", () => {
     expect((await call(`/api/projects/${id}/chat?conversation=20990101-000000-abcdef`)).status).toBe(404);
     expect((await call(`/api/projects/${id}/chat?conversation=..%2F..%2Fx`)).status).toBe(404);
     expect((await call(`/api/projects/${id}/chat`, { method: "POST", body: { message: "  " } })).status).toBe(400);
+  });
+
+  it("tries the real agents only when asked, with a POST", async () => {
+    const bin = (name: string) => fileURLToPath(new URL(`./fixtures/bin/${name}`, import.meta.url));
+    await open({ claude: new ClaudeAdapter({ command: bin("fake-claude.mjs") }), codex: new CodexAdapter({ command: bin("fake-codex.mjs"), sessionsDir: tempDir() }) } as any);
+    const { id } = await addRepo();
+    const plain = json(await call(`/api/projects/${id}/checks`));
+    expect(plain.lines.some((l: string) => l.includes("live:"))).toBe(false);
+    const live = json(await call(`/api/projects/${id}/checks`, { method: "POST", body: { live: true } }));
+    expect(live.lines).toContain("Trying each agent for real. This uses a little of each plan.");
+    expect(live.lines.filter((l: string) => l.includes(" live: answered and picked its session up again"))).toHaveLength(2);
   });
 
   it("refuses an empty task and says what to do", async () => {

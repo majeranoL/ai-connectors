@@ -2,18 +2,30 @@
 // Stands in for the `codex` CLI in end-to-end tests. Prints JSONL events,
 // like `codex exec --json` does.
 // Set CODEX_HOME to also write a session log with rate limits, the way Codex does.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 const args = process.argv.slice(2);
 const delay = Number(process.env.AI_CONNECTORS_FAKE_DELAY_MS || 0);
 if (delay) await new Promise((r) => setTimeout(r, delay));
 if (args[0] === "--version") { console.log("codex-cli 9.9.9"); process.exit(0); }
+// The prompt arrives on standard input, the way ai-connectors sends it.
+const prompt = await new Promise((resolve) => {
+  let text = "";
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (c) => (text += c));
+  process.stdin.on("end", () => resolve(text));
+});
+if (args.at(-1) !== "-" || !prompt.trim()) { console.error("fake: expected the prompt on standard input"); process.exit(2); }
+if (process.env.AI_CONNECTORS_FAKE_PROMPT_LOG) appendFileSync(process.env.AI_CONNECTORS_FAKE_PROMPT_LOG, prompt.length + "\n");
 const schema = JSON.parse(readFileSync(args[args.indexOf("--output-schema") + 1], "utf8"));
 const sandbox = args[args.indexOf("--sandbox") + 1];
 const cwd = args[args.indexOf("-C") + 1];
 const isReview = "findings" in (schema.properties ?? {});
 if (sandbox === "workspace-write") writeFileSync(join(cwd, "from-codex.txt"), "hello\n");
-const output = isReview
+const isCheck = "word" in (schema.properties ?? {});
+const output = isCheck
+  ? { word: prompt.includes('"again"') ? "again" : "ready" }
+  : isReview
   ? { summary: "Codex reviewed it.", findings: [] }
   : { summary: "Codex built it.", plan: null, decisions: [], filesChanged: ["from-codex.txt"], tests: { command: "true", passed: true }, openQuestions: [], next: "Review" };
 const ev = (o) => console.log(JSON.stringify(o));

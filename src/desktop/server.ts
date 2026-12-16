@@ -151,6 +151,11 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
           }
           case "GET checks":
             return send(200, await engine.checks(id));
+          case "POST checks": {
+            // A POST, because the live check spends a little of each plan.
+            const b = await readJson(req);
+            return send(200, await engine.checks(id, b.live === true));
+          }
           case "POST runs": {
             const b = await readJson(req);
             const by = b.by === "claude" || b.by === "codex" ? b.by : undefined;
