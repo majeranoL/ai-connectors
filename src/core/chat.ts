@@ -2,6 +2,7 @@ import { join } from "node:path";
 import type { AgentAdapter } from "../adapters/types.js";
 import { syncAgentFiles } from "./agentfiles.js";
 import { Brain } from "./brain.js";
+import { stripSource } from "./memory.js";
 import { ConversationStore, renderContext, writeConversationNote, type Conversation, type Turn } from "./conversation.js";
 import type { Recipe } from "./recipe.js";
 import { recipeForRoute, route, type Route } from "./router.js";
@@ -34,11 +35,15 @@ export interface ChatResult {
 
 /**
  * "remember that ..." saves a lesson to the shared memory without starting any work; "make it a rule
- * that ..." or /rule saves a rule. A question like "remember that bug we fixed?" is still a question.
+ * that ..." or /rule saves a rule; "forget that" or /forget takes back the newest memory change.
+ * A question like "remember that bug we fixed?" is still a question.
  */
-export function rememberRequest(message: string): { kind: "lesson" | "rule"; text: string } | null {
+export function rememberRequest(message: string): { kind: "lesson" | "rule" | "forget"; text: string } | null {
   const t = message.trim();
   if (t.endsWith("?")) return null;
+  if (/^(?:please\s+)?(?:\/forget|forget (?:that|it|the last (?:lesson|rule|note|thing)(?: you saved)?)|undo (?:that|the last) (?:lesson|rule|memory|note))[.!]*$/i.test(t)) {
+    return { kind: "forget", text: "" };
+  }
   const rule = /^(?:please\s+)?(?:\/rule\s+|(?:make it|add) a rule (?:that|to)\s+|remember (?:this )?as a rule(?: that)?[:,]?\s+)([\s\S]+)$/i.exec(t);
   if (rule) return { kind: "rule", text: tidy(rule[1]!) };
   const lesson = /^(?:please\s+)?(?:\/remember\s+|(?:always\s+)?remember(?: that)?[:,]\s*|(?:always\s+)?remember that\s+|note (?:for later )?that\s+|keep in mind(?: that)?[:,]?\s+)([\s\S]+)$/i.exec(t);
@@ -106,18 +111,42 @@ export async function chatTurn(message: string, opts: ChatOptions): Promise<Chat
   const conversation = opts.conversation ? await store.load(opts.conversation) : store.create(text, now());
 
   const remember = rememberRequest(text);
-  if (remember?.text) {
+  if (remember && (remember.text || remember.kind === "forget")) {
     const brain = new Brain(opts.repoDir, opts.recipe.brain);
-    const saved = await brain.remember(remember.kind, remember.text, "you", now());
-    if (saved.length && opts.recipe.brain.agentFiles) await syncAgentFiles(opts.repoDir, brain).catch(() => undefined);
-    const where = remember.kind === "rule" ? "a rule" : "a lesson";
+    let answer: string;
+    let changed = false;
+    if (remember.kind === "forget") {
+      const last = (await brain.history(200)).find((c) => c.canUndo && c.undoOf == null);
+      if (!last) answer = "There's nothing in the memory's history to take back.";
+      else {
+        try {
+          await brain.undo(last.id, "you");
+          changed = true;
+          answer = `Took back the newest memory change: ${last.what}. The rest of the memory is as it was.`;
+        } catch (err) {
+          answer = (err as Error).message;
+        }
+      }
+    } else {
+      const saved = await brain.remember(remember.kind, remember.text, "you", now());
+      changed = saved.length > 0;
+      const where = remember.kind === "rule" ? "a rule" : "a lesson";
+      if (!saved.length) answer = `That's already in the shared memory.`;
+      else {
+        answer = `Saved to the shared memory as ${where}: "${saved[0]}". Claude and Codex both read it before every step.`;
+        const clash = (await brain.disagreements()).find((d) => d.yes.text.includes(saved[0]!) || d.no.text.includes(saved[0]!));
+        if (clash) {
+          const other = clash.yes.text.includes(saved[0]!) ? clash.no : clash.yes;
+          answer += ` It may disagree with "${stripSource(other.text)}" in ${other.file.replace(/\.md$/, "")}, so you can edit either one on the Memory page, or say "forget that" to take this one back.`;
+        }
+      }
+    }
+    if (changed && opts.recipe.brain.agentFiles) await syncAgentFiles(opts.repoDir, brain).catch(() => undefined);
     conversation.turns.push({ at: now().toISOString(), from: "you", text });
     const reply: Turn = {
       at: now().toISOString(),
       from: "ai",
-      text: saved.length
-        ? `Saved to the shared memory as ${where}: "${saved[0]}". Claude and Codex both read it before every step.`
-        : `That's already in the shared memory.`,
+      text: answer,
       kind: "memory",
       status: "done",
     };

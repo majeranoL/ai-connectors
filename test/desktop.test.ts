@@ -159,6 +159,24 @@ describe("desktop app server", () => {
       expect((await call(`/api/projects/${id}/memory/${name}`, { method: "PUT", body: { text: "x" } })).status).toBe(400);
     }
     expect(existsSync(join(dir, ".ai-connectors", "evil.md"))).toBe(false);
+
+    // Search, who changed what, notes that disagree, and undo.
+    await call(`/api/projects/${id}/memory`, { method: "POST", body: { text: "Use npm ci in CI builds", kind: "lesson" } });
+    const found = json(await call(`/api/projects/${id}/memory/search?q=${encodeURIComponent("tabs")}`));
+    expect(found.total).toBe(1);
+    expect(found.hits[0]).toMatchObject({ file: "Memory/Conventions.md", kind: "memory" });
+    expect((await call(`/api/projects/${id}/memory/search?q=`)).status).toBe(400);
+
+    const after = json(await call(`/api/projects/${id}/memory`));
+    expect(after.history.map((c: { who: string }) => c.who)).toEqual(["you", "you", "you"]);
+    expect(after.history[1].what).toMatch(/^Edited Conventions/);
+    const last = after.history[0];
+    expect(last.canUndo).toBe(true);
+    expect((await call(`/api/projects/${id}/memory/undo`, { method: "POST", body: { id: last.id }, origin: "http://evil.example" })).status).toBe(403);
+    const undone = await call(`/api/projects/${id}/memory/undo`, { method: "POST", body: { id: last.id } });
+    expect(undone.status).toBe(200);
+    expect(readFileSync(join(dir, "AGENTS.md"), "utf8")).not.toContain("npm ci");
+    expect((await call(`/api/projects/${id}/memory/undo`, { method: "POST", body: { id: last.id } })).status).toBe(400);
   });
 
   it("runs a quick ask, shows it in that project's office, and allows one run at a time", async () => {

@@ -12,13 +12,28 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     codex: { x: 3.3, shirt: "#3c7be0", pants: "#2c3550", hair: "#1f2433", skin: "#e9b98f", glow: "130,200,255", mug: "#3c7be0", side: -1, shades: true }
   };
   var DESK = { z0: -3.0, z1: -2.1, top: 0.76, chairZ: -3.5 };
-  // Helper desks: the first helper sits beside its lead, the second in the front row.
-  var SEATS = {
-    claude: { a: "claude", x: AG.claude.x, dz: 0 }, codex: { a: "codex", x: AG.codex.x, dz: 0 },
-    "claude#2": { a: "claude", x: -1.2, dz: 0, n: 2 }, "codex#2": { a: "codex", x: 1.2, dz: 0, n: 2 },
-    "claude#3": { a: "claude", x: -3.6, dz: 4.3, n: 3 }, "codex#3": { a: "codex", x: 3.6, dz: 4.3, n: 3 }
+  // The two main desks, then one desk per helper or team member. Extra desks fill their own side
+  // of the room first (the first two in the same places as always), then any free spot on the other.
+  var MAIN = { claude: { a: "claude", x: AG.claude.x, dz: 0, hw: 1 }, codex: { a: "codex", x: AG.codex.x, dz: 0, hw: 1 } };
+  var POOL = {
+    claude: [[-1.2, 0, 1], [-3.6, 4.3, 1], [-5.1, 0, 0.7], [-1.6, 4.3, 0.7], [-2.0, 6.6, 0.7]],
+    codex: [[1.2, 0, 1], [3.6, 4.3, 1], [5.1, 0, 0.7], [1.6, 4.3, 0.7], [0.0, 6.6, 0.7]]
   };
-  var HELPERS = ["claude#2", "codex#2", "claude#3", "codex#3"];
+  var layoutMemo = { key: null, seats: null };
+  function deskNo(id) { return Number(String(id).split("#")[1]) || 1; }
+  function layout(agents) {
+    var ids = Object.keys(agents || {}).filter(function (id) { return id.indexOf("#") > 0 && AG[id.split("#")[0]]; });
+    ids.sort(function (p, q) { return deskNo(p) - deskNo(q) || (p < q ? -1 : 1); });
+    var key = ids.join(",");
+    if (layoutMemo.key === key) return layoutMemo.seats;
+    var seats = { claude: MAIN.claude, codex: MAIN.codex }, free = { claude: POOL.claude.slice(), codex: POOL.codex.slice() }, wait = [];
+    function sit(id, a, spot) { seats[id] = { a: a, x: spot[0], dz: spot[1], hw: spot[2], n: deskNo(id) }; }
+    ids.forEach(function (id) { var a = id.split("#")[0], spot = free[a].shift(); if (spot) sit(id, a, spot); else wait.push(id); });
+    wait.forEach(function (id) { var a = id.split("#")[0], spot = free[a === "claude" ? "codex" : "claude"].shift(); if (spot) sit(id, a, spot); });
+    layoutMemo = { key: key, seats: seats };
+    return seats;
+  }
+  function extraSeats(seats) { return Object.keys(seats).filter(function (id) { return id.indexOf("#") > 0; }); }
   var BRAIN = { x: 0, z: 0.9, orbY: 1.6 };
   var LEVEL = { ok: "#3fd07a", warn: "#f3b33d", high: "#ef5b5b", unknown: "#8a93a6" };
   var STICKY = { past: "#7ad67a", now: "#ffd84d", next: "#e9ecf1" };
@@ -206,11 +221,11 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     blob(out, x + 0.1 * s, 1.32 * s, z - 0.06 * s, 0.33 * s, 0.3 * s, 0.33 * s, "#4dc27c", x + z * 2);
     blob(out, x - 0.15 * s, 1.17 * s, z + 0.13 * s, 0.28 * s, 0.26 * s, 0.28 * s, "#379a5d", x * 2 - z);
   }
-  function desk(out, x, dz) {
-    dz = dz || 0;
+  function desk(out, x, dz, hw) {
+    dz = dz || 0; hw = hw || 1;
     var z0 = DESK.z0 + dz, z1 = DESK.z1 + dz, y = DESK.top, wood = "#b5805a", leg = "#5b3f2c";
-    box(out, x - 1.0, y - 0.06, z0, x + 1.0, y, z1, wood, { top: "#c8916a" });
-    [[-0.95, z0 + 0.05], [0.88, z0 + 0.05], [-0.95, z1 - 0.12], [0.88, z1 - 0.12]].forEach(function (l) {
+    box(out, x - hw, y - 0.06, z0, x + hw, y, z1, wood, { top: "#c8916a" });
+    [[-hw + 0.05, z0 + 0.05], [hw - 0.12, z0 + 0.05], [-hw + 0.05, z1 - 0.12], [hw - 0.12, z1 - 0.12]].forEach(function (l) {
       box(out, x + l[0], 0, l[1], x + l[0] + 0.07, y - 0.06, l[1] + 0.07, leg);
     });
     box(out, x - 0.28, y, z0 + 0.05, x + 0.28, y + 0.03, z0 + 0.22, "#d9dde3");
@@ -341,7 +356,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
   // ---------- people and moving things ----------
   function deskSpot(a) { return [AG[a].x + 0.55, 1.04, -2.3]; }
   function character(out, a, st, t, motion, seat) {
-    seat = seat || SEATS[a];
+    seat = seat || MAIN[a];
     var c = AG[a], x = seat.x, z = DESK.chairZ + 0.02 + seat.dz, off = st.state === "out", work = st.state === "working";
     var shirt = off ? "#7a7f8c" : c.shirt, skin = off ? "#c9b8aa" : c.skin, pants = c.pants, hair = c.hair;
     var bob = motion && work ? Math.sin(t * 3.2) * 0.012 : 0, ty = off ? 0.58 : 0.62;
@@ -383,7 +398,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     if (!off) box(out, x - 0.06, hy + 0.08, ef, x + 0.06, hy + 0.11, ef + 0.012, "#a0523d");
   }
   function monitor(out, a, st, t, motion, seat) {
-    seat = seat || SEATS[a];
+    seat = seat || MAIN[a];
     var dz = seat.dz, ax = seat.x, x = ax + MON, y = DESK.top + 0.16, work = st.state === "working";
     box(out, x - 0.42, y, -2.55 + dz, x + 0.42, y + 0.5, -2.49 + dz, "#20242e");
     var scr = work ? "#7fd8ff" : st.state === "out" ? "#161a22" : "#36405a";
@@ -396,7 +411,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       sprite(out, [x, y + 0.28, -2.5 + dz], function (ctx, cam) { halo(ctx, cam, [x, y + 0.3, -2.52 + dz], 0.95, AG[a].glow, 0.5 + (motion ? 0.12 * Math.sin(t * 4) : 0)); }, -0.25);
     }
     prism(out, ax + 0.45, -2.75 + dz, DESK.top, DESK.top + 0.13, 0.06, 0.06, 8, AG[a].mug);
-    var lv = LEVEL[st.level] || LEVEL.unknown, lx = ax + 0.82;
+    var lv = LEVEL[st.level] || LEVEL.unknown, lx = ax + ((seat.hw || 1) >= 1 ? 0.82 : seat.hw - 0.12);
     box(out, lx - 0.06, DESK.top, -2.3 + dz, lx + 0.06, DESK.top + 0.1, -2.18 + dz, lv, { flat: true });
     if (st.percent != null) sprite(out, [lx, DESK.top + 0.1, -2.24 + dz], function (ctx, cam) { halo(ctx, cam, [lx, DESK.top + 0.08, -2.24 + dz], 0.3, hexToRgb(lv), 0.55); }, 0.05);
   }
@@ -412,7 +427,8 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     if (an.beats == null) an.beats = beats;
     else if (beats > an.beats) {
       an.beats = beats;
-      if (model.lastBy && SEATS[model.lastBy]) an.parts.push({ a: SEATS[model.lastBy].a, seat: model.lastBy, t0: t });
+      var by = model.lastBy && layout(model.agents)[model.lastBy];
+      if (by) an.parts.push({ a: by.a, seat: model.lastBy, pos: by, t0: t });
       an.pulse = t + 1.2;
     } else if (beats < an.beats) an.beats = beats;
     an.parts = an.parts.filter(function (p) { return t - p.t0 < 1.4; });
@@ -538,10 +554,10 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     ellipse(ctx, cam, BRAIN.x, 0.064, BRAIN.z, 1.52, 1.52, "rgba(74,128,171,1)");
     ctx.restore();
     SHADOWS.forEach(function (s) { ellipse(ctx, cam, s[0], 0.005, s[1], s[2], s[3], "rgba(18,8,24,0.18)"); });
-    HELPERS.forEach(function (id) {
-      var seat = SEATS[id];
-      if (!(model.agents && model.agents[id])) return;
-      ellipse(ctx, cam, seat.x, 0.005, -2.6 + seat.dz, 1.25, 0.7, "rgba(18,8,24,0.18)");
+    var seats = layout(model.agents), extra = extraSeats(seats);
+    extra.forEach(function (id) {
+      var seat = seats[id];
+      ellipse(ctx, cam, seat.x, 0.005, -2.6 + seat.dz, 1.25 * seat.hw, 0.7, "rgba(18,8,24,0.18)");
       ellipse(ctx, cam, seat.x, 0.005, DESK.chairZ + seat.dz, 0.45, 0.45, "rgba(18,8,24,0.18)");
     });
     var keys = ["n", "e", "s", "w"], far = keys.filter(function (k) { return facing(cam, WALLS[k].n) > -0.02; });
@@ -561,10 +577,9 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       character(list, a, st, t, motion);
       monitor(list, a, st, t, motion);
     });
-    HELPERS.forEach(function (id) {
-      var st = model.agents && model.agents[id], seat = SEATS[id];
-      if (!st) return;
-      desk(list, seat.x, seat.dz); chair(list, seat.x, seat.dz);
+    extra.forEach(function (id) {
+      var st = model.agents[id], seat = seats[id];
+      desk(list, seat.x, seat.dz, seat.hw); chair(list, seat.x, seat.dz);
       character(list, seat.a, st, t, motion, seat);
       monitor(list, seat.a, st, t, motion, seat);
     });
@@ -580,7 +595,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     paint(ctx, cam, rims);
     an.parts.forEach(function (p) {
       var k = (t - p.t0) / 1.2; if (k < 0 || k > 1) return;
-      var ps = SEATS[p.seat] || SEATS[p.a], from = [ps.x + MON, DESK.top + 0.7, -2.52 + ps.dz], to = [BRAIN.x, BRAIN.orbY, BRAIN.z];
+      var ps = p.pos || MAIN[p.a], from = [ps.x + MON, DESK.top + 0.7, -2.52 + ps.dz], to = [BRAIN.x, BRAIN.orbY, BRAIN.z];
       for (var q = 0; q < 6; q++) {
         var kk = Math.max(0, k - q * 0.04), e = kk * kk * (3 - 2 * kk);
         var at = [lerp(from[0], to[0], e), lerp(from[1], to[1], e) + Math.sin(Math.PI * e) * 0.9, lerp(from[2], to[2], e)];
@@ -665,22 +680,22 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       raf(frame);
     }
     raf(frame);
-    HELPERS.forEach(function (id) {
-      var seat = SEATS[id];
-      ANCHORS[id] = [seat.x, 2.3, DESK.chairZ + seat.dz];
-    });
+    function meta(st) { var bits = [st.role, st.model].filter(Boolean); return bits.length ? '<div class="md">' + esc(bits.join(" · ")) + "</div>" : ""; }
     function update(m) {
       model = m || model;
-      HELPERS.forEach(function (id) {
-        var st = model.agents && model.agents[id], seat = SEATS[id];
-        if (!st) { if (tags[id]) tags[id].hidden = true; return; }
+      var seats = layout(model.agents), extra = extraSeats(seats);
+      layer.classList.toggle("many", extra.length > 4);
+      Object.keys(tags).forEach(function (id) { if (id.indexOf("#") > 0 && !seats[id]) { tags[id].hidden = true; delete ANCHORS[id]; } });
+      extra.forEach(function (id) {
+        var st = model.agents[id], seat = seats[id];
+        ANCHORS[id] = [seat.x, 2.3, DESK.chairZ + seat.dz];
         if (!tags[id]) tag(id, "agent helper " + seat.a, "");
         var pct = st.percent == null ? null : Math.round(st.percent);
         tags[id].hidden = false;
         tags[id].className = "lbl agent helper " + seat.a + " " + (st.state || "waiting");
         tags[id].innerHTML = '<div class="nm"><b>' + esc(st.name || (seat.a === "claude" ? "Claude " : "Codex ") + seat.n) + "</b>" +
           (pct == null ? "" : '<span class="pc ' + esc(st.level) + '">' + pct + "%</span>") + "</div>" +
-          (st.model ? '<div class="md">' + esc(st.model) + "</div>" : "") +
+          meta(st) +
           '<div class="say">' + esc(st.say || st.doing || "") + "</div>";
       });
       ["claude", "codex"].forEach(function (a) {
@@ -690,7 +705,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
         tags[a].innerHTML = '<div class="nm"><b>' + esc(st.name || (a === "claude" ? "Claude" : "Codex")) + "</b>" +
           (model.holder === a ? '<span class="has">baton</span>' : "") +
           (pct == null ? "" : '<span class="pc ' + esc(st.level) + '">' + pct + "%</span>") + "</div>" +
-          (st.model ? '<div class="md">' + esc(st.model) + "</div>" : "") +
+          meta(st) +
           (pct == null ? "" : '<div class="mb"><i class="' + esc(st.level) + '" style="width:' + Math.min(100, pct) + '%"></i></div>') +
           '<div class="say">' + esc(st.say || st.doing || "") + "</div>";
       });
@@ -700,6 +715,6 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     return { update: update, reset: reset, zoomBy: zoomBy };
   }
 
-  root.OfficeScene = { draw: draw, mount: mount, makeCam: makeCam, project: proj, newAnim: newAnim, DEF: DEF, ANCHORS: ANCHORS };
+  root.OfficeScene = { draw: draw, mount: mount, makeCam: makeCam, project: proj, newAnim: newAnim, layout: layout, DEF: DEF, ANCHORS: ANCHORS };
 })(typeof window !== "undefined" ? window : globalThis);
 `;

@@ -175,14 +175,14 @@ program
 
 program
   .command("memory")
-  .description("Show the memory Claude and Codex share, save a lesson or rule to it, or copy it into AGENTS.md")
-  .argument("[action]", "show, add or sync")
-  .argument("[text...]", "add: the line to remember")
+  .description("Show, search or add to the memory Claude and Codex share, see who changed it and undo a change")
+  .argument("[action]", "show, add, search, history, undo or sync")
+  .argument("[text...]", "add: the line to remember; search: words to look for; undo: the change's number")
   .option("--rule", "With add: save it as a project rule (Conventions) instead of a lesson")
   .option("--from <who>", "With add: who it's from, claude, codex or you", "you")
   .addHelpText(
     "after",
-    '\nExamples:\n  ai-connectors memory\n  ai-connectors memory add "Use pnpm, not npm" --rule\n  ai-connectors memory add "The auth tests need REDIS_URL set" --from claude\n  ai-connectors memory sync',
+    '\nExamples:\n  ai-connectors memory\n  ai-connectors memory add "Use pnpm, not npm" --rule\n  ai-connectors memory add "The auth tests need REDIS_URL set" --from claude\n  ai-connectors memory search auth tests\n  ai-connectors memory history\n  ai-connectors memory undo 12\n  ai-connectors memory sync',
   )
   .action(async (action: string | undefined, text: string[], opts: { from?: string; rule?: boolean }) => {
     await memoryCommand(process.cwd(), action, text, opts, print);

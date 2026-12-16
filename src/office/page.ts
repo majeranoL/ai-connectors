@@ -46,6 +46,7 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   .lbl.agent.helper { min-width: 90px; max-width: 150px; font-size: 11px; padding: 3px 7px; }
   .lbl.agent.helper .say { font-size: 10px; }
   .lbl.agent .md { color: var(--muted); font-size: 10px; letter-spacing: .02em; }
+  .labels.many .lbl.agent.helper:not(.working) .say { display: none; }
   .pc { font-weight: 700; } .pc.ok { color: var(--ok); } .pc.warn { color: var(--warn); } .pc.high { color: var(--bad); }
   .mb { height: 5px; background: #26333d; border-radius: 3px; margin: 3px 0 2px; overflow: hidden; }
   .mb i { display: block; height: 100%; background: var(--ok); transition: width .6s; } .mb i.warn { background: var(--warn); } .mb i.high { background: var(--bad); }
@@ -150,6 +151,15 @@ ${OFFICE_SCENE}
     var n = { claude: 0, codex: 0 };
     team.members.forEach(function (m) { n[m.cli]++; teamDesks[n[m.cli] > 1 ? m.cli + "#" + n[m.cli] : m.cli] = m; });
   }
+  var ROLE_WORD = { plan: "plans", code: "codes", review: "reviews", answer: "answers" };
+  var BACKUP_WORD = { plan: "planning", code: "coding", review: "reviews", answer: "answers" };
+  function rolesOf(m, team) {
+    if (!m) return null;
+    var words = m.roles.map(function (r) { return ROLE_WORD[r] || r; });
+    if (team.leadPlanner === m.name) words.unshift("leads planning");
+    Object.keys(team.backups || {}).forEach(function (r) { if (team.backups[r] === m.name) words.push("backup for " + (BACKUP_WORD[r] || r)); });
+    return words.join(", ");
+  }
   function label(a, worker) {
     var m = teamDesks[worker > 1 ? a + "#" + worker : a];
     return m ? m.name : (a === "claude" ? "Claude" : "Codex") + (worker > 1 ? " " + worker : "");
@@ -230,13 +240,15 @@ ${OFFICE_SCENE}
       var u = (data.usage || []).filter(function (v) { return v.agent === a; })[0];
       var cfg = s.recipe.agents[a] || {}, w = id === a ? 1 : Number(id.split("#")[1]);
       var model = w > 1 ? ((cfg.helperModels || [])[w - 2] || cfg.model) : cfg.model;
-      if (s.recipe.team) model = teamDesks[id] ? teamDesks[id].model : null;
-      return { name: label(a, w), state: state, doing: doing, say: say, model: model || null, percent: u && u.percent != null ? u.percent : null, level: u ? u.level : "unknown" };
+      var role = null;
+      if (s.recipe.team) { model = teamDesks[id] ? teamDesks[id].model : null; role = rolesOf(teamDesks[id], s.recipe.team); }
+      return { name: label(a, w), state: state, doing: doing, say: say, model: model || null, role: role, percent: u && u.percent != null ? u.percent : null, level: u ? u.level : "unknown" };
     }
+    // One desk per team member (or per helper without a team).
     ["claude", "codex"].forEach(function (a) {
       agents[a] = seatState(a, a);
       var n = s.recipe.team
-        ? Math.min(2, Math.max(0, s.recipe.team.members.filter(function (m) { return m.cli === a; }).length - 1))
+        ? Math.max(0, s.recipe.team.members.filter(function (m) { return m.cli === a; }).length - 1)
         : Math.min(2, (s.recipe.agents[a] && s.recipe.agents[a].helpers) || 0);
       for (var w = 2; w <= n + 1; w++) agents[a + "#" + w] = seatState(a, a + "#" + w);
     });

@@ -1,9 +1,23 @@
-import { appendFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { stringify as stringifyYaml } from "yaml";
 import { renderBatonMarkdown, renderFinding } from "./baton.js";
+import {
+  describeDisagreement,
+  describeEdit,
+  disagreements,
+  OUTSIDE,
+  queryWords,
+  searchText,
+  undoText,
+  type Disagreement,
+  type HitKind,
+  type MemoryChange,
+  type MemoryLine,
+  type SearchHit,
+} from "./memory.js";
 import type { BrainSettings } from "./recipe.js";
 import type { ReviewReport, Role, WorkReport } from "./schemas.js";
 import { STATE_DIR, type RunState } from "./store.js";
@@ -19,6 +33,7 @@ import { STATE_DIR, type RunState } from "./store.js";
  *     Runs/<run>/Baton.md       the current baton for a run
  *     Runs/<run>/Plan.md        the plan, once there is one
  *     Runs/<run>/Steps/*.md     one note per step, linked from the baton
+ *     .history/memory.jsonl     every change to Memory, so a bad lesson can be undone
  *
  * Notes use YAML frontmatter and [[wikilinks]] so Obsidian's graph and search work on them.
  */
@@ -91,6 +106,13 @@ export class Brain {
       const lines = (await readFile(decisionsPath, "utf8")).split("\n").filter((l) => l.startsWith("- "));
       if (lines.length) parts.push(`### Recent decisions\n${lines.slice(-30).join("\n")}`);
     }
+    const clash = await this.disagreements();
+    if (clash.length) {
+      parts.push(
+        "### Notes that may disagree\nIf one of these matters for your step, say so in your report instead of quietly picking one.\n" +
+          clash.map((d) => `- ${describeDisagreement(d)}`).join("\n"),
+      );
+    }
     const text = parts.join("\n\n");
     return text.length > budget ? text.slice(0, budget) + "\n…(memory cut to fit)" : text;
   }
@@ -100,6 +122,7 @@ export class Brain {
     state: RunState,
     role: Role,
     report: WorkReport | ReviewReport,
+    who?: string,
   ): Promise<string[]> {
     const b = state.baton;
     const stepsDir = join(this.baseDir, "Runs", state.id, "Steps");
@@ -123,19 +146,20 @@ export class Brain {
       const lines = report.decisions.map((d) => `- ${d} (${b.agent}, ${this.link(`Runs/${state.id}/Baton`, state.id)})`);
       await appendFile(join(this.baseDir, "Decisions.md"), lines.join("\n") + "\n");
     }
-    return this.saveLines("lesson", report.lessons ?? [], `${b.agent}, ${this.link(`Runs/${state.id}/Baton`, state.id)}`);
+    return this.saveLines("lesson", report.lessons ?? [], `${who ?? b.agent}, ${this.link(`Runs/${state.id}/Baton`, state.id)}`, who ?? b.agent);
   }
 
   /** Save a lesson (to Memory/Lessons.md) or a rule (to Memory/Conventions.md). Returns the lines that were new. */
   async remember(kind: "lesson" | "rule", text: string, from: string, at: Date = new Date()): Promise<string[]> {
-    return this.saveLines(kind, [text], `${from}, ${at.toISOString().slice(0, 10)}`);
+    return this.saveLines(kind, [text], `${from}, ${at.toISOString().slice(0, 10)}`, from);
   }
 
-  private async saveLines(kind: "lesson" | "rule", texts: string[], source: string): Promise<string[]> {
+  private async saveLines(kind: "lesson" | "rule", texts: string[], source: string, who: string): Promise<string[]> {
     const clean = [...new Set(texts.map(cleanLine).filter((t): t is string => !!t))].slice(0, MAX_LESSONS_PER_STEP);
     if (!clean.length) return [];
     await this.ensure();
-    const file = join(this.baseDir, "Memory", kind === "rule" ? CONVENTIONS_FILE : LESSONS_FILE);
+    const name = kind === "rule" ? CONVENTIONS_FILE : LESSONS_FILE;
+    const file = join(this.baseDir, "Memory", name);
     const existing = (await readFile(file, "utf8")).toLowerCase();
     const fresh = clean.filter((t) => !existing.includes(`- ${t.toLowerCase()}`));
     if (!fresh.length) return [];
@@ -143,8 +167,137 @@ export class Brain {
     // Drop the starter placeholder once there's a real line.
     const kept = body.replace(PLACEHOLDER, "");
     const lines = fresh.map((t) => `- ${t} (${source})`).join("\n") + "\n";
-    await writeFile(file, (kept.endsWith("\n") ? kept : kept + "\n") + lines);
+    const what =
+      fresh.length === 1 ? `Added a ${kind}: "${fresh[0]}"` : `Added ${fresh.length} ${kind}s: ${fresh.map((t) => `"${t}"`).join("; ")}`;
+    await this.writeMemoryFile(name, (kept.endsWith("\n") ? kept : kept + "\n") + lines, who, what);
     return fresh;
+  }
+
+  // ---------- history and undo ----------
+
+  private get historyFile(): string {
+    return join(this.baseDir, ".history", "memory.jsonl");
+  }
+
+  /** Every recorded change to the Memory folder, oldest first. */
+  async changes(): Promise<MemoryChange[]> {
+    if (!existsSync(this.historyFile)) return [];
+    const out: MemoryChange[] = [];
+    for (const line of (await readFile(this.historyFile, "utf8")).split("\n")) {
+      if (!line.trim()) continue;
+      try {
+        out.push(JSON.parse(line) as MemoryChange);
+      } catch {
+        // A half-written line from a crash; skip it.
+      }
+    }
+    return out;
+  }
+
+  /** The newest changes first, without the file contents. */
+  async history(limit = 50): Promise<(Omit<MemoryChange, "before" | "after"> & { undone: boolean; canUndo: boolean })[]> {
+    const all = await this.changes();
+    const undone = new Set(all.filter((c) => c.undoOf != null).map((c) => c.undoOf));
+    return all
+      .slice()
+      .reverse()
+      .slice(0, limit)
+      .map(({ before: _b, after: _a, ...c }) => ({ ...c, undone: undone.has(c.id), canUndo: !undone.has(c.id) }));
+  }
+
+  private async record(change: Omit<MemoryChange, "id" | "at">, at = new Date()): Promise<MemoryChange> {
+    const all = await this.changes();
+    const id = (all.length ? all[all.length - 1]!.id : 0) + 1;
+    const full: MemoryChange = { id, at: at.toISOString(), ...change };
+    await mkdir(join(this.baseDir, ".history"), { recursive: true });
+    const kept = [...all, full].slice(-MAX_HISTORY);
+    if (kept.length < all.length + 1) await writeFile(this.historyFile, kept.map((c) => JSON.stringify(c)).join("\n") + "\n");
+    else await appendFile(this.historyFile, JSON.stringify(full) + "\n");
+    return full;
+  }
+
+  /**
+   * Writes (or, with null, removes) a file in the Memory folder and records who changed what.
+   * If the file was edited elsewhere since our last record, like in Obsidian, that edit is
+   * recorded first so it can be undone on its own.
+   */
+  async writeMemoryFile(name: string, text: string | null, who: string, what?: string, undoOf?: number): Promise<MemoryChange | null> {
+    const path = join(this.baseDir, "Memory", name);
+    const current = existsSync(path) ? await readFile(path, "utf8") : null;
+    if (current === text) return null;
+    const last = [...(await this.changes())].reverse().find((c) => c.file === name);
+    if (last && last.after !== current) {
+      await this.record({ file: name, who: OUTSIDE, what: describeEdit(name, last.after, current), before: last.after, after: current });
+    }
+    await mkdir(join(this.baseDir, "Memory"), { recursive: true });
+    if (text == null) await rm(path, { force: true });
+    else await writeFile(path, text);
+    return this.record({
+      file: name,
+      who,
+      what: what ?? describeEdit(name, current, text),
+      before: current,
+      after: text,
+      ...(undoOf != null ? { undoOf } : {}),
+    });
+  }
+
+  /** Takes back one change, keeping any edits made since. The undo is itself a change you can undo. */
+  async undo(id: number, who = "you"): Promise<MemoryChange> {
+    const all = await this.changes();
+    const change = all.find((c) => c.id === id);
+    if (!change) throw new Error(`There's no memory change #${id}. Run "ai-connectors memory history" to see them.`);
+    if (all.some((c) => c.undoOf === id)) throw new Error(`Change #${id} was already undone.`);
+    const path = join(this.baseDir, "Memory", change.file);
+    const current = existsSync(path) ? await readFile(path, "utf8") : null;
+    const text = undoText(change, current);
+    if (text === undefined) throw new Error(`Nothing to undo: later edits already took back change #${id}.`);
+    if (text === current) throw new Error(`Nothing to undo: ${change.file} already reads as it did before change #${id}.`);
+    const done = await this.writeMemoryFile(change.file, text, who, `Undid #${id}: ${change.what}`, id);
+    if (!done) throw new Error(`Nothing to undo for change #${id}.`);
+    return done;
+  }
+
+  // ---------- search and disagreements ----------
+
+  /** Lines across the brain holding every word of the query: memory first, then decisions, runs and chats. */
+  async search(query: string, limit = 30): Promise<{ hits: SearchHit[]; total: number }> {
+    const words = queryWords(query);
+    if (!words.length) return { hits: [], total: 0 };
+    const found: (SearchHit & { score: number })[] = [];
+    const scan = async (rel: string, kind: HitKind) => {
+      const path = join(this.baseDir, ...rel.split("/"));
+      if (!existsSync(path)) return;
+      found.push(...searchText(rel, kind, await readFile(path, "utf8"), words));
+    };
+    for (const f of await mdFiles(join(this.baseDir, "Memory"))) await scan(`Memory/${f}`, "memory");
+    await scan("Decisions.md", "decision");
+    const runs = join(this.baseDir, "Runs");
+    if (existsSync(runs)) {
+      for (const run of (await readdir(runs, { withFileTypes: true })).filter((d) => d.isDirectory()).map((d) => d.name).sort()) {
+        await scan(`Runs/${run}/Plan.md`, "run");
+        for (const f of await mdFiles(join(runs, run, "Steps"))) await scan(`Runs/${run}/Steps/${f}`, "run");
+      }
+    }
+    for (const f of await mdFiles(join(this.baseDir, "Conversations"))) await scan(`Conversations/${f}`, "conversation");
+    found.sort((a, b) => b.score - a.score);
+    return { hits: found.slice(0, limit).map(({ score: _s, ...h }) => h), total: found.length };
+  }
+
+  /** The list lines of every Memory note. */
+  async memoryLines(): Promise<MemoryLine[]> {
+    const out: MemoryLine[] = [];
+    for (const f of await mdFiles(join(this.baseDir, "Memory"))) {
+      for (const l of stripFrontmatter(await readFile(join(this.baseDir, "Memory", f), "utf8")).split("\n")) {
+        if (/^\s*[-*]\s+\S/.test(l) && !PLACEHOLDER.test(l + "\n")) out.push({ file: f, text: l.trim() });
+      }
+    }
+    return out;
+  }
+
+  /** Memory lines where one says to use something and another says not to. */
+  async disagreements(): Promise<Disagreement[]> {
+    return disagreements(await this.memoryLines());
   }
 
   /** The Memory notes alone (no decisions), for the copy kept in AGENTS.md. */
@@ -220,6 +373,7 @@ export class Brain {
 export const LESSONS_FILE = "Lessons.md";
 export const CONVENTIONS_FILE = "Conventions.md";
 const MAX_LESSONS_PER_STEP = 5;
+const MAX_HISTORY = 200;
 const PLACEHOLDER = /^- \(add your first convention here\)\n?/m;
 
 /** One line, no list marker, at most 300 characters. */
@@ -227,6 +381,11 @@ function cleanLine(text: string): string | null {
   const t = text.replace(/\s+/g, " ").trim().replace(/^[-*]\s+/, "").trim();
   if (!t) return null;
   return t.length > 300 ? t.slice(0, 299) + "…" : t;
+}
+
+async function mdFiles(dir: string): Promise<string[]> {
+  if (!existsSync(dir)) return [];
+  return (await readdir(dir)).filter((f) => f.endsWith(".md")).sort();
 }
 
 export function resolveVault(repoDir: string, vault: string | null): string {

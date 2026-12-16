@@ -8,6 +8,7 @@ import { syncAgentFiles } from "../core/agentfiles.js";
 import { Brain, stripFrontmatter } from "../core/brain.js";
 import { CLAUDE_ALIASES, CODEX_SHORT_NAMES } from "../core/models.js";
 import { teamFromAgents, teamNotes } from "../core/team.js";
+import { describeDisagreement } from "../core/memory.js";
 import { checkModels, loadRecipe, Recipe, RECIPE_FILE, RecipeError, recipeToYaml } from "../core/recipe.js";
 import { chatTurn, rememberRequest } from "../core/chat.js";
 import { ConversationStore } from "../core/conversation.js";
@@ -209,7 +210,39 @@ export class AppEngine {
     const dir = join(brain.baseDir, "Memory");
     const names = (await readdir(dir)).filter((f) => MEMORY_FILE.test(f)).sort();
     const files = await Promise.all(names.map(async (name) => ({ name, text: await readFile(join(dir, name), "utf8") })));
-    return { folder: dir, agentFiles: recipe.brain.agentFiles, files: files.map((f) => ({ ...f, lines: countLines(f.text) })) };
+    return {
+      folder: dir,
+      agentFiles: recipe.brain.agentFiles,
+      files: files.map((f) => ({ ...f, lines: countLines(f.text) })),
+      disagree: (await brain.disagreements()).map(describeDisagreement),
+      history: await brain.history(30),
+    };
+  }
+
+  async searchMemory(id: string, query: string) {
+    if (typeof query !== "string" || !query.trim()) throw new AppError("Type something to look for.");
+    const p = await this.project(id);
+    const recipe = await loadRecipe(p.path);
+    return new Brain(p.path, recipe.brain).search(query.slice(0, 200), 40);
+  }
+
+  async undoMemory(id: string, change: number): Promise<string[]> {
+    if (!Number.isInteger(change) || change < 1) throw new AppError("Pick a change to undo.");
+    const p = await this.project(id);
+    const recipe = await loadRecipe(p.path);
+    const brain = new Brain(p.path, recipe.brain);
+    let done;
+    try {
+      done = await brain.undo(change, "you");
+    } catch (err) {
+      throw new AppError((err as Error).message);
+    }
+    const lines = [`${done.what}.`];
+    if (recipe.brain.agentFiles) {
+      const { changed } = await syncAgentFiles(p.path, brain);
+      if (changed.length) lines.push(`Copied the shared memory into ${changed.join(" and ")}.`);
+    }
+    return lines;
   }
 
   async saveMemoryFile(id: string, name: string, text: string): Promise<string[]> {
@@ -219,7 +252,8 @@ export class AppEngine {
     const recipe = await loadRecipe(p.path);
     const brain = new Brain(p.path, recipe.brain);
     await brain.ensure();
-    await writeFile(join(brain.baseDir, "Memory", name), text.endsWith("\n") ? text : text + "\n");
+    const done = await brain.writeMemoryFile(name, text.endsWith("\n") ? text : text + "\n", "you");
+    if (!done) return [`${name} hasn't changed.`];
     if (!recipe.brain.agentFiles) return [`Saved ${name}.`];
     const { changed } = await syncAgentFiles(p.path, brain);
     return [`Saved ${name}.`, ...(changed.length ? [`Copied the shared memory into ${changed.join(" and ")}.`] : [])];

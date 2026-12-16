@@ -94,6 +94,11 @@ export const APP_PAGE = String.raw`<!doctype html>
   .note summary { padding: 9px 12px; cursor: pointer; display: flex; justify-content: space-between; }
   .note summary small { color: var(--muted); }
   .note .body { padding: 0 12px 12px; }
+  .hits, .changes { list-style: none; padding: 0; margin: 10px 0 0; font-size: 13px; }
+  .hits li, .changes li { padding: 6px 0; border-top: 1px solid var(--line); display: flex; gap: 10px; align-items: baseline; }
+  .hits code, .changes small { color: var(--muted); white-space: nowrap; }
+  .changes li span { flex: 1; } .changes li.undone span { text-decoration: line-through; color: var(--muted); }
+  .disagree { border-left: 3px solid var(--warn); padding: 6px 10px; margin-bottom: 12px; font-size: 13px; }
   .note textarea { min-height: 180px; font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; }
   .lines div { font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; padding: 3px 0; }
   .lines .ok { color: var(--ok); } .lines .FAIL { color: var(--bad); } .lines .warn, .lines .note { color: var(--warn); }
@@ -216,9 +221,25 @@ export const APP_PAGE = String.raw`<!doctype html>
       <div id="remembermsg" class="msg"></div>
     </div>
     <div class="card">
+      <h2>Search the memory</h2>
+      <p class="help">Looks through the memory notes first, then decisions, past runs and conversations.</p>
+      <form id="memsearch" class="row">
+        <input id="memq" placeholder="For example: auth tests" style="flex:1;min-width:240px" aria-label="Words to look for">
+        <button type="submit">Search</button>
+      </form>
+      <div id="memhits" class="msg"></div>
+    </div>
+    <div class="card">
       <h2>Memory notes</h2>
       <p class="help" id="memwhere"></p>
+      <div id="disagree"></div>
       <div id="notes"></div>
+    </div>
+    <div class="card">
+      <h2>Who changed what</h2>
+      <p class="help">Every lesson, rule and edit, newest first. Undo takes back one change and keeps everything added since.</p>
+      <ul id="changes" class="changes"></ul>
+      <div id="undomsg" class="msg"></div>
     </div>
   </section>
 
@@ -274,6 +295,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       return r.json().catch(function () { return {}; }).then(function (d) { if (!r.ok) throw new Error(d.error || ("Error " + r.status)); return d; });
     });
   }
+  function timeOf(iso) { try { var d = new Date(iso); return d.toLocaleDateString([], { month: "short", day: "numeric" }) + " " + d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); } catch (e) { return ""; } }
   function say(id, text, good) { var el = $(id); el.textContent = text || ""; el.className = "msg " + (good ? "good" : text ? "bad" : ""); }
 
   var projects = [], current = null, view = "office", settings = null;
@@ -673,6 +695,13 @@ export const APP_PAGE = String.raw`<!doctype html>
         return '<details class="note"' + (f.name === "Conventions.md" ? " open" : "") + '><summary><b>' + esc(f.name.replace(/\.md$/, "")) + "</b><small>" + f.lines + " line" + (f.lines === 1 ? "" : "s") + "</small></summary>" +
           '<div class="body"><textarea data-file="' + esc(f.name) + '" aria-label="' + esc(f.name) + '">' + esc(f.text) + '</textarea><div class="row" style="margin-top:8px"><button data-save="' + esc(f.name) + '">Save ' + esc(f.name) + '</button><span class="msg"></span></div></div></details>';
       }).join("");
+      $("disagree").innerHTML = (m.disagree || []).length
+        ? '<div class="disagree"><b>These notes may disagree.</b> Claude and Codex are told to point it out when it matters. Edit or undo one to settle it.<br>' + m.disagree.map(esc).join("<br>") + "</div>"
+        : "";
+      $("changes").innerHTML = (m.history || []).length ? m.history.map(function (c) {
+        return '<li class="' + (c.undone ? "undone" : "") + '"><small>#' + c.id + " · " + esc(timeOf(c.at)) + "</small><span><b>" + esc(c.who) + ":</b> " + esc(c.what) + "</span>" +
+          (c.canUndo ? '<button data-undo="' + c.id + '">Undo</button>' : "<small>undone</small>") + "</li>";
+      }).join("") : '<li><span>No changes recorded yet. From now on every lesson, rule and edit shows here.</span></li>';
     }).catch(function (err) { $("notes").textContent = err.message; });
   }
   $("notes").addEventListener("click", function (e) {
@@ -681,6 +710,24 @@ export const APP_PAGE = String.raw`<!doctype html>
     api("PUT", "/api/projects/" + current + "/memory/" + encodeURIComponent(name), { text: box.querySelector("textarea").value })
       .then(function (d) { out.textContent = d.lines.join(" "); out.className = "msg good"; })
       .catch(function (err) { out.textContent = err.message; out.className = "msg bad"; });
+  });
+  $("changes").addEventListener("click", function (e) {
+    var id = e.target.getAttribute("data-undo"); if (!id) return;
+    e.target.disabled = true;
+    api("POST", "/api/projects/" + current + "/memory/undo", { id: Number(id) })
+      .then(function (d) { say("undomsg", d.lines.join(" "), true); return loadMemory(); })
+      .catch(function (err) { say("undomsg", err.message); e.target.disabled = false; });
+  });
+  $("memsearch").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var q = $("memq").value.trim(); if (!q) return;
+    api("GET", "/api/projects/" + current + "/memory/search?q=" + encodeURIComponent(q)).then(function (r) {
+      $("memhits").className = "msg";
+      $("memhits").innerHTML = r.hits.length
+        ? "<div>" + r.total + " line" + (r.total === 1 ? "" : "s") + " found" + (r.total > r.hits.length ? ", the best " + r.hits.length + " shown" : "") + '.</div><ul class="hits">' +
+          r.hits.map(function (h) { return "<li><code>" + esc(h.file) + ":" + h.line + "</code><span>" + esc(h.text) + "</span></li>"; }).join("") + "</ul>"
+        : "Nothing mentions that yet.";
+    }).catch(function (err) { say("memhits", err.message); });
   });
   $("remember").addEventListener("submit", function (e) {
     e.preventDefault();

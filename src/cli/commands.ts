@@ -8,6 +8,7 @@ import type { AgentAdapter } from "../adapters/types.js";
 import { renderFinding } from "../core/baton.js";
 import { syncAgentFiles } from "../core/agentfiles.js";
 import { Brain, CONVENTIONS_FILE, LESSONS_FILE } from "../core/brain.js";
+import { describeDisagreement } from "../core/memory.js";
 import { gitRoot, hasCommits } from "../core/git.js";
 import { checkModels, defaultRecipe, loadRecipe, parseRecipe, RECIPE_FILE, RecipeError, recipeToYaml, type Recipe, type Team, type TeamMember, type TeamRole } from "../core/recipe.js";
 import { BACKUP_WORDS, describeTeam, deskName, membersFor, phasesForTeam, teamDesks, teamFromAgents, teamNotes, withoutTeam } from "../core/team.js";
@@ -829,6 +830,49 @@ export async function memoryCommand(
       print(`Shared memory: ${join(brain.baseDir, "Memory")}`);
       const notes = await brain.memoryNotes(Number.MAX_SAFE_INTEGER);
       print(notes.trim() ? `\n${notes}` : "\nNo notes yet. Add one with: ai-connectors memory add \"<one line>\"");
+      const clash = await brain.disagreements();
+      if (clash.length) {
+        print("\nThese notes may disagree:");
+        for (const d of clash) print(`  ! ${describeDisagreement(d)}`);
+      }
+      return;
+    }
+    case "search": {
+      const query = args.join(" ").trim();
+      if (!query) throw new RecipeError('Say what to look for, e.g. ai-connectors memory search "auth tests"');
+      const { hits, total } = await brain.search(query, 30);
+      if (!hits.length) {
+        print(`Nothing in the shared memory, decisions, runs or conversations mentions "${query}".`);
+        return;
+      }
+      print(`${total} ${total === 1 ? "line mentions" : "lines mention"} "${query}"${total > hits.length ? `, the best ${hits.length} shown` : ""}:`);
+      for (const h of hits) print(`  ${h.file}:${h.line}  ${h.text}`);
+      return;
+    }
+    case "history": {
+      const list = await brain.history(Number(args[0]) > 0 ? Number(args[0]) : 20);
+      if (!list.length) {
+        print("No changes recorded yet. Every lesson, rule and edit is recorded from now on, so you can undo it.");
+        return;
+      }
+      for (const c of list) {
+        const when = c.at.slice(0, 16).replace("T", " ");
+        print(`  #${c.id}  ${when}  ${c.who}: ${c.what}${c.undone ? "  (undone)" : ""}`);
+      }
+      print('\nUndo one with: ai-connectors memory undo <number>');
+      return;
+    }
+    case "undo": {
+      const id = Number(String(args[0] ?? "").replace(/^#/, ""));
+      if (!Number.isInteger(id) || id < 1) throw new RecipeError('Say which change to undo, e.g. ai-connectors memory undo 12. "ai-connectors memory history" lists them.');
+      let done;
+      try {
+        done = await brain.undo(id, FROM[(opts.from ?? "you").toLowerCase()] ?? "you");
+      } catch (err) {
+        throw new RecipeError((err as Error).message);
+      }
+      print(`${done.what}.`);
+      await sync();
       return;
     }
     case "add": {
@@ -839,7 +883,12 @@ export async function memoryCommand(
       const kind = opts.rule ? "rule" : "lesson";
       const saved = await brain.remember(kind, text, from);
       print(saved.length ? `Saved to Memory/${kind === "rule" ? CONVENTIONS_FILE : LESSONS_FILE}.` : "That's already in shared memory.");
-      if (saved.length) await sync();
+      if (saved.length) {
+        for (const d of (await brain.disagreements()).filter((d) => d.yes.text.includes(saved[0]!) || d.no.text.includes(saved[0]!))) {
+          print(`! It may disagree with another note. ${describeDisagreement(d)}`);
+        }
+        await sync();
+      }
       return;
     }
     case "sync":
@@ -850,6 +899,6 @@ export async function memoryCommand(
       await sync();
       return;
     default:
-      throw new RecipeError(`Unknown memory action "${action}". Use show, add or sync.`);
+      throw new RecipeError(`Unknown memory action "${action}". Use show, add, search, history, undo or sync.`);
   }
 }

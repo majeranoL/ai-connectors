@@ -73,7 +73,7 @@ Each message is routed for you:
 You can steer it: start a message with `@claude`, `@codex` or a team member's name (`@Astra`, `@Opus planner`) to pick who does it, or with `/ask`, `/do` or `/plan` to pick the kind of work. Say "go on" to pick up a message that stopped on a limit or that you stopped.
 
 - **Watch and stop.** Each step shows as it happens: in the terminal as a line, in the app as a list under the message. Ctrl+C in the terminal, or Stop in the app, ends the agents' programs and pauses the work where it was. Say "go on" to carry on.
-- **Remember things from the chat.** "remember that the staging server is slow on Mondays" saves a lesson to the shared memory straight away, without asking an agent. "make it a rule that every PR has a test" (or `/rule ...`) saves a rule. A question like "remember that bug we fixed?" is still a question.
+- **Remember things from the chat.** "remember that the staging server is slow on Mondays" saves a lesson to the shared memory straight away, without asking an agent. "make it a rule that every PR has a test" (or `/rule ...`) saves a rule. A question like "remember that bug we fixed?" is still a question. If the new line seems to disagree with a note already there, the reply says which one. "forget that" (or `/forget`) takes back the newest change to the memory.
 
 Every answer carries a small tag with who wrote it and who checked it. Both agents see the recent conversation and the shared memory, so a switch from one to the other keeps the context. Conversations are saved in `.ai-connectors/chat/`, and a readable copy goes in the brain under `Conversations/`. `--new` starts a fresh conversation, and `--conversation <id>` goes back to an older one.
 
@@ -86,7 +86,7 @@ Rather not use a terminal? The app does the same things from a window:
 - **Projects:** add a project folder from the sidebar, and set it up with one button.
 - **Office:** chat with Claude and Codex as one assistant, with the 3D office beside the chat so you can watch who is working. Pick who does it (or which team member) and what kind of work it is, or leave both on auto. Each step shows under your message while it works, and Stop pauses it. Older conversations are in the picker, and Resume picks up a message that stopped.
 - **Agents and models:** each side's model, its extra agents (0 to 2) and their models, and whether the CLI may use its own subagents.
-- **Memory:** read and edit the notes both agents share, or add a rule or a lesson in one line.
+- **Memory:** read and edit the notes both agents share, add a rule or a lesson in one line, search the memory, decisions, runs and conversations, see notes that may disagree, and see who changed what, with an Undo button on each change.
 - **Settings:** the steps of a full run, when to warn and hand over on usage, the test command and the Obsidian vault.
 - **Checks:** whether `claude`, `codex` and git are ready.
 
@@ -108,7 +108,7 @@ ai-connectors app        # or open the same screens in your browser
 | `ai-connectors init [--vault <path>]` | Writes `ai-connectors.yaml`, sets up `AGENTS.md`/`CLAUDE.md`, creates the brain. `--vault` points the brain at an existing Obsidian vault. |
 | `ai-connectors chat ["<message>"]` | Talks to Claude and Codex as one assistant (see One AI: chat). With no message it keeps chatting. `--new` starts a new conversation, `--conversation <id>` continues an older one. |
 | `ai-connectors ask "<task>"` | A quick task: one agent does it and the other reviews it once, with no plan step. `--by claude` picks who does it, `--no-review` skips the review, `--here` works in your checkout instead of a separate branch. Same as `run --quick`. |
-| `ai-connectors memory [show\|add\|sync]` | Shows the memory both agents share, saves a line to it (`add "Use pnpm" --rule`, or a lesson with `--from claude`), or copies it into `AGENTS.md`/`CLAUDE.md` again. |
+| `ai-connectors memory [show\|add\|search\|history\|undo\|sync]` | Shows the memory both agents share, saves a line to it (`add "Use pnpm" --rule`, or a lesson with `--from claude`), searches it with runs and conversations (`search "auth tests"`), lists who changed what (`history`), takes one change back (`undo 12`), or copies it into `AGENTS.md`/`CLAUDE.md` again. |
 | `ai-connectors team` | Shows or changes your team: who plans, codes, reviews and answers, on which CLI and model. See below. |
 | `ai-connectors run "<task>"` | Runs the recipe. `--max-rounds <n>` caps review rounds, `--no-swap` pauses instead of swapping on limits, `--office` opens the office view. `--claude-model`/`--codex-model` and the helper flags pick models and helpers for this run. |
 | `ai-connectors agents [list\|add\|remove\|model]` | Lists each desk and its model, adds or removes a helper (`add claude --model haiku`), or sets a desk's model (`model "codex 2" luna`). |
@@ -236,7 +236,7 @@ How a run uses the team:
 
 The `team` command: `list`, `set`, `add "<name>" --cli codex --model luna --roles review`, `remove`, `model`, `roles`, `lead`, `merge auto|pick`, `max <n>`, `backup plan "Astra"` (or `backup plan none`), `from-agents` (turns today's Claude, Codex and helpers into an equal team) and `off`. The app has a Team page with the same choices. `doctor` lists the team and warns about gaps, like nobody reviewing.
 
-Each member is its own session, so a team of five uses your plan limits like five sessions. `ai-connectors status` shows each desk's steps and spend for the run. The office shows up to three desks per CLI. Without a `team`, everything below works as before.
+Each member is its own session, so a team of five uses your plan limits like five sessions. `ai-connectors status` shows each desk's steps and spend for the run. The office gives every member a desk of its own, up to twelve, labelled with its role and model. Without a `team`, everything below works as before.
 
 ## More agents per side
 
@@ -325,6 +325,13 @@ Both agents can add to the memory:
 
 Lessons are cleaned to one line each, duplicates are skipped, and a step can save at most five. Read `Lessons.md` now and then: anything an agent saves becomes an instruction both agents follow, so delete what's wrong.
 
+### Search, history and undo
+
+- **Search.** `ai-connectors memory search "auth tests"` finds lines across `Memory/`, `Decisions.md`, the runs' steps and the conversations, memory first. Every word has to be in the line; quote a phrase to keep it together.
+- **Who changed what.** Every change to `Memory/` is kept in the brain's `.history/memory.jsonl` (the last 200): who made it, when, and what it was. An edit you make in Obsidian is noticed the next time ai-connectors writes, and listed as an edit outside ai-connectors. `ai-connectors memory history` lists them.
+- **Undo.** `ai-connectors memory undo 12` takes change 12 back. If the note has changed since, only that change's lines come out (or go back in), so later edits stay. An undo is a change too, so it can be undone.
+- **Notes that may disagree.** When one line says to use something and another says not to ("Use pnpm, not npm" and "Run npm test before you push"), `memory show`, the app and every step's prompt list the pair, and the agents are asked to say so rather than quietly pick one. It's a simple check on wording, so it can miss a real clash or flag a harmless one.
+
 ### Quick asks
 
 Not every change needs a plan. `ai-connectors ask "Fix the typo on the signup page"` has one agent do it and the other review it once, still on its own branch unless you add `--here`. The memory works the same way as in a full run.
@@ -360,6 +367,7 @@ The readings update after each step, since that's when the CLIs report them. `ai
 - **The desk light** next to each agent turns from green to amber to red as they near their limit.
 - **Each tag** names the desk's model when one is set.
 - **Helpers** get their own desks when a side has them: the first next to its lead, the second in the front row. Their tags are smaller and show the side's shared usage.
+- **Team members** each get a desk, up to twelve, labelled with the member's role and model, such as "leads planning · opus". Two planners working at once both type. With a big team, the idle desks hide their speech bubbles to keep the room readable.
 - **The side panel** shows where the run stands, a usage card for each agent, and every hand-off, summary, finding and usage warning.
 
 Drag to turn the room, scroll or use the buttons to zoom, and press Reset view to go back. Arrow keys and +/- work when the room has focus. The office is drawn on a plain canvas by about 700 lines of code in `src/office/scene.ts`, so it needs no 3D library, no download and no network beyond its own local API. The look was inspired by the 3D office in [O2San Base Install](https://github.com/elronnaranja/O2San-Base-Install); no code or assets were copied from it.
@@ -368,7 +376,7 @@ Drag to turn the room, scroll or use the buttons to zoom, and press Reset view t
 
 This is version 0.1. What is solid:
 
-- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, helper agents and split builds, the brain and the office, shared memory and quick asks, the app's local server, the one-AI chat, and starting the agents on Windows, team roles, backups and chat by role, Stop, covered by 155 tests that run on Windows and Linux, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
+- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, helper agents and split builds, the brain and the office, shared memory and quick asks, the app's local server, the one-AI chat, and starting the agents on Windows, team roles, backups and chat by role, Stop, memory search, history and undo, covered by 168 tests that run on Windows and Linux, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
 
 What to know:
 

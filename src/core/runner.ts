@@ -831,7 +831,7 @@ export class Runner {
       state.baton = applyWork(state.baton, info, work);
     }
     await this.store.saveStep(state.id, state.step, phase.name, role, agent, report);
-    const learned = await brain.writeStep(state, role, report);
+    const learned = await brain.writeStep(state, role, report, state.recipe.team ? this.label(state, seat) : undefined);
     const team = state.recipe.team ? { worker: seat.worker, name: this.label(state, seat), lead: true } : {};
     await this.emit(state, {
       type: "step.finished",

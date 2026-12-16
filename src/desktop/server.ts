@@ -120,7 +120,9 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
       const m = /^\/api\/projects\/([a-f0-9]{12})(?:\/([a-z]+)(?:\/(.+))?)?$/.exec(url.pathname);
       if (m) {
         const [, id, what, extra] = m as unknown as [string, string, string | undefined, string | undefined];
-        const route = `${method} ${what ?? ""}${extra ? "/*" : ""}`;
+        // Memory notes always end in .md, so "search" and "undo" can't be a note's name.
+        const named = what === "memory" && (extra === "search" || extra === "undo");
+        const route = `${method} ${what ?? ""}${extra ? (named ? `/${extra}` : "/*") : ""}`;
         switch (route) {
           case "DELETE ":
             await engine.removeProject(id);
@@ -136,6 +138,12 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
           case "POST memory": {
             const b = await readJson(req);
             return send(200, { lines: await engine.remember(id, String(b.text ?? ""), b.kind === "rule" ? "rule" : "lesson") });
+          }
+          case "GET memory/search":
+            return send(200, await engine.searchMemory(id, url.searchParams.get("q") ?? ""));
+          case "POST memory/undo": {
+            const b = await readJson(req);
+            return send(200, { lines: await engine.undoMemory(id, Number(b.id)) });
           }
           case "PUT memory/*": {
             const b = await readJson(req);
