@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentAdapter, StepOutcome, StepRequest } from "../src/adapters/types.js";
@@ -7,7 +7,9 @@ import type { AgentName, ReviewReport, WorkReport } from "../src/core/schemas.js
 import type { LimitReading } from "../src/core/usage.js";
 
 export function tempDir(prefix = "ai-connectors-test-"): string {
-  return mkdtempSync(join(tmpdir(), prefix));
+  // Windows' temp folder can come back in short form (C:\Users\RUNNER~1\...), while git
+  // reports the long form, so tests use the long form too.
+  return realpathSync.native(mkdtempSync(join(tmpdir(), prefix)));
 }
 
 export function tempGitRepo(): string {
