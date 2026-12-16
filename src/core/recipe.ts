@@ -134,6 +134,14 @@ export const Team = z
     mergePlans: z.enum(["auto", "pick"]).default("auto"),
     /** The most members that work at the same time on one step. */
     maxAtOnce: z.number().int().min(1).max(12).default(4),
+    /**
+     * Who takes over a role when everyone with it is out of usage or near the limit, by member name.
+     * Most useful on the other CLI, since members on one CLI share that account's usage.
+     */
+    backups: z
+      .object({ plan: z.string().optional(), code: z.string().optional(), review: z.string().optional(), answer: z.string().optional() })
+      .strict()
+      .default(() => ({})),
   })
   .strict();
 export type Team = z.infer<typeof Team>;
@@ -187,6 +195,12 @@ export const Recipe = z
       const m = r.team.members.find((x) => x.name.toLowerCase() === lead.toLowerCase());
       if (!m) ctx.addIssue({ code: "custom", path: ["team", "leadPlanner"], message: `nobody in the team is called "${lead}"` });
       else if (!m.roles.includes("plan")) ctx.addIssue({ code: "custom", path: ["team", "leadPlanner"], message: `${m.name} doesn't plan; give it the plan role or pick a planner` });
+    }
+    for (const [role, name] of Object.entries(r.team.backups) as Array<[TeamRole, string | undefined]>) {
+      if (name === undefined) continue;
+      if (!r.team.members.some((x) => x.name.toLowerCase() === name.toLowerCase())) {
+        ctx.addIssue({ code: "custom", path: ["team", "backups", role], message: `nobody in the team is called "${name}"` });
+      }
     }
     r.phases.forEach((p, i) => {
       const role = KIND_ROLE[p.kind];

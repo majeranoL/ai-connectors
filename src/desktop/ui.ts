@@ -19,6 +19,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   button { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; cursor: pointer; }
   button:hover { border-color: #3a5566; }
   button.primary { background: var(--accent); border-color: var(--accent); color: #1a0f08; font-weight: 600; }
+  button.stop { border-color: var(--bad); color: var(--bad); }
   button:disabled { opacity: .5; cursor: default; }
   input, select, textarea { background: #0b151b; border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; }
   textarea { width: 100%; resize: vertical; }
@@ -77,7 +78,13 @@ export const APP_PAGE = String.raw`<!doctype html>
   .bubble.ai p { margin: 0 0 8px; } .bubble.ai p:last-child { margin: 0; }
   .who { font-size: 12px; color: var(--muted); margin-top: 6px; }
   .who .c { color: var(--claude); } .who .x { color: var(--codex); }
-  .bubble.pending { color: var(--muted); font-style: italic; }
+  .bubble.pending { color: var(--muted); }
+  .bubble.pending .now { font-style: italic; }
+  .steps { list-style: none; margin: 8px 0 0; padding: 0; font-size: 12.5px; max-height: 220px; overflow: auto; }
+  .steps li { padding: 2px 0 2px 14px; position: relative; color: var(--muted); }
+  .steps li::before { content: ""; position: absolute; left: 2px; top: 9px; width: 5px; height: 5px; border-radius: 50%; background: var(--line); }
+  .steps li:last-child { color: var(--text); }
+  .steps li:last-child::before { background: var(--accent); }
   .hello { color: var(--muted); margin: auto; text-align: center; max-width: 420px; }
   #composer { border-top: 1px solid var(--line); padding: 10px 12px; }
   #composer textarea { min-height: 58px; max-height: 220px; }
@@ -134,6 +141,7 @@ export const APP_PAGE = String.raw`<!doctype html>
           <select id="convs" aria-label="Conversation"></select>
           <button id="newconv" type="button">New conversation</button>
           <button id="resume" type="button" hidden>Pick up where it stopped</button>
+          <button id="stop" type="button" class="stop" hidden>Stop</button>
         </div>
         <div id="plans" class="plans" hidden></div>
         <div id="messages" aria-live="polite"></div>
@@ -178,6 +186,14 @@ export const APP_PAGE = String.raw`<!doctype html>
         <label for="leadplanner">Lead planner (merges the plans)</label><select id="leadplanner"></select>
         <label for="mergeplans">When several plans are written</label><select id="mergeplans"><option value="auto">The lead planner merges them</option><option value="pick">I pick one myself</option></select>
         <label for="maxatonce">Most members on one step at once</label><input id="maxatonce" type="number" min="1" max="12">
+      </div>
+      <h3 style="margin:16px 0 4px;font-size:14px">Backups when usage runs low</h3>
+      <div class="help">When everyone with a role is near their limit or out of usage, the backup takes over. Pick someone on the other CLI, since members on one CLI share that account's usage.</div>
+      <div class="grid" id="backups">
+        <label for="backup-plan">Plans</label><select id="backup-plan" data-backup="plan"></select>
+        <label for="backup-code">Writes code</label><select id="backup-code" data-backup="code"></select>
+        <label for="backup-review">Reviews</label><select id="backup-review" data-backup="review"></select>
+        <label for="backup-answer">Answers questions</label><select id="backup-answer" data-backup="answer"></select>
       </div>
       <ul id="teamnotes" class="help"></ul>
     </div>
@@ -282,6 +298,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     $("nav").hidden = !p; $("none").hidden = !!p;
     document.querySelectorAll(".view").forEach(function (v) { v.classList.toggle("on", !!p && v.id === "view-" + view); });
     if (p) { $("pname").textContent = p.name; $("setup").hidden = p.setUp; }
+    if ($("stop")) showStop();
   }
   $("projects").addEventListener("click", function (e) {
     var li = e.target.closest("li"); if (!li) return;
@@ -330,35 +347,53 @@ export const APP_PAGE = String.raw`<!doctype html>
       }).join("");
     }).join("");
   }
-  function tag(a) { return '<span class="' + (a === "codex" ? "x" : "c") + '">' + AG[a] + "</span>"; }
+  function tag(a, name) { return '<span class="' + (a === "codex" ? "x" : "c") + '">' + esc(name || AG[a]) + "</span>"; }
   var KIND = { question: "answered", change: "changed it", big: "planned, built and reviewed" };
   function renderChat() {
     var turns = conv ? conv.turns : [];
     var html = turns.map(function (t) {
       if (t.from === "you") return '<div class="bubble you">' + esc(t.text) + "</div>";
-      var who = tag(t.agent) + " " + (KIND[t.kind] || "answered") + (t.reviewer ? " · checked by " + tag(t.reviewer) : "");
+      var who = t.kind === "memory" ? "Shared memory" : tag(t.agent, t.name) + " " + (KIND[t.kind] || "answered") + (t.reviewer ? " · checked by " + tag(t.reviewer, t.reviewerName) : "");
       return '<div class="bubble ai">' + md(t.text) + '<div class="who" title="' + esc(t.reason || "") + '">' + who + "</div></div>";
     }).join("");
     if (pending && (!conv || pending.conversation === conv.id)) {
       if (!turns.length || turns[turns.length - 1].from !== "you") html += '<div class="bubble you">' + esc(pending.message) + "</div>";
-      html += '<div class="bubble ai pending">' + AG[pending.agent] + " is working on it" + (pending.reviewer ? ", then " + AG[pending.reviewer] + " checks it" : "") + "...<div class=\"who\">" + esc(pending.reason) + "</div></div>";
+      var doer = esc(pending.name || AG[pending.agent]), checker = pending.reviewerName || (pending.reviewer ? AG[pending.reviewer] : "");
+      var steps = (pending.steps || []).map(function (l) { return "<li>" + esc(l) + "</li>"; }).join("");
+      html += '<div class="bubble ai pending"><div class="now">' + (pending.stopping ? "Stopping..." : doer + " is working on it" + (checker ? ", then " + esc(checker) + " checks it" : "") + "...") + "</div>" +
+        (steps ? '<ul class="steps">' + steps + "</ul>" : "") + '<div class="who">' + esc(pending.reason) + "</div></div>";
     }
-    if (!html) html = '<div class="hello">Ask anything about this project or say what to change. Questions, changes and big tasks each go to whoever fits, Claude or Codex, and both remember the whole conversation.</div>';
+    if (!html) html = '<div class="hello">Ask anything about this project or say what to change. Questions, changes and big tasks each go to whoever fits, and everyone remembers the whole conversation. Say "remember that ..." to save something to the shared memory.</div>';
     var box = $("messages"); box.innerHTML = html; box.scrollTop = box.scrollHeight;
+    var list = box.querySelector(".steps"); if (list) list.scrollTop = list.scrollHeight;
     $("send").disabled = !!pending;
+    showStop();
+  }
+  var whoKey = "";
+  function setWho(members) {
+    var key = JSON.stringify(members || null);
+    if (key === whoKey) return;
+    whoKey = key;
+    var keep = $("who").value;
+    $("who").innerHTML = members
+      ? '<option value="">Let the team pick</option>' + members.map(function (m) { return '<option value="' + esc(m.name) + '">' + esc(m.name) + "</option>"; }).join("")
+      : '<option value="">Let ai-connectors pick</option><option value="claude">Claude</option><option value="codex">Codex</option>';
+    $("who").value = keep;
+    if ($("who").value !== keep) $("who").value = "";
   }
   function loadChat(which) {
     if (!current) return Promise.resolve();
     var q = which ? "?conversation=" + encodeURIComponent(which) : "";
     return api("GET", "/api/projects/" + current + "/chat" + q).then(function (d) {
       conv = d.current; pending = d.pending;
+      setWho(d.members);
       $("convs").innerHTML = (d.conversations.length ? "" : '<option value="">New conversation</option>') + d.conversations.map(function (c) {
         return '<option value="' + esc(c.id) + '"' + (conv && conv.id === c.id ? " selected" : "") + ">" + esc(c.title) + "</option>";
       }).join("");
       if (d.error && !pending) say("chatmsg", d.error);
       renderChat();
       clearTimeout(chatTimer);
-      if (pending) chatTimer = setTimeout(function () { loadChat(pending.conversation); }, 2500);
+      if (pending) chatTimer = setTimeout(function () { loadChat(pending.conversation); }, 1500);
     }).catch(function (err) { say("chatmsg", err.message); });
   }
   $("convs").addEventListener("change", function () { loadChat($("convs").value); });
@@ -373,6 +408,19 @@ export const APP_PAGE = String.raw`<!doctype html>
     }).catch(function (err) { say("chatmsg", err.message); $("send").disabled = false; });
   }
   $("composer").addEventListener("submit", function (e) { e.preventDefault(); send(); });
+  function showStop() {
+    var p = proj(), busy = !!pending || !!(p && p.running);
+    $("stop").hidden = !busy;
+    $("stop").disabled = !!(p && p.stopping) || !!(pending && pending.stopping);
+    $("stop").textContent = $("stop").disabled ? "Stopping..." : "Stop";
+  }
+  $("stop").addEventListener("click", function () {
+    $("stop").disabled = true; $("stop").textContent = "Stopping...";
+    api("POST", "/api/projects/" + current + "/stop", {}).then(function () {
+      say("chatmsg", "Stopping. The work pauses where it was; say \"go on\" or press Pick up where it stopped to carry on.", true);
+      return loadProjects().then(function () { return loadChat(conv ? conv.id : null); });
+    }).catch(function (err) { say("chatmsg", err.message); showStop(); });
+  });
   $("resume").addEventListener("click", function () {
     api("POST", "/api/projects/" + current + "/resume", {}).then(function () { say("chatmsg", "Picked the last task back up. Watch it in the office.", true); return loadProjects(); })
       .catch(function (err) { say("chatmsg", err.message); });
@@ -555,22 +603,37 @@ export const APP_PAGE = String.raw`<!doctype html>
       return '<option' + (m.name === lead ? " selected" : "") + ">" + esc(m.name) + "</option>";
     }).join("");
   }
+  function renderBackups(members, backups) {
+    ROLES.forEach(function (r) {
+      var sel = $("backup-" + r), keep = backups ? backups[r] : sel.value;
+      sel.innerHTML = '<option value="">No backup: anyone with usage left stands in</option>' + members.filter(function (m) { return m.name; }).map(function (m) {
+        return "<option" + (m.name === keep ? " selected" : "") + ">" + esc(m.name) + "</option>";
+      }).join("");
+    });
+  }
+  function readBackups() {
+    var out = {};
+    ROLES.forEach(function (r) { var v = $("backup-" + r).value; if (v) out[r] = v; });
+    return out;
+  }
   function renderTeam(fresh) {
     if (!settings) return;
     var t = fresh || settings.recipe.team;
-    draft = t ? clone(t) : { members: [], leadPlanner: null, mergePlans: "auto", maxAtOnce: 4 };
+    draft = t ? clone(t) : { members: [], leadPlanner: null, mergePlans: "auto", maxAtOnce: 4, backups: {} };
     $("noteam").hidden = !!t;
     $("teamoff").hidden = !settings.recipe.team;
     $("members").innerHTML = draft.members.map(memberRow).join("");
     renderLead(draft.members, draft.leadPlanner);
+    renderBackups(draft.members, draft.backups || {});
     $("mergeplans").value = draft.mergePlans; $("maxatonce").value = draft.maxAtOnce;
     $("teamnotes").innerHTML = (fresh ? [] : settings.teamNotes || []).map(function (n) { return "<li>" + esc(n) + "</li>"; }).join("");
   }
   $("members").addEventListener("change", function (e) {
     if (e.target.getAttribute("data-k") === "cli") e.target.closest("tr").querySelector("[data-k=model]").setAttribute("list", "models-" + e.target.value);
     renderLead(readMembers(), $("leadplanner").value);
+    renderBackups(readMembers(), readBackups());
   });
-  $("members").addEventListener("click", function (e) { if (e.target.hasAttribute("data-drop")) { e.target.closest("tr").remove(); renderLead(readMembers(), $("leadplanner").value); } });
+  $("members").addEventListener("click", function (e) { if (e.target.hasAttribute("data-drop")) { e.target.closest("tr").remove(); renderLead(readMembers(), $("leadplanner").value); renderBackups(readMembers(), readBackups()); } });
   $("addmember").addEventListener("click", function () {
     var n = $("members").querySelectorAll("tr").length;
     $("members").insertAdjacentHTML("beforeend", memberRow({ name: "", cli: "claude", model: null, roles: [] }, n));
@@ -586,7 +649,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (!members.length) return say("teammsg", "Add at least one member, or turn the team off.");
     var r = clone(settings.recipe);
     var had = !!r.team;
-    r.team = { members: members, leadPlanner: $("leadplanner").value || null, mergePlans: $("mergeplans").value, maxAtOnce: Number($("maxatonce").value) || 4 };
+    r.team = { members: members, leadPlanner: $("leadplanner").value || null, mergePlans: $("mergeplans").value, maxAtOnce: Number($("maxatonce").value) || 4, backups: readBackups() };
     if (!had) r.phases = r.phases.map(function (p) { var q = clone(p); if (q.reviewer === null && q.review === undefined) q.review = false; return q; });
     save(r, "teammsg");
   });

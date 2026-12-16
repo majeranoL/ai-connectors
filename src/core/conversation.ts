@@ -14,7 +14,11 @@ export interface Turn {
   /** For the assistant's turns: who did the work, what kind it was, and the run behind it. */
   agent?: AgentName;
   reviewer?: AgentName | null;
-  kind?: MessageKind;
+  /** With a team: the members who did the work and checked it. */
+  name?: string | null;
+  reviewerName?: string | null;
+  /** memory: the message was saved to shared memory, with no run. */
+  kind?: MessageKind | "memory";
   run?: string;
   /** Why the router picked that agent. */
   reason?: string;

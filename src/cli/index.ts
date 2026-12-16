@@ -64,6 +64,25 @@ program
     await initCommand(process.cwd(), opts, print);
   });
 
+const RUN_STOP = "Stopping. The run pauses where it is; pick it up with `ai-connectors resume`. Press Ctrl+C again to quit now.";
+const CHAT_STOP = 'Stopping. Say "go on" to pick it up. Press Ctrl+C again to quit now.';
+
+/** The first Ctrl+C stops the work cleanly so it can be picked up; a second one quits. */
+async function withStop<T>(go: (signal: AbortSignal) => Promise<T>, message = RUN_STOP): Promise<T> {
+  const stop = new AbortController();
+  const onInt = () => {
+    if (stop.signal.aborted) process.exit(130);
+    print(`\n${message}`);
+    stop.abort();
+  };
+  process.on("SIGINT", onInt);
+  try {
+    return await go(stop.signal);
+  } finally {
+    process.off("SIGINT", onInt);
+  }
+}
+
 program
   .command("run")
   .description("Run a task through the recipe: plan, review, build, review, fix")
@@ -84,7 +103,7 @@ program
   .option("--no-review", "With --quick: skip the other agent's review")
   .option("--here", "With --quick: work in this checkout instead of a separate branch")
   .action(async (task: string, opts: RunFlags) => {
-    const state = await withOffice(opts.office, opts.port, () => runCommand(process.cwd(), task, opts, print));
+    const state = await withOffice(opts.office, opts.port, () => withStop((signal) => runCommand(process.cwd(), task, { ...opts, signal }, print)));
     if (!opts.office) process.exitCode = state.status === "done" ? 0 : 1;
   });
 
@@ -101,7 +120,7 @@ program
   .option("--codex-model <name>", "Model for Codex, e.g. sol, terra or luna")
   .addHelpText("after", '\nExamples:\n  ai-connectors ask "Fix the typo in the signup page"\n  ai-connectors ask "Add a test for parseDate" --by claude --here')
   .action(async (task: string, opts: RunFlags) => {
-    const state = await withOffice(opts.office, opts.port, () => runCommand(process.cwd(), task, { ...opts, quick: true }, print));
+    const state = await withOffice(opts.office, opts.port, () => withStop((signal) => runCommand(process.cwd(), task, { ...opts, quick: true, signal }, print)));
     if (!opts.office) process.exitCode = state.status === "done" ? 0 : 1;
   });
 
@@ -113,29 +132,40 @@ program
   .option("--conversation <id>", "Continue a particular conversation")
   .addHelpText(
     "after",
-    "\nEach message goes to the agent that fits it: questions to the answerer, changes to the builder (the other one checks),\nbig tasks to the full plan, build and review. Start a message with @claude or @codex to pick, or /ask, /do or /plan to say what kind it is.\n\nExamples:\n  ai-connectors chat\n  ai-connectors chat \"How does the login work?\"\n  ai-connectors chat \"@claude /do add a test for parseDate\"",
+    "\nEach message goes to the agent that fits it: questions to the answerer, changes to the builder (the other one checks),\nbig tasks to the full plan, build and review. With a team, the members with the answer, code and review roles take them.\nStart a message with @claude, @codex or a member's @name to pick, or /ask, /do or /plan to say what kind it is.\nSay \"remember that ...\" to save a lesson to the shared memory. Ctrl+C stops the work; \"go on\" picks it up.\n\nExamples:\n  ai-connectors chat\n  ai-connectors chat \"How does the login work?\"\n  ai-connectors chat \"@claude /do add a test for parseDate\"",
   )
   .action(async (words: string[], opts: { new?: boolean; conversation?: string }) => {
     let conversation = opts.conversation;
     let fresh = opts.new;
     if (words.length) {
-      const res = await chatCommand(process.cwd(), words.join(" "), { new: fresh, conversation }, print);
+      const res = await withStop((signal) => chatCommand(process.cwd(), words.join(" "), { new: fresh, conversation, signal }, print), CHAT_STOP);
       process.exitCode = res.ok ? 0 : 1;
       return;
     }
     print("Chat with Claude and Codex as one AI. Type exit to leave.");
     const rl = createInterface({ input: process.stdin, output: process.stdout });
+    // Ctrl+C while a message is being worked on stops that work; at the prompt it leaves.
+    let working: AbortController | null = null;
+    rl.on("SIGINT", () => {
+      if (!working) return rl.close();
+      if (working.signal.aborted) process.exit(130);
+      print(`\n${CHAT_STOP}`);
+      working.abort();
+    });
     try {
       for (;;) {
         const line = (await rl.question("you > ").catch(() => "exit")).trim();
         if (!line) continue;
         if (/^(exit|quit|bye)$/i.test(line)) break;
+        working = new AbortController();
         try {
-          const res = await chatCommand(process.cwd(), line, { new: fresh, conversation }, print);
+          const res = await chatCommand(process.cwd(), line, { new: fresh, conversation, signal: working.signal }, print);
           conversation = res.conversation;
           fresh = false;
         } catch (err) {
           print(`ai-connectors: ${(err as Error).message}`);
+        } finally {
+          working = null;
         }
       }
     } finally {
@@ -175,7 +205,7 @@ program
 program
   .command("team")
   .description("Choose who plans, codes, reviews and answers, and on which CLI and model")
-  .argument("[action]", "list, set, add, remove, model, roles, lead, merge, max, from-agents or off")
+  .argument("[action]", "list, set, add, remove, model, roles, lead, merge, max, backup, from-agents or off")
   .argument("[args...]", "members as name:cli:model:roles for set; a member's name for the others")
   .option("--cli <cli>", "With add: claude or codex")
   .option("--model <name>", "With add: the member's model, e.g. opus, haiku, astra or luna")
@@ -189,6 +219,8 @@ program
       '  ai-connectors team add "Luna reviewer" --cli codex --model luna --roles review',
       '  ai-connectors team lead "Opus planner"',
       "  ai-connectors team merge pick",
+      '  ai-connectors team backup plan "Astra"     (Astra plans when every planner runs low)',
+      "  ai-connectors team backup plan none",
       "  ai-connectors team from-agents",
       "  ai-connectors team off",
     ].join("\n"),
@@ -204,7 +236,7 @@ program
   .option("--extra-rounds <n>", "Review rounds to add when a run stopped at its cap", positiveInt)
   .option("--pick <n>", "When several plans wait for you: the number of the one to use (leave out to have them merged)", positiveInt)
   .action(async (run: string | undefined, opts: { extraRounds?: number; pick?: number }) => {
-    const state = await resumeCommand(process.cwd(), run, opts, print);
+    const state = await withStop((signal) => resumeCommand(process.cwd(), run, { ...opts, signal }, print));
     if (state) process.exitCode = state.status === "done" ? 0 : 1;
   });
 

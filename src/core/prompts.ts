@@ -68,15 +68,19 @@ function teamHeader(ctx: PromptContext): string[] {
     "",
     inlineBaton(ctx.baton, ctx.batonPath),
   ];
-  if (ctx.together?.length) {
-    const planning = ctx.phase.kind === "plan" && ctx.role === "author" && !ctx.mergePlans;
-    lines.push(
-      "",
-      `${ctx.together.join(", ")} ${ctx.together.length === 1 ? "works" : "work"} on this step at the same time as you.` +
-        (planning ? " Each of you writes your own plan; the lead planner merges them afterwards, so write yours in full." : " Stay within your own share of the work."),
-    );
-  }
+  lines.push(...togetherLines(ctx));
   return lines;
+}
+
+/** Who else works on this step at the same time, for team members. */
+function togetherLines(ctx: PromptContext): string[] {
+  if (!ctx.together?.length) return [];
+  const planning = ctx.phase.kind === "plan" && ctx.role === "author" && !ctx.mergePlans;
+  return [
+    "",
+    `${ctx.together.join(", ")} ${ctx.together.length === 1 ? "works" : "work"} on this step at the same time as you.` +
+      (planning ? " Each of you writes your own plan; the lead planner merges them afterwards, so write yours in full." : " Stay within your own share of the work."),
+  ];
 }
 
 function header(ctx: PromptContext): string {
@@ -107,9 +111,11 @@ function header(ctx: PromptContext): string {
 /** In chat, the person talks to one assistant: Claude and Codex take turns behind it and share one memory. */
 function chatHeader(ctx: PromptContext, me: string, partner: string): string {
   const lines = [
-    `You are ${me}. You and ${partner} take turns behind one assistant called ai-connectors, which the person chats with as if it were one AI.`,
+    ctx.name
+      ? `You are ${ctx.name}, a ${ctx.agent === "claude" ? "Claude Code" : "Codex"} agent in a team. The team's members take turns behind one assistant called ai-connectors, which the person chats with as if it were one AI.`
+      : `You are ${me}. You and ${partner} take turns behind one assistant called ai-connectors, which the person chats with as if it were one AI.`,
     "Speak as ai-connectors: say \"I\", not your own name, and don't mention the hand-over unless the person asks.",
-    "The conversation so far is below, oldest first. Some earlier answers were written by the other agent; treat them as your own and build on them.",
+    `The conversation so far is below, oldest first. Some earlier answers were written by ${ctx.name ? "other members" : "the other agent"}; treat them as your own and build on them.`,
     "",
     "<conversation>",
     ctx.conversation!.trim() || "(this is the first message)",
@@ -119,6 +125,7 @@ function chatHeader(ctx: PromptContext, me: string, partner: string): string {
     "",
     inlineBaton(ctx.baton, ctx.batonPath),
   ];
+  lines.push(...togetherLines(ctx));
   if (ctx.subagents) {
     lines.push("", "You may hand pieces of this step to your own subagents when they can run in parallel. They share your usage limits, so use them only when it clearly saves time.");
   }

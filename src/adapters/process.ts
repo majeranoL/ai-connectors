@@ -12,6 +12,8 @@ export interface ExecOptions {
   input?: string;
   /** Called for each complete line of stdout, for live progress. */
   onLine?: (line: string) => void;
+  /** Ends the program and everything it started. */
+  signal?: AbortSignal;
 }
 
 export interface ExecResult {
@@ -19,6 +21,8 @@ export interface ExecResult {
   stdout: string;
   stderr: string;
   timedOut: boolean;
+  /** Set when the signal ended it. */
+  aborted?: boolean;
   /** Set when the program could not be started at all (for example, not installed). */
   spawnError?: string;
 }
@@ -34,6 +38,10 @@ export const execFileCapture: Exec = (command, args, opts) =>
     let timedOut = false;
     let settled = false;
 
+    if (opts.signal?.aborted) {
+      resolve({ code: null, stdout, stderr, timedOut, aborted: true });
+      return;
+    }
     const launch = resolveCommand(command, { env: opts.env });
     if (launch.error) {
       resolve({ code: null, stdout, stderr, timedOut, spawnError: launch.error });
@@ -50,11 +58,20 @@ export const execFileCapture: Exec = (command, args, opts) =>
       child.stdin.end(opts.input, "utf8");
     }
 
+    let aborted = false;
+    const onAbort = () => {
+      aborted = true;
+      stopTree(child.pid, () => child.kill("SIGTERM"));
+      setTimeout(() => child.kill("SIGKILL"), 5000).unref();
+    };
+    opts.signal?.addEventListener("abort", onAbort, { once: true });
+
     const finish = (result: ExecResult) => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
-      resolve(result);
+      opts.signal?.removeEventListener("abort", onAbort);
+      resolve(aborted ? { ...result, aborted: true } : result);
     };
 
     const timer = opts.timeoutMs

@@ -7,6 +7,7 @@ import { CodexAdapter } from "../src/adapters/codex.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { initCommand } from "../src/cli/commands.js";
 import { startApp, type AppServer } from "../src/desktop/server.js";
+import type { StepOutcome } from "../src/adapters/types.js";
 import { FakeAgent, ok, review, tempDir, tempGitRepo, work } from "./helpers.js";
 
 let app: AppServer | undefined;
@@ -262,6 +263,44 @@ describe("desktop app server", () => {
     expect(bad.status).toBe(400);
     expect(json(bad).error).toMatch(/code role/);
     expect((await call(`/api/projects/${id}/resume`, { method: "POST", body: { pick: 1 } })).status).toBe(400);
+  });
+
+  it("shows each step live in the chat, stops on Stop, and saves 'remember that' at once", async () => {
+    let started!: () => void;
+    const working = new Promise<void>((r) => (started = r));
+    const claude = new FakeAgent("claude").then(
+      (req) =>
+        new Promise<StepOutcome>((resolve) => {
+          started();
+          req.signal!.addEventListener("abort", () => resolve({ kind: "error", message: "Stopped." }));
+        }),
+    );
+    const codex = new FakeAgent("codex");
+    await open({ claude, codex });
+    const { id } = await addRepo();
+    expect((await call(`/api/projects/${id}/stop`, { method: "POST", body: {} })).status).toBe(409);
+
+    const sent = await call(`/api/projects/${id}/chat`, { method: "POST", body: { message: "How does the login work?" } });
+    expect(sent.status).toBe(200);
+    await working;
+    const live = json(await call(`/api/projects/${id}/chat`));
+    expect(live.pending.steps.join("\n")).toContain("Claude is working on answer");
+    expect(json(await call("/api/projects"))[0].running).toBeTruthy();
+    expect((await call(`/api/projects/${id}/stop`, { method: "POST", body: {}, origin: "http://evil.example" })).status).toBe(403);
+
+    expect((await call(`/api/projects/${id}/stop`, { method: "POST", body: {} })).status).toBe(200);
+    await app!.engine.settle(id);
+    const after = json(await call(`/api/projects/${id}/chat`));
+    expect(after.pending).toBeNull();
+    expect(after.current.turns[1].status).toBe("paused");
+    expect(after.current.turns[1].text).toContain("Stopped, as you asked");
+
+    const mem = await call(`/api/projects/${id}/chat`, { method: "POST", body: { message: "remember that deploys go out on Fridays", conversation: after.current.id } });
+    expect(mem.status).toBe(200);
+    expect(json(mem).run).toBeNull();
+    const notes = json(await call(`/api/projects/${id}/memory`));
+    expect(notes.files.find((f: { name: string }) => f.name === "Lessons.md").text).toContain("Deploys go out on Fridays");
+    expect(claude.calls).toHaveLength(1);
   });
 
   it("serves a page whose script parses", async () => {

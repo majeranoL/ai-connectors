@@ -111,7 +111,7 @@ describe("one-AI chat", () => {
     const codex = new FakeAgent("codex");
     const res = await chatTurn("Fix the typo", { repoDir: dir, recipe: defaultRecipe(), adapters: { claude, codex } });
     expect(res.route).toMatchObject({ agent: "claude", reviewer: null });
-    expect(res.route.reason).toContain("Codex is at 98%");
+    expect(res.route!.reason).toContain("Codex is at 98%");
     expect(codex.calls).toHaveLength(0);
   });
 

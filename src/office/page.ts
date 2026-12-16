@@ -291,6 +291,7 @@ ${OFFICE_SCENE}
     if (e.type === "run.resumed") return "<li>" + t + "Picked the task back up</li>";
     if (e.type === "handoff") return "<li>" + t + '<span class="who ' + esc(e.from) + '">' + esc(label(e.from)) + "</span> passed the baton to " +
       '<span class="who ' + esc(e.to) + '">' + esc(label(e.to)) + "</span>: " + esc(e.note) + "</li>";
+    if (e.type === "swap" && e.toName) return "<li>" + t + esc(e.reason) + "</li>";
     if (e.type === "swap") return "<li>" + t + esc(label(e.from)) + (e.early ? " is close to its limit (" + esc(e.reason) + "), so " : " is out of usage, so ") + esc(label(e.to)) + " takes over</li>";
     if (e.type === "usage.warning") return "<li>" + t + '<span class="who ' + esc(e.agent) + '">' + esc(label(e.agent)) + "</span> has used <b>" + esc(e.percent) + "%</b> of " + (/^your /.test(e.label) ? "" : "the ") + esc(e.label) + "</li>";
     if (e.type === "retry") return "<li>" + t + esc(label(e.agent, e.worker)) + "'s answer was malformed; asked again</li>";

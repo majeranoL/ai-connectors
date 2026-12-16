@@ -16,7 +16,7 @@ import {
 } from "./git.js";
 import { agentLabel, buildPrompt, type PromptContext } from "./prompts.js";
 import type { Phase, Recipe, TeamRole } from "./recipe.js";
-import { deskModelFor, deskName, isReviewed, membersFor, roleFor, teamDesks, type TeamDesk } from "./team.js";
+import { BACKUP_WORDS, deskModelFor, deskName, isReviewed, membersFor, pickMember, ROLE_WORDS, roleFor, type TeamDesk } from "./team.js";
 import {
   jsonSchemaFor,
   otherAgent,
@@ -42,7 +42,12 @@ export interface RunnerOptions {
   adapters: Record<AgentName, AgentAdapter>;
   onEvent?: (event: RunEvent) => void;
   now?: () => Date;
+  /** Stop the run: the agents' programs end and the run pauses where it was, ready to resume. */
+  signal?: AbortSignal;
 }
+
+/** Why a run paused when you stopped it. Chat replies say it as "I had to stop: you stopped it." */
+export const STOPPED_REASON = "you stopped it";
 
 export interface ResumeOptions {
   /** Extra review rounds for a run that stopped at its round cap. */
@@ -79,7 +84,7 @@ type Named = Seat & { name: string };
 
 interface Crew {
   desks: TeamDesk[];
-  swap?: { from: AgentName; to: AgentName; reason: string; early?: boolean };
+  swap?: { from: AgentName; to: AgentName; reason: string; early?: boolean; fromName?: string; toName?: string };
 }
 
 type Attempt =
@@ -169,6 +174,10 @@ export class Runner {
   private async advance(state: RunState): Promise<RunState> {
     const brain = new Brain(this.opts.repoDir, state.recipe.brain);
     while (state.status === "running") {
+      if (this.stopped) {
+        await this.finish(state, "paused", STOPPED_REASON);
+        break;
+      }
       const phase = state.recipe.phases[state.phaseIndex];
       if (!phase) {
         await this.finish(state, "done", null);
@@ -354,25 +363,29 @@ export class Runner {
     const team = state.recipe.team;
     if (!team) return null;
     const all = membersFor(team, role);
-    const free = all.filter((d) => !state.exhausted.includes(d.agent));
-    if (!free.length) {
-      if (!state.recipe.swapOnLimit) return null;
-      const stand = teamDesks(team).find((d) => !state.exhausted.includes(d.agent));
-      if (!stand) return null;
-      return { desks: [stand], swap: { from: all[0]?.agent ?? stand.agent, to: stand.agent, reason: `${all[0]?.name ?? "the team"} is out of usage, so ${stand.name} stands in` } };
-    }
-    const near = (d: TeamDesk) => !!(state.recipe.swapOnLimit && this.nearLimit(state, d.agent));
-    const lead = free.find((d) => !near(d)) ?? free[0]!;
+    const out = (a: AgentName) => state.exhausted.includes(a);
+    const near = (a: AgentName) => !!(state.recipe.swapOnLimit && this.nearLimit(state, a));
+    const pick = pickMember(team, role, { out, near, swap: state.recipe.swapOnLimit });
+    if (!pick) return null;
+    const lead = pick.desk;
+    const first = all[0];
     let swap: Crew["swap"];
-    if (lead !== all[0] && lead.agent !== all[0]!.agent) {
-      const first = all[0]!;
-      const view = this.nearLimit(state, first.agent);
-      swap = state.exhausted.includes(first.agent)
-        ? { from: first.agent, to: lead.agent, reason: `${first.name} is out of usage` }
-        : { from: first.agent, to: lead.agent, reason: `${first.name} is at ${view?.percent ?? "?"}% of its limit`, early: true };
+    if (first && lead.name !== first.name && (pick.via !== "role" || lead.agent !== first.agent)) {
+      const why = out(first.agent) ? "is out of usage" : `is at ${this.nearLimit(state, first.agent)?.percent ?? "?"}% of its limit`;
+      const how = pick.via === "backup" ? `, so ${lead.name}, the backup for ${BACKUP_WORDS[role]}, takes over` : pick.via === "standin" ? `, so ${lead.name} stands in` : "";
+      swap = {
+        from: first.agent,
+        to: lead.agent,
+        fromName: first.name,
+        toName: lead.name,
+        reason: `${first.name} ${why}${how}`,
+        ...(out(first.agent) ? {} : { early: true }),
+      };
+    } else if (!first && pick.via !== "role") {
+      swap = { from: lead.agent, to: lead.agent, toName: lead.name, reason: `nobody ${ROLE_WORDS[role]}, so ${lead.name} stands in` };
     }
-    if (!parallel) return { desks: [lead], ...(swap ? { swap } : {}) };
-    const others = free.filter((d) => d !== lead && !near(d)).slice(0, Math.max(0, team.maxAtOnce - 1));
+    if (!parallel || pick.via !== "role") return { desks: [lead], ...(swap ? { swap } : {}) };
+    const others = all.filter((d) => d.name !== lead.name && !out(d.agent) && !near(d.agent)).slice(0, Math.max(0, team.maxAtOnce - 1));
     return { desks: [lead, ...others], ...(swap ? { swap } : {}) };
   }
 
@@ -393,6 +406,7 @@ export class Runner {
     let schemaError: string | undefined;
     let schemaRetried = false;
     for (;;) {
+      if (this.stopped) return { kind: "error", message: STOPPED_REASON };
       const prompt = buildPrompt({
         task: state.task,
         conversation: state.conversation ?? null,
@@ -420,8 +434,10 @@ export class Runner {
         sessionId: lead ? state.sessions[key] : undefined,
         allowedCommands: state.recipe.test ? [state.recipe.test] : [],
         model: deskModelFor(state.recipe, agent, desk.worker),
+        ...(this.opts.signal ? { signal: this.opts.signal } : {}),
       });
       if (lead && outcome.sessionId) state.sessions[key] = outcome.sessionId;
+      if (this.stopped && outcome.kind !== "ok") return { kind: "error", message: STOPPED_REASON };
       await this.recordLimits(state, agent, outcome.limits);
       if (outcome.kind === "limit" || outcome.kind === "error") return { kind: outcome.kind, message: outcome.message };
 
@@ -593,8 +609,16 @@ export class Runner {
         await this.pauseForLimits(state);
         return null;
       }
-      await this.emit(state, { type: "swap", from: lead.agent, to: next.desks[0]!.agent, reason: result.message });
-      lead = next.desks[0]!;
+      const to = next.desks[0]!;
+      await this.emit(state, {
+        type: "swap",
+        from: lead.agent,
+        to: to.agent,
+        fromName: lead.name,
+        toName: to.name,
+        reason: next.swap?.toName === to.name ? next.swap.reason : `${lead.name} hit a usage limit, so ${to.name} takes over`,
+      });
+      lead = to;
       await started(lead, true);
     }
     const otherResults = await Promise.all(runs);
@@ -985,7 +1009,17 @@ export class Runner {
     await this.emit(state, { type: "handoff", from: state.baton.agent, to, phase, note });
   }
 
+  /** True once the person has asked the run to stop. */
+  private get stopped(): boolean {
+    return !!this.opts.signal?.aborted;
+  }
+
   private async finish(state: RunState, status: RunStatus, reason: string | null): Promise<void> {
+    // A step cut short by Stop reads as a failure; it's a pause, ready to pick back up.
+    if (this.stopped && status === "failed") {
+      status = "paused";
+      reason = STOPPED_REASON;
+    }
     state.status = status;
     state.reason = reason;
     if (status === "done") {

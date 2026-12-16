@@ -15,6 +15,8 @@ export interface StepRequest {
   allowedCommands?: string[];
   /** Model for this desk; falls back to the agent's settings. */
   model?: string | null | undefined;
+  /** Ends the CLI (and everything it started) when the person stops the run. */
+  signal?: AbortSignal | undefined;
 }
 
 /** Plan-limit reading the CLI reported during the step, if any. */

@@ -3,13 +3,13 @@ import { existsSync, statSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import type { AgentAdapter } from "../adapters/types.js";
-import { applyQuick, deskList, doctorCommand, initCommand, makeAdapters, memoryCommand, repoDirFor } from "../cli/commands.js";
+import { applyQuick, describeEvent, deskList, doctorCommand, initCommand, makeAdapters, memoryCommand, repoDirFor } from "../cli/commands.js";
 import { syncAgentFiles } from "../core/agentfiles.js";
 import { Brain, stripFrontmatter } from "../core/brain.js";
 import { CLAUDE_ALIASES, CODEX_SHORT_NAMES } from "../core/models.js";
 import { teamFromAgents, teamNotes } from "../core/team.js";
 import { checkModels, loadRecipe, Recipe, RECIPE_FILE, RecipeError, recipeToYaml } from "../core/recipe.js";
-import { chatTurn } from "../core/chat.js";
+import { chatTurn, rememberRequest } from "../core/chat.js";
 import { ConversationStore } from "../core/conversation.js";
 import { Runner } from "../core/runner.js";
 import type { AgentName } from "../core/schemas.js";
@@ -44,8 +44,46 @@ export interface StartOptions {
 interface Slot {
   run: string | null;
   error: string | null;
-  /** For a chat message: which conversation, and who the router gave it to. */
-  chat: { conversation: string; message: string; agent: AgentName; reviewer: AgentName | null; reason: string } | null;
+  /** For a chat message: which conversation, who the router gave it to, and the steps so far. */
+  chat: {
+    conversation: string;
+    message: string;
+    agent: AgentName;
+    reviewer: AgentName | null;
+    name: string | null;
+    reviewerName: string | null;
+    reason: string;
+    steps: string[];
+  } | null;
+  /** Ends the work when the person presses Stop. */
+  stop: AbortController;
+  stopping: boolean;
+}
+
+/** Events worth a line in the chat while it works. */
+const LIVE = new Set<RunEvent["type"]>([
+  "step.started",
+  "step.finished",
+  "swap",
+  "handoff",
+  "retry",
+  "usage.warning",
+  "split",
+  "helper.dropped",
+  "plans.merged",
+  "plans.ready",
+  "parts.merged",
+  "memory.saved",
+]);
+const MAX_LIVE = 40;
+
+/** One event as a short line for the chat: the first line only, without the terminal's markers. */
+export function liveLine(e: RunEvent): string | null {
+  if (!LIVE.has(e.type)) return null;
+  const text = describeEvent(e);
+  if (!text) return null;
+  const first = text.split("\n")[0]!.replace(/^[>!\s]+/, "").trim();
+  return first.length > 220 ? first.slice(0, 217) + "..." : first;
 }
 
 export interface EngineOptions {
@@ -90,12 +128,13 @@ export class AppEngine {
     await writeFile(this.listFile, JSON.stringify({ projects }, null, 2) + "\n");
   }
 
-  async projects(): Promise<Array<Project & { exists: boolean; setUp: boolean; running: string | null; error: string | null }>> {
+  async projects(): Promise<Array<Project & { exists: boolean; setUp: boolean; running: string | null; stopping: boolean; error: string | null }>> {
     return (await this.load()).map((p) => ({
       ...p,
       exists: existsSync(p.path),
       setUp: existsSync(join(p.path, RECIPE_FILE)),
       running: this.running.get(p.id)?.run ?? null,
+      stopping: !!this.running.get(p.id)?.stopping && this.busy.has(p.id),
       error: this.running.get(p.id)?.error ?? null,
     }));
   }
@@ -223,7 +262,7 @@ export class AppEngine {
     } catch (err) {
       throw new AppError((err as Error).message);
     }
-    return this.launch(id, (onEvent) => new Runner({ repoDir: p.path, adapters: this.adaptersFor(recipe), onEvent }).start(task, recipe));
+    return this.launch(id, (onEvent, signal) => new Runner({ repoDir: p.path, adapters: this.adaptersFor(recipe), onEvent, signal }).start(task, recipe));
   }
 
   /** Pick up a paused, failed or stopped run. */
@@ -236,7 +275,18 @@ export class AppEngine {
     const saved = await store.load(target).catch(() => null);
     if (!saved) throw new AppError("That run isn't in this project.", 404);
     if (pick !== undefined && (!saved.plans || pick < 1 || pick > saved.plans.length)) throw new AppError("That plan isn't one of the ones waiting.");
-    return this.launch(id, (onEvent) => new Runner({ repoDir: p.path, adapters: this.adaptersFor(saved.recipe), onEvent }).resume(target, { extraRounds, pick }));
+    return this.launch(id, (onEvent, signal) =>
+      new Runner({ repoDir: p.path, adapters: this.adaptersFor(saved.recipe), onEvent, signal }).resume(target, { extraRounds, pick }),
+    );
+  }
+
+  /** Stop the work going on in a project. It pauses where it was, so it can be picked back up. */
+  stop(id: string): { stopping: true } {
+    const slot = this.running.get(id);
+    if (!slot || !this.busy.has(id)) throw new AppError("Nothing is running in this project.", 409);
+    slot.stopping = true;
+    slot.stop.abort();
+    return { stopping: true };
   }
 
   /** The project's conversations, one of them in full, and what the chat is busy with. */
@@ -254,11 +304,13 @@ export class AppEngine {
       }
     }
     const slot = this.running.get(id);
-    return { conversations: list, current, pending: slot?.chat ?? null, error: slot?.error ?? null };
+    const recipe = await loadRecipe(p.path).catch(() => null);
+    const members = recipe?.team ? recipe.team.members.map((m) => ({ name: m.name, cli: m.cli, roles: m.roles })) : null;
+    return { conversations: list, current, members, pending: slot?.chat ? { ...slot.chat, stopping: slot.stopping } : null, error: slot?.error ?? null };
   }
 
   /** Send one chat message. Answers once the router has picked who handles it; the reply lands in the conversation. */
-  async chat(id: string, message: string, conversation?: string | null): Promise<{ conversation: string; run: string }> {
+  async chat(id: string, message: string, conversation?: string | null): Promise<{ conversation: string; run: string | null }> {
     const text = typeof message === "string" ? message.trim() : "";
     if (!text) throw new AppError("Type a message first.");
     if (text.length > MAX_TASK) throw new AppError(`Keep the message under ${MAX_TASK} characters.`);
@@ -277,18 +329,48 @@ export class AppEngine {
     } catch (err) {
       throw new AppError((err as Error).message);
     }
+    // "remember that ..." only writes to the shared memory, so it's done at once, with no run.
+    if (rememberRequest(text)) {
+      this.busy.add(id);
+      try {
+        const res = await chatTurn(text, { repoDir: p.path, recipe, adapters: this.adaptersFor(recipe), conversation: conversation ?? null });
+        return { conversation: res.conversation.id, run: null };
+      } finally {
+        this.busy.delete(id);
+      }
+    }
     let convId = conversation ?? "";
-    const result = await this.launch(id, (onEvent) =>
+    const result = await this.launch(id, (onEvent, signal) =>
       chatTurn(text, {
         repoDir: p.path,
         recipe,
         adapters: this.adaptersFor(recipe),
         conversation: conversation ?? null,
-        onEvent,
+        signal,
+        onEvent: (e) => {
+          onEvent(e);
+          const live = this.running.get(id)?.chat;
+          const line = live ? liveLine(e) : null;
+          if (live && line) {
+            live.steps.push(line);
+            if (live.steps.length > MAX_LIVE) live.steps.splice(0, live.steps.length - MAX_LIVE);
+          }
+        },
         onRoute: ({ conversation: c, route: r }) => {
           convId = c.id;
           const slot = this.running.get(id);
-          if (slot) slot.chat = { conversation: c.id, message: text, agent: r.agent, reviewer: r.reviewer, reason: r.reason };
+          if (slot) {
+            slot.chat = {
+              conversation: c.id,
+              message: text,
+              agent: r.agent,
+              reviewer: r.reviewer,
+              name: r.name ?? null,
+              reviewerName: r.reviewerName ?? null,
+              reason: r.reason,
+              steps: [],
+            };
+          }
         },
       }),
     );
@@ -299,10 +381,14 @@ export class AppEngine {
    * Run work in the background, one piece of work per project. `go` gets an event handler to pass on
    * to its Runner, and the promise answers with the run id as soon as the run exists.
    */
-  private async launch(id: string, go: (onEvent: (e: RunEvent) => void) => Promise<unknown>, slotExtra: Partial<Slot> = {}): Promise<{ run: string }> {
+  private async launch(
+    id: string,
+    go: (onEvent: (e: RunEvent) => void, signal: AbortSignal) => Promise<unknown>,
+    slotExtra: Partial<Slot> = {},
+  ): Promise<{ run: string }> {
     if (this.busy.has(id)) throw new AppError("A task is already running in this project. Wait for it to finish first.", 409);
     this.busy.add(id);
-    const slot: Slot = { run: null, error: null, chat: null, ...slotExtra };
+    const slot: Slot = { run: null, error: null, chat: null, stop: new AbortController(), stopping: false, ...slotExtra };
     this.running.set(id, slot);
     let gotId!: (run: string) => void;
     const started = new Promise<string>((r) => (gotId = r));
@@ -313,7 +399,7 @@ export class AppEngine {
             slot.run = e.run;
             gotId(e.run);
           }
-        }),
+        }, slot.stop.signal),
       )
       .then(() => undefined)
       .catch((err: Error) => {

@@ -68,8 +68,12 @@ Each message is routed for you:
 - **Changes** go to Codex (by default), which edits your checkout, and then Claude checks the work once.
 - **Big tasks** (a long message, a list of steps, or words like "migrate", "redesign" or "from scratch") run the full recipe: plan, build and review.
 - **Usage limits:** when one agent is near its limit, the other one takes the message, so you keep going. If the reviewer is near its limit, the change goes through without a review.
+- **With a team** (see [Your team](#your-team-who-plans-codes-reviews-and-answers)), the roles decide instead: questions go to a member who answers, changes to a member who codes, and a member who reviews checks them, on the other CLI when there is one. Big tasks go to the whole team.
 
-You can steer it: start a message with `@claude` or `@codex` to pick who does it, or with `/ask`, `/do` or `/plan` to pick the kind of work. Say "go on" to pick up a message that stopped on a limit.
+You can steer it: start a message with `@claude`, `@codex` or a team member's name (`@Astra`, `@Opus planner`) to pick who does it, or with `/ask`, `/do` or `/plan` to pick the kind of work. Say "go on" to pick up a message that stopped on a limit or that you stopped.
+
+- **Watch and stop.** Each step shows as it happens: in the terminal as a line, in the app as a list under the message. Ctrl+C in the terminal, or Stop in the app, ends the agents' programs and pauses the work where it was. Say "go on" to carry on.
+- **Remember things from the chat.** "remember that the staging server is slow on Mondays" saves a lesson to the shared memory straight away, without asking an agent. "make it a rule that every PR has a test" (or `/rule ...`) saves a rule. A question like "remember that bug we fixed?" is still a question.
 
 Every answer carries a small tag with who wrote it and who checked it. Both agents see the recent conversation and the shared memory, so a switch from one to the other keeps the context. Conversations are saved in `.ai-connectors/chat/`, and a readable copy goes in the brain under `Conversations/`. `--new` starts a fresh conversation, and `--conversation <id>` goes back to an older one.
 
@@ -80,7 +84,7 @@ The idea is close to a gateway like [OmniRoute](https://github.com/diegosouzapw/
 Rather not use a terminal? The app does the same things from a window:
 
 - **Projects:** add a project folder from the sidebar, and set it up with one button.
-- **Office:** chat with Claude and Codex as one assistant, with the 3D office beside the chat so you can watch who is working. Pick who does it and what kind of work it is, or leave both on auto. Older conversations are in the picker, and Resume picks up a message that stopped.
+- **Office:** chat with Claude and Codex as one assistant, with the 3D office beside the chat so you can watch who is working. Pick who does it (or which team member) and what kind of work it is, or leave both on auto. Each step shows under your message while it works, and Stop pauses it. Older conversations are in the picker, and Resume picks up a message that stopped.
 - **Agents and models:** each side's model, its extra agents (0 to 2) and their models, and whether the CLI may use its own subagents.
 - **Memory:** read and edit the notes both agents share, or add a rule or a lesson in one line.
 - **Settings:** the steps of a full run, when to warn and hand over on usage, the test command and the Obsidian vault.
@@ -108,12 +112,14 @@ ai-connectors app        # or open the same screens in your browser
 | `ai-connectors team` | Shows or changes your team: who plans, codes, reviews and answers, on which CLI and model. See below. |
 | `ai-connectors run "<task>"` | Runs the recipe. `--max-rounds <n>` caps review rounds, `--no-swap` pauses instead of swapping on limits, `--office` opens the office view. `--claude-model`/`--codex-model` and the helper flags pick models and helpers for this run. |
 | `ai-connectors agents [list\|add\|remove\|model]` | Lists each desk and its model, adds or removes a helper (`add claude --model haiku`), or sets a desk's model (`model "codex 2" luna`). |
-| `ai-connectors status [run]` | Lists runs, or shows one: phase, round, steps, cost, usage, open findings, branch. |
+| `ai-connectors status [run]` | Lists runs, or shows one: phase, round, steps, cost per desk or team member, usage, open findings, branch. |
 | `ai-connectors resume [run]` | Continues a paused, failed or stopped run. `--extra-rounds <n>` gives a stopped run more review rounds; `--pick <n>` chooses one of the plans a team wrote. |
 | `ai-connectors usage` | Shows how much of Claude's and Codex's plan limits are used, as a percentage, with when each window resets. |
 | `ai-connectors app [--port <n>]` | Opens the app's screens in your browser (port 4318 by default). |
 | `ai-connectors office [--port <n>]` | Opens the AI Office for this repo. It only reads run files, so it can watch a run started in another terminal. |
 | `ai-connectors doctor [--live]` | Checks both CLIs, git and the recipe, and lists each desk's model. `--live` also sends each agent two tiny prompts in an empty folder, one of them resuming the session, to prove a real step works. It uses a little of each plan. The app's Checks tab has the same thing as Try the real agents. |
+
+Ctrl+C during `run`, `ask`, `chat` or `resume` ends the agents' programs and pauses the run where it was, so `resume` (or "go on" in the chat) picks it up. A second Ctrl+C quits at once.
 
 ## The recipe: `ai-connectors.yaml`
 
@@ -215,6 +221,9 @@ team:
   leadPlanner: Opus planner   # null: the first planner
   mergePlans: auto            # or pick
   maxAtOnce: 4                # most members on one step at once
+  backups:                    # who takes a role when everyone with it runs low
+    plan: Astra
+    code: Astra
 ```
 
 How a run uses the team:
@@ -222,12 +231,12 @@ How a run uses the team:
 - **Plan.** Every planner writes its own plan at the same time. Then the lead planner reads all of them and merges them into one, saying which disagreements it settled. With `mergePlans: pick` the run waits instead, and you choose: `ai-connectors resume <run> --pick 2`, or the plan cards in the app. Leave out `--pick` to have them merged after all. Every planner's own plan is kept with the run.
 - **Review.** Everyone with the review role checks the work at the same time, each with a focus, and their findings are merged.
 - **Build.** The first coder builds. With two or more coders, the plan is split into parts and each coder builds one, on whichever CLI it runs on, as with helpers below.
-- **Answer.** Chat questions go to a member with the answer role on the CLI the chat picks, with that member's model.
-- **Limits.** A member whose CLI is near or at its limit sits out; when nobody with a role is left, anyone in the team takes over if `swapOnLimit` is on.
+- **Chat.** Questions go to the first member with the answer role, changes to the first coder, and a reviewer checks the change, preferring one on the other CLI. `@Name` picks a member.
+- **Limits.** A member whose CLI is near or at its limit sits out, and the next member with the role takes over. When everyone with a role is low, the role's backup takes it (for example, if the Opus planner is out, Astra plans). With no backup, anyone in the team with usage left stands in. All of this needs `swapOnLimit` on. Members on one CLI share that account's usage, so a backup helps most on the other CLI; `doctor` says so when it doesn't.
 
-The `team` command: `list`, `set`, `add "<name>" --cli codex --model luna --roles review`, `remove`, `model`, `roles`, `lead`, `merge auto|pick`, `max <n>`, `from-agents` (turns today's Claude, Codex and helpers into an equal team) and `off`. The app has a Team page with the same choices. `doctor` lists the team and warns about gaps, like nobody reviewing.
+The `team` command: `list`, `set`, `add "<name>" --cli codex --model luna --roles review`, `remove`, `model`, `roles`, `lead`, `merge auto|pick`, `max <n>`, `backup plan "Astra"` (or `backup plan none`), `from-agents` (turns today's Claude, Codex and helpers into an equal team) and `off`. The app has a Team page with the same choices. `doctor` lists the team and warns about gaps, like nobody reviewing.
 
-Each member is its own session, so a team of five uses your plan limits like five sessions. The office shows up to three desks per CLI. Without a `team`, everything below works as before.
+Each member is its own session, so a team of five uses your plan limits like five sessions. `ai-connectors status` shows each desk's steps and spend for the run. The office shows up to three desks per CLI. Without a `team`, everything below works as before.
 
 ## More agents per side
 
@@ -359,7 +368,7 @@ Drag to turn the room, scroll or use the buttons to zoom, and press Reset view t
 
 This is version 0.1. What is solid:
 
-- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, helper agents and split builds, the brain and the office, shared memory and quick asks, the app's local server, the one-AI chat, and starting the agents on Windows, covered by 128 tests that run on Windows and Linux, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
+- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, helper agents and split builds, the brain and the office, shared memory and quick asks, the app's local server, the one-AI chat, and starting the agents on Windows, team roles, backups and chat by role, Stop, covered by 155 tests that run on Windows and Linux, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
 
 What to know:
 

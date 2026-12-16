@@ -1,5 +1,5 @@
-import type { ChatSettings, Recipe, TeamRole } from "./recipe.js";
-import { withoutTeam } from "./team.js";
+import type { ChatSettings, Recipe, Team, TeamMember, TeamRole } from "./recipe.js";
+import { BACKUP_WORDS, backupFor, membersFor, pickMember, ROLE_WORDS, teamDesks, withoutTeam, type TeamDesk } from "./team.js";
 import { AGENTS, type AgentName, otherAgent } from "./schemas.js";
 import { liveWindows, type LimitReading } from "./usage.js";
 
@@ -16,6 +16,9 @@ export interface Route {
   text: string;
   /** Why, in plain words, for the person and the logs. */
   reason: string;
+  /** With a team: the member who does the work, and the member who checks it. */
+  name?: string | null;
+  reviewerName?: string | null;
 }
 
 const NAME: Record<AgentName, string> = { claude: "Claude", codex: "Codex" };
@@ -54,23 +57,39 @@ export interface RouteOptions {
 
 /**
  * Decide who handles one chat message, in this order:
- * 1. @claude or @codex in the message, and /ask, /do or /plan.
- * 2. The chat settings in ai-connectors.yaml (who answers, who changes code).
- * 3. Usage: an agent past its hand-over point gives the message to the other one.
+ * 1. @claude, @codex or a team member's @name in the message, and /ask, /do or /plan.
+ * 2. With a team: the member whose role fits (answer for questions, code for changes, review to check).
+ *    Without one: the chat settings in ai-connectors.yaml (who answers, who changes code).
+ * 3. Usage: someone past the hand-over point gives the message to the next member with the role,
+ *    then to the role's backup, then to the other agent.
  */
-export function route(message: string, recipe: Pick<Recipe, "chat" | "usage">, opts: RouteOptions = {}): Route {
+export function route(
+  message: string,
+  recipe: Pick<Recipe, "chat" | "usage"> & Partial<Pick<Recipe, "team" | "swapOnLimit">>,
+  opts: RouteOptions = {},
+): Route {
   const now = opts.now ?? new Date();
   const chat: ChatSettings = recipe.chat;
+  const team = recipe.team ?? null;
   let text = message.trim();
   let pinned: AgentName | null = null;
+  let pinnedMember: TeamDesk | null = null;
   let forced: MessageKind | null = null;
 
-  // Leading @agent and /command, in either order.
+  // Longest names first, so "@Opus planner" isn't read as "@Opus".
+  const named = team ? [...teamDesks(team)].sort((a, b) => b.name.length - a.name.length) : [];
+  // Leading @agent or @member and /command, in either order.
   for (let i = 0; i < 2; i++) {
-    const at = /^@(claude|codex)\b[,:]?\s*/i.exec(text);
-    if (at) {
-      pinned = at[1]!.toLowerCase() as AgentName;
-      text = text.slice(at[0].length);
+    const member = named.find((d) => text.toLowerCase().startsWith(`@${d.name.toLowerCase()}`) && /^(?:$|[\s,:])/.test(text.slice(d.name.length + 1)));
+    if (member) {
+      pinnedMember = member;
+      text = text.slice(member.name.length + 1).replace(/^[,:]?\s*/, "");
+    } else {
+      const at = /^@(claude|codex)\b[,:]?\s*/i.exec(text);
+      if (at) {
+        pinned = at[1]!.toLowerCase() as AgentName;
+        text = text.slice(at[0].length);
+      }
     }
     const cmd = /^\/(ask|do|plan)\b\s*/i.exec(text);
     if (cmd) {
@@ -87,6 +106,9 @@ export function route(message: string, recipe: Pick<Recipe, "chat" | "usage">, o
 
   const used = Object.fromEntries(AGENTS.map((a) => [a, usedPercent(opts.limits?.[a], now)])) as Record<AgentName, number | null>;
   const over = (a: AgentName) => recipe.usage.swapAt !== null && (used[a] ?? 0) >= recipe.usage.swapAt;
+  const pct = (a: AgentName) => `${Math.round(used[a] ?? 0)}%`;
+
+  if (team) return teamRoute(team, { kind, text, why, pinned, pinnedMember, chat, over, pct, used, swap: recipe.swapOnLimit ?? true });
 
   let agent: AgentName;
   if (pinned) {
@@ -102,7 +124,7 @@ export function route(message: string, recipe: Pick<Recipe, "chat" | "usage">, o
     }
     if (kind === "big") why.push("it starts with a plan");
     if (over(agent) && !over(otherAgent(agent))) {
-      why.push(`${NAME[agent]} is at ${Math.round(used[agent] ?? 0)}% of its limit, so ${NAME[otherAgent(agent)]} takes it`);
+      why.push(`${NAME[agent]} is at ${pct(agent)} of its limit, so ${NAME[otherAgent(agent)]} takes it`);
       agent = otherAgent(agent);
     }
   }
@@ -115,11 +137,85 @@ export function route(message: string, recipe: Pick<Recipe, "chat" | "usage">, o
   return { kind, agent, reviewer, text, reason: why.join("; ") };
 }
 
+interface TeamRouteInput {
+  kind: MessageKind;
+  text: string;
+  why: string[];
+  pinned: AgentName | null;
+  pinnedMember: TeamDesk | null;
+  chat: ChatSettings;
+  over: (a: AgentName) => boolean;
+  pct: (a: AgentName) => string;
+  used: Record<AgentName, number | null>;
+  swap: boolean;
+}
+
+/** The team's way: the member whose role fits the message does it, and a member who reviews checks a change. */
+function teamRoute(team: Team, t: TeamRouteInput): Route {
+  const { kind, why } = t;
+  const role: TeamRole = kind === "question" ? "answer" : kind === "change" ? "code" : "plan";
+  const out = (a: AgentName) => (t.used[a] ?? 0) >= 100;
+  let desk: TeamDesk | null = null;
+
+  if (kind === "big") {
+    why.push("the whole team works on it, starting with a plan");
+    const lead = pickMember(team, "plan", { out, near: t.over, swap: t.swap }) ?? null;
+    const d = lead?.desk ?? membersFor(team, "plan")[0] ?? teamDesks(team)[0]!;
+    if (t.pinnedMember || t.pinned) why.push("big tasks go to the whole team, so the @name only counts for questions and changes");
+    return { kind, agent: d.agent, reviewer: null, text: t.text, reason: why.join("; "), name: d.name, reviewerName: null };
+  }
+
+  if (t.pinnedMember) {
+    desk = t.pinnedMember;
+    why.push(`you asked for ${desk.name}`);
+  } else if (t.pinned) {
+    const side = teamDesks(team).filter((d) => d.agent === t.pinned);
+    desk = side.find((d) => d.roles.includes(role)) ?? side[0] ?? null;
+    if (desk) why.push(`you asked for ${NAME[t.pinned]}, so ${desk.name} takes it`);
+    else why.push(`nobody in the team uses ${t.pinned === "claude" ? "Claude Code" : "Codex"}`);
+  }
+  if (!desk) {
+    const pick = pickMember(team, role, { out, near: t.over, swap: t.swap });
+    const holders = membersFor(team, role);
+    desk = pick?.desk ?? holders[0] ?? teamDesks(team)[0]!;
+    const first = holders[0];
+    if (!first) {
+      why.push(`nobody in the team ${ROLE_WORDS[role]}, so ${desk.name} takes it`);
+    } else if (desk.name === first.name) {
+      why.push(`${desk.name} ${ROLE_WORDS[role]}`);
+    } else {
+      const state = out(first.agent) ? "is out of usage" : `is at ${t.pct(first.agent)} of its limit`;
+      const how = pick?.via === "backup" ? `${desk.name}, the backup for ${BACKUP_WORDS[role]}, takes it` : `${desk.name} takes it`;
+      why.push(`${first.name} ${state}, so ${how}`);
+    }
+  }
+
+  let reviewerName: string | null = null;
+  let reviewer: AgentName | null = null;
+  if (kind === "change" && t.chat.review) {
+    const coder = desk;
+    // A member on the other CLI first: a second AI catches more than a second look from the same one.
+    const all = membersFor(team, "review").filter((d) => d.name !== coder.name);
+    const others = [...all.filter((d) => d.agent !== coder.agent), ...all.filter((d) => d.agent === coder.agent)];
+    let check = others.find((d) => !t.over(d.agent)) ?? null;
+    const backup = backupFor(team, "review");
+    if (!check && t.swap && backup && backup.name !== coder.name && !t.over(backup.agent)) check = backup;
+    if (check) {
+      reviewerName = check.name;
+      reviewer = check.agent;
+    } else if (others.length) {
+      why.push(`${others[0]!.name} is nearly out of usage, so there's no second check this time`);
+    }
+  }
+  return { kind, agent: desk.agent, reviewer, text: t.text, reason: why.join("; "), name: desk.name, reviewerName };
+}
+
 /**
  * The recipe for one chat message. Big tasks keep the project's own steps (and team).
  * Questions and small changes go to the routed agent alone, with the model its team member uses.
  */
 export function recipeForRoute(recipe: Recipe, r: Route): Recipe {
+  if (recipe.team && r.name && r.kind !== "big") return teamRecipeFor(recipe, recipe.team, r);
   if (r.kind === "question") {
     const copy = withoutTeam(recipe, [[r.agent, "answer"]]);
     copy.phases = [{ name: "answer", kind: "answer", author: r.agent, reviewer: null, maxRounds: 1, worktree: false }];
@@ -141,5 +237,29 @@ export function recipeForRoute(recipe: Recipe, r: Route): Recipe {
     const swap = (a: AgentName) => (a === from ? r.agent : a === r.agent ? from : a);
     copy.phases = copy.phases.map((p) => ({ ...p, author: p.author ? swap(p.author) : p.author, reviewer: p.reviewer ? swap(p.reviewer) : null }));
   }
+  return copy;
+}
+
+/**
+ * A small team for one chat message: the routed member first, then the others with the same role and
+ * the role's backup to take over if a limit hits mid-way, then the member who checks it.
+ */
+function teamRecipeFor(recipe: Recipe, team: Team, r: Route): Recipe {
+  const copy: Recipe = JSON.parse(JSON.stringify(recipe)) as Recipe;
+  const role: TeamRole = r.kind === "question" ? "answer" : "code";
+  const byName = (n: string): TeamMember => team.members.find((m) => m.name === n)!;
+  const members: TeamMember[] = [{ ...byName(r.name!), roles: [role] }];
+  const add = (name: string) => {
+    if (name !== r.reviewerName && !members.some((m) => m.name === name)) members.push({ ...byName(name), roles: [role] });
+  };
+  for (const d of membersFor(team, role)) add(d.name);
+  const backup = backupFor(team, role);
+  if (backup) add(backup.name);
+  if (r.reviewerName) members.push({ ...byName(r.reviewerName), roles: ["review"] });
+  copy.team = { members, leadPlanner: null, mergePlans: "auto", maxAtOnce: team.maxAtOnce, backups: {} };
+  copy.phases =
+    r.kind === "question"
+      ? [{ name: "answer", kind: "answer", reviewer: null, review: false, maxRounds: 1, worktree: false }]
+      : [{ name: "change", kind: "build", reviewer: null, review: !!r.reviewerName, maxRounds: 2, worktree: !recipe.chat.here }];
   return copy;
 }

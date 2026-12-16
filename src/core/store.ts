@@ -107,7 +107,7 @@ export type RunEvent = { at: string; run: string } & (
   | { type: "plan.picked"; name: string }
   | { type: "parts.merged"; agent: AgentName; applied: string[]; left: string[] }
   | { type: "handoff"; from: AgentName; to: AgentName; phase: string; note: string }
-  | { type: "swap"; from: AgentName; to: AgentName; reason: string; early?: boolean }
+  | { type: "swap"; from: AgentName; to: AgentName; reason: string; early?: boolean; fromName?: string; toName?: string }
   | { type: "retry"; agent: AgentName; reason: string; worker?: number; name?: string }
   | { type: "usage.warning"; agent: AgentName; percent: number; label: string; level: "warn" | "high" }
   | { type: "memory.saved"; agent: AgentName; lessons: string[] }

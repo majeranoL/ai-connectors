@@ -13,6 +13,8 @@ export interface TeamDesk {
 }
 
 export const ROLE_WORDS: Record<TeamRole, string> = { plan: "plans", code: "writes code", review: "reviews", answer: "answers questions" };
+/** A role as a task, for "backup for planning". */
+export const BACKUP_WORDS: Record<TeamRole, string> = { plan: "planning", code: "coding", review: "reviews", answer: "answers" };
 
 const KIND_ROLE: Record<Phase["kind"], TeamRole> = { plan: "plan", build: "code", answer: "answer" };
 
@@ -81,7 +83,7 @@ export function teamFromAgents(recipe: Recipe): Team {
       members.push({ name: agentLabel(agent, w), cli: agent, model: deskModel(a, w), roles: helperRoles });
     }
   }
-  return { members, leadPlanner, mergePlans: "auto", maxAtOnce: 4 };
+  return { members, leadPlanner, mergePlans: "auto", maxAtOnce: 4, backups: {} };
 }
 
 /** Steps written for one Claude and one Codex, made to read the same with a team. */
@@ -107,13 +109,59 @@ export function withoutTeam(recipe: Recipe, picks: Array<[AgentName, TeamRole]>)
   return copy;
 }
 
+/** The member named as a role's backup, if there is one. */
+export function backupFor(team: Team, role: TeamRole): TeamDesk | null {
+  const name = team.backups?.[role];
+  if (!name) return null;
+  return teamDesks(team).find((d) => d.name.toLowerCase() === name.toLowerCase()) ?? null;
+}
+
+/** How a member came to take a role: it has the role, it's the role's backup, or it stands in. */
+export type PickVia = "role" | "backup" | "standin";
+
+export interface UsageCheck {
+  /** The CLI has hit its limit. */
+  out: (agent: AgentName) => boolean;
+  /** The CLI is past the point where work should move. */
+  near: (agent: AgentName) => boolean;
+  /** Whether work may move to someone without the role at all. */
+  swap: boolean;
+  /** Members to leave out, by name. */
+  skip?: string[];
+}
+
+/**
+ * Who should take a role right now. In order: the first member with the role who has usage to spare,
+ * then the role's backup if it has usage to spare, then a member with the role who is near the limit,
+ * then the backup near the limit, then anyone in the team with usage left. null when nobody can.
+ */
+export function pickMember(team: Team, role: TeamRole, check: UsageCheck): { desk: TeamDesk; via: PickVia } | null {
+  const skip = new Set((check.skip ?? []).map((n) => n.toLowerCase()));
+  const ok = (d: TeamDesk) => !skip.has(d.name.toLowerCase()) && !check.out(d.agent);
+  const role_ = membersFor(team, role).filter(ok);
+  const backup = check.swap ? backupFor(team, role) : null;
+  const spare = backup && ok(backup) ? backup : null;
+  const fresh = role_.find((d) => !check.near(d.agent));
+  if (fresh) return { desk: fresh, via: "role" };
+  if (spare && !check.near(spare.agent)) return { desk: spare, via: role_.some((d) => d.name === spare.name) ? "role" : "backup" };
+  if (role_[0]) return { desk: role_[0], via: "role" };
+  if (spare) return { desk: spare, via: "backup" };
+  if (!check.swap) return null;
+  const stand = teamDesks(team).find(ok);
+  return stand ? { desk: stand, via: "standin" } : null;
+}
+
 /** One line per member, for the terminal and the checks. */
 export function describeTeam(team: Team): string[] {
   const lead = membersFor(team, "plan")[0]?.name ?? null;
   return teamDesks(team).map((d) => {
     const cli = d.agent === "claude" ? "Claude Code" : "Codex";
-    const tags = [d.name === lead && d.roles.includes("plan") && membersFor(team, "plan").length > 1 ? "lead planner" : ""].filter(Boolean);
-    return `${d.name} (${cli}, ${modelLabel(d.agent, d.model)}): ${d.roles.map((r) => ROLE_WORDS[r]).join(", ")}${tags.length ? `; ${tags.join(", ")}` : ""}`;
+    const tags = [d.name === lead && d.roles.includes("plan") && membersFor(team, "plan").length > 1 ? "lead planner" : ""];
+    for (const role of ["plan", "code", "review", "answer"] as const) {
+      if (backupFor(team, role)?.name === d.name) tags.push(`backup for ${BACKUP_WORDS[role]}`);
+    }
+    const shown = tags.filter(Boolean);
+    return `${d.name} (${cli}, ${modelLabel(d.agent, d.model)}): ${d.roles.map((r) => ROLE_WORDS[r]).join(", ")}${shown.length ? `; ${shown.join(", ")}` : ""}`;
   });
 }
 
@@ -123,9 +171,19 @@ export function teamNotes(recipe: Recipe): string[] {
   if (!team) return [];
   const notes: string[] = [];
   if (!team.members.some((m) => m.roles.includes("review"))) notes.push("Nobody in the team reviews, so steps go unchecked.");
-  if (!team.members.some((m) => m.roles.includes("answer"))) notes.push("Nobody in the team answers questions, so the chat uses the first member of each side.");
+  if (!team.members.some((m) => m.roles.includes("answer"))) notes.push("Nobody in the team answers questions, so the chat asks the first member with usage left.");
   const planners = membersFor(team, "plan").length;
   if (planners > team.maxAtOnce) notes.push(`${planners} members plan, but at most ${team.maxAtOnce} work at once, so ${planners - team.maxAtOnce} of them sit plans out.`);
+  for (const role of ["plan", "code", "review", "answer"] as const) {
+    const backup = backupFor(team, role);
+    if (!backup) continue;
+    const holders = membersFor(team, role);
+    if (holders.length && holders.every((d) => d.agent === backup.agent)) {
+      notes.push(
+        `${backup.name} is the backup for ${BACKUP_WORDS[role]}, but it uses ${backup.agent === "claude" ? "Claude Code" : "Codex"} like everyone it backs up, so it runs low at the same time. A backup on the other CLI helps more.`,
+      );
+    }
+  }
   const clis = new Set(team.members.map((m) => m.cli));
   for (const cli of clis) {
     const n = team.members.filter((m) => m.cli === cli).length;

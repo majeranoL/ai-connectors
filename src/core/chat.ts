@@ -1,10 +1,11 @@
 import { join } from "node:path";
 import type { AgentAdapter } from "../adapters/types.js";
+import { syncAgentFiles } from "./agentfiles.js";
 import { Brain } from "./brain.js";
 import { ConversationStore, renderContext, writeConversationNote, type Conversation, type Turn } from "./conversation.js";
 import type { Recipe } from "./recipe.js";
 import { recipeForRoute, route, type Route } from "./router.js";
-import { Runner } from "./runner.js";
+import { Runner, STOPPED_REASON } from "./runner.js";
 import type { AgentName, Finding } from "./schemas.js";
 import { STATE_DIR, type RunEvent, type RunState } from "./store.js";
 import { UsageStore } from "./usage.js";
@@ -18,14 +19,36 @@ export interface ChatOptions {
   onEvent?: (event: RunEvent) => void;
   /** Called once the router has decided and the person's message is saved. */
   onRoute?: (info: { conversation: Conversation; route: Route }) => void;
+  /** Stops the work: the agents' programs end and the run pauses, so "go on" picks it up. */
+  signal?: AbortSignal;
   now?: () => Date;
 }
 
 export interface ChatResult {
   conversation: Conversation;
-  route: Route;
+  /** null when the message only saved something to memory. */
+  route: Route | null;
   reply: Turn;
-  state: RunState;
+  state: RunState | null;
+}
+
+/**
+ * "remember that ..." saves a lesson to the shared memory without starting any work; "make it a rule
+ * that ..." or /rule saves a rule. A question like "remember that bug we fixed?" is still a question.
+ */
+export function rememberRequest(message: string): { kind: "lesson" | "rule"; text: string } | null {
+  const t = message.trim();
+  if (t.endsWith("?")) return null;
+  const rule = /^(?:please\s+)?(?:\/rule\s+|(?:make it|add) a rule (?:that|to)\s+|remember (?:this )?as a rule(?: that)?[:,]?\s+)([\s\S]+)$/i.exec(t);
+  if (rule) return { kind: "rule", text: tidy(rule[1]!) };
+  const lesson = /^(?:please\s+)?(?:\/remember\s+|(?:always\s+)?remember(?: that)?[:,]\s*|(?:always\s+)?remember that\s+|note (?:for later )?that\s+|keep in mind(?: that)?[:,]?\s+)([\s\S]+)$/i.exec(t);
+  if (lesson) return { kind: "lesson", text: tidy(lesson[1]!) };
+  return null;
+}
+
+function tidy(text: string): string {
+  const t = text.trim().replace(/\s+/g, " ");
+  return t ? t[0]!.toUpperCase() + t.slice(1) : t;
 }
 
 const CONTINUE = /^(?:ok(?:ay)?,?\s+)?(?:go on|continue|keep going|resume|try again|carry on|pick it up)\b[.!]*$/i;
@@ -54,14 +77,16 @@ function replyText(r: Route, state: RunState, events: RunEvent[]): string {
     const blocking = state.baton.openFindings.filter((f: Finding) => f.severity === "blocking");
     parts.push(
       blocking.length
-        ? `${NAME[lastReview.agent]} checked it and still sees ${blocking.length} problem${blocking.length === 1 ? "" : "s"}: ${blocking.map((f) => f.note).join("; ")}`
-        : `${NAME[lastReview.agent]} checked it: ${lastReview.summary.trim()}`,
+        ? `${lastReview.name ?? NAME[lastReview.agent]} checked it and still sees ${blocking.length} problem${blocking.length === 1 ? "" : "s"}: ${blocking.map((f) => f.note).join("; ")}`
+        : `${lastReview.name ?? NAME[lastReview.agent]} checked it: ${lastReview.summary.trim()}`,
     );
   }
   if (state.status !== "done") {
     const why = state.reason ?? state.status;
     parts.push(
-      state.status === "paused"
+      state.reason === STOPPED_REASON
+        ? `Stopped, as you asked. Say "go on" when you want me to pick it back up.`
+        : state.status === "paused"
         ? `I had to stop: ${why}. Say "go on" later and I'll pick it up.`
         : `This didn't finish (${state.status}): ${why}.`,
     );
@@ -80,12 +105,43 @@ export async function chatTurn(message: string, opts: ChatOptions): Promise<Chat
   const store = new ConversationStore(opts.repoDir);
   const conversation = opts.conversation ? await store.load(opts.conversation) : store.create(text, now());
 
+  const remember = rememberRequest(text);
+  if (remember?.text) {
+    const brain = new Brain(opts.repoDir, opts.recipe.brain);
+    const saved = await brain.remember(remember.kind, remember.text, "you", now());
+    if (saved.length && opts.recipe.brain.agentFiles) await syncAgentFiles(opts.repoDir, brain).catch(() => undefined);
+    const where = remember.kind === "rule" ? "a rule" : "a lesson";
+    conversation.turns.push({ at: now().toISOString(), from: "you", text });
+    const reply: Turn = {
+      at: now().toISOString(),
+      from: "ai",
+      text: saved.length
+        ? `Saved to the shared memory as ${where}: "${saved[0]}". Claude and Codex both read it before every step.`
+        : `That's already in the shared memory.`,
+      kind: "memory",
+      status: "done",
+    };
+    conversation.turns.push(reply);
+    conversation.updatedAt = reply.at;
+    await store.save(conversation);
+    await writeConversationNote(brain, conversation).catch(() => undefined);
+    return { conversation, route: null, reply, state: null };
+  }
+
   const limits = await new UsageStore(join(opts.repoDir, STATE_DIR)).load();
   // "go on" after a reply that didn't finish picks that run back up.
   const last = [...conversation.turns].reverse().find((t) => t.from === "ai");
   const resuming = !!last?.run && !!last.status && last.status !== "done" && CONTINUE.test(text);
   const r: Route = resuming
-    ? { kind: last!.kind ?? "change", agent: last!.agent ?? "claude", reviewer: last!.reviewer ?? null, text, reason: "picking up where it stopped" }
+    ? {
+        kind: last!.kind === "memory" || !last!.kind ? "change" : last!.kind,
+        agent: last!.agent ?? "claude",
+        reviewer: last!.reviewer ?? null,
+        name: last!.name ?? null,
+        reviewerName: last!.reviewerName ?? null,
+        text,
+        reason: "picking up where it stopped",
+      }
     : route(text, opts.recipe, { limits, now: now() });
   if (!r.text) throw new Error("Say what you'd like after the @name or /command.");
 
@@ -101,6 +157,7 @@ export async function chatTurn(message: string, opts: ChatOptions): Promise<Chat
     repoDir: opts.repoDir,
     adapters: opts.adapters,
     now,
+    ...(opts.signal ? { signal: opts.signal } : {}),
     onEvent: (e) => {
       events.push(e);
       opts.onEvent?.(e);
@@ -110,14 +167,17 @@ export async function chatTurn(message: string, opts: ChatOptions): Promise<Chat
 
   // If a limit moved the work mid-way, credit whoever actually wrote the answer.
   const authors = events.filter((e) => e.type === "step.finished" && e.role !== "review") as Array<Extract<RunEvent, { type: "step.finished" }>>;
-  const agent = authors[authors.length - 1]?.agent ?? r.agent;
+  const author = authors[authors.length - 1];
+  const agent = author?.agent ?? r.agent;
   const reviewed = events.filter((e) => e.type === "step.finished" && e.role === "review") as Array<Extract<RunEvent, { type: "step.finished" }>>;
+  const checker = reviewed[reviewed.length - 1];
   const reply: Turn = {
     at: now().toISOString(),
     from: "ai",
     text: replyText(r, state, events),
     agent,
-    reviewer: reviewed[reviewed.length - 1]?.agent ?? null,
+    reviewer: checker?.agent ?? null,
+    ...(r.name ? { name: author?.name ?? r.name, reviewerName: checker?.name ?? null } : {}),
     kind: r.kind,
     run: state.id,
     reason: r.reason,

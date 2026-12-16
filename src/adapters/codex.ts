@@ -83,11 +83,13 @@ export class CodexAdapter implements AgentAdapter {
         cwd: req.cwd,
         input: req.prompt,
         timeoutMs: (this.settings.timeoutMinutes ?? 30) * 60_000,
+        ...(req.signal ? { signal: req.signal } : {}),
       });
       if (res.spawnError) {
         return { kind: "error", message: `Could not start "${this.command}": ${res.spawnError}. Is the Codex CLI installed?` };
       }
-      if (res.timedOut) return { kind: "error", message: "Codex took too long and was stopped." };
+      if (res.aborted) return { kind: "error", message: "Stopped." };
+    if (res.timedOut) return { kind: "error", message: "Codex took too long and was stopped." };
       const outcome = parseCodexOutput(res.stdout, res.stderr, res.code);
       if (!outcome.limits && outcome.sessionId) {
         const limits = await readCodexSessionLimits(this.sessionsDir, outcome.sessionId).catch(() => undefined);

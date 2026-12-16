@@ -70,10 +70,12 @@ export class ClaudeAdapter implements AgentAdapter {
       cwd: req.cwd,
       input: req.prompt,
       timeoutMs: (this.settings.timeoutMinutes ?? 30) * 60_000,
+      ...(req.signal ? { signal: req.signal } : {}),
     });
     if (res.spawnError) {
       return { kind: "error", message: `Could not start "${this.command}": ${res.spawnError}. Is Claude Code installed?` };
     }
+    if (res.aborted) return { kind: "error", message: "Stopped." };
     if (res.timedOut) return { kind: "error", message: "Claude Code took too long and was stopped." };
     return parseClaudeOutput(res.stdout, res.stderr, res.code);
   }

@@ -10,7 +10,7 @@ import { syncAgentFiles } from "../core/agentfiles.js";
 import { Brain, CONVENTIONS_FILE, LESSONS_FILE } from "../core/brain.js";
 import { gitRoot, hasCommits } from "../core/git.js";
 import { checkModels, defaultRecipe, loadRecipe, parseRecipe, RECIPE_FILE, RecipeError, recipeToYaml, type Recipe, type Team, type TeamMember, type TeamRole } from "../core/recipe.js";
-import { describeTeam, membersFor, phasesForTeam, teamDesks, teamFromAgents, teamNotes, withoutTeam } from "../core/team.js";
+import { BACKUP_WORDS, describeTeam, deskName, membersFor, phasesForTeam, teamDesks, teamFromAgents, teamNotes, withoutTeam } from "../core/team.js";
 import { deskModel, isKnownModel, modelLabel } from "../core/models.js";
 import { chatTurn } from "../core/chat.js";
 import { usedPercent } from "../core/router.js";
@@ -54,6 +54,7 @@ export function describeEvent(e: RunEvent): string | null {
     case "handoff":
       return `  baton: ${NAME[e.from]} -> ${NAME[e.to]} (${e.note})`;
     case "swap":
+      if (e.toName) return `! ${e.reason}.`;
       return e.early
         ? `! ${NAME[e.from]} is close to its limit, so ${NAME[e.to]} takes this step. (${e.reason})`
         : `! ${NAME[e.from]} hit a usage limit; ${NAME[e.to]} takes over. (${e.reason})`;
@@ -100,13 +101,13 @@ export function describeRun(s: RunState): string {
   ];
   lines.push(`  models:  ${deskList(s.recipe).map((d) => `${d.label} ${modelLabel(d.agent, d.model)}`).join("; ")}`);
   const desks = Object.entries(s.workerCost ?? {}).filter(([k]) => !k.endsWith("#1"));
-  if (desks.length) {
+  if (desks.length || (s.recipe.team && Object.keys(s.workerCost ?? {}).length)) {
     const share = Object.entries(s.workerCost ?? {})
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([k, c]) => {
         const [agent, w] = k.split("#") as [AgentName, string];
         const spent = agent === "claude" ? `$${c.usd.toFixed(2)}` : `${c.tokens.toLocaleString("en-US")} tokens`;
-        return `${agentLabel(agent, Number(w))} ${c.steps} step${c.steps === 1 ? "" : "s"}, ${spent}`;
+        return `${deskName(s.recipe, agent, Number(w))} ${c.steps} step${c.steps === 1 ? "" : "s"}, ${spent}`;
       });
     lines.push(`  desks:   ${share.join("; ")}`);
   }
@@ -263,6 +264,8 @@ export interface RunCommandOptions extends AgentFlags, QuickOptions {
   maxRounds?: number;
   swap?: boolean;
   adapters?: Record<AgentName, AgentAdapter>;
+  /** Ctrl+C: the run pauses where it is. */
+  signal?: AbortSignal;
 }
 
 export async function runCommand(cwd: string, task: string, opts: RunCommandOptions, print: Print): Promise<RunState> {
@@ -283,6 +286,7 @@ export async function runCommand(cwd: string, task: string, opts: RunCommandOpti
   const runner = new Runner({
     repoDir,
     adapters: opts.adapters ?? makeAdapters(recipe),
+    ...(opts.signal ? { signal: opts.signal } : {}),
     onEvent: (e) => {
       const line = describeEvent(e);
       if (line) print(line);
@@ -302,10 +306,12 @@ export interface ChatCommandOptions {
   conversation?: string;
   recipe?: string;
   adapters?: Record<AgentName, AgentAdapter>;
+  /** Ctrl+C: the work pauses, and "go on" picks it up. */
+  signal?: AbortSignal;
 }
 
 const AGENT_NAME: Record<AgentName, string> = { claude: "Claude", codex: "Codex" };
-const PROGRESS = new Set(["step.started", "swap", "handoff", "retry", "usage.warning"]);
+const PROGRESS = new Set(["step.started", "swap", "handoff", "retry", "usage.warning", "helper.dropped", "plans.merged", "plans.ready", "split", "parts.merged"]);
 
 /** Send one message to the one-AI chat and print the reply. Returns the conversation id. */
 export async function chatCommand(cwd: string, message: string, opts: ChatCommandOptions, print: Print): Promise<{ conversation: string; ok: boolean }> {
@@ -318,9 +324,11 @@ export async function chatCommand(cwd: string, message: string, opts: ChatComman
     recipe,
     adapters: opts.adapters ?? makeAdapters(recipe),
     conversation,
+    ...(opts.signal ? { signal: opts.signal } : {}),
     onRoute: ({ route: r }) => {
-      const check = r.reviewer ? `, ${AGENT_NAME[r.reviewer]} checks it` : "";
-      print(`  > ${AGENT_NAME[r.agent]}${check} (${r.reason})`);
+      const checker = r.reviewerName ?? (r.reviewer ? AGENT_NAME[r.reviewer] : null);
+      const check = checker ? `, ${checker} checks it` : "";
+      print(`  > ${r.name ?? AGENT_NAME[r.agent]}${check} (${r.reason})`);
     },
     onEvent: (e) => {
       if (!PROGRESS.has(e.type)) return;
@@ -331,13 +339,13 @@ export async function chatCommand(cwd: string, message: string, opts: ChatComman
   print("");
   for (const line of res.reply.text.split("\n")) print(line);
   print("");
-  return { conversation: res.conversation.id, ok: res.state.status === "done" };
+  return { conversation: res.conversation.id, ok: (res.state?.status ?? "done") === "done" };
 }
 
 export async function resumeCommand(
   cwd: string,
   id: string | undefined,
-  opts: { extraRounds?: number; pick?: number; adapters?: Record<AgentName, AgentAdapter> },
+  opts: { extraRounds?: number; pick?: number; adapters?: Record<AgentName, AgentAdapter>; signal?: AbortSignal },
   print: Print,
 ): Promise<RunState | null> {
   const repoDir = await repoDirFor(cwd);
@@ -351,6 +359,7 @@ export async function resumeCommand(
   const runner = new Runner({
     repoDir,
     adapters: opts.adapters ?? makeAdapters(saved.recipe),
+    ...(opts.signal ? { signal: opts.signal } : {}),
     onEvent: (e) => {
       const line = describeEvent(e);
       if (line) print(line);
@@ -686,7 +695,7 @@ export async function teamCommand(
       if (!args.length) throw new RecipeError('Give each member as name:cli:model:roles, like "Opus planner:claude:opus:plan,review".');
       return done((r) => {
         const members = args.map(parseMember);
-        r.team = { members, leadPlanner: r.team?.leadPlanner && members.some((m) => m.name === r.team!.leadPlanner) ? r.team.leadPlanner : null, mergePlans: r.team?.mergePlans ?? "auto", maxAtOnce: r.team?.maxAtOnce ?? 4 };
+        r.team = { members, leadPlanner: r.team?.leadPlanner && members.some((m) => m.name === r.team!.leadPlanner) ? r.team.leadPlanner : null, mergePlans: r.team?.mergePlans ?? "auto", maxAtOnce: r.team?.maxAtOnce ?? 4, backups: keepBackups(r.team?.backups, members) };
         r.phases = phasesForTeam(r.phases);
         return `Saved a team of ${members.length}.`;
       });
@@ -710,6 +719,7 @@ export async function teamCommand(
         const m = findMember(team, args.join(" "));
         team.members = team.members.filter((x) => x !== m);
         if (team.leadPlanner === m.name) team.leadPlanner = null;
+        team.backups = keepBackups(team.backups, team.members);
         return `Removed ${m.name}.`;
       });
     case "model":
@@ -741,6 +751,20 @@ export async function teamCommand(
         team.mergePlans = how;
         return how === "auto" ? "The lead planner will merge the plans." : "Runs will wait for you to pick a plan.";
       });
+    case "backup":
+      return done((r) => {
+        const team = needTeam(r);
+        const role = ROLE_NAMES[(args[0] ?? "").toLowerCase()];
+        const who = args.slice(1).join(" ").trim();
+        if (!role || !who) throw new RecipeError('Say the role and who backs it up: ai-connectors team backup plan "Astra", or team backup plan none.');
+        if (who.toLowerCase() === "none") {
+          delete team.backups[role];
+          return `No backup for ${BACKUP_WORDS[role]} now; if everyone with that role runs low, anyone with usage left stands in.`;
+        }
+        const m = findMember(team, who);
+        team.backups[role] = m.name;
+        return `${m.name} takes over ${BACKUP_WORDS[role]} when everyone who does it runs low.`;
+      });
     case "max":
       return done((r) => {
         const team = needTeam(r);
@@ -760,8 +784,14 @@ export async function teamCommand(
       );
       return;
     default:
-      throw new RecipeError(`Unknown team action "${action}". Use list, set, add, remove, model, roles, lead, merge, max, from-agents or off.`);
+      throw new RecipeError(`Unknown team action "${action}". Use list, set, add, remove, model, roles, lead, merge, max, backup, from-agents or off.`);
   }
+}
+
+/** Backups that still name a member. */
+function keepBackups(backups: Team["backups"] | undefined, members: Team["members"]): Team["backups"] {
+  const names = new Set(members.map((m) => m.name.toLowerCase()));
+  return Object.fromEntries(Object.entries(backups ?? {}).filter(([, n]) => n && names.has(n.toLowerCase()))) as Team["backups"];
 }
 
 /** Phases without a team need an author on each; fill in the classic one where it's missing. */
