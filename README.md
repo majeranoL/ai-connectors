@@ -39,7 +39,7 @@ ai-connectors only starts the official CLIs on your machine. It never reads, sto
 
 ## Quick start
 
-**The app on Windows:** download `ai-connectors-Setup-<version>.exe` from the [releases page](https://github.com/majeranoL/ai-connectors/releases) and run it. On first launch it checks for Claude Code, Codex and Git, and shows how to install whatever is missing. The installer isn't code-signed yet, so Windows SmartScreen says it "protected your PC" the first time: press **More info**, then **Run anyway**. Each release lists the files' SHA-256 checksums in `SHA256SUMS.txt` if you'd like to check the download.
+**The app on Windows:** download `ai-connectors-Setup-<version>.exe` from the [releases page](https://github.com/majeranoL/ai-connectors/releases) and run it. On first launch it checks for Claude Code, Codex and Git, and shows how to install whatever is missing. The installer isn't code-signed yet, so Windows SmartScreen says it "protected your PC" the first time: press **More info**, then **Run anyway**. If Edge says the file "isn't commonly downloaded", open its downloads list, press the **…** next to the file, choose **Keep**, then **Keep anyway**. Each release lists the files' SHA-256 checksums in `SHA256SUMS.txt` if you'd like to check the download.
 
 **The command:**
 
@@ -104,7 +104,7 @@ ai-connectors app        # or open the same screens in your browser
 
 `ai-connectors app` prints a link with a one-time key; open it once and the browser keeps the key as a cookie. The app only listens on 127.0.0.1, and only the window that opened that link can use it. The app still starts the real `claude` and `codex` CLIs, so they need to be installed and signed in as above.
 
-**Installers:** every release on GitHub has a Windows installer (`.exe`, which lets you pick the install folder and adds Start menu and desktop shortcuts), a macOS `.dmg` and a Linux `.AppImage`. `npm run dist:app` builds the one for your own system into `release/`, and the Release workflow builds all three when started from the Actions tab. They are not code-signed yet, so macOS and Windows warn the first time you open them.
+**Installers:** every release on GitHub has a Windows installer (`.exe`, which lets you pick the install folder and adds Start menu and desktop shortcuts), a macOS `.dmg` and a Linux `.AppImage`. `npm run dist:app` builds the one for your own system into `release/`, and the Release workflow builds all three when started from the Actions tab. They are not code-signed, so macOS and Windows warn the first time you open them (on Windows: **More info**, then **Run anyway**).
 
 ## Commands
 
