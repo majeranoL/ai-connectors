@@ -98,12 +98,29 @@ export function findOnWindows(command: string, env: NodeJS.ProcessEnv, exists: (
     return withExts(command).find(exists) ?? null;
   }
   const path = env.PATH ?? env.Path ?? env.path ?? "";
-  for (const dir of path.split(";").filter(Boolean)) {
+  const dirs = [...path.split(";").filter(Boolean), ...installDirs(env)];
+  for (const dir of dirs) {
     for (const candidate of withExts(win32.join(dir.replace(/^"|"$/g, ""), command))) {
       if (exists(candidate)) return candidate;
     }
   }
   return null;
+}
+
+/**
+ * Folders the official installers put programs in, tried after PATH. An installer adds its folder
+ * to PATH, but a terminal or app that was already open keeps its old PATH until it restarts, so a
+ * fresh install would otherwise look missing.
+ */
+export function installDirs(env: NodeJS.ProcessEnv): string[] {
+  const home = env.USERPROFILE ?? env.UserProfile;
+  const appData = env.APPDATA ?? env.AppData;
+  const localAppData = env.LOCALAPPDATA ?? env.LocalAppData;
+  return [
+    home && win32.join(home, ".local", "bin"), // Claude Code's native installer
+    appData && win32.join(appData, "npm"), // npm install -g
+    localAppData && win32.join(localAppData, "Microsoft", "WinGet", "Links"), // winget
+  ].filter((d): d is string => !!d);
 }
 
 function defaultNode(): string | null {

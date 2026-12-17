@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { findOnWindows, resolveCommand, shimTarget } from "../src/adapters/resolve.js";
+import { findOnWindows, installDirs, resolveCommand, shimTarget } from "../src/adapters/resolve.js";
 import { execFileCapture } from "../src/adapters/process.js";
 import { ClaudeAdapter } from "../src/adapters/claude.js";
 import { CodexAdapter } from "../src/adapters/codex.js";
@@ -142,6 +142,38 @@ describe("sending prompts on standard input", () => {
   });
 });
 
+describe("finding a fresh install on Windows", () => {
+  const HOME = "C:\\Users\\Mark";
+  const env = {
+    Path: NODEJS,
+    PATHEXT: ".COM;.EXE;.BAT;.CMD",
+    USERPROFILE: HOME,
+    APPDATA: `${HOME}\\AppData\\Roaming`,
+    LOCALAPPDATA: `${HOME}\\AppData\\Local`,
+  };
+
+  it("looks in the installers' folders when an open terminal's PATH doesn't have them yet", () => {
+    const files = new Set([`${HOME}\\.local\\bin\\claude.exe`.toLowerCase()]);
+    const exists = (p: string) => files.has(p.toLowerCase());
+    expect(findOnWindows("claude", env, exists)).toBe(`${HOME}\\.local\\bin\\claude.exe`);
+    expect(resolveCommand("claude", { platform: "win32", env, exists, nodePath: null })).toEqual({
+      command: `${HOME}\\.local\\bin\\claude.exe`,
+      prefix: [],
+    });
+  });
+
+  it("still prefers PATH, and lists npm and winget folders too", () => {
+    const files = new Set([`${NODEJS}\\claude.exe`, `${HOME}\\.local\\bin\\claude.exe`].map((f) => f.toLowerCase()));
+    expect(findOnWindows("claude", env, (p) => files.has(p.toLowerCase()))).toBe(`${NODEJS}\\claude.exe`);
+    expect(installDirs(env)).toEqual([
+      `${HOME}\\.local\\bin`,
+      `${HOME}\\AppData\\Roaming\\npm`,
+      `${HOME}\\AppData\\Local\\Microsoft\\WinGet\\Links`,
+    ]);
+    expect(installDirs({})).toEqual([]);
+  });
+});
+
 describe("doctor --live", () => {
   const bin = (name: string) => fileURLToPath(new URL(`./fixtures/bin/${name}`, import.meta.url));
 
@@ -173,5 +205,23 @@ describe("doctor --live", () => {
     await doctorCommand(tempDir(), (l) => plain.push(l), adapters);
     expect(plain.some((l) => l.includes("live:"))).toBe(false);
     expect(plain.some((l) => l.includes("doctor --live"))).toBe(true);
+  });
+
+  it("says how to install a missing agent and skips its live check", async () => {
+    const lines: string[] = [];
+    const missing: AgentAdapter = {
+      name: "codex",
+      check: async () => ({ ok: false, message: "spawn codex ENOENT" }),
+      run: async () => {
+        throw new Error("should not run");
+      },
+    };
+    const adapters = { claude: new ClaudeAdapter({ command: bin("fake-claude.mjs") }), codex: missing };
+    expect(await doctorCommand(tempDir(), (l) => lines.push(l), adapters, { live: true, platform: "win32" })).toBe(false);
+    expect(lines).toContain("FAIL codex: Codex isn't installed, or isn't on PATH yet.");
+    expect(lines).toContain("       install it with: npm install -g @openai/codex");
+    expect(lines.some((l) => l.startsWith("       then: Open a new terminal, run codex once"))).toBe(true);
+    expect(lines).toContain("skip codex live: install it first (see above).");
+    expect(lines.some((l) => l.startsWith("ok   claude live: answered and picked its session up again"))).toBe(true);
   });
 });

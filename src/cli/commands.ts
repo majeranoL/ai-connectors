@@ -10,6 +10,7 @@ import { syncAgentFiles } from "../core/agentfiles.js";
 import { Brain, CONVENTIONS_FILE, LESSONS_FILE } from "../core/brain.js";
 import { describeDisagreement } from "../core/memory.js";
 import { gitRoot, hasCommits } from "../core/git.js";
+import { installSteps } from "../core/tools.js";
 import { checkModels, defaultRecipe, loadRecipe, parseRecipe, RECIPE_FILE, RecipeError, recipeToYaml, type Recipe, type Team, type TeamMember, type TeamRole } from "../core/recipe.js";
 import { BACKUP_WORDS, describeTeam, deskName, membersFor, phasesForTeam, teamDesks, teamFromAgents, teamNotes, withoutTeam } from "../core/team.js";
 import { deskModel, isKnownModel, modelLabel } from "../core/models.js";
@@ -407,6 +408,8 @@ export async function usageCommand(cwd: string, print: Print): Promise<void> {
 export interface DoctorOptions {
   /** Also send each agent two tiny prompts, to prove a real step and a resumed step work. */
   live?: boolean;
+  /** Which computer's install steps to show. Defaults to this one. */
+  platform?: NodeJS.Platform;
 }
 
 export async function doctorCommand(
@@ -438,12 +441,19 @@ export async function doctorCommand(
     }
   }
   const checks = adapters ?? makeAdapters(recipe);
+  const missing = new Set<AgentName>();
   for (const name of ["claude", "codex"] as const) {
     const c = await checks[name].check();
     if (c.ok) print(`ok   ${name} ${c.version ?? ""}`.trimEnd());
     else {
       ok = false;
-      print(`FAIL ${name}: ${c.message ?? "not found"}. Install the official ${name === "claude" ? "Claude Code" : "Codex"} CLI and sign in.`);
+      missing.add(name);
+      const steps = installSteps(name, opts.platform);
+      const notFound = /ENOENT|not found|not recognized/i.test(c.message ?? "not found");
+      print(`FAIL ${name}: ${notFound ? `${steps.label} isn't installed, or isn't on PATH yet` : c.message}.`);
+      print(`       install it with: ${steps.install[0]}`);
+      print(`       then: ${steps.after}`);
+      print(`       full steps: ${steps.link}`);
     }
   }
   const root = await gitRoot(repoDir);
@@ -454,6 +464,10 @@ export async function doctorCommand(
   if (opts.live) {
     print("Trying each agent for real. This uses a little of each plan.");
     for (const name of AGENTS) {
+      if (missing.has(name)) {
+        print(`skip ${name} live: install it first (see above).`);
+        continue;
+      }
       if (!(await liveCheck(name, checks[name], print))) ok = false;
     }
   } else {

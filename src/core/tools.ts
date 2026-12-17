@@ -67,6 +67,11 @@ const STEPS: Record<ToolStatus["name"], (p: NodeJS.Platform) => Omit<ToolStatus,
   }),
 };
 
+/** How to install a tool on this kind of computer, and what to do after. */
+export function installSteps(name: ToolStatus["name"], platform: NodeJS.Platform = process.platform) {
+  return STEPS[name](platform);
+}
+
 /** Checks each tool by asking it for its version. Nothing is sent to Claude or Codex. */
 export async function findTools(opts: FindToolsOptions): Promise<ToolStatus[]> {
   const platform = opts.platform ?? process.platform;
