@@ -152,17 +152,31 @@ export class KeepError extends Error {}
  * checkout is on, then remove the worktree and the branch. If the merge can't go through cleanly,
  * nothing in your checkout changes and the run's branch stays as it was.
  */
+/**
+ * Whether a path, as git status shows it from the repository's top, is one the shared memory keeps up to date:
+ * AGENTS.md and CLAUDE.md anywhere, anything under .ai-connectors/ (the brain, runs and conversations), and
+ * any other folder given, such as an Obsidian vault that sits inside the project.
+ */
+export function isSharedMemoryPath(path: string, sharedDirs: string[] = []): boolean {
+  const p = path.trim().replace(/^"|"$/g, "").replace(/\\/g, "/");
+  if (/(^|\/)(AGENTS|CLAUDE)\.md$/.test(p)) return true;
+  return [".ai-connectors", ...sharedDirs]
+    .map((d) => d.replace(/\\/g, "/").replace(/^\.\/|\/+$/g, ""))
+    .some((d) => d !== "" && d !== "." && !d.startsWith("../") && (p === d || p.startsWith(d + "/")));
+}
+
 export async function keepChanges(
   repoDir: string,
   worktree: { path: string; branch: string; base: string },
   message: string,
+  sharedDirs: string[] = [],
 ): Promise<{ target: string; commit: string | null; files: number }> {
   const target = await currentBranch(repoDir);
   if (!target) throw new KeepError("Your project isn't on a branch right now, so there's nowhere to merge the changes. Check out a branch first.");
-  // AGENTS.md and CLAUDE.md get the shared memory copied in after each run; those don't count.
+  // The shared memory writes to its own files after each run; those don't count as your work.
   const dirty = (await git(repoDir, ["status", "--porcelain", "--untracked-files=no"]))
     .split("\n")
-    .filter((l) => l.trim() && !/(^|\/)(AGENTS|CLAUDE)\.md"?$/.test(l.slice(3)));
+    .filter((l) => l.trim() && !l.slice(3).split(" -> ").every((path) => isSharedMemoryPath(path, sharedDirs)));
   if (dirty.length) throw new KeepError("Your project has changes that aren't committed yet. Commit or stash them first, so nothing of yours gets mixed in.");
   const who = await identity(repoDir);
   let files = 0;

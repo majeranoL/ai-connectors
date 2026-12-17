@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { approvesPlan } from "../src/core/chat.js";
-import { createWorktree, keepChanges, KeepError, runChanges } from "../src/core/git.js";
+import { createWorktree, isSharedMemoryPath, keepChanges, KeepError, runChanges } from "../src/core/git.js";
 import { defaultRecipe } from "../src/core/recipe.js";
 import { recipeForRoute } from "../src/core/router.js";
 import { PLAN_READY_REASON, Runner } from "../src/core/runner.js";
@@ -83,5 +83,43 @@ describe("keeping a run's changes", () => {
     writeFileSync(join(repo, "README.md"), "# edited, not committed\n");
     await expect(keepChanges(repo, wt, "keep")).rejects.toThrow("aren't committed yet");
     expect(existsSync(wt.path)).toBe(true);
+  });
+
+  it("doesn't count the shared memory's own files as your uncommitted work", async () => {
+    const repo = tempGitRepo();
+    mkdirSync(join(repo, ".ai-connectors", "brain", "AI Office"), { recursive: true });
+    mkdirSync(join(repo, "notes", "vault"), { recursive: true });
+    writeFileSync(join(repo, ".ai-connectors", "brain", "AI Office", "Decisions.md"), "# Decisions\n");
+    writeFileSync(join(repo, "notes", "vault", "Memory.md"), "# Memory\n");
+    writeFileSync(join(repo, "AGENTS.md"), "# Agents\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-qm", "commit the shared memory");
+    const wt = await createWorktree(repo, "run-3");
+    writeFileSync(join(wt.path, "new.txt"), "x\n");
+    // A run adds to the memory in your checkout, as it does after every step.
+    writeFileSync(join(repo, ".ai-connectors", "brain", "AI Office", "Decisions.md"), "# Decisions\n- Use zod\n");
+    writeFileSync(join(repo, "notes", "vault", "Memory.md"), "# Memory\n- Run the tests\n");
+    writeFileSync(join(repo, "AGENTS.md"), "# Agents\n- Use zod\n");
+    const kept = await keepChanges(repo, wt, "keep", ["notes/vault"]);
+    expect(kept.files).toBe(1);
+    expect(readFileSync(join(repo, "new.txt"), "utf8").replace(/\r\n/g, "\n")).toBe("x\n");
+    // The memory stays as the run left it, ready for you to commit.
+    expect(readFileSync(join(repo, ".ai-connectors", "brain", "AI Office", "Decisions.md"), "utf8")).toContain("Use zod");
+
+    // Your own edit next to them still stops Keep.
+    const wt2 = await createWorktree(repo, "run-4");
+    writeFileSync(join(wt2.path, "other.txt"), "y\n");
+    writeFileSync(join(repo, "README.md"), "# edited, not committed\n");
+    await expect(keepChanges(repo, wt2, "keep", ["notes/vault"])).rejects.toThrow("aren't committed yet");
+  });
+
+  it("knows which paths the shared memory writes", () => {
+    expect(isSharedMemoryPath(".ai-connectors/brain/AI Office/Memory/Lessons.md")).toBe(true);
+    expect(isSharedMemoryPath('".ai-connectors/brain/AI Office/Decisions.md"')).toBe(true);
+    expect(isSharedMemoryPath("docs/AGENTS.md")).toBe(true);
+    expect(isSharedMemoryPath("notes/vault/x.md", ["notes/vault/"])).toBe(true);
+    expect(isSharedMemoryPath("notes/vaulted.md", ["notes/vault"])).toBe(false);
+    expect(isSharedMemoryPath("src/app.ts", ["..", "."])).toBe(false);
+    expect(isSharedMemoryPath(".ai-connectors.yaml")).toBe(false);
   });
 });

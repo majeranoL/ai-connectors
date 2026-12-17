@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { basename, join, resolve } from "node:path";
+import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { execFileCapture, type Exec } from "../adapters/process.js";
 import type { AgentAdapter } from "../adapters/types.js";
 import { applyQuick, describeEvent, deskList, doctorCommand, initCommand, makeAdapters, memoryCommand, repoDirFor } from "../cli/commands.js";
@@ -187,6 +187,16 @@ export class AppEngine {
     if (!p) throw new AppError("That project isn't in the app's list.", 404);
     if (!existsSync(p.path)) throw new AppError(`The folder ${p.path} isn't there any more.`, 404);
     return p;
+  }
+
+  /** The Obsidian vault's folder, relative to the project, when the vault sits inside it. */
+  private async vaultInside(dir: string): Promise<string[]> {
+    try {
+      const rel = relative(resolve(dir), new Brain(dir, (await loadRecipe(dir)).brain).vaultDir);
+      return rel && !rel.startsWith("..") && !isAbsolute(rel) ? [rel] : [];
+    } catch {
+      return [];
+    }
   }
 
   /** The office's look for this project: kept with the app's own files, not in the project folder. */
@@ -472,7 +482,7 @@ export class AppEngine {
       }
       let res: { target: string; commit: string | null; files: number };
       try {
-        res = await keepChanges(p.path, saved.worktree, message);
+        res = await keepChanges(p.path, saved.worktree, message, await this.vaultInside(p.path));
       } catch (err) {
         throw new AppError((err as Error).message, err instanceof KeepError ? 409 : 500);
       }
