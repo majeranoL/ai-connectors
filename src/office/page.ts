@@ -16,6 +16,8 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
     color-scheme: dark;
   }
   * { box-sizing: border-box; }
+  /* hidden always wins, even over a class that sets display. */
+  [hidden] { display: none !important; }
   body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
   header { display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-bottom: 1px solid var(--line); flex-wrap: wrap; background: #0a1318; }
   header h1 { font-size: 18px; margin: 0; letter-spacing: .2px; }
@@ -49,6 +51,8 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   .lbl.agent .sk { font-size: 10px; color: #9fd3c7; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .lbl.agent .ab { font-size: 10px; color: var(--muted); font-style: italic; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .labels.many .lbl.agent.helper:not(.working) .say { display: none; }
+  .lbl.agent .ab { display: none; }
+  .lbl.agent:hover .ab, .lbl.agent.picked .ab, .lbl.agent:focus-visible .ab { display: block; }
   .lbl.agent { pointer-events: auto; cursor: pointer; }
   .lbl.agent:hover { background: rgba(20, 32, 40, .96); }
   .lbl.agent:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -58,9 +62,9 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   .labels.compact .lbl.agent .md, .labels.compact .lbl.agent .sk, .labels.compact .lbl.agent .ab,
   .labels.compact .lbl.agent .say, .labels.compact .lbl.agent .mb { display: none; }
   .labels.compact .lbl.agent { min-width: 0; padding: 2px 7px; font-size: 11px; }
-  .notice { position: absolute; top: 12px; left: 12px; right: 330px; display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 10px;
+  .notice { position: absolute; bottom: 40px; left: 12px; right: 12px; max-width: 760px; display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 10px;
     background: rgba(40, 28, 8, .94); border: 1px solid #ffb52e; color: #ffe2a8; font-size: 13px; z-index: 3; }
-  @media (max-width: 760px) { .notice { right: 12px; top: 60px; } }
+    .stage.replaying .notice, .stage:has(.desk:not([hidden])) .notice { display: none; }
   .notice b { color: #ffd27a; display: block; }
   .notice .where { color: #e9c98c; font-size: 12px; margin-top: 2px; }
   .notice button { margin-left: auto; flex: none; }
@@ -104,7 +108,7 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   .pc { font-weight: 700; } .pc.ok { color: var(--ok); } .pc.warn { color: var(--warn); } .pc.high { color: var(--bad); }
   .mb { height: 5px; background: #26333d; border-radius: 3px; margin: 3px 0 2px; overflow: hidden; }
   .mb i { display: block; height: 100%; background: var(--ok); transition: width .6s; } .mb i.warn { background: var(--warn); } .mb i.high { background: var(--bad); }
-  .controls { position: absolute; top: 12px; right: 12px; display: flex; gap: 8px; }
+  .controls { position: absolute; top: 12px; right: 12px; display: flex; gap: 8px; z-index: 5; }
   .controls button { font: inherit; font-weight: 600; min-height: 38px; min-width: 38px; padding: 0 14px; border-radius: 10px; border: 1px solid #2a3a46; background: #111a21; color: var(--ink); cursor: pointer; }
   .controls button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .controls button.zoom { padding: 0; font-size: 20px; line-height: 1; }
@@ -268,16 +272,18 @@ ${OFFICE_SCENE}
     $("zoomIn").addEventListener("click", function () { scene.zoomBy(1.2); });
     $("zoomOut").addEventListener("click", function () { scene.zoomBy(1 / 1.2); });
     $("compact").addEventListener("click", function () { scene.setCompact(!scene.isCompact()); syncCompact(); });
-    $("askShow").addEventListener("click", function () { if (askId) { scene.focus(askId); openDesk(askId); } });
+    // Room for the desk panel on the left, on a stage wide enough to show both.
+    function panelRoom() { var st = $("stage"); return st && st.clientWidth > 760 ? 170 : 0; }
+    $("askShow").addEventListener("click", function () { if (askId) { scene.focus(askId, panelRoom()); openDesk(askId); } });
     $("desk").addEventListener("click", function (e) {
       var b = e.target.closest("button[data-act]"); if (!b) return;
       if (b.getAttribute("data-act") === "close") openDesk(null);
-      else if (deskId) scene.focus(deskId);
+      else if (deskId) scene.focus(deskId, panelRoom());
     });
-    $("desks").addEventListener("click", function (e) { var li = e.target.closest("li[data-id]"); if (li) { scene.focus(li.getAttribute("data-id")); openDesk(li.getAttribute("data-id")); } });
+    $("desks").addEventListener("click", function (e) { var li = e.target.closest("li[data-id]"); if (li) { scene.focus(li.getAttribute("data-id"), panelRoom()); openDesk(li.getAttribute("data-id")); } });
     $("desks").addEventListener("keydown", function (e) {
       var li = e.target.closest("li[data-id]");
-      if (li && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); scene.focus(li.getAttribute("data-id")); openDesk(li.getAttribute("data-id")); }
+      if (li && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); scene.focus(li.getAttribute("data-id"), panelRoom()); openDesk(li.getAttribute("data-id")); }
     });
     document.addEventListener("keydown", function (e) { if (e.key === "Escape" && deskId) openDesk(null); });
     $("replayOpen").addEventListener("click", startReplay);
@@ -379,7 +385,7 @@ ${OFFICE_SCENE}
     askId = askSeat(data.waiting, s, events, holder);
     if (askId && !agents[askId]) askId = holder;
     scene.update({
-      status: s.status, holder: holder, agents: agents, beats: beats, lastBy: lastFinished ? seatOf(lastFinished) : null,
+      run: s.id, status: s.status, holder: holder, agents: agents, beats: beats, lastBy: lastFinished ? seatOf(lastFinished) : null,
       trips: trips, tripBy: tripBy, waiting: askId ? { seat: askId, kind: data.waiting.kind } : null,
       phaseTitle: phase ? phase.name.charAt(0).toUpperCase() + phase.name.slice(1) + (s.round ? " · review round " + s.round : "") : "All phases done",
       phases: s.recipe.phases.map(function (p, i) { return { name: p.name, state: i < s.phaseIndex ? "past" : i === s.phaseIndex ? "now" : "next" }; })

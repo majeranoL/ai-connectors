@@ -66,7 +66,8 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       var p = proj(c, [x, y, z]); minx = Math.min(minx, p[0]); maxx = Math.max(maxx, p[0]); miny = Math.min(miny, p[1]); maxy = Math.max(maxy, p[1]);
     }); }); });
     var pad = 24;
-    var s = Math.min((w - pad * 2) / (maxx - minx), (h - pad * 2) / (maxy - miny)) * view.zoom;
+    // A tiny or hidden office (a tab not in view) must not give a negative scale.
+    var s = Math.max(0.001, Math.min((w - pad * 2) / (maxx - minx), (h - pad * 2) / (maxy - miny)) * view.zoom);
     c.s = s; c.ox = w / 2 - (minx + maxx) / 2 * s + view.panX; c.oy = h / 2 - (miny + maxy) / 2 * s + view.panY;
     return c;
   }
@@ -450,6 +451,8 @@ export const OFFICE_SCENE = String.raw`(function (root) {
   }
   function syncAnim(an, model, t, motion) {
     var trips = model.trips || 0;
+    // Another run: start from where it stands, with no walks or hand-offs left over from the last one.
+    if (model.run !== an.run) { an.run = model.run; an.trips = null; an.beats = null; an.walks = []; an.parts = []; an.holder = model.holder; an.from = null; }
     if (an.trips == null) an.trips = trips;
     else if (trips > an.trips) {
       an.trips = trips;
@@ -720,7 +723,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     var view = { yaw: DEF.yaw, pitch: DEF.pitch, zoom: DEF.zoom, panX: 0, panY: 0 };
     var model = { agents: {}, phases: [], beats: 0 }, an = newAnim(), w = 0, h = 0, dpr = 1;
     var motion = !(win.matchMedia && win.matchMedia("(prefers-reduced-motion: reduce)").matches);
-    var tags = {}, compact = false, autoCompact = true, goal = null;
+    var tags = {}, compact = false, autoCompact = true, goal = null, extraCount = 0;
     function pick(id) { if (id && opts.onPick) opts.onPick(id); }
     function tag(id, cls, html) {
       var el = doc.createElement("div"); el.className = "lbl " + cls; el.innerHTML = html; layer.appendChild(el); tags[id] = el;
@@ -740,6 +743,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       w = Math.max(1, r.width); h = Math.max(1, r.height); dpr = Math.min(2, win.devicePixelRatio || 1);
       canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
       canvas.style.width = w + "px"; canvas.style.height = h + "px";
+      autoSet();
     }
     // Drag turns the room; Shift-drag, or the right or middle button, moves it. A press that
     // hardly moves is a click, which opens the desk under it.
@@ -798,12 +802,14 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     }
     function reset() { goal = null; view.yaw = DEF.yaw; view.pitch = DEF.pitch; view.zoom = DEF.zoom; view.panX = 0; view.panY = 0; }
     // Glide in on one desk, keeping how the room is turned.
-    function focus(id) {
+    // dx moves the desk right of the middle, to clear a panel on the left.
+    function focus(id, dx) {
       var seat = layout(model.agents)[id];
       if (!seat) return false;
+      dx = dx || 0;
       var z = Math.max(view.zoom, 1.9), cam = makeCam({ yaw: view.yaw, pitch: view.pitch, zoom: z, panX: 0, panY: 0 }, w, h);
       var p = proj(cam, [seat.x, 1.0, -2.85 + seat.dz]);
-      goal = { zoom: z, panX: w / 2 - p[0], panY: h / 2 - p[1] };
+      goal = { zoom: z, panX: w / 2 + dx - p[0], panY: h / 2 - p[1] };
       if (!motion) { view.zoom = goal.zoom; view.panX = goal.panX; view.panY = goal.panY; goal = null; }
       return true;
     }
@@ -815,9 +821,11 @@ export const OFFICE_SCENE = String.raw`(function (root) {
         view.zoom = goal.zoom; view.panX = goal.panX; view.panY = goal.panY; goal = null;
       }
     }
-    // Short labels (name and usage only), for big teams. On by itself past four extra desks until you choose.
+    // Short labels (name and usage only), for big teams. On by itself past four extra desks, or in a small office, until you choose.
     function setCompact(on) { autoCompact = false; compact = !!on; layer.classList.toggle("compact", compact); }
     function isCompact() { return compact; }
+    // Short labels on their own for a big team or a small office, until you choose.
+    function autoSet() { if (autoCompact && layer) { compact = extraCount > 4 || w < 760; layer.classList.toggle("compact", compact); } }
     if (win.ResizeObserver) new win.ResizeObserver(size).observe(host); else win.addEventListener("resize", size);
     size();
     var raf = win.requestAnimationFrame ? win.requestAnimationFrame.bind(win) : function (f) { return win.setTimeout(function () { f(Date.now()); }, 33); };
@@ -828,15 +836,45 @@ export const OFFICE_SCENE = String.raw`(function (root) {
         ease();
         if (ctx) { ctx.setTransform(dpr, 0, 0, dpr, 0, 0); cam = draw(ctx, w, h, view, model, t, an, motion); }
         else cam = makeCam(view, w, h);
+        var desks = [], signs = [];
         Object.keys(ANCHORS).forEach(function (id) {
           if (!tags[id]) return;
           var p = proj(cam, (an.at && an.at[id]) || ANCHORS[id]);
+          if (tags[id].classList.contains("agent") && !tags[id].hidden) { desks.push({ id: id, x: p[0], y: p[1] }); return; }
           tags[id].style.transform = "translate(" + p[0].toFixed(1) + "px," + p[1].toFixed(1) + "px) translate(-50%,-100%)";
+          if (!tags[id].hidden) signs.push({ id: id, x: p[0], y: p[1] });
+        });
+        unstack(desks, signs).forEach(function (d) {
+          tags[d.id].style.transform = "translate(" + d.x.toFixed(1) + "px," + d.y.toFixed(1) + "px) translate(-50%,-100%)";
         });
       }
       raf(frame);
     }
     raf(frame);
+    // Desk tags that would cover each other or a sign: the one nearer the front stays, the one behind moves up.
+    function unstack(desks, signs) {
+      var placed = [], gap = 4;
+      (signs || []).forEach(function (d) {
+        var el = tags[d.id], bw = el.offsetWidth || 0, bh = el.offsetHeight || 0;
+        if (bw && bh) placed.push({ x0: d.x - bw / 2, x1: d.x + bw / 2, y0: d.y - bh, y1: d.y });
+      });
+      desks.sort(function (a, b) { return b.y - a.y; });
+      desks.forEach(function (d) {
+        var el = tags[d.id], bw = el.offsetWidth || 0, bh = el.offsetHeight || 0;
+        if (!bw || !bh) return;
+        for (var tries = 0; tries < 24; tries++) {
+          var hit = null;
+          for (var i = 0; i < placed.length; i++) {
+            var b = placed[i];
+            if (d.x - bw / 2 < b.x1 + gap && d.x + bw / 2 > b.x0 - gap && d.y - bh < b.y1 + gap && d.y > b.y0 - gap) { hit = b; break; }
+          }
+          if (!hit) break;
+          d.y = hit.y0 - gap;
+        }
+        placed.push({ x0: d.x - bw / 2, x1: d.x + bw / 2, y0: d.y - bh, y1: d.y });
+      });
+      return desks;
+    }
     function meta(st) {
       var bits = [st.role, st.git ? "handles git" : null, st.model].filter(Boolean), out = bits.length ? '<div class="md">' + esc(bits.join(" · ")) + "</div>" : "";
       var sk = st.skills || [];
@@ -848,7 +886,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       model = m || model;
       var seats = layout(model.agents), extra = extraSeats(seats), askId = model.waiting && model.waiting.seat;
       layer.classList.toggle("many", extra.length > 4);
-      if (autoCompact) { compact = extra.length > 4; layer.classList.toggle("compact", compact); }
+      extraCount = extra.length; autoSet();
       Object.keys(tags).forEach(function (id) { if (id.indexOf("#") > 0 && !seats[id]) { tags[id].hidden = true; delete ANCHORS[id]; } });
       extra.forEach(function (id) {
         var st = model.agents[id], seat = seats[id];

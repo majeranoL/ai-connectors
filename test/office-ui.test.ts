@@ -45,6 +45,23 @@ const base = { status: "running", holder: "claude", beats: 0, trips: 0, agents, 
 const view = () => ({ yaw: 0.62, pitch: 0.68, zoom: 1, panX: 0, panY: 0 });
 
 describe("office: walking to the brain", () => {
+  it("starts no walk when you switch to another run that saved more", () => {
+    const scene = load();
+    const an = scene.newAnim();
+    scene.draw(recorder().ctx, 900, 600, view(), { ...base, run: "a", trips: 1, tripBy: "codex" }, 0, an, true);
+    scene.draw(recorder().ctx, 900, 600, view(), { ...base, run: "b", trips: 3, tripBy: "claude#2" }, 1, an, true);
+    expect(an.walks).toEqual([]);
+    // Within the same run, a new save still walks.
+    scene.draw(recorder().ctx, 900, 600, view(), { ...base, run: "b", trips: 4, tripBy: "claude#2" }, 2, an, true);
+    expect(an.walks.map((w) => w.seat)).toEqual(["claude#2"]);
+  });
+
+  it("keeps a hidden or tiny office from drawing at a negative size", () => {
+    const scene = load();
+    expect(scene.makeCam(view(), 0, 0).s).toBeGreaterThan(0);
+    expect(() => scene.draw(recorder().ctx, 1, 1, view(), base, 0, scene.newAnim(), true)).not.toThrow();
+  });
+
   it("walks the desk that saved a lesson or decision to the brain and back, with its chair empty meanwhile", () => {
     const scene = load();
     const an = scene.newAnim();
