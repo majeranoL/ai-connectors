@@ -70,7 +70,8 @@ describe("keeping a run's changes", () => {
     const err = await keepChanges(repo, wt, "keep").catch((e: unknown) => e);
     expect(err).toBeInstanceOf(KeepError);
     expect((err as Error).message).toContain("clash");
-    expect(readFileSync(join(repo, "README.md"), "utf8")).toBe("# yours\n");
+    // Git on Windows may check the file back out with CRLF line endings.
+    expect(readFileSync(join(repo, "README.md"), "utf8").replace(/\r\n/g, "\n")).toBe("# yours\n");
     expect(git(repo, "status", "--porcelain", "--untracked-files=no")).toBe("");
     expect(git(repo, "branch", "--list", wt.branch)).toContain(wt.branch);
   });
