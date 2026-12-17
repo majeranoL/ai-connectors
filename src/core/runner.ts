@@ -14,7 +14,8 @@ import {
   hasCommits,
   removePartWorktree,
 } from "./git.js";
-import { agentLabel, buildPrompt, type PromptContext } from "./prompts.js";
+import { agentLabel, buildPrompt, type Profile, type PromptContext } from "./prompts.js";
+import { findSkills, skillsForPrompt, type Skill } from "./skills.js";
 import type { Phase, Recipe, TeamRole } from "./recipe.js";
 import { BACKUP_WORDS, deskModelFor, deskName, isReviewed, membersFor, pickMember, ROLE_WORDS, roleFor, type TeamDesk } from "./team.js";
 import {
@@ -44,6 +45,8 @@ export interface RunnerOptions {
   now?: () => Date;
   /** Stop the run: the agents' programs end and the run pauses where it was, ready to resume. */
   signal?: AbortSignal;
+  /** Where to look for the person's own skills (~/.claude/skills and the like). Defaults to the home folder. */
+  home?: string;
 }
 
 /** Why a run paused when you stopped it. Chat replies say it as "I had to stop: you stopped it." */
@@ -426,6 +429,26 @@ export class Runner {
     return { desks: [lead, ...others], ...(swap ? { swap } : {}) };
   }
 
+  private skillCache: Skill[] | null = null;
+
+  /** What the person said this member or agent does, and the text of the skills they picked for it. */
+  private profileFor(state: RunState, agent: AgentName, name: string | undefined): Profile | null {
+    const member = name ? state.recipe.team?.members.find((m) => m.name === name) : undefined;
+    const own = member ?? state.recipe.agents[agent];
+    const picked = own.skills ?? [];
+    const about = own.about ?? null;
+    if (!about && !picked.length) return null;
+    if (picked.length && !this.skillCache) {
+      try {
+        this.skillCache = findSkills(this.opts.repoDir, this.opts.home);
+      } catch {
+        this.skillCache = [];
+      }
+    }
+    const { skills, missing } = picked.length ? skillsForPrompt(picked, this.skillCache ?? []) : { skills: [], missing: [] };
+    return { about, skills, missing };
+  }
+
   /** One agent at one desk does one step: call the CLI, keep its session, count usage, retry once on a bad answer. */
   private async attempt(
     state: RunState,
@@ -460,6 +483,7 @@ export class Runner {
         worker: desk.worker,
         subagents: state.recipe.agents[agent].subagents === true,
         splitInto: phase.kind === "plan" && !isReview ? this.splitInto(state) : null,
+        profile: this.profileFor(state, agent, desk.name),
         ...desk.extra,
       });
       const outcome = await this.opts.adapters[agent].run({
@@ -1088,6 +1112,7 @@ export class Runner {
     const brain = new Brain(this.opts.repoDir, state.recipe.brain);
     await brain.writeRun(state);
     await brain.writeOffice(await this.store.list());
+    await brain.writeTeam(state.recipe).catch(() => undefined);
   }
 
   private async emit(state: RunState, ev: NewRunEvent): Promise<void> {

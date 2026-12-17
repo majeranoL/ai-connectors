@@ -680,7 +680,13 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       raf(frame);
     }
     raf(frame);
-    function meta(st) { var bits = [st.role, st.model].filter(Boolean); return bits.length ? '<div class="md">' + esc(bits.join(" · ")) + "</div>" : ""; }
+    function meta(st) {
+      var bits = [st.role, st.model].filter(Boolean), out = bits.length ? '<div class="md">' + esc(bits.join(" · ")) + "</div>" : "";
+      var sk = st.skills || [];
+      if (sk.length) out += '<div class="sk" title="Skills: ' + esc(sk.join(", ")) + '">Skills: ' + esc(sk.slice(0, 3).join(", ")) + (sk.length > 3 ? " +" + (sk.length - 3) : "") + "</div>";
+      if (st.about) out += '<div class="ab" title="' + esc(st.about) + '">' + esc(st.about) + "</div>";
+      return out;
+    }
     function update(m) {
       model = m || model;
       var seats = layout(model.agents), extra = extraSeats(seats);

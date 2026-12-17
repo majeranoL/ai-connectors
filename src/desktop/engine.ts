@@ -9,6 +9,7 @@ import { syncAgentFiles } from "../core/agentfiles.js";
 import { Brain, stripFrontmatter } from "../core/brain.js";
 import { CLAUDE_ALIASES, CODEX_SHORT_NAMES } from "../core/models.js";
 import { teamFromAgents, teamNotes } from "../core/team.js";
+import { findSkills } from "../core/skills.js";
 import { describeDisagreement } from "../core/memory.js";
 import { FolderError, folderPlaces, listFolder, searchFolders, type FolderEntry, type FolderListing, type FolderPlace } from "../core/folders.js";
 import { findTools, freshWindowsPath, type ToolStatus } from "../core/tools.js";
@@ -193,6 +194,8 @@ export class AppEngine {
       desks: deskList(recipe),
       teamNotes: recipe.team ? teamNotes(recipe) : [],
       fromAgents: teamFromAgents(recipe),
+      // Skills on this computer that the agents and members can be given.
+      skills: safeSkills(p.path, this.opts.home),
       models: { claude: [...CLAUDE_ALIASES], codex: Object.keys(CODEX_SHORT_NAMES) },
     };
   }
@@ -210,6 +213,8 @@ export class AppEngine {
       throw new AppError((err as Error).message);
     }
     await writeFile(join(p.path, RECIPE_FILE), recipeToYaml(parsed.data));
+    // Who does what goes into the vault too, so it sits beside the memory.
+    await new Brain(p.path, parsed.data.brain).writeTeam(parsed.data).catch(() => undefined);
     return this.settings(id);
   }
 
@@ -349,7 +354,7 @@ export class AppEngine {
     } catch (err) {
       throw new AppError((err as Error).message);
     }
-    return this.launch(id, (onEvent, signal) => new Runner({ repoDir: p.path, adapters: this.adaptersFor(recipe), onEvent, signal }).start(task, recipe));
+    return this.launch(id, (onEvent, signal) => new Runner({ repoDir: p.path, home: this.opts.home, adapters: this.adaptersFor(recipe), onEvent, signal }).start(task, recipe));
   }
 
   /** Pick up a paused, failed or stopped run. */
@@ -363,7 +368,7 @@ export class AppEngine {
     if (!saved) throw new AppError("That run isn't in this project.", 404);
     if (pick !== undefined && (!saved.plans || pick < 1 || pick > saved.plans.length)) throw new AppError("That plan isn't one of the ones waiting.");
     return this.launch(id, (onEvent, signal) =>
-      new Runner({ repoDir: p.path, adapters: this.adaptersFor(saved.recipe), onEvent, signal }).resume(target, { extraRounds, pick }),
+      new Runner({ repoDir: p.path, home: this.opts.home, adapters: this.adaptersFor(saved.recipe), onEvent, signal }).resume(target, { extraRounds, pick }),
     );
   }
 
@@ -384,7 +389,7 @@ export class AppEngine {
       return { run: res.run ?? run, conversation: res.conversation };
     }
     const res = await this.launch(id, (onEvent, signal) =>
-      new Runner({ repoDir: p.path, adapters: this.adaptersFor(saved.recipe), onEvent, signal }).resume(run, text ? { feedback: text } : { approve: true }),
+      new Runner({ repoDir: p.path, home: this.opts.home, adapters: this.adaptersFor(saved.recipe), onEvent, signal }).resume(run, text ? { feedback: text } : { approve: true }),
     );
     return { run: res.run, conversation: null };
   }
@@ -511,7 +516,7 @@ export class AppEngine {
     if (rememberRequest(text)) {
       this.busy.add(id);
       try {
-        const res = await chatTurn(text, { repoDir: p.path, recipe, adapters: this.adaptersFor(recipe), conversation: conversation ?? null });
+        const res = await chatTurn(text, { repoDir: p.path, home: this.opts.home, recipe, adapters: this.adaptersFor(recipe), conversation: conversation ?? null });
         return { conversation: res.conversation.id, run: null };
       } finally {
         this.busy.delete(id);
@@ -521,6 +526,7 @@ export class AppEngine {
     const result = await this.launch(id, (onEvent, signal) =>
       chatTurn(text, {
         repoDir: p.path,
+        home: this.opts.home,
         recipe,
         adapters: this.adaptersFor(recipe),
         conversation: conversation ?? null,
@@ -615,6 +621,14 @@ function countLines(text: string): number {
  * Is this folder ai-connectors' own source code? Easy to add by mistake right after cloning it,
  * and a task there changes ai-connectors itself, so the app says so.
  */
+function safeSkills(repoDir: string, home: string | undefined) {
+  try {
+    return findSkills(repoDir, home).map((s) => ({ name: s.name, description: s.description, from: s.from }));
+  } catch {
+    return [];
+  }
+}
+
 export function isAppSource(dir: string): boolean {
   try {
     return (JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as { name?: unknown }).name === "ai-connectors";

@@ -18,7 +18,7 @@ import {
   type MemoryLine,
   type SearchHit,
 } from "./memory.js";
-import type { BrainSettings } from "./recipe.js";
+import type { BrainSettings, Recipe } from "./recipe.js";
 import type { ReviewReport, Role, WorkReport } from "./schemas.js";
 import { STATE_DIR, type RunState } from "./store.js";
 
@@ -30,6 +30,7 @@ import { STATE_DIR, type RunState } from "./store.js";
  *     Memory/*.md               notes you write; every agent reads them before each step
  *     Memory/Lessons.md         lessons the agents (or you) saved for next time
  *     Decisions.md              decisions the agents made, across runs; agents read the latest
+ *     Team.md                   who works here: each agent or member, its model, roles, skills and what it does
  *     Runs/<run>/Baton.md       the current baton for a run
  *     Runs/<run>/Plan.md        the plan, once there is one
  *     Runs/<run>/Steps/*.md     one note per step, linked from the baton
@@ -358,6 +359,38 @@ export class Brain {
     }
   }
 
+  /** Team.md: each agent or team member, its model and roles, the skills it was given and what it does, in your words. */
+  async writeTeam(recipe: Recipe): Promise<void> {
+    const cell = (v: string) => v.replace(/\|/g, "/").replace(/\r?\n/g, " ");
+    const rows: string[] = [];
+    if (recipe.team) {
+      for (const m of recipe.team.members) {
+        rows.push(`| ${cell(m.name)} | ${m.cli === "claude" ? "Claude Code" : "Codex"} | ${cell(m.model ?? "default")} | ${m.roles.join(", ") || "none"} | ${cell(m.skills.join(", ") || "none")} | ${cell(m.about ?? "")} |`);
+      }
+    } else {
+      for (const agent of ["claude", "codex"] as const) {
+        const a = recipe.agents[agent];
+        const does = recipe.phases.filter((p) => p.author === agent || p.reviewer === agent).map((p) => `${p.author === agent ? "does" : "reviews"} ${p.name}`);
+        rows.push(`| ${agent === "claude" ? "Claude" : "Codex"} | ${agent === "claude" ? "Claude Code" : "Codex"} | ${cell(a.model ?? "default")} | ${does.join(", ") || "none"} | ${cell(a.skills.join(", ") || "none")} | ${cell(a.about ?? "")} |`);
+      }
+    }
+    const body = [
+      "# Team",
+      "",
+      recipe.team
+        ? "Who works on this project. Each member gets its skills and its \"what it does\" in its instructions before every step."
+        : "Claude and Codex share the work. Each gets its skills and its \"what it does\" in its instructions before every step.",
+      "Change these on the Team page, or on Agents and models when there is no team.",
+      "",
+      "| Who | CLI | Model | Roles | Skills | What it does |",
+      "| --- | --- | --- | --- | --- | --- |",
+      ...rows,
+      "",
+    ].join("\n");
+    await mkdir(this.baseDir, { recursive: true });
+    await writeFile(join(this.baseDir, "Team.md"), note({ tags: ["ai-office", "team"] }, body));
+  }
+
   async writeOffice(runs: RunState[]): Promise<void> {
     const rows = runs.map((r) => {
       const cost = r.cost.claude.usd ? ` · $${r.cost.claude.usd.toFixed(2)} Claude` : "";
@@ -367,7 +400,7 @@ export class Brain {
       "# AI Office",
       "",
       "Every run Claude and Codex worked on. Open a baton to see what was decided and what is still open.",
-      `Shared memory lives in ${this.link("Memory/Conventions", "Memory")}; agent decisions collect in ${this.link("Decisions")}.`,
+      `Shared memory lives in ${this.link("Memory/Conventions", "Memory")}; agent decisions collect in ${this.link("Decisions")}; who does what is in ${this.link("Team")}.`,
       "",
       "| Run | Status | Phase | Last agent | Steps |",
       "| --- | --- | --- | --- | --- |",

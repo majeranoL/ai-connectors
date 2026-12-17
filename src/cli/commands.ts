@@ -11,6 +11,7 @@ import { Brain, CONVENTIONS_FILE, LESSONS_FILE } from "../core/brain.js";
 import { describeDisagreement } from "../core/memory.js";
 import { gitRoot, hasCommits } from "../core/git.js";
 import { installSteps } from "../core/tools.js";
+import { findSkills, skillDirs } from "../core/skills.js";
 import { checkModels, defaultRecipe, loadRecipe, parseRecipe, RECIPE_FILE, RecipeError, recipeToYaml, type Recipe, type Team, type TeamMember, type TeamRole } from "../core/recipe.js";
 import { BACKUP_WORDS, describeTeam, deskName, membersFor, phasesForTeam, teamDesks, teamFromAgents, teamNotes, withoutTeam } from "../core/team.js";
 import { deskModel, isKnownModel, modelLabel } from "../core/models.js";
@@ -651,7 +652,7 @@ function parseMember(spec: string): TeamMember {
     throw new RecipeError(`"${spec}" should read name:cli:model:roles, like "Opus planner:claude:opus:plan,review".`);
   }
   const [name, cli, model, roles] = bits as [string, string, string, string];
-  return { name: name.trim(), cli: parseCli(cli.trim()), model: model.trim() === "default" || !model.trim() ? null : model.trim(), roles: parseRoles(roles) };
+  return { name: name.trim(), cli: parseCli(cli.trim()), model: model.trim() === "default" || !model.trim() ? null : model.trim(), roles: parseRoles(roles), skills: [], about: null };
 }
 
 function findMember(team: Team, name: string | undefined): TeamMember {
@@ -680,7 +681,7 @@ export async function teamCommand(
   cwd: string,
   action: string | undefined,
   args: string[],
-  opts: { cli?: string; model?: string; roles?: string },
+  opts: { cli?: string; model?: string; roles?: string; skills?: string; about?: string },
   print: Print,
 ): Promise<void> {
   const repoDir = await repoDirFor(cwd);
@@ -692,6 +693,10 @@ export async function teamCommand(
       return;
     }
     for (const line of describeTeam(r.team)) print(`  ${line}`);
+    for (const m of r.team.members) {
+      if (m.skills.length) print(`  ${m.name} skills: ${m.skills.join(", ")}`);
+      if (m.about) print(`  ${m.name} does: ${m.about}`);
+    }
     print(`Plans: ${r.team.mergePlans === "auto" ? "merged by the lead planner" : "you pick one"}. At most ${r.team.maxAtOnce} at once on one step.`);
     for (const note of teamNotes(r)) print(`note ${note}`);
   };
@@ -728,7 +733,14 @@ export async function teamCommand(
         const team = needTeam(r);
         const name = args.join(" ").trim();
         if (!name) throw new RecipeError('Name the new member: ai-connectors team add "Opus planner" --cli claude --model opus --roles plan,review');
-        team.members.push({ name, cli: parseCli(opts.cli), model: !opts.model || opts.model === "default" ? null : opts.model, roles: parseRoles(opts.roles) });
+        team.members.push({
+          name,
+          cli: parseCli(opts.cli),
+          model: !opts.model || opts.model === "default" ? null : opts.model,
+          roles: parseRoles(opts.roles),
+          skills: opts.skills ? opts.skills.split(",").map((s: string) => s.trim()).filter(Boolean) : [],
+          about: opts.about?.trim() || null,
+        });
         return `Added ${name}.`;
       });
     case "remove":
@@ -753,6 +765,25 @@ export async function teamCommand(
         const m = findMember(needTeam(r), args.slice(0, -1).join(" "));
         m.roles = parseRoles(args.at(-1));
         return `${m.name} now does: ${m.roles.join(", ")}.`;
+      });
+    case "skills":
+      return done((r) => {
+        const m = findMember(needTeam(r), args.slice(0, -1).join(" "));
+        const list = args.at(-1);
+        if (!list) throw new RecipeError('Say the member and the skills: ai-connectors team skills "Opus planner" review-checklist,db-migrations');
+        m.skills = list === "none" ? [] : [...new Set(list.split(",").map((x) => x.trim()).filter(Boolean))];
+        const known = new Set(findSkills(repoDir).map((k) => k.name));
+        const unknown = m.skills.filter((k) => !known.has(k));
+        return `${m.name} now has ${m.skills.length ? `these skills: ${m.skills.join(", ")}` : "no skills"}.` +
+          (unknown.length ? ` Not found on this computer yet: ${unknown.join(", ")}. See \`ai-connectors skills\`.` : "");
+      });
+    case "about":
+      return done((r) => {
+        const m = findMember(needTeam(r), args.slice(0, -1).join(" "));
+        const text = args.at(-1)?.trim();
+        if (!text) throw new RecipeError('Say the member and what it does: ai-connectors team about "Opus planner" "Plans the database work. Leaves payments alone."');
+        m.about = text === "none" ? null : text.slice(0, 600);
+        return m.about ? `${m.name}: ${m.about}` : `Cleared what ${m.name} does.`;
       });
     case "lead":
       return done((r) => {
@@ -918,4 +949,19 @@ export async function memoryCommand(
     default:
       throw new RecipeError(`Unknown memory action "${action}". Use show, add, search, history, undo or sync.`);
   }
+}
+
+/** `ai-connectors skills`: the skills this project's agents and members can be given. */
+export async function skillsCommand(cwd: string, print: Print, home?: string): Promise<void> {
+  const repoDir = await repoDirFor(cwd);
+  const found = findSkills(repoDir, home);
+  if (!found.length) {
+    print("No skills found yet. A skill is a folder with a SKILL.md file in:");
+    for (const { dir } of skillDirs(repoDir, home)) print(`  ${dir}`);
+    return;
+  }
+  for (const s of found) print(`${s.name}  (${s.from})${s.description ? `: ${s.description}` : ""}`);
+  print("");
+  print('Give one to a team member:  ai-connectors team add "Opus planner" --cli claude --roles plan --skills ' + (found[0]?.name ?? "name"));
+  print("Or tick them on the Team page, or on Agents and models, in the app.");
 }

@@ -75,12 +75,12 @@ export function teamFromAgents(recipe: Recipe): Team {
     if (!roles.size) continue;
     const a = recipe.agents[agent];
     const name = agentLabel(agent);
-    members.push({ name, cli: agent, model: a.model, roles: [...roles] });
+    members.push({ name, cli: agent, model: a.model, roles: [...roles], skills: [...a.skills], about: a.about });
     if (roles.has("plan") && !leadPlanner) leadPlanner = name;
     const helperRoles = [...roles].filter((r) => r === "review" || r === "code");
     if (!helperRoles.length) continue;
     for (let w = 2; w <= 1 + a.helpers; w++) {
-      members.push({ name: agentLabel(agent, w), cli: agent, model: deskModel(a, w), roles: helperRoles });
+      members.push({ name: agentLabel(agent, w), cli: agent, model: deskModel(a, w), roles: helperRoles, skills: [...a.skills], about: a.about });
     }
   }
   return { members, leadPlanner, mergePlans: "auto", maxAtOnce: 4, backups: {} };

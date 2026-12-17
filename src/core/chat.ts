@@ -23,6 +23,8 @@ export interface ChatOptions {
   /** Stops the work: the agents' programs end and the run pauses, so "go on" picks it up. */
   signal?: AbortSignal;
   now?: () => Date;
+  /** Where to look for the person's own skills. Defaults to the home folder. */
+  home?: string;
 }
 
 export interface ChatResult {
@@ -214,6 +216,7 @@ export async function chatTurn(message: string, opts: ChatOptions): Promise<Chat
     repoDir: opts.repoDir,
     adapters: opts.adapters,
     now,
+    ...(opts.home ? { home: opts.home } : {}),
     ...(opts.signal ? { signal: opts.signal } : {}),
     onEvent: (e) => {
       events.push(e);

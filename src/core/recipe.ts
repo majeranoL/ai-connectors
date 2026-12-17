@@ -28,6 +28,14 @@ export const Phase = z
   .strict();
 export type Phase = z.infer<typeof Phase>;
 
+/** What an agent or team member is for: its skills (by name) and, in your words, what it does or may do. */
+const Profile = {
+  /** Skills it has, by name: folders with a SKILL.md in ~/.claude/skills, ~/.codex/skills or the project's .claude/skills. */
+  skills: z.array(z.string().trim().min(1).max(80)).max(12).default([]),
+  /** What it does, or may do, in your words. Goes into its prompt. */
+  about: z.string().trim().max(600).nullable().default(null),
+};
+
 export const AgentSettings = z
   .object({
     /** Model for this agent's lead desk, passed to the CLI's --model. null uses the CLI's default. */
@@ -54,6 +62,7 @@ export const AgentSettings = z
      * They run inside the agent's step, so the office can't show them at a desk.
      */
     subagents: z.boolean().nullable().default(null),
+    ...Profile,
   })
   .strict();
 export type AgentSettings = z.infer<typeof AgentSettings>;
@@ -117,6 +126,7 @@ export const TeamMember = z
     /** Passed to the CLI's --model. null uses the CLI's default. */
     model: z.string().nullable().default(null),
     roles: z.array(TeamRole).min(1),
+    ...Profile,
   })
   .strict();
 export type TeamMember = z.infer<typeof TeamMember>;

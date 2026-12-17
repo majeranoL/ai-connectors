@@ -14,6 +14,8 @@ export const APP_PAGE = String.raw`<!doctype html>
   }
   * { box-sizing: border-box; }
   html, body { height: 100%; }
+  /* hidden always wins, even over a class that sets display. */
+  [hidden] { display: none !important; }
   body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); display: flex; }
   button, input, select, textarea { font: inherit; color: inherit; }
   button { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; cursor: pointer; }
@@ -56,6 +58,16 @@ export const APP_PAGE = String.raw`<!doctype html>
   .grid { display: grid; grid-template-columns: 190px 1fr; gap: 8px 14px; align-items: center; }
   .grid label { color: var(--muted); }
   .sides { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .profile { grid-column: 1 / -1; display: grid; gap: 8px; margin-top: 6px; }
+  .profile > label { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
+  .profile textarea { min-height: 44px; }
+  .skillpick { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12.5px; }
+  .skillpick .lbl { color: var(--muted); margin-right: 2px; }
+  .skillpick .chip { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px 3px 7px; cursor: pointer; }
+  .skillpick .chip:has(input:checked) { border-color: #3d6b86; background: #10232e; }
+  .skillpick .chip.gone { opacity: .7; text-decoration: line-through; }
+  .skillpick .help { margin: 0; }
+  tr.memmore td { padding-top: 0; border-top: none; }
   .side h2 .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
   .claude .dot { background: var(--claude); } .codex .dot { background: var(--codex); }
   table { border-collapse: collapse; width: 100%; }
@@ -148,10 +160,10 @@ export const APP_PAGE = String.raw`<!doctype html>
   .folders .none { color: var(--muted); cursor: default; justify-content: center; }
   .folders .none:hover { background: transparent; }
   .flow { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; margin-bottom: 12px; }
-  .steps { display: flex; gap: 6px; list-style: none; margin: 0; padding: 0; flex-wrap: wrap; }
-  .steps li { border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; color: var(--muted); font-size: 13px; }
-  .steps li b { color: var(--ink); margin-right: 4px; }
-  .steps li.on { border-color: var(--accent); color: var(--ink); background: var(--panel2); }
+  .flowsteps { display: flex; gap: 6px; list-style: none; margin: 0; padding: 0; flex-wrap: wrap; }
+  .flowsteps li { border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; color: var(--muted); font-size: 13px; }
+  .flowsteps li b { color: var(--ink); margin-right: 4px; }
+  .flowsteps li.on { border-color: var(--accent); color: var(--ink); background: var(--panel2); }
   .vaultbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px; color: var(--muted); margin-left: auto; }
   .vaultbar code { color: var(--ink); max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; vertical-align: bottom; }
   .vaultbar a { color: var(--accent); }
@@ -213,7 +225,7 @@ export const APP_PAGE = String.raw`<!doctype html>
 
   <section id="view-office" class="view">
     <div id="isapp" class="banner bad" hidden>
-      <div style="flex:1"><b>This folder is ai-connectors' own code.</b> Tasks here would change ai-connectors itself. To work on your own project, add its folder instead.</div>
+      <div style="flex:1"><b>This folder is ai-connectors' own code.</b> Its package.json is named ai-connectors, so tasks here would change ai-connectors itself. To work on your own project, add its folder instead.</div>
       <button id="isapp-pick" type="button">Choose another folder</button>
       <button id="isapp-remove" type="button">Remove from the list</button>
     </div>
@@ -222,7 +234,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       <button id="dosetup" class="primary">Set it up</button>
     </div>
     <div class="flow">
-      <ol class="steps" aria-label="How it works">
+      <ol class="flowsteps" aria-label="How it works">
         <li id="fl-1"><b>1</b>Ask in the chat</li>
         <li id="fl-2"><b>2</b>Approve the plan</li>
         <li id="fl-3"><b>3</b>Keep or throw away the changes</li>
@@ -270,7 +282,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   <section id="view-team" class="view">
     <div class="card">
       <h2>Your team</h2>
-      <p class="help">Give each member a name, the CLI that runs it, a model and what it does. Everyone with a role works on that role's steps at the same time: planners each write a plan, then the lead planner merges them; reviewers each check the work; coders share a build that splits into parts.</p>
+      <p class="help">Give each member a name, the CLI that runs it, a model and what it does. Under each one, say in your own words what it does and may do, and tick the skills it should use: both go into its instructions and into the vault. Everyone with a role works on that role's steps at the same time: planners each write a plan, then the lead planner merges them; reviewers each check the work; coders share a build that splits into parts.</p>
       <div id="noteam" class="help" hidden>No team yet, so Claude and Codex share the work the classic way. Start from your current agents, or add members one by one.</div>
       <table><thead><tr><th>Name</th><th>CLI</th><th>Model</th><th>Plans</th><th>Codes</th><th>Reviews</th><th>Answers</th><th></th></tr></thead><tbody id="members"></tbody></table>
       <div class="row" style="margin-top:10px">
@@ -885,8 +897,29 @@ export const APP_PAGE = String.raw`<!doctype html>
         '<label for="' + a + '-h2">' + NAMES[a] + ' 2 model</label><input id="' + a + '-h2" list="models-' + a + '" value="' + esc(hm[0] || "") + '" placeholder="Same as the lead">' +
         '<label for="' + a + '-h3">' + NAMES[a] + ' 3 model</label><input id="' + a + '-h3" list="models-' + a + '" value="' + esc(hm[1] || "") + '" placeholder="Same as the lead">' +
         '<label for="' + a + '-sub">Its own subagents</label><select id="' + a + '-sub"><option value=""' + (sub === "" ? " selected" : "") + '>The CLI decides</option><option value="on"' + (sub === "on" ? " selected" : "") + '>Allowed</option><option value="off"' + (sub === "off" ? " selected" : "") + ">Off</option></select>" +
+        profileHtml(s, a + "-profile") +
         "</div></div>";
     }).join("");
+  }
+  // What an agent or member does, and the skills it has: shared by the Agents and Team pages.
+  function profileHtml(p, id) {
+    var all = (settings && settings.skills) || [], picked = (p && p.skills) || [];
+    var names = all.map(function (k) { return k.name; });
+    var chips = all.map(function (k) {
+      return '<label class="chip" title="' + esc((k.description || "No description") + " (from " + k.from + ")") + '"><input type="checkbox" data-skill="' + esc(k.name) + '"' + (picked.indexOf(k.name) >= 0 ? " checked" : "") + "> " + esc(k.name) + "</label>";
+    }).concat(picked.filter(function (n) { return names.indexOf(n) < 0; }).map(function (n) {
+      return '<label class="chip gone" title="Not found on this computer"><input type="checkbox" data-skill="' + esc(n) + '" checked> ' + esc(n) + "</label>";
+    }));
+    return '<div class="profile" id="' + esc(id) + '"><label>What it does and may do<textarea data-k="about" maxlength="600" placeholder="For example: Plans the database changes and writes the migrations. Leaves the payment code alone.">' + esc((p && p.about) || "") + "</textarea></label>" +
+      '<div class="skillpick"><span class="lbl">Skills</span>' + (chips.length ? chips.join("") :
+        '<span class="help">No skills found yet. A skill is a folder with a SKILL.md file in ~/.claude/skills, ~/.codex/skills or this project\'s .claude/skills.</span>') + "</div></div>";
+  }
+  function readProfile(box) {
+    if (!box) return { about: null, skills: [] };
+    return {
+      about: blank(box.querySelector("[data-k=about]").value),
+      skills: Array.prototype.filter.call(box.querySelectorAll("[data-skill]"), function (c) { return c.checked; }).map(function (c) { return c.getAttribute("data-skill"); })
+    };
   }
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
   function blank(v) { v = String(v || "").trim(); return v ? v : null; }
@@ -907,6 +940,8 @@ export const APP_PAGE = String.raw`<!doctype html>
       while (hm.length && hm[hm.length - 1] === null) hm.pop();
       s.helperModels = hm;
       s.subagents = sub === "on" ? true : sub === "off" ? false : null;
+      var pr = readProfile($(a + "-profile"));
+      s.about = pr.about; s.skills = pr.skills;
     });
     save(r, "agentsmsg");
   });
@@ -986,16 +1021,24 @@ export const APP_PAGE = String.raw`<!doctype html>
       '<td><select data-k="cli" aria-label="CLI"><option value="claude"' + (cli === "claude" ? " selected" : "") + '>Claude Code</option><option value="codex"' + (cli === "codex" ? " selected" : "") + ">Codex</option></select></td>" +
       '<td><input data-k="model" list="models-' + cli + '" value="' + esc(m.model || "") + '" placeholder="The CLI\'s default" aria-label="Model"></td>' +
       ROLES.map(function (r) { return '<td><input type="checkbox" data-role="' + r + '"' + (m.roles.indexOf(r) >= 0 ? " checked" : "") + ' aria-label="' + r + '"></td>'; }).join("") +
-      '<td><button type="button" data-drop>Remove</button></td></tr>';
+      '<td><button type="button" data-drop>Remove</button></td></tr>' +
+      '<tr class="memmore" data-more="' + i + '"><td colspan="8">' + profileHtml(m, "member-" + i) + "</td></tr>";
   }
   function readMembers() {
-    return Array.prototype.map.call($("members").querySelectorAll("tr"), function (tr) {
+    return Array.prototype.map.call($("members").querySelectorAll("tr[data-i]"), function (tr) {
       var q = function (k) { return tr.querySelector("[data-k=" + k + "]"); };
+      var pr = readProfile(tr.nextElementSibling && tr.nextElementSibling.classList.contains("memmore") ? tr.nextElementSibling : null);
       return {
         name: q("name").value.trim(), cli: q("cli").value, model: blank(q("model").value),
-        roles: ROLES.filter(function (r) { return tr.querySelector("[data-role=" + r + "]").checked; })
+        roles: ROLES.filter(function (r) { return tr.querySelector("[data-role=" + r + "]").checked; }),
+        skills: pr.skills, about: pr.about
       };
     });
+  }
+  function dropMember(tr) {
+    var more = tr.nextElementSibling;
+    if (more && more.classList.contains("memmore")) more.remove();
+    tr.remove();
   }
   function renderLead(members, lead) {
     var planners = members.filter(function (m) { return m.name && m.roles.indexOf("plan") >= 0; });
@@ -1033,10 +1076,11 @@ export const APP_PAGE = String.raw`<!doctype html>
     renderLead(readMembers(), $("leadplanner").value);
     renderBackups(readMembers(), readBackups());
   });
-  $("members").addEventListener("click", function (e) { if (e.target.hasAttribute("data-drop")) { e.target.closest("tr").remove(); renderLead(readMembers(), $("leadplanner").value); renderBackups(readMembers(), readBackups()); } });
+  $("members").addEventListener("click", function (e) { if (e.target.hasAttribute("data-drop")) { dropMember(e.target.closest("tr")); renderLead(readMembers(), $("leadplanner").value); renderBackups(readMembers(), readBackups()); } });
   $("addmember").addEventListener("click", function () {
-    var n = $("members").querySelectorAll("tr").length;
-    $("members").insertAdjacentHTML("beforeend", memberRow({ name: "", cli: "claude", model: null, roles: [] }, n));
+    var n = 0;
+    $("members").querySelectorAll("tr[data-i]").forEach(function (tr) { n = Math.max(n, Number(tr.getAttribute("data-i")) + 1); });
+    $("members").insertAdjacentHTML("beforeend", memberRow({ name: "", cli: "claude", model: null, roles: [], skills: [], about: null }, n));
   });
   $("fromagents").addEventListener("click", function () {
     if (!settings) return;

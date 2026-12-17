@@ -457,4 +457,31 @@ describe("desktop app server", () => {
     expect(() => new Function(script)).not.toThrow();
     expect(APP_PAGE).toContain('data-view="team"');
   });
+
+  it("keeps warnings that are hidden out of sight, and says how it knew a folder is ai-connectors", () => {
+    // A banner's own display rule must not show it while it is hidden.
+    expect(APP_PAGE).toContain("[hidden] { display: none !important; }");
+    expect(APP_PAGE).toContain("Its package.json is named ai-connectors");
+  });
+
+  it("lists the skills on this computer and saves each agent's skills and what it does", async () => {
+    const home = tempDir();
+    app = await startApp({ configDir: tempDir(), key: KEY, adapters: () => quickAgents(), home });
+    const { dir, id } = await addRepo();
+    mkdirSync(join(dir, ".claude", "skills", "db"), { recursive: true });
+    writeFileSync(join(dir, ".claude", "skills", "db", "SKILL.md"), "---\nname: db-migrations\ndescription: Use for schema changes\n---\nWrite a rollback.\n");
+    const s = json(await call(`/api/projects/${id}/settings`));
+    expect(s.skills).toEqual([{ name: "db-migrations", description: "Use for schema changes", from: expect.stringMatching(/project/) }]);
+    s.recipe.agents.claude.skills = ["db-migrations"];
+    s.recipe.agents.claude.about = "Plans the database work.";
+    const saved = await call(`/api/projects/${id}/settings`, { method: "PUT", body: { recipe: s.recipe } });
+    expect(saved.status).toBe(200);
+    expect(json(saved).recipe.agents.claude.skills).toEqual(["db-migrations"]);
+    const yaml = readFileSync(join(dir, "ai-connectors.yaml"), "utf8");
+    expect(yaml).toContain("db-migrations");
+    expect(yaml).toContain("Plans the database work.");
+    const team = readFileSync(join(json(saved).brain.dir, "Team.md"), "utf8");
+    expect(team).toContain("| Claude | Claude Code |");
+    expect(team).toContain("Plans the database work.");
+  });
 });

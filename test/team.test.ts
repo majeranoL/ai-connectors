@@ -16,7 +16,7 @@ function teamRecipe(over: Partial<NonNullable<Recipe["team"]>> = {}): Recipe {
   const doc = parse(recipeToYaml(defaultRecipe()));
   doc.team = {
     members: [
-      { name: "Opus coder", cli: "claude", model: "opus", roles: ["code"] },
+      { name: "Opus coder", cli: "claude", model: "opus", roles: ["code"], skills: [], about: null },
       { name: "Opus planner", cli: "claude", model: "opus", roles: ["plan", "review"] },
       { name: "Astra", cli: "codex", model: "astra", roles: ["plan", "review"] },
     ],
@@ -162,9 +162,9 @@ describe("a run with a team", () => {
     const { claude, codex, events, runner } = setup();
     const recipe = teamRecipe({
       members: [
-        { name: "Planner", cli: "claude", model: null, roles: ["plan", "review"] },
-        { name: "Opus coder", cli: "claude", model: "opus", roles: ["code"] },
-        { name: "Codex coder", cli: "codex", model: null, roles: ["code", "review"] },
+        { name: "Planner", cli: "claude", model: null, roles: ["plan", "review"], skills: [], about: null },
+        { name: "Opus coder", cli: "claude", model: "opus", roles: ["code"], skills: [], about: null },
+        { name: "Codex coder", cli: "codex", model: null, roles: ["code", "review"], skills: [], about: null },
       ],
       leadPlanner: null,
     });

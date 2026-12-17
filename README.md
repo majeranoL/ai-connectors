@@ -90,7 +90,7 @@ Rather not use a terminal? The app does the same things from a window:
 - **Projects:** add a project folder from the sidebar, and set it up with one button. In the browser, **Add a project folder** opens a finder: search your folders by name (it looks under your home folder, Desktop and Documents included), or browse from Home, Desktop, Documents or a drive. Folders with a Git repository are marked, and you can still paste a full path. With no project yet, a Start here screen walks through the three steps: Claude Code and Codex found, a project folder picked, and a first message. The project's folder is always shown under its name, the app warns if the folder is ai-connectors' own code, and Settings can remove a project from the list without touching its files.
 - **Plan, approve, keep:** the main flow once a project is open. Ask for a change in the chat and the agent first writes a plan, shown in a card above the chat with **Approve and make the changes** and **Change the plan** (or just reply "yes", or say what to change). Nothing touches your files until you approve. The team then works on its own branch, and a second card lists the files it changed, shows the diff, and offers **Keep the changes**, which merges the branch into the branch your project is on, or **Throw them away**. If your own uncommitted work or a clash would get in the way, nothing is merged and the card says why. Every plan, approval, keep and throw-away is written to `Decisions.md` in the shared memory, beside the agents' own decisions and lessons. Above the chat, the memory's folder is shown with **Use my Obsidian vault** (the same folder finder) and **Open in Obsidian**. Turn the approval step off in Settings. On the command line, `approvePlan: true` in the recipe does the same: `ai-connectors resume <run>` approves, and `--change "..."` sends the plan back.
 - **Office:** chat with Claude and Codex as one assistant, with the 3D office beside the chat so you can watch who is working. Pick who does it (or which team member) and what kind of work it is, or leave both on auto. Each step shows under your message while it works, and Stop pauses it. Older conversations are in the picker, and Resume picks up a message that stopped.
-- **Agents and models:** each side's model, its extra agents (0 to 2) and their models, and whether the CLI may use its own subagents.
+- **Agents and models:** each side's model, its extra agents (0 to 2) and their models, whether the CLI may use its own subagents, what it does in your own words, and the skills it uses (see Skills below). With a team on, these are set per member on the Team page instead.
 - **Memory:** read and edit the notes both agents share, add a rule or a lesson in one line, search the memory, decisions, runs and conversations, see notes that may disagree, and see who changed what, with an Undo button on each change.
 - **Settings:** the steps of a full run, when to warn and hand over on usage, the test command and the Obsidian vault.
 - **Checks:** whether `claude`, `codex` and git are ready, and a button that tries a real step with each agent.
@@ -115,7 +115,8 @@ ai-connectors app        # or open the same screens in your browser
 | `ai-connectors chat ["<message>"]` | Talks to Claude and Codex as one assistant (see One AI: chat). With no message it keeps chatting. `--new` starts a new conversation, `--conversation <id>` continues an older one. |
 | `ai-connectors ask "<task>"` | A quick task: one agent does it and the other reviews it once, with no plan step. `--by claude` picks who does it, `--no-review` skips the review, `--here` works in your checkout instead of a separate branch. Same as `run --quick`. |
 | `ai-connectors memory [show\|add\|search\|history\|undo\|sync]` | Shows the memory both agents share, saves a line to it (`add "Use pnpm" --rule`, or a lesson with `--from claude`), searches it with runs and conversations (`search "auth tests"`), lists who changed what (`history`), takes one change back (`undo 12`), or copies it into `AGENTS.md`/`CLAUDE.md` again. |
-| `ai-connectors team` | Shows or changes your team: who plans, codes, reviews and answers, on which CLI and model. See below. |
+| `ai-connectors team` | Shows or changes your team: who plans, codes, reviews and answers, on which CLI and model, with each member's skills and what it does. See below. |
+| `ai-connectors skills` | Lists the skills on this computer that agents and team members can be given, and where each one comes from. |
 | `ai-connectors run "<task>"` | Runs the recipe. `--max-rounds <n>` caps review rounds, `--no-swap` pauses instead of swapping on limits, `--office` opens the office view. `--claude-model`/`--codex-model` and the helper flags pick models and helpers for this run. |
 | `ai-connectors agents [list\|add\|remove\|model]` | Lists each desk and its model, adds or removes a helper (`add claude --model haiku`), or sets a desk's model (`model "codex 2" luna`). |
 | `ai-connectors status [run]` | Lists runs, or shows one: phase, round, steps, cost per desk or team member, usage, open findings, branch. |
@@ -241,7 +242,24 @@ How a run uses the team:
 - **Chat.** Questions go to the first member with the answer role, changes to the first coder, and a reviewer checks the change, preferring one on the other CLI. `@Name` picks a member.
 - **Limits.** A member whose CLI is near or at its limit sits out, and the next member with the role takes over. When everyone with a role is low, the role's backup takes it (for example, if the Opus planner is out, Astra plans). With no backup, anyone in the team with usage left stands in. All of this needs `swapOnLimit` on. Members on one CLI share that account's usage, so a backup helps most on the other CLI; `doctor` says so when it doesn't.
 
-The `team` command: `list`, `set`, `add "<name>" --cli codex --model luna --roles review`, `remove`, `model`, `roles`, `lead`, `merge auto|pick`, `max <n>`, `backup plan "Astra"` (or `backup plan none`), `from-agents` (turns today's Claude, Codex and helpers into an equal team) and `off`. The app has a Team page with the same choices. `doctor` lists the team and warns about gaps, like nobody reviewing.
+The `team` command: `list`, `set`, `add "<name>" --cli codex --model luna --roles review` (with `--skills a,b` and `--about "..."` if you like), `remove`, `model`, `roles`, `skills "<name>" a,b` (or `none`), `about "<name>" "what it does"`, `lead`, `merge auto|pick`, `max <n>`, `backup plan "Astra"` (or `backup plan none`), `from-agents` (turns today's Claude, Codex and helpers into an equal team) and `off`. The app has a Team page with the same choices. `doctor` lists the team and warns about gaps, like nobody reviewing.
+
+### Skills and what each one does
+
+Every member (or, without a team, Claude and Codex) can have its own skills and a line, in your words, on what it does and may do. A skill is a folder with a `SKILL.md` file, the same format Claude Code and Codex use. ai-connectors looks in the project's `.claude/skills`, `.codex/skills` and `.agents/skills`, then in the same folders under your home folder (`~/.claude/skills` and so on); a name found in the project wins. `ai-connectors skills` lists what it found.
+
+Before each step, a member gets the instructions of the skills you picked for it (up to 6,000 characters each and 16,000 in all; the rest stays in the file, and the prompt says where) and your line on what it does, with a note to stay within it. Skills work the same on either CLI, because they go into the prompt rather than relying on each CLI's own skill loader. The other members don't see them. `Team.md` in the brain lists everyone with their model, roles, skills and what they do, and the office shows the skills and that line on each desk.
+
+```yaml
+team:
+  members:
+    - name: Opus planner
+      cli: claude
+      model: opus
+      roles: [plan, review]
+      skills: [db-migrations]
+      about: Plans the database work. Leaves the payment code alone.
+```
 
 Each member is its own session, so a team of five uses your plan limits like five sessions. `ai-connectors status` shows each desk's steps and spend for the run. The office gives every member a desk of its own, up to twelve, labelled with its role and model. Without a `team`, everything below works as before.
 
@@ -310,6 +328,7 @@ AI Office/
     Conventions.md            project rules (yours, or saved with memory add --rule)
     Lessons.md                lessons the agents saved for next time
   Decisions.md                decisions the agents made, across all runs
+  Team.md                     each agent or member, its model, roles, skills and what it does
   Runs/<run>/Baton.md         the baton for one run, linked to its plan and steps
   Runs/<run>/Plan.md
   Runs/<run>/Steps/01 plan author (claude).md …
@@ -383,7 +402,7 @@ Drag to turn the room, scroll or use the buttons to zoom, and press Reset view t
 
 This is version 0.1. What is solid:
 
-- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, helper agents and split builds, the brain and the office, shared memory and quick asks, the app's local server, the one-AI chat, and starting the agents on Windows, team roles, backups and chat by role, Stop, memory search, history and undo, the first-run check and the npm package, plan approval and keeping or throwing away a run's changes, covered by 190 tests that run on Windows and Linux, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
+- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, helper agents and split builds, the brain and the office, shared memory and quick asks, the app's local server, the one-AI chat, and starting the agents on Windows, team roles, backups and chat by role, Stop, memory search, history and undo, the first-run check and the npm package, plan approval and keeping or throwing away a run's changes, skills and what each member does, covered by 198 tests that run on Windows and Linux, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
 
 What to know:
 

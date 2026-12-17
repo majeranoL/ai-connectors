@@ -36,6 +36,33 @@ export interface PromptContext {
   together?: string[];
   /** For the lead planner after a parallel plan: every planner's plan, its own included. */
   mergePlans?: Array<{ who: string; summary: string; plan: string }>;
+  /** What the person said this agent does, and the skills they picked for it. */
+  profile?: Profile | null;
+}
+
+export interface Profile {
+  about: string | null;
+  skills: Array<{ name: string; description: string; body: string }>;
+  /** Skills that were picked but could not be found on this computer. */
+  missing?: string[];
+}
+
+/** The person's own words on what this agent does, and the skills they gave it. */
+function profileLines(ctx: PromptContext): string[] {
+  const p = ctx.profile;
+  if (!p || (!p.about && !p.skills.length)) return [];
+  const lines: string[] = [];
+  if (p.about) {
+    lines.push("", `What you do here, in the person's words: ${p.about}`, "Keep to that. If this step asks for something outside it, do your part and say in your summary what you left for someone else.");
+  }
+  if (p.skills.length) {
+    lines.push("", "<your-skills>", "These skills were given to you for this project. Use a skill when the work fits what it describes, and follow its steps.");
+    for (const sk of p.skills) {
+      lines.push("", `<skill name="${sk.name}">`, sk.description ? `When to use it: ${sk.description}` : "", sk.body.trim(), "</skill>");
+    }
+    lines.push("</your-skills>");
+  }
+  return lines.filter((l, i, all) => !(l === "" && all[i - 1] === ""));
 }
 
 export function agentLabel(agent: AgentName, worker = 1): string {
@@ -102,6 +129,7 @@ function header(ctx: PromptContext): string {
   if (ctx.subagents) {
     lines.push("", "You may hand pieces of this step to your own subagents when they can run in parallel. They share your usage limits, so use them only when it clearly saves time.");
   }
+  lines.push(...profileLines(ctx));
   if (ctx.memory.trim()) {
     lines.push("", "<shared-memory>", "Notes from the team's shared brain (an Obsidian vault): rules and lessons that the agents and the user saved. Follow them unless the task says otherwise.", ctx.memory, "</shared-memory>");
   }
@@ -129,6 +157,7 @@ function chatHeader(ctx: PromptContext, me: string, partner: string): string {
   if (ctx.subagents) {
     lines.push("", "You may hand pieces of this step to your own subagents when they can run in parallel. They share your usage limits, so use them only when it clearly saves time.");
   }
+  lines.push(...profileLines(ctx));
   if (ctx.memory.trim()) {
     lines.push("", "<shared-memory>", "Notes from the shared brain (an Obsidian vault): rules and lessons that you, the other agent and the person saved. Follow them unless the message says otherwise.", ctx.memory, "</shared-memory>");
   }

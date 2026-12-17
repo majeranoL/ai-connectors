@@ -46,6 +46,8 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   .lbl.agent.helper { min-width: 90px; max-width: 150px; font-size: 11px; padding: 3px 7px; }
   .lbl.agent.helper .say { font-size: 10px; }
   .lbl.agent .md { color: var(--muted); font-size: 10px; letter-spacing: .02em; }
+  .lbl.agent .sk { font-size: 10px; color: #9fd3c7; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lbl.agent .ab { font-size: 10px; color: var(--muted); font-style: italic; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .labels.many .lbl.agent.helper:not(.working) .say { display: none; }
   .pc { font-weight: 700; } .pc.ok { color: var(--ok); } .pc.warn { color: var(--warn); } .pc.high { color: var(--bad); }
   .mb { height: 5px; background: #26333d; border-radius: 3px; margin: 3px 0 2px; overflow: hidden; }
@@ -240,9 +242,10 @@ ${OFFICE_SCENE}
       var u = (data.usage || []).filter(function (v) { return v.agent === a; })[0];
       var cfg = s.recipe.agents[a] || {}, w = id === a ? 1 : Number(id.split("#")[1]);
       var model = w > 1 ? ((cfg.helperModels || [])[w - 2] || cfg.model) : cfg.model;
-      var role = null;
-      if (s.recipe.team) { model = teamDesks[id] ? teamDesks[id].model : null; role = rolesOf(teamDesks[id], s.recipe.team); }
-      return { name: label(a, w), state: state, doing: doing, say: say, model: model || null, role: role, percent: u && u.percent != null ? u.percent : null, level: u ? u.level : "unknown" };
+      var role = null, own = w === 1 ? cfg : null;
+      if (s.recipe.team) { model = teamDesks[id] ? teamDesks[id].model : null; role = rolesOf(teamDesks[id], s.recipe.team); own = teamDesks[id] || null; }
+      return { name: label(a, w), state: state, doing: doing, say: say, model: model || null, role: role,
+        skills: own && own.skills ? own.skills : [], about: own && own.about ? own.about : null, percent: u && u.percent != null ? u.percent : null, level: u ? u.level : "unknown" };
     }
     // One desk per team member (or per helper without a team).
     ["claude", "codex"].forEach(function (a) {
