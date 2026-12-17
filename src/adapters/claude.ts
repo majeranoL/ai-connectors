@@ -187,13 +187,13 @@ export function parseClaudeOutput(stdout: string, stderr: string, code: number |
   const rejected = limits?.windows.some((w) => w.usedPercent >= 100) ?? false;
 
   if (!parsed) {
-    const message = stderr.trim() || text || `Claude Code exited with code ${code}`;
+    const message = withSignInHint(stderr.trim() || text || `Claude Code exited with code ${code}`);
     return looksLikeLimit(message) || rejected ? { kind: "limit", message, limits } : { kind: "error", message, limits };
   }
 
   const sessionId = parsed.session_id;
   if (parsed.is_error || (parsed.subtype && parsed.subtype !== "success")) {
-    const message = parsed.result || parsed.subtype || stderr.trim() || "Claude Code reported an error";
+    const message = withSignInHint(parsed.result || parsed.subtype || stderr.trim() || "Claude Code reported an error");
     return looksLikeLimit(message) || looksLikeLimit(stderr) || rejected
       ? { kind: "limit", message, sessionId, limits }
       : { kind: "error", message, sessionId, limits };
@@ -213,4 +213,16 @@ export function parseClaudeOutput(stdout: string, stderr: string, code: number |
     limits,
     ...(subagents ? { subagents } : {}),
   };
+}
+
+/**
+ * "Credit balance is too low" comes from Anthropic API billing, not from a Claude plan: Claude Code
+ * is signed in with an API key or a Console account that has no credit. Say how to switch.
+ */
+export function withSignInHint(message: string): string {
+  if (!/credit balance is too low/i.test(message)) return message;
+  return (
+    `${message}. Claude Code is using an Anthropic API key or Console account, not your Claude plan. ` +
+    "If ANTHROPIC_API_KEY is set, remove it, then run claude, type /login and choose your Claude account (Pro, Max, Team or Enterprise)"
+  );
 }

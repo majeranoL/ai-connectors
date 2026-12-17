@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ClaudeAdapter, PIPED_INSTRUCTION, countClaudeSubagents, parseClaudeOutput } from "../src/adapters/claude.js";
+import { ClaudeAdapter, PIPED_INSTRUCTION, countClaudeSubagents, parseClaudeOutput, withSignInHint } from "../src/adapters/claude.js";
 import { CodexAdapter, parseCodexOutput, parseCodexSessionLog, readCodexSessionLimits } from "../src/adapters/codex.js";
 import { tempDir } from "./helpers.js";
 import type { Exec } from "../src/adapters/process.js";
@@ -73,6 +73,17 @@ describe("Claude adapter", () => {
       ["seven_day", 41],
     ]);
     expect(windows[0]!.resetsAt).toBe("2100-01-01T00:00:00.000Z");
+  });
+
+  it("explains that a low credit balance means API billing, not the Claude plan", () => {
+    const stdout = JSON.stringify({ type: "result", subtype: "success", is_error: true, result: "Credit balance is too low", session_id: "s" });
+    const out = parseClaudeOutput(stdout, "", 1);
+    expect(out.kind).toBe("error");
+    if (out.kind === "error") {
+      expect(out.message).toContain("Credit balance is too low. Claude Code is using an Anthropic API key");
+      expect(out.message).toContain("/login");
+    }
+    expect(withSignInHint("Not signed in")).toBe("Not signed in");
   });
 
   it("treats a rejected rate limit event as a usage limit", () => {
