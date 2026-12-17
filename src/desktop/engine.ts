@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { execFileCapture, type Exec } from "../adapters/process.js";
@@ -137,10 +137,11 @@ export class AppEngine {
     await writeFile(this.listFile, JSON.stringify({ projects }, null, 2) + "\n");
   }
 
-  async projects(): Promise<Array<Project & { exists: boolean; setUp: boolean; running: string | null; stopping: boolean; error: string | null }>> {
+  async projects(): Promise<Array<Project & { exists: boolean; setUp: boolean; isApp: boolean; running: string | null; stopping: boolean; error: string | null }>> {
     return (await this.load()).map((p) => ({
       ...p,
       exists: existsSync(p.path),
+      isApp: isAppSource(p.path),
       setUp: existsSync(join(p.path, RECIPE_FILE)),
       running: this.running.get(p.id)?.run ?? null,
       stopping: !!this.running.get(p.id)?.stopping && this.busy.has(p.id),
@@ -507,4 +508,16 @@ function countLines(text: string): number {
   return stripFrontmatter(text)
     .split("\n")
     .filter((l) => l.startsWith("- ")).length;
+}
+
+/**
+ * Is this folder ai-connectors' own source code? Easy to add by mistake right after cloning it,
+ * and a task there changes ai-connectors itself, so the app says so.
+ */
+export function isAppSource(dir: string): boolean {
+  try {
+    return (JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as { name?: unknown }).name === "ai-connectors";
+  } catch {
+    return false;
+  }
 }

@@ -36,11 +36,14 @@ export const APP_PAGE = String.raw`<!doctype html>
   #projects li.on { background: var(--panel2); box-shadow: inset 3px 0 0 var(--accent); }
   #projects .path { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #projects .tag { font-size: 11px; color: var(--ok); }
+  #projects .tag.warn { color: var(--warn); } #projects .tag.bad { color: var(--bad); }
   .add { padding: 10px 12px 14px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
 
   main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
   nav { display: flex; gap: 4px; padding: 10px 18px 0; border-bottom: 1px solid var(--line); align-items: flex-end; }
-  nav h1 { font-size: 16px; margin: 0 18px 9px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
+  .ptitle { margin: 0 18px 8px 0; min-width: 0; max-width: 320px; }
+  .ptitle h1 { font-size: 16px; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #ppath { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   nav button { border: 0; border-radius: 8px 8px 0 0; background: transparent; color: var(--muted); padding: 8px 14px; }
   nav button.on { background: var(--panel); color: var(--ink); }
   .view { flex: 1; overflow: auto; padding: 18px; display: none; }
@@ -64,7 +67,17 @@ export const APP_PAGE = String.raw`<!doctype html>
   .msg.bad { color: var(--bad); } .msg.good { color: var(--ok); }
   .plans { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; max-height: 45vh; overflow: auto; }
   .plans h3 { font-size: 14px; margin: 0 0 8px; }
-  .banner { background: #2a2210; border: 1px solid #5a4614; border-radius: 10px; padding: 10px 14px; display: flex; gap: 12px; align-items: center; }
+  .banner { background: #2a2210; border: 1px solid #5a4614; border-radius: 10px; padding: 10px 14px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .banner.bad { background: #2c1414; border-color: #6b2525; }
+  .start { margin: auto; max-width: 620px; padding: 40px 24px; }
+  .start h2 { margin: 0 0 6px; font-size: 22px; }
+  .start > p { color: var(--muted); margin: 0 0 18px; }
+  .start ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+  .start li { display: flex; gap: 14px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+  .start li > div { flex: 1; min-width: 0; }
+  .start .num { flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--panel2); border: 1px solid var(--line); font-weight: 700; }
+  .start li.done .num { background: var(--ok); border-color: var(--ok); color: #06210f; }
+  .start .help { color: var(--muted); font-size: 13px; margin-top: 2px; }
   .work { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-height: 0; }
   @media (min-width: 1250px) { .work { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); } }
   #chat { display: flex; flex-direction: column; min-height: 460px; margin: 0; padding: 0; overflow: hidden; }
@@ -149,7 +162,7 @@ export const APP_PAGE = String.raw`<!doctype html>
 </aside>
 <main>
   <nav id="nav" hidden>
-    <h1 id="pname"></h1>
+    <div class="ptitle"><h1 id="pname"></h1><div id="ppath"></div></div>
     <button data-view="office" class="on">Office</button>
     <button data-view="agents">Agents and models</button>
     <button data-view="team">Team</button>
@@ -172,12 +185,22 @@ export const APP_PAGE = String.raw`<!doctype html>
       <button id="toolsdone" class="primary" type="button">Continue</button>
     </div>
   </section>
-  <div id="none" class="empty">
-    <h2>Add a project to start</h2>
-    <p>Pick the folder of a code project. Claude Code and Codex will work in it together and share one memory.</p>
+  <div id="none" class="start">
+    <h2>Start here</h2>
+    <p>Claude Code and Codex work together in one of your code projects and share one memory. Three steps get you going.</p>
+    <ol>
+      <li id="st-tools"><span class="num">1</span><div><b>Claude Code and Codex</b><div id="st-toolsmsg" class="help">Checking this computer...</div></div><button id="st-toolsbtn" type="button" hidden>How to install</button></li>
+      <li><span class="num">2</span><div><b>Pick your project folder</b><div class="help">Search for it by name or browse to it. Pick your own project, not the folder ai-connectors itself is in.</div></div><button id="st-pick" class="primary" type="button">Choose a folder</button></li>
+      <li><span class="num">3</span><div><b>Say what to build</b><div class="help">Type a question or a task in the chat. The office beside it shows who is working on what.</div></div></li>
+    </ol>
   </div>
 
   <section id="view-office" class="view">
+    <div id="isapp" class="banner bad" hidden>
+      <div style="flex:1"><b>This folder is ai-connectors' own code.</b> Tasks here would change ai-connectors itself. To work on your own project, add its folder instead.</div>
+      <button id="isapp-pick" type="button">Choose another folder</button>
+      <button id="isapp-remove" type="button">Remove from the list</button>
+    </div>
     <div id="setup" class="banner" hidden>
       <div style="flex:1">This project isn't set up yet. Setting it up adds <code>ai-connectors.yaml</code>, the shared memory, and <code>AGENTS.md</code> and <code>CLAUDE.md</code> if they're missing.</div>
       <button id="dosetup" class="primary">Set it up</button>
@@ -311,6 +334,12 @@ export const APP_PAGE = String.raw`<!doctype html>
       </div>
     </div>
     <div class="row"><button id="savesettings" class="primary">Save settings</button></div>
+    <div class="card" style="margin-top:18px">
+      <h2>This project</h2>
+      <p class="help">Folder: <code id="setpath"></code></p>
+      <p class="help">Removing it only takes it off this list. Its files, memory and history stay in the folder, and you can add it again any time.</p>
+      <button id="removeproj" class="stop" type="button">Remove from the list</button>
+    </div>
     <div id="settingsmsg" class="msg"></div>
   </section>
 
@@ -365,14 +394,19 @@ export const APP_PAGE = String.raw`<!doctype html>
   function proj() { return projects.filter(function (p) { return p.id === current; })[0] || null; }
   function renderProjects() {
     $("projects").innerHTML = projects.map(function (p) {
-      var tag = p.running ? '<span class="tag">Working on a task</span>' : !p.exists ? '<span class="tag" style="color:var(--bad)">Folder is missing</span>' : "";
+      var tag = p.running ? '<span class="tag">Working on a task</span>' : !p.exists ? '<span class="tag bad">Folder is missing</span>' :
+        p.isApp ? '<span class="tag warn">ai-connectors\' own code</span>' : !p.setUp ? '<span class="tag warn">Not set up yet</span>' : "";
       return '<li data-id="' + esc(p.id) + '" class="' + (p.id === current ? "on" : "") + '" title="' + esc(p.path) + '"><span>' + esc(p.name) + '</span><span class="path">' + esc(p.path) + "</span>" + tag + "</li>";
     }).join("");
     var p = proj();
     $("firstrun").hidden = !firstrun;
     $("nav").hidden = !p || firstrun; $("none").hidden = !!p || firstrun;
     document.querySelectorAll(".view").forEach(function (v) { v.classList.toggle("on", !!p && !firstrun && v.id === "view-" + view); });
-    if (p) { $("pname").textContent = p.name; $("setup").hidden = p.setUp; }
+    if (p) {
+      $("pname").textContent = p.name; $("ppath").textContent = p.path; $("ppath").title = p.path; $("setpath").textContent = p.path;
+      $("setup").hidden = p.setUp; $("isapp").hidden = !p.isApp;
+      $("message").placeholder = "Ask about " + p.name + " or say what to change. Enter sends, Shift+Enter adds a line.";
+    } else if (!firstrun) startStatus();
     if ($("stop")) showStop();
   }
   $("projects").addEventListener("click", function (e) {
@@ -396,6 +430,35 @@ export const APP_PAGE = String.raw`<!doctype html>
       window.aic.pickFolder().then(function (path) { if (path) addPath(path); });
     } else openFinder();
   });
+
+  function removeProject(id) {
+    var p = projects.filter(function (x) { return x.id === id; })[0]; if (!p) return;
+    if (!confirm("Remove " + p.name + " from the list? Its files stay where they are.")) return;
+    api("DELETE", "/api/projects/" + id).then(function () {
+      if (localStorage.getItem("aic.project") === id) localStorage.removeItem("aic.project");
+      current = null;
+      return loadProjects().then(function () { if (current) select(current); else { view = "office"; renderProjects(); } });
+    }).catch(function (e) { say("addmsg", e.message); });
+  }
+  $("removeproj").addEventListener("click", function () { if (current) removeProject(current); });
+  $("isapp-remove").addEventListener("click", function () { if (current) removeProject(current); });
+  $("isapp-pick").addEventListener("click", function () { $("pick").click(); });
+  $("st-pick").addEventListener("click", function () { $("pick").click(); });
+  $("st-toolsbtn").addEventListener("click", function () { openFirstRun(true); });
+
+  // The start screen's first step: are Claude Code and Codex here?
+  var toolsKnown = null;
+  function startStatus() {
+    if (toolsKnown) return paintStart(toolsKnown);
+    api("GET", "/api/tools").then(function (r) { toolsKnown = r; paintStart(r); })
+      .catch(function () { $("st-toolsmsg").textContent = "Couldn't check. Use the link at the bottom left to try again."; });
+  }
+  function paintStart(r) {
+    var missing = r.tools.filter(function (t) { return !t.ok && t.required; }).map(function (t) { return t.label; });
+    $("st-tools").classList.toggle("done", r.ok);
+    $("st-toolsmsg").textContent = r.ok ? "Both are on this computer." : "Not found yet: " + missing.join(" and ") + ".";
+    $("st-toolsbtn").hidden = r.ok;
+  }
 
   // ---- the project finder: browse from familiar places, or search by name ----
   var finderDir = null, finderTimer = null, finderSeq = 0;
@@ -471,6 +534,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   // ---- first run: are Claude Code, Codex and Git here? ----
   function loadTools(again) {
     return api("GET", "/api/tools" + (again ? "?again=1" : "")).then(function (r) {
+      toolsKnown = r; if (!current) paintStart(r);
       var shell = r.platform === "win32" ? "PowerShell" : "a terminal";
       var missing = r.tools.filter(function (t) { return !t.ok && t.required; }).map(function (t) { return t.label; });
       $("toolsum").className = "msg " + (r.ok ? "good" : "bad");
@@ -547,7 +611,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       html += '<div class="bubble ai pending"><div class="now">' + (pending.stopping ? "Stopping..." : doer + " is working on it" + (checker ? ", then " + esc(checker) + " checks it" : "") + "...") + "</div>" +
         (steps ? '<ul class="steps">' + steps + "</ul>" : "") + '<div class="who">' + esc(pending.reason) + "</div></div>";
     }
-    if (!html) html = '<div class="hello">Ask anything about this project or say what to change. Questions, changes and big tasks each go to whoever fits, and everyone remembers the whole conversation. Say "remember that ..." to save something to the shared memory.</div>';
+    if (!html) html = '<div class="hello">Ask anything about ' + esc((proj() || {}).name || "this project") + ' or say what to change. Questions, changes and big tasks each go to whoever fits, and everyone remembers the whole conversation. Say "remember that ..." to save something to the shared memory.</div>';
     var box = $("messages"); box.innerHTML = html; box.scrollTop = box.scrollHeight;
     var list = box.querySelector(".steps"); if (list) list.scrollTop = list.scrollHeight;
     $("send").disabled = !!pending;

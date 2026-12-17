@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -148,6 +148,21 @@ describe("desktop app server", () => {
     expect(r.ok).toBe(true);
     expect(r.tools.slice(0, 2).map((t: { version: string }) => t.version)).toEqual(["fake-claude 1.0", "fake-codex 1.0"]);
     expect((await call("/api/tools", { cookie: null })).status).toBe(401);
+  });
+
+  it("marks ai-connectors' own folder, and removes a project from the list without touching its files", async () => {
+    await open();
+    const dir = tempDir();
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "ai-connectors" }));
+    const added = json(await call("/api/projects", { method: "POST", body: { path: dir } }));
+    const listed = json(await call("/api/projects"));
+    expect(listed.find((p: { id: string }) => p.id === added.id)).toMatchObject({ isApp: true, setUp: false });
+    const { id: mine } = await addRepo();
+    expect(json(await call("/api/projects")).find((p: { id: string }) => p.id === mine).isApp).toBe(false);
+    expect((await call(`/api/projects/${added.id}`, { method: "DELETE" })).status).toBe(200);
+    expect(json(await call("/api/projects")).map((p: { id: string }) => p.id)).toEqual([mine]);
+    expect(existsSync(join(dir, "package.json"))).toBe(true);
+    for (const id of ['id="st-pick"', 'id="isapp"', 'id="removeproj"', 'id="ppath"']) expect(APP_PAGE).toContain(id);
   });
 
   it("browses and searches folders for the project finder", async () => {
