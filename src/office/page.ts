@@ -245,7 +245,7 @@ ${OFFICE_SCENE}
       var role = null, own = w === 1 ? cfg : null;
       if (s.recipe.team) { model = teamDesks[id] ? teamDesks[id].model : null; role = rolesOf(teamDesks[id], s.recipe.team); own = teamDesks[id] || null; }
       return { name: label(a, w), state: state, doing: doing, say: say, model: model || null, role: role,
-        skills: own && own.skills ? own.skills : [], about: own && own.about ? own.about : null, percent: u && u.percent != null ? u.percent : null, level: u ? u.level : "unknown" };
+        skills: own && own.skills ? own.skills : [], about: own && own.about ? own.about : null, git: !!(own && own.git), percent: u && u.percent != null ? u.percent : null, level: u ? u.level : "unknown" };
     }
     // One desk per team member (or per helper without a team).
     ["claude", "codex"].forEach(function (a) {

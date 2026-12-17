@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
@@ -363,6 +364,60 @@ describe("desktop app server", () => {
     expect((await call(`/api/projects/${id}/settings`, { method: "PUT", body: { recipe: s.recipe } })).status).toBe(200);
     const after = json(await call(`/api/projects/${id}/settings`));
     expect(after.brain).toEqual({ dir: join(vault, "AI Office"), vault, obsidian: true });
+  });
+
+  it("lets the agent that handles git write the commit message, and pushes only on your press", async () => {
+    const claude = new FakeAgent("claude").then(
+      ok(review([], "Fine.")),
+      (req) => {
+        expect(req.access).toBe("read");
+        expect(req.prompt).toContain("Write the commit message");
+        expect(req.prompt).toContain("+notes");
+        return ok({ subject: "Add the notes file", body: "Keeps the meeting notes in one place.\n\nCo-authored-by: Claude <noreply@anthropic.com>" });
+      },
+    );
+    const codex = new FakeAgent("codex").then((req) => {
+      writeFileSync(join(req.cwd, "notes.txt"), "notes\n");
+      return ok(work({ summary: "Added notes.txt", filesChanged: ["notes.txt"] }));
+    });
+    await open({ claude, codex });
+    const { dir, id } = await addRepo();
+    const g = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], { cwd: dir, stdio: "pipe" }).toString().trim();
+    // ai-connectors.yaml and the rest from setting up, committed so the checkout is clean.
+    g("add", "-A");
+    g("commit", "-q", "-m", "Set up ai-connectors");
+    const remote = tempDir();
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main"], { cwd: remote, stdio: "pipe" });
+    g("remote", "add", "origin", remote);
+    g("push", "-q", "-u", "origin", "main");
+
+    const s = json(await call(`/api/projects/${id}/settings`));
+    s.recipe.agents.claude.git = true;
+    expect((await call(`/api/projects/${id}/settings`, { method: "PUT", body: { recipe: s.recipe } })).status).toBe(200);
+    g("commit", "-q", "-am", "Claude handles git");
+    expect(json(await call(`/api/projects/${id}/push`))).toMatchObject({ ahead: 1, upstream: "origin/main" });
+
+    const started = await call(`/api/projects/${id}/runs`, { method: "POST", body: { task: "Add a notes file", quick: true } });
+    const run = json(started).run as string;
+    await app!.engine.settle(id);
+    const kept = json(await call(`/api/projects/${id}/keep`, { method: "POST", body: { run } }));
+    expect(kept).toMatchObject({ target: "main", files: 1, messageBy: "Claude", message: "Add the notes file\n\nKeeps the meeting notes in one place." });
+    expect(g("log", "-1", "--format=%B")).not.toMatch(/Co-authored-by/i);
+    expect(g("log", "-1", "--format=%s")).toBe("Add the notes file");
+
+    // Nothing went to the remote on its own.
+    const before = execFileSync("git", ["rev-parse", "main"], { cwd: remote }).toString().trim();
+    const st = json(await call(`/api/projects/${id}/push`));
+    expect(st.ahead).toBeGreaterThanOrEqual(2);
+    expect(before).not.toBe(st.head);
+    expect((await call(`/api/projects/${id}/push`, { method: "POST", body: { remote: "origin", branch: "main", head: "0".repeat(40) } })).status).toBe(409);
+    const pushed = await call(`/api/projects/${id}/push`, { method: "POST", body: { remote: "origin", branch: "main", head: st.head } });
+    expect(pushed.status).toBe(200);
+    expect(json(pushed)).toMatchObject({ pushed: st.ahead, to: "origin/main" });
+    expect(execFileSync("git", ["rev-parse", "main"], { cwd: remote }).toString().trim()).toBe(st.head);
+    const decisions = readFileSync(join(dir, ".ai-connectors", "brain", "AI Office", "Decisions.md"), "utf8");
+    expect(decisions).toContain("(commit message by Claude)");
+    expect(decisions).toContain(`Pushed ${st.ahead} commits to origin/main (you)`);
   });
 
   it("tries the real agents only when asked, with a POST", async () => {

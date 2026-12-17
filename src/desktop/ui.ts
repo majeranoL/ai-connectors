@@ -60,6 +60,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   .sides { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
   .profile { grid-column: 1 / -1; display: grid; gap: 8px; margin-top: 6px; }
   .profile > label { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
+  .profile > label.gitpick { display: flex; gap: 6px; align-items: center; color: inherit; }
   .profile textarea { min-height: 44px; }
   .skillpick { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12.5px; }
   .skillpick .lbl { color: var(--muted); margin-right: 2px; }
@@ -238,10 +239,12 @@ export const APP_PAGE = String.raw`<!doctype html>
         <li id="fl-1"><b>1</b>Ask in the chat</li>
         <li id="fl-2"><b>2</b>Approve the plan</li>
         <li id="fl-3"><b>3</b>Keep or throw away the changes</li>
+        <li id="fl-4"><b>4</b>Push to GitHub when you choose</li>
       </ol>
       <div class="vaultbar">Memory: <code id="vaultpath">…</code>
         <button id="vaultpick" type="button">Use my Obsidian vault</button>
         <a id="vaultopen" href="#" target="_blank" rel="noopener">Open in Obsidian</a>
+        <button id="pushopen" type="button" title="See what would be pushed. Nothing is pushed until you press Push.">Push to GitHub</button>
       </div>
     </div>
     <div class="work">
@@ -253,6 +256,7 @@ export const APP_PAGE = String.raw`<!doctype html>
           <button id="stop" type="button" class="stop" hidden>Stop</button>
         </div>
         <div id="review" class="review" hidden></div>
+        <div id="pushcard" class="review" hidden></div>
         <div id="plans" class="plans" hidden></div>
         <div id="messages" aria-live="polite"></div>
         <form id="composer">
@@ -735,7 +739,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       $("resume").hidden = !!waiting || !!approving || !last || last.status === "done" || last.status === "running" || !idle;
       renderPlans(waiting);
       renderReview(approving, ready);
-      ["fl-1", "fl-2", "fl-3"].forEach(function (k, i) { $(k).classList.toggle("on", i === (approving ? 1 : ready ? 2 : 0)); });
+      ["fl-1", "fl-2", "fl-3", "fl-4"].forEach(function (k, i) { $(k).classList.toggle("on", i === (approving ? 1 : ready ? 2 : !$("pushcard").hidden ? 3 : 0)); });
       paintVault();
     }).catch(function () {});
   }
@@ -820,8 +824,9 @@ export const APP_PAGE = String.raw`<!doctype html>
       b.disabled = true;
       api("POST", "/api/projects/" + current + "/keep", { run: run }).then(function (r) {
         shownReview = ""; $("review").hidden = true;
-        say("chatmsg", "Kept. The changes are merged into " + r.target + ", and the decision is in the memory.", true);
+        say("chatmsg", "Kept. The changes are committed and merged into " + r.target + (r.messageBy ? ", with a commit message by " + r.messageBy : "") + ". Nothing has gone to GitHub; push when you're ready.", true);
         refreshRuns();
+        openPush();
       }).catch(function (err) { b.disabled = false; say("reviewmsg", err.message); });
       return;
     }
@@ -833,6 +838,47 @@ export const APP_PAGE = String.raw`<!doctype html>
         say("chatmsg", "Thrown away. Your files are as they were.", true);
         refreshRuns();
       }).catch(function (err) { b.disabled = false; say("reviewmsg", err.message); });
+    }
+  });
+
+  // ---- pushing to GitHub: only ever on your press, showing exactly what goes where ----
+  var pushShown = null;
+  function openPush() {
+    var box = $("pushcard");
+    box.hidden = false;
+    box.innerHTML = "<h3>Push to GitHub</h3><p class=\"help\">Checking what would be pushed…</p>";
+    api("GET", "/api/projects/" + current + "/push").then(function (st) {
+      pushShown = st;
+      var where = st.remote ? esc(st.remote.name) + " (" + esc(st.remote.url) + ")" : "";
+      if (st.blocked) {
+        box.innerHTML = "<h3>Push to GitHub</h3><p class=\"help\">" + esc(st.blocked) + "</p>" +
+          (where ? '<p class="help">Remote: ' + where + "</p>" : "") +
+          '<div class="row"><button id="pushcancel" type="button">Close</button></div>';
+        return;
+      }
+      var n = st.ahead, word = n === 1 ? "commit" : "commits";
+      box.innerHTML = "<h3>Push " + n + " " + word + " to GitHub?</h3>" +
+        '<p class="help">From your branch <code>' + esc(st.branch) + "</code> to <code>" + esc(st.upstream) + "</code> on " + where + ". It goes out under your own git name, and Git signs in the way it usually does. Nothing is forced.</p>" +
+        '<ul class="files">' + st.commits.map(function (c) { return "<li><code>" + esc(c.sha.slice(0, 7)) + "</code> " + esc(c.subject) + "</li>"; }).join("") +
+        (n > st.commits.length ? "<li>and " + (n - st.commits.length) + " more</li>" : "") + "</ul>" +
+        '<div class="row"><button id="pushgo" class="primary" type="button">Push ' + n + " " + word + " to " + esc(st.upstream) + "</button>" +
+        '<button id="pushcancel" type="button">Not now</button></div><div id="pushmsg" class="msg"></div>';
+    }).catch(function (err) {
+      box.innerHTML = "<h3>Push to GitHub</h3><p class=\"help\">" + esc(err.message) + '</p><div class="row"><button id="pushcancel" type="button">Close</button></div>';
+    });
+  }
+  $("pushopen").addEventListener("click", function () { if (current) openPush(); });
+  $("pushcard").addEventListener("click", function (e) {
+    var b = e.target.closest("button"); if (!b) return;
+    if (b.id === "pushcancel") { $("pushcard").hidden = true; pushShown = null; return; }
+    if (b.id === "pushgo" && pushShown) {
+      b.disabled = true;
+      say("pushmsg", "Pushing…", true);
+      var st = pushShown;
+      api("POST", "/api/projects/" + current + "/push", { remote: st.remote.name, branch: st.branch, head: st.head }).then(function (r) {
+        $("pushcard").hidden = true; pushShown = null;
+        say("chatmsg", "Pushed " + r.pushed + (r.pushed === 1 ? " commit" : " commits") + " to " + r.to + ".", true);
+      }).catch(function (err) { b.disabled = false; say("pushmsg", err.message); });
     }
   });
 
@@ -910,14 +956,16 @@ export const APP_PAGE = String.raw`<!doctype html>
     }).concat(picked.filter(function (n) { return names.indexOf(n) < 0; }).map(function (n) {
       return '<label class="chip gone" title="Not found on this computer"><input type="checkbox" data-skill="' + esc(n) + '" checked> ' + esc(n) + "</label>";
     }));
-    return '<div class="profile" id="' + esc(id) + '"><label>What it does and may do<textarea data-k="about" maxlength="600" placeholder="For example: Plans the database changes and writes the migrations. Leaves the payment code alone.">' + esc((p && p.about) || "") + "</textarea></label>" +
+    return '<div class="profile" id="' + esc(id) + '"><label class="gitpick"><input type="checkbox" data-k="git"' + (p && p.git ? " checked" : "") + "> Handles git: writes the commit message when you keep changes. Pushing to GitHub always waits for your press.</label>" +
+      '<label>What it does and may do<textarea data-k="about" maxlength="600" placeholder="For example: Plans the database changes and writes the migrations. Leaves the payment code alone.">' + esc((p && p.about) || "") + "</textarea></label>" +
       '<div class="skillpick"><span class="lbl">Skills</span>' + (chips.length ? chips.join("") :
         '<span class="help">No skills found yet. A skill is a folder with a SKILL.md file in ~/.claude/skills, ~/.codex/skills or this project\'s .claude/skills.</span>') + "</div></div>";
   }
   function readProfile(box) {
-    if (!box) return { about: null, skills: [] };
+    if (!box) return { about: null, skills: [], git: false };
     return {
       about: blank(box.querySelector("[data-k=about]").value),
+      git: box.querySelector("[data-k=git]").checked,
       skills: Array.prototype.filter.call(box.querySelectorAll("[data-skill]"), function (c) { return c.checked; }).map(function (c) { return c.getAttribute("data-skill"); })
     };
   }
@@ -941,7 +989,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       s.helperModels = hm;
       s.subagents = sub === "on" ? true : sub === "off" ? false : null;
       var pr = readProfile($(a + "-profile"));
-      s.about = pr.about; s.skills = pr.skills;
+      s.about = pr.about; s.skills = pr.skills; s.git = pr.git;
     });
     save(r, "agentsmsg");
   });
@@ -1031,7 +1079,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       return {
         name: q("name").value.trim(), cli: q("cli").value, model: blank(q("model").value),
         roles: ROLES.filter(function (r) { return tr.querySelector("[data-role=" + r + "]").checked; }),
-        skills: pr.skills, about: pr.about
+        skills: pr.skills, about: pr.about, git: pr.git
       };
     });
   }

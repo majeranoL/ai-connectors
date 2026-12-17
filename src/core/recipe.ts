@@ -34,6 +34,8 @@ const Profile = {
   skills: z.array(z.string().trim().min(1).max(80)).max(12).default([]),
   /** What it does, or may do, in your words. Goes into its prompt. */
   about: z.string().trim().max(600).nullable().default(null),
+  /** Handles git: writes the commit message when you keep a run's changes. The first one ticked does it. */
+  git: z.boolean().optional(),
 };
 
 export const AgentSettings = z

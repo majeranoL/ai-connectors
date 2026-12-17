@@ -150,6 +150,13 @@ export class Brain {
     return this.saveLines("lesson", report.lessons ?? [], `${who ?? b.agent}, ${this.link(`Runs/${state.id}/Baton`, state.id)}`, who ?? b.agent);
   }
 
+  /** Add one thing you did that belongs to no single run (like pushing to GitHub) to Decisions.md. */
+  async logNote(text: string): Promise<void> {
+    await this.ensure();
+    const line = text.replace(/\s+/g, " ").trim();
+    if (line) await appendFile(join(this.baseDir, "Decisions.md"), `- ${line} (you)\n`);
+  }
+
   /** Add one decision you made about a run (approving its plan, keeping or throwing away its changes) to Decisions.md. */
   async logDecision(state: Pick<RunState, "id">, text: string): Promise<void> {
     await this.ensure();
@@ -365,13 +372,13 @@ export class Brain {
     const rows: string[] = [];
     if (recipe.team) {
       for (const m of recipe.team.members) {
-        rows.push(`| ${cell(m.name)} | ${m.cli === "claude" ? "Claude Code" : "Codex"} | ${cell(m.model ?? "default")} | ${m.roles.join(", ") || "none"} | ${cell(m.skills.join(", ") || "none")} | ${cell(m.about ?? "")} |`);
+        rows.push(`| ${cell(m.name)} | ${m.cli === "claude" ? "Claude Code" : "Codex"} | ${cell(m.model ?? "default")} | ${[...m.roles, ...(m.git ? ["handles git"] : [])].join(", ") || "none"} | ${cell(m.skills.join(", ") || "none")} | ${cell(m.about ?? "")} |`);
       }
     } else {
       for (const agent of ["claude", "codex"] as const) {
         const a = recipe.agents[agent];
         const does = recipe.phases.filter((p) => p.author === agent || p.reviewer === agent).map((p) => `${p.author === agent ? "does" : "reviews"} ${p.name}`);
-        rows.push(`| ${agent === "claude" ? "Claude" : "Codex"} | ${agent === "claude" ? "Claude Code" : "Codex"} | ${cell(a.model ?? "default")} | ${does.join(", ") || "none"} | ${cell(a.skills.join(", ") || "none")} | ${cell(a.about ?? "")} |`);
+        rows.push(`| ${agent === "claude" ? "Claude" : "Codex"} | ${agent === "claude" ? "Claude Code" : "Codex"} | ${cell(a.model ?? "default")} | ${[...does, ...(a.git ? ["handles git"] : [])].join(", ") || "none"} | ${cell(a.skills.join(", ") || "none")} | ${cell(a.about ?? "")} |`);
       }
     }
     const body = [
@@ -380,7 +387,7 @@ export class Brain {
       recipe.team
         ? "Who works on this project. Each member gets its skills and its \"what it does\" in its instructions before every step."
         : "Claude and Codex share the work. Each gets its skills and its \"what it does\" in its instructions before every step.",
-      "Change these on the Team page, or on Agents and models when there is no team.",
+      "Change these on the Team page, or on Agents and models when there is no team. Whoever handles git writes the commit message when you keep changes; pushing to GitHub waits for your press every time.",
       "",
       "| Who | CLI | Model | Roles | Skills | What it does |",
       "| --- | --- | --- | --- | --- | --- |",

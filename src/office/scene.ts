@@ -681,7 +681,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     }
     raf(frame);
     function meta(st) {
-      var bits = [st.role, st.model].filter(Boolean), out = bits.length ? '<div class="md">' + esc(bits.join(" · ")) + "</div>" : "";
+      var bits = [st.role, st.git ? "handles git" : null, st.model].filter(Boolean), out = bits.length ? '<div class="md">' + esc(bits.join(" · ")) + "</div>" : "";
       var sk = st.skills || [];
       if (sk.length) out += '<div class="sk" title="Skills: ' + esc(sk.join(", ")) + '">Skills: ' + esc(sk.slice(0, 3).join(", ")) + (sk.length > 3 ? " +" + (sk.length - 3) : "") + "</div>";
       if (st.about) out += '<div class="ab" title="' + esc(st.about) + '">' + esc(st.about) + "</div>";

@@ -20,6 +20,13 @@ import { Runner } from "../core/runner.js";
 import type { AgentName } from "../core/schemas.js";
 import { RunStore, type RunEvent, type RunState } from "../core/store.js";
 import { discardChanges, KeepError, keepChanges, runChanges, type RunChanges } from "../core/git.js";
+import { gitHelperFor, pushBranch, PushError, pushStatus, recentSubjects, writeCommitMessage, type PushStatus } from "../core/gitops.js";
+
+/** A plain commit subject from a task, for when no agent writes the message. */
+function commitSubject(task: string): string {
+  const line = firstLineOf(task).replace(/\.$/, "");
+  return line.length > 72 ? `${line.slice(0, 71).trimEnd()}…` : line || "Changes from ai-connectors";
+}
 
 function firstLineOf(text: string): string {
   const line = text.split("\n").map((l) => l.trim()).find(Boolean) ?? "changes";
@@ -406,20 +413,87 @@ export class AppEngine {
     }
   }
 
-  /** Keep a finished run's changes: merge its branch into the branch your project is on. */
-  async keep(id: string, run: string): Promise<{ target: string; files: number }> {
+  /**
+   * Keep a finished run's changes: commit them under your own git name and merge the branch into
+   * the branch your project is on. The agent or member that handles git writes the commit message.
+   */
+  async keep(id: string, run: string): Promise<{ target: string; files: number; message: string; messageBy: string | null }> {
     const p = await this.project(id);
     if (this.busy.has(id)) throw new AppError("Wait for the running task to finish first.", 409);
     const saved = await this.loadRun(p, run);
     if (saved.status !== "done" || !saved.worktree) throw new AppError("That run has no finished changes to keep.", 409);
-    let res: { target: string; commit: string | null; files: number };
+    const fallback = commitSubject(saved.task);
+    let message = fallback;
+    let messageBy: string | null = null;
+    const helper = gitHelperFor(saved.recipe);
+    this.busy.add(id);
     try {
-      res = await keepChanges(p.path, saved.worktree, `ai-connectors: ${firstLineOf(saved.task)}`);
-    } catch (err) {
-      throw new AppError((err as Error).message, err instanceof KeepError ? 409 : 500);
+      if (helper) {
+        try {
+          const changes = await runChanges(saved.worktree, p.path);
+          if (changes.files.length) {
+            const written = await writeCommitMessage(
+              this.adaptersFor(saved.recipe)[helper.agent],
+              helper,
+              saved.worktree.path,
+              { task: saved.task, plan: saved.baton.plan ?? null, files: changes.files, diff: changes.diff, recent: await recentSubjects(p.path), about: helper.about },
+              fallback,
+            );
+            if (written) {
+              message = written;
+              messageBy = helper.name;
+            }
+          }
+        } catch {
+          // A commit message is a nicety: keep the changes with the plain one.
+        }
+      }
+      let res: { target: string; commit: string | null; files: number };
+      try {
+        res = await keepChanges(p.path, saved.worktree, message);
+      } catch (err) {
+        throw new AppError((err as Error).message, err instanceof KeepError ? 409 : 500);
+      }
+      await this.closeRun(
+        p,
+        saved,
+        { kept: true, target: res.target, commit: res.commit },
+        `Kept the changes from ${saved.worktree.branch}: merged into ${res.target}${messageBy ? ` (commit message by ${messageBy})` : ""}`,
+      );
+      return { target: res.target, files: res.files, message, messageBy };
+    } finally {
+      this.busy.delete(id);
     }
-    await this.closeRun(p, saved, { kept: true, target: res.target, commit: res.commit }, `Kept the changes from ${saved.worktree.branch}: merged into ${res.target}`);
-    return { target: res.target, files: res.files };
+  }
+
+  /** What a push would send to GitHub (or any remote), and where. It changes nothing. */
+  async pushInfo(id: string): Promise<PushStatus> {
+    const p = await this.project(id);
+    return pushStatus(p.path);
+  }
+
+  /**
+   * Push your branch. Only ever called from your press on the push card, with the remote, branch and
+   * newest commit you were shown; if any of them changed since, nothing is pushed. Never forces.
+   */
+  async push(id: string, confirmed: unknown): Promise<{ pushed: number; to: string }> {
+    const p = await this.project(id);
+    if (this.busy.has(id)) throw new AppError("Wait for the running task to finish first.", 409);
+    const c = (confirmed ?? {}) as { remote?: unknown; branch?: unknown; head?: unknown };
+    if (typeof c.remote !== "string" || typeof c.branch !== "string" || typeof c.head !== "string") {
+      throw new AppError("Say which remote, branch and commit to push.", 400);
+    }
+    this.busy.add(id);
+    try {
+      const res = await pushBranch(p.path, { remote: c.remote, branch: c.branch, head: c.head });
+      const recipe = await loadRecipe(p.path).catch(() => defaultRecipe());
+      await new Brain(p.path, recipe.brain).logNote(`Pushed ${res.pushed} commit${res.pushed === 1 ? "" : "s"} to ${res.to}`).catch(() => undefined);
+      return { pushed: res.pushed, to: res.to };
+    } catch (err) {
+      throw new AppError((err as Error).message, err instanceof PushError ? 409 : 500);
+    } finally {
+      this.busy.delete(id);
+    }
   }
 
   /** Throw away a finished run's changes: delete its worktree and branch. Your own branch is untouched. */

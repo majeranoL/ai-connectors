@@ -16,6 +16,7 @@ import {
   repoDirFor,
   resumeCommand,
   skillsCommand,
+  pushCommand,
   runCommand,
   statusCommand,
   usageCommand,
@@ -192,12 +193,12 @@ program
 program
   .command("agents")
   .description("List each desk and its model, add or remove a helper, or set a desk's model")
-  .argument("[action]", "list, add, remove or model")
+  .argument("[action]", "list, add, remove, model or git")
   .argument("[args...]", 'add/remove: claude or codex; model: a desk like "claude 2", then a model name or default')
   .option("--model <name>", "With add: the new agent's model, e.g. haiku or luna")
   .addHelpText(
     "after",
-    '\nExamples:\n  ai-connectors agents\n  ai-connectors agents add claude --model haiku\n  ai-connectors agents add codex --model luna\n  ai-connectors agents model codex sol\n  ai-connectors agents remove claude',
+    '\nExamples:\n  ai-connectors agents\n  ai-connectors agents add claude --model haiku\n  ai-connectors agents add codex --model luna\n  ai-connectors agents model codex sol\n  ai-connectors agents remove claude\n  ai-connectors agents git claude      (Claude writes commit messages)',
   )
   .action(async (action: string | undefined, args: string[], opts: { model?: string }) => {
     await agentsCommand(process.cwd(), action, args, opts, print);
@@ -206,7 +207,7 @@ program
 program
   .command("team")
   .description("Choose who plans, codes, reviews and answers, and on which CLI and model")
-  .argument("[action]", "list, set, add, remove, model, roles, skills, about, lead, merge, max, backup, from-agents or off")
+  .argument("[action]", "list, set, add, remove, model, roles, skills, about, git, lead, merge, max, backup, from-agents or off")
   .argument("[args...]", "members as name:cli:model:roles for set; a member's name for the others")
   .option("--cli <cli>", "With add: claude or codex")
   .option("--model <name>", "With add: the member's model, e.g. opus, haiku, astra or luna")
@@ -223,6 +224,7 @@ program
       '  ai-connectors team lead "Opus planner"',
       '  ai-connectors team skills "Opus planner" db-migrations,review-checklist   (see: ai-connectors skills)',
       '  ai-connectors team about "Opus planner" "Plans the database work. Leaves the payment code alone."',
+      '  ai-connectors team git "Opus planner"   (writes the commit message when you keep changes)',
       "  ai-connectors team merge pick",
       '  ai-connectors team backup plan "Astra"     (Astra plans when every planner runs low)',
       "  ai-connectors team backup plan none",
@@ -232,6 +234,20 @@ program
   )
   .action(async (action: string | undefined, args: string[], opts: { cli?: string; model?: string; roles?: string; skills?: string; about?: string }) => {
     await teamCommand(process.cwd(), action, args, opts, print);
+  });
+
+program
+  .command("push")
+  .description("Push your branch to GitHub: shows what would go where, then asks")
+  .option("--yes", "Push without asking (it still never forces)")
+  .action(async (opts: { yes?: boolean }) => {
+    const rl = createInterface({ input: process.stdin, output: process.stdout });
+    try {
+      const pushed = await pushCommand(process.cwd(), opts, print, (q) => rl.question(q));
+      if (!pushed) process.exitCode = 1;
+    } finally {
+      rl.close();
+    }
   });
 
 program

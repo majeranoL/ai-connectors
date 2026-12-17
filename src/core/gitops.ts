@@ -1,0 +1,209 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { z } from "zod";
+import type { AgentAdapter } from "../adapters/types.js";
+import type { Recipe } from "./recipe.js";
+import { jsonSchemaFor, type AgentName } from "./schemas.js";
+
+const run = promisify(execFile);
+
+async function git(cwd: string, args: string[], timeout = 30_000): Promise<string> {
+  const { stdout } = await run("git", ["-c", "core.longpaths=true", ...args], {
+    cwd,
+    maxBuffer: 16 * 1024 * 1024,
+    windowsHide: true,
+    timeout,
+    // Never wait on a password typed in a terminal nobody can see. Git's own credential helper
+    // (Git Credential Manager on Windows) still signs in the way it always does.
+    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+  });
+  return stdout.trim();
+}
+
+/** The agent or team member that handles git: the first one with "Handles git" ticked. */
+export interface GitHelper {
+  agent: AgentName;
+  model: string | null;
+  name: string;
+  about: string | null;
+}
+
+export function gitHelperFor(recipe: Recipe): GitHelper | null {
+  if (recipe.team) {
+    const m = recipe.team.members.find((x) => x.git);
+    return m ? { agent: m.cli, model: m.model, name: m.name, about: m.about } : null;
+  }
+  for (const agent of ["claude", "codex"] as const) {
+    const a = recipe.agents[agent];
+    if (a.git) return { agent, model: a.model, name: agent === "claude" ? "Claude" : "Codex", about: a.about };
+  }
+  return null;
+}
+
+export const CommitMessage = z
+  .object({
+    subject: z.string().describe("One line, at most 72 characters, in the imperative, like the repository's own commits."),
+    body: z.string().describe("A short body: what changed and why, wrapped at about 72 characters. Empty if the subject says it all."),
+  })
+  .strict();
+export type CommitMessage = z.infer<typeof CommitMessage>;
+
+const COMMIT_SCHEMA = jsonSchemaFor(CommitMessage);
+const MAX_PROMPT_DIFF = 30_000;
+
+/** Lines that credit an AI or a tool, which the commit must not carry: it goes out under your own name. */
+const ATTRIBUTION = /^\s*(co-authored-by:|signed-off-by:|generated (with|by)\b|🤖)/i;
+
+/** Tidy an agent's commit message: no attribution lines, a short first line, and the body wrapped as given. */
+export function cleanCommitMessage(msg: CommitMessage, fallback: string): string {
+  const subject = (msg.subject.split(/\r?\n/)[0] ?? "").trim().replace(/\.$/, "");
+  const body = msg.body
+    .split(/\r?\n/)
+    .filter((l) => !ATTRIBUTION.test(l))
+    .join("\n")
+    .trim();
+  const first = subject && !ATTRIBUTION.test(subject) ? (subject.length > 72 ? `${subject.slice(0, 71).trimEnd()}…` : subject) : fallback;
+  return body ? `${first}\n\n${body}` : first;
+}
+
+export function commitPrompt(info: {
+  task: string;
+  plan: string | null;
+  files: Array<{ path: string; status: string }>;
+  diff: string;
+  recent: string[];
+  about: string | null;
+}): string {
+  const diff = info.diff.length > MAX_PROMPT_DIFF ? `${info.diff.slice(0, MAX_PROMPT_DIFF)}\n…(cut for length)` : info.diff;
+  return [
+    "You handle git for a team that works on this project through ai-connectors.",
+    info.about ? `What you do here, in the person's words: ${info.about}` : "",
+    "The person is keeping the changes below. Write the commit message for them. ai-connectors makes the commit itself, under the person's own git name, so don't run git.",
+    "Rules: write it as the person would, in the style of the repository's recent commits. Say what changed and why. No lines that credit an AI or a tool (no Co-authored-by, Signed-off-by or \"Generated with\").",
+    "",
+    `Task: ${info.task}`,
+    info.plan ? `\nPlan that was approved:\n${info.plan.slice(0, 4000)}` : "",
+    "",
+    "Recent commits in this repository, newest first:",
+    ...(info.recent.length ? info.recent.map((s) => `- ${s}`) : ["(none yet)"]),
+    "",
+    "Files changed:",
+    ...info.files.map((f) => `- ${f.status} ${f.path}`),
+    "",
+    "<diff>",
+    diff,
+    "</diff>",
+  ]
+    .filter((l, i, all) => !(l === "" && all[i - 1] === ""))
+    .join("\n");
+}
+
+/** Ask the git helper for a commit message. Returns null when it can't write one; the caller falls back. */
+export async function writeCommitMessage(
+  adapter: AgentAdapter,
+  helper: GitHelper,
+  cwd: string,
+  info: Parameters<typeof commitPrompt>[0],
+  fallback: string,
+): Promise<string | null> {
+  const outcome = await adapter.run({ prompt: commitPrompt({ ...info, about: helper.about }), cwd, access: "read", schema: COMMIT_SCHEMA, model: helper.model });
+  if (outcome.kind !== "ok") return null;
+  const parsed = CommitMessage.safeParse(outcome.output);
+  return parsed.success ? cleanCommitMessage(parsed.data, fallback) : null;
+}
+
+export async function recentSubjects(repoDir: string, n = 10): Promise<string[]> {
+  return (await git(repoDir, ["log", `-${n}`, "--format=%s"]).catch(() => "")).split("\n").filter(Boolean);
+}
+
+export class PushError extends Error {}
+
+export interface PushStatus {
+  branch: string | null;
+  /** The remote it would push to, with any password or token taken out of its address. */
+  remote: { name: string; url: string } | null;
+  /** The branch it pushes to on the remote. */
+  upstream: string | null;
+  /** Commits on your branch that the remote doesn't have yet, newest first (at most 30 listed). */
+  commits: Array<{ sha: string; subject: string }>;
+  ahead: number;
+  head: string | null;
+  /** Why it can't push right now, in plain words. */
+  blocked: string | null;
+}
+
+/** Take any user name, password or token out of a remote's address before showing it. */
+export function safeUrl(url: string): string {
+  return url.replace(/^(\w+:\/\/)[^@/]+@/, "$1");
+}
+
+/** What a push would send, and where. */
+export async function pushStatus(repoDir: string): Promise<PushStatus> {
+  const branch = await git(repoDir, ["symbolic-ref", "--quiet", "--short", "HEAD"]).catch(() => null);
+  const head = await git(repoDir, ["rev-parse", "HEAD"]).catch(() => null);
+  const empty: PushStatus = { branch, remote: null, upstream: null, commits: [], ahead: 0, head, blocked: null };
+  if (!branch) return { ...empty, blocked: "Your project isn't on a branch right now, so there's nothing to push. Check out a branch first." };
+  if (!head) return { ...empty, blocked: "This project has no commits yet." };
+  const remotes = (await git(repoDir, ["remote"]).catch(() => "")).split("\n").filter(Boolean);
+  const tracking = await git(repoDir, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]).catch(() => null);
+  const name = tracking ? tracking.split("/")[0]! : remotes.includes("origin") ? "origin" : (remotes[0] ?? null);
+  if (!name) return { ...empty, blocked: "This project has no remote yet. Add your GitHub repository with: git remote add origin <its address>" };
+  const url = await git(repoDir, ["remote", "get-url", "--push", name]).catch(() => "");
+  const upstream = tracking ?? `${name}/${branch}`;
+  const known = await git(repoDir, ["rev-parse", "--verify", "--quiet", `refs/remotes/${upstream}`]).catch(() => null);
+  const range = known ? [`${upstream}..HEAD`] : ["HEAD", "--not", "--remotes"];
+  const ahead = Number(await git(repoDir, ["rev-list", "--count", ...range]).catch(() => "0")) || 0;
+  const log = await git(repoDir, ["log", "-30", "--format=%H%x09%s", ...range]).catch(() => "");
+  const commits = log
+    .split("\n")
+    .filter(Boolean)
+    .map((l) => {
+      const [sha, ...rest] = l.split("\t");
+      return { sha: sha!, subject: rest.join("\t") };
+    });
+  return {
+    branch,
+    remote: { name, url: safeUrl(url) },
+    upstream,
+    commits,
+    ahead,
+    head,
+    blocked: ahead ? null : "Nothing to push: the remote already has every commit on this branch.",
+  };
+}
+
+/**
+ * Push your branch, exactly as you confirmed it: the same remote, branch and newest commit.
+ * Never forces, and never runs on its own: the app and the CLI call it only after you say yes.
+ */
+export async function pushBranch(repoDir: string, confirmed: { remote: string; branch: string; head: string }): Promise<{ pushed: number; to: string; output: string }> {
+  const now = await pushStatus(repoDir);
+  if (now.blocked) throw new PushError(now.blocked);
+  if (now.remote?.name !== confirmed.remote || now.branch !== confirmed.branch || now.head !== confirmed.head) {
+    throw new PushError("Your branch changed since you looked, so I didn't push. Look again and confirm the new commits.");
+  }
+  const setUpstream = now.upstream && (await git(repoDir, ["rev-parse", "--abbrev-ref", "@{u}"]).catch(() => null)) ? [] : ["--set-upstream"];
+  try {
+    const { stderr, stdout } = await run("git", ["push", "--porcelain", ...setUpstream, confirmed.remote, `HEAD:refs/heads/${confirmed.branch}`], {
+      cwd: repoDir,
+      windowsHide: true,
+      timeout: 180_000,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    });
+    return { pushed: now.ahead, to: `${confirmed.remote}/${confirmed.branch}`, output: `${stdout}${stderr}`.trim() };
+  } catch (err) {
+    const text = String((err as { stderr?: string }).stderr || (err as Error).message);
+    throw new PushError(pushHint(text));
+  }
+}
+
+/** Git's own words, with a plain hint for the usual reasons a push fails. */
+export function pushHint(text: string): string {
+  const said = safeUrl(text.trim().split("\n").slice(-6).join("\n")).replace(/(https?:\/\/)[^@\s/]+@/g, "$1");
+  let hint = "";
+  if (/rejected|non-fast-forward|fetch first/i.test(text)) hint = "GitHub has commits you don't have yet. Pull them first (git pull), then push again. I never force a push.";
+  else if (/authentication|could not read username|permission denied|403|terminal prompts disabled/i.test(text))
+    hint = "Git couldn't sign in to GitHub. Push once from a terminal (git push) so Git saves your sign-in, then try again here.";
+  else if (/could not resolve host|unable to access|timed out/i.test(text)) hint = "Git couldn't reach GitHub. Check your internet connection and try again.";
+  return hint ? `${hint}\n\nGit said:\n${said}` : `The push didn't go through. Git said:\n${said}`;
+}

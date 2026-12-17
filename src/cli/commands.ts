@@ -12,6 +12,7 @@ import { describeDisagreement } from "../core/memory.js";
 import { gitRoot, hasCommits } from "../core/git.js";
 import { installSteps } from "../core/tools.js";
 import { findSkills, skillDirs } from "../core/skills.js";
+import { pushBranch, pushStatus } from "../core/gitops.js";
 import { checkModels, defaultRecipe, loadRecipe, parseRecipe, RECIPE_FILE, RecipeError, recipeToYaml, type Recipe, type Team, type TeamMember, type TeamRole } from "../core/recipe.js";
 import { BACKUP_WORDS, describeTeam, deskName, membersFor, phasesForTeam, teamDesks, teamFromAgents, teamNotes, withoutTeam } from "../core/team.js";
 import { deskModel, isKnownModel, modelLabel } from "../core/models.js";
@@ -623,7 +624,20 @@ export async function agentsCommand(
     );
     return;
   }
-  throw new RecipeError(`Unknown agents action "${action}". Use list, add, remove or model.`);
+  if (action === "git") {
+    const pick = (args[0] ?? "").toLowerCase();
+    if (pick !== "none" && !side) throw new RecipeError("Say who handles git: ai-connectors agents git claude (or codex, or none)");
+    print(
+      await editRecipe(repoDir, (r) => {
+        for (const a of ["claude", "codex"] as const) r.agents[a].git = a === side;
+        return side
+          ? `${agentLabel(side)} now writes the commit message when you keep changes. Pushing to GitHub still waits for you: ai-connectors push.`
+          : "Nobody handles git now: kept changes get a plain commit message from the task.";
+      }),
+    );
+    return;
+  }
+  throw new RecipeError(`Unknown agents action "${action}". Use list, add, remove, model or git.`);
 }
 
 const ROLE_NAMES: Record<string, TeamRole> = { plan: "plan", planning: "plan", code: "code", coding: "code", build: "code", review: "review", reviewing: "review", answer: "answer", answers: "answer", questions: "answer" };
@@ -696,6 +710,7 @@ export async function teamCommand(
     for (const m of r.team.members) {
       if (m.skills.length) print(`  ${m.name} skills: ${m.skills.join(", ")}`);
       if (m.about) print(`  ${m.name} does: ${m.about}`);
+      if (m.git) print(`  ${m.name} handles git (writes commit messages)`);
     }
     print(`Plans: ${r.team.mergePlans === "auto" ? "merged by the lead planner" : "you pick one"}. At most ${r.team.maxAtOnce} at once on one step.`);
     for (const note of teamNotes(r)) print(`note ${note}`);
@@ -784,6 +799,17 @@ export async function teamCommand(
         if (!text) throw new RecipeError('Say the member and what it does: ai-connectors team about "Opus planner" "Plans the database work. Leaves payments alone."');
         m.about = text === "none" ? null : text.slice(0, 600);
         return m.about ? `${m.name}: ${m.about}` : `Cleared what ${m.name} does.`;
+      });
+    case "git":
+      return done((r) => {
+        const team = needTeam(r);
+        const who = args.join(" ").trim();
+        if (!who) throw new RecipeError('Say who handles git: ai-connectors team git "Opus planner" (or none)');
+        const m = who.toLowerCase() === "none" ? null : findMember(team, who);
+        for (const x of team.members) x.git = x === m;
+        return m
+          ? `${m.name} now writes the commit message when you keep changes. Pushing to GitHub still waits for you: ai-connectors push.`
+          : "Nobody handles git now: kept changes get a plain commit message from the task.";
       });
     case "lead":
       return done((r) => {
@@ -964,4 +990,33 @@ export async function skillsCommand(cwd: string, print: Print, home?: string): P
   print("");
   print('Give one to a team member:  ai-connectors team add "Opus planner" --cli claude --roles plan --skills ' + (found[0]?.name ?? "name"));
   print("Or tick them on the Team page, or on Agents and models, in the app.");
+}
+
+/**
+ * `ai-connectors push`: push your branch to GitHub (or whichever remote it tracks). It shows what
+ * would go where and asks first, unless you pass --yes. It never forces.
+ */
+export async function pushCommand(cwd: string, opts: { yes?: boolean }, print: Print, ask: (q: string) => Promise<string>): Promise<boolean> {
+  const repoDir = await repoDirFor(cwd);
+  const st = await pushStatus(repoDir);
+  if (st.remote) print(`Remote: ${st.remote.name} (${st.remote.url})`);
+  if (st.blocked) {
+    print(st.blocked);
+    return false;
+  }
+  print(`${st.ahead} commit${st.ahead === 1 ? "" : "s"} on ${st.branch} that ${st.upstream} doesn't have yet:`);
+  for (const c of st.commits) print(`  ${c.sha.slice(0, 7)} ${c.subject}`);
+  if (st.ahead > st.commits.length) print(`  and ${st.ahead - st.commits.length} more`);
+  if (!opts.yes) {
+    const answer = (await ask(`Push ${st.ahead === 1 ? "it" : "them"} to ${st.upstream}? [y/N] `)).trim().toLowerCase();
+    if (answer !== "y" && answer !== "yes") {
+      print("Not pushed.");
+      return false;
+    }
+  }
+  const res = await pushBranch(repoDir, { remote: st.remote!.name, branch: st.branch!, head: st.head! });
+  print(`Pushed ${res.pushed} commit${res.pushed === 1 ? "" : "s"} to ${res.to}.`);
+  const recipe = await loadRecipe(repoDir).catch(() => null);
+  if (recipe) await new Brain(repoDir, recipe.brain).logNote(`Pushed ${res.pushed} commit${res.pushed === 1 ? "" : "s"} to ${res.to}`).catch(() => undefined);
+  return true;
 }
