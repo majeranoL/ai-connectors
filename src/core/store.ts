@@ -103,6 +103,8 @@ export type RunEvent = { at: string; run: string } & (
       name?: string;
       lead?: boolean;
       merge?: boolean;
+      /** The files this desk says it changed (and, for a build lead, what git shows). */
+      files?: string[];
     }
   | { type: "split"; agent: AgentName; phase: string; parts: Array<{ title: string; worker: number; agent?: AgentName; name?: string }> }
   | { type: "helper.dropped"; agent: AgentName; worker: number; reason: string; name?: string }
@@ -114,7 +116,7 @@ export type RunEvent = { at: string; run: string } & (
   | { type: "swap"; from: AgentName; to: AgentName; reason: string; early?: boolean; fromName?: string; toName?: string }
   | { type: "retry"; agent: AgentName; reason: string; worker?: number; name?: string }
   | { type: "usage.warning"; agent: AgentName; percent: number; label: string; level: "warn" | "high" }
-  | { type: "memory.saved"; agent: AgentName; lessons: string[] }
+  | { type: "memory.saved"; agent: AgentName; lessons: string[]; decisions?: string[]; worker?: number; name?: string }
   | { type: "memory.synced"; files: string[] }
   | { type: "run.finished"; status: RunStatus; reason: string | null }
 );

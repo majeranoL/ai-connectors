@@ -396,16 +396,21 @@ The readings update after each step, since that's when the CLIs report them. `ai
 - **The desk light** next to each agent turns from green to amber to red as they near their limit.
 - **Each tag** names the desk's model when one is set.
 - **Helpers** get their own desks when a side has them: the first next to its lead, the second in the front row. Their tags are smaller and show the side's shared usage.
-- **Team members** each get a desk, up to twelve, labelled with the member's role and model, such as "leads planning · opus". Two planners working at once both type. With a big team, the idle desks hide their speech bubbles to keep the room readable.
-- **The side panel** shows where the run stands, a usage card for each agent, and every hand-off, summary, finding and usage warning.
+- **Team members** each get a desk, up to twelve, labelled with the member's role and model, such as "leads planning · opus". Two planners working at once both type.
+- **Click a desk** (in the room, on its tag, or in the Desks list) to see who sits there: its current step and since when, its job, what it does, its skills, the files it changed, its last steps, what it saved to the brain, and the plan it works from. Escape or × closes it, and "Zoom in on this desk" glides the camera over.
+- **When something waits on you**, the desk it's about gets an amber ring, a marker over the chair and a "needs you" tag, and a notice at the top says what it is and where to answer: a plan to approve, plans to pick from, changes to keep or throw away, or kept commits that aren't on GitHub yet. The page's title gets a "(1)" too. The office only reads: you answer in the app (or the CLI). It checks for unpushed commits with git alone, never the network, at most every 15 seconds.
+- **Walking to the brain:** when someone saves a lesson or a decision, they get up, walk to the brain, drop it in and walk back to their desk. With reduced motion turned on in your system, a spark flies over instead.
+- **Replay** (on any run that isn't running) plays the run back one event at a time: who started what, who passed the baton to whom, what each step found, and what went into the brain. Play, pause, step, drag the slider, or go 2x or 4x; "Back to now" returns to the live view.
+- **Big teams:** past four extra desks the tags go compact (name and usage only); the Compact button switches that either way. The Desks list shows every desk with its state. Zooming follows the pointer and goes in further, and Shift-drag (or the right mouse button, or Shift and the arrow keys) moves the room.
+- **The side panel** shows where the run stands, every desk, a usage card for each agent, and every hand-off, summary, finding and usage warning.
 
-Drag to turn the room, scroll or use the buttons to zoom, and press Reset view to go back. Arrow keys and +/- work when the room has focus. The office is drawn on a plain canvas by about 700 lines of code in `src/office/scene.ts`, so it needs no 3D library, no download and no network beyond its own local API. The look was inspired by the 3D office in [O2San Base Install](https://github.com/elronnaranja/O2San-Base-Install); no code or assets were copied from it.
+Drag to turn the room, scroll or use the buttons to zoom, and press Reset view to go back. Arrow keys and +/- work when the room has focus. The office is drawn on a plain canvas by about 900 lines of code in `src/office/scene.ts`, so it needs no 3D library, no download and no network beyond its own local API. The look was inspired by the 3D office in [O2San Base Install](https://github.com/elronnaranja/O2San-Base-Install); no code or assets were copied from it.
 
 ## Status
 
 This is version 0.1. What is solid:
 
-- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, helper agents and split builds, the brain and the office, shared memory and quick asks, the app's local server, the one-AI chat, and starting the agents on Windows, team roles, backups and chat by role, Stop, memory search, history and undo, the first-run check and the npm package, plan approval and keeping or throwing away a run's changes, skills and what each member does, commit messages and pushing to GitHub, covered by 205 tests that run on Windows and Linux, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
+- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, helper agents and split builds, the brain and the office, shared memory and quick asks, the app's local server, the one-AI chat, and starting the agents on Windows, team roles, backups and chat by role, Stop, memory search, history and undo, the first-run check and the npm package, plan approval and keeping or throwing away a run's changes, skills and what each member does, commit messages and pushing to GitHub, the office's clickable desks, notices, walks to the brain and replay, covered by 213 tests that run on Windows and Linux, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
 
 What to know:
 
@@ -420,7 +425,7 @@ What to know:
 1. An MCP server (`connectors_handoff`, `connectors_review`) so either agent can call the other from inside its own session.
 2. A Claude Code plugin with `/ai-connectors` commands.
 3. A Codex adapter on `codex app-server` for streaming progress into the office.
-4. Live agent output in the office, and clicking an agent to see its notes.
+4. Live agent output in the office, as each step streams.
 5. A recipe gallery: "second opinion on a PR", "refactor with a reviewer", "write tests first".
 
 ## Development

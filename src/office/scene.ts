@@ -417,8 +417,54 @@ export const OFFICE_SCENE = String.raw`(function (root) {
   }
   function hexToRgb(h) { var c = rgb(h); return c[0] + "," + c[1] + "," + c[2]; }
 
-  function newAnim() { return { holder: null, from: null, to: null, t0: -99, beats: null, lastBy: null, pulse: -99, parts: [] }; }
-  function syncAnim(an, model, t) {
+  function newAnim() { return { holder: null, from: null, to: null, t0: -99, beats: null, lastBy: null, pulse: -99, parts: [], trips: null, walks: [], at: {} }; }
+  // A walk from a desk to the brain and back, when someone saves a lesson or a decision.
+  var WALK = { speed: 1.7, stay: 1.6 };
+  function walkPath(seat) {
+    var hw = seat.hw || 1, cz = DESK.chairZ + seat.dz, side = seat.x <= BRAIN.x ? 1 : -1;
+    var sx = seat.x + side * (hw + 0.4), fz = DESK.z1 + seat.dz + 0.45;
+    var pts = [[seat.x, cz], [sx, cz], [sx, fz]];
+    var dx = sx - BRAIN.x, dz = fz - BRAIN.z, d = Math.sqrt(dx * dx + dz * dz) || 1, r = 1.85;
+    if (d > r) pts.push([BRAIN.x + dx / d * r, BRAIN.z + dz / d * r]);
+    var len = 0;
+    for (var i = 1; i < pts.length; i++) len += Math.sqrt(Math.pow(pts[i][0] - pts[i - 1][0], 2) + Math.pow(pts[i][1] - pts[i - 1][1], 2));
+    return { pts: pts, len: len };
+  }
+  function walkTime(w) { return w.path.len / WALK.speed * 2 + WALK.stay; }
+  // Where a walker is at time t: [x, z, moving, k along the whole trip].
+  function walkAt(w, t) {
+    var go = w.path.len / WALK.speed, el = t - w.t0, dist;
+    if (el < go) dist = el * WALK.speed;
+    else if (el < go + WALK.stay) dist = w.path.len;
+    else dist = Math.max(0, w.path.len - (el - go - WALK.stay) * WALK.speed);
+    var pts = w.path.pts, acc = 0;
+    for (var i = 1; i < pts.length; i++) {
+      var seg = Math.sqrt(Math.pow(pts[i][0] - pts[i - 1][0], 2) + Math.pow(pts[i][1] - pts[i - 1][1], 2));
+      if (acc + seg >= dist || i === pts.length - 1) {
+        var k = seg ? clamp((dist - acc) / seg, 0, 1) : 1;
+        return [lerp(pts[i - 1][0], pts[i][0], k), lerp(pts[i - 1][1], pts[i][1], k), el < go || el >= go + WALK.stay];
+      }
+      acc += seg;
+    }
+    return [pts[0][0], pts[0][1], false];
+  }
+  function syncAnim(an, model, t, motion) {
+    var trips = model.trips || 0;
+    if (an.trips == null) an.trips = trips;
+    else if (trips > an.trips) {
+      an.trips = trips;
+      var seat = model.tripBy && layout(model.agents)[model.tripBy];
+      if (seat && motion !== false && !an.walks.some(function (w) { return w.seat === model.tripBy; })) {
+        an.walks.push({ seat: model.tripBy, a: seat.a, t0: t, path: walkPath(seat), sent: false });
+      } else if (seat) {
+        an.parts.push({ a: seat.a, seat: model.tripBy, pos: seat, t0: t });
+        an.pulse = t + 1.2;
+      }
+    } else if (trips < an.trips) { an.trips = trips; an.walks = []; }
+    an.walks.forEach(function (w) {
+      if (!w.sent && t - w.t0 >= w.path.len / WALK.speed) { w.sent = true; an.pulse = t + 0.15; }
+    });
+    an.walks = an.walks.filter(function (w) { return t - w.t0 < walkTime(w) && t >= w.t0; });
     if (model.holder !== an.holder) {
       if (an.holder && model.holder) { an.from = an.holder; an.to = model.holder; an.t0 = t; }
       an.holder = model.holder;
@@ -442,6 +488,42 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       return [lerp(p0[0], p1[0], k), lerp(p0[1], p1[1], k) + Math.sin(Math.PI * k) * 1.7, lerp(p0[2], p1[2], k) + Math.sin(Math.PI * k) * 0.8];
     }
     return [p1[0], p1[1] + (motion ? Math.sin(t * 2.2) * 0.04 : 0), p1[2]];
+  }
+
+  // Someone on their feet, walking to the brain and back.
+  function walker(out, a, x, z, t, moving, toward) {
+    var c = AG[a], sw = moving ? Math.sin(t * 9) * 0.12 : 0, bob = moving ? Math.abs(Math.sin(t * 9)) * 0.03 : 0;
+    box(out, x - 0.19, 0, z - 0.07 + sw, x - 0.04, 0.72, z + 0.08 + sw, c.pants);
+    box(out, x + 0.04, 0, z - 0.07 - sw, x + 0.19, 0.72, z + 0.08 - sw, c.pants);
+    box(out, x - 0.25, 0.72 + bob, z - 0.13, x + 0.25, 1.28 + bob, z + 0.13, c.shirt);
+    box(out, x - 0.36, 0.8 + bob, z - 0.06 - sw, x - 0.25, 1.24 + bob, z + 0.06 - sw, c.shirt);
+    box(out, x + 0.25, 0.8 + bob, z - 0.06 + sw, x + 0.36, 1.24 + bob, z + 0.06 + sw, c.shirt);
+    var hy = 1.3 + bob;
+    box(out, x - 0.2, hy, z - 0.19, x + 0.2, hy + 0.36, z + 0.19, c.skin);
+    box(out, x - 0.22, hy + 0.34, z - 0.21, x + 0.22, hy + 0.47, z + 0.21, c.hair, { bias: 0.04 });
+    var ez = toward >= 0 ? z + 0.19 : z - 0.2, ed = toward >= 0 ? 0.015 : -0.015;
+    box(out, x - 0.11, hy + 0.17, Math.min(ez, ez + ed), x - 0.05, hy + 0.24, Math.max(ez, ez + ed), "#1b1d26");
+    box(out, x + 0.05, hy + 0.17, Math.min(ez, ez + ed), x + 0.11, hy + 0.24, Math.max(ez, ez + ed), "#1b1d26");
+  }
+  // A desk that waits on you: an amber ring on the floor and a marker over the chair.
+  function beacon(list, ctx, cam, seat, t, motion) {
+    var k = motion ? 0.5 + 0.5 * Math.sin(t * 3.4) : 0.8, cz = DESK.chairZ + seat.dz, hw = seat.hw || 1;
+    ellipse(ctx, cam, seat.x, 0.008, -2.75 + seat.dz, 1.35 * hw + 0.15 * k, 1.15 + 0.1 * k, "rgba(255,190,60," + (0.18 + 0.2 * k).toFixed(3) + ")");
+    var y = 2.05 + (motion ? Math.sin(t * 2.4) * 0.08 : 0);
+    blob(list, seat.x, y, cz, 0.14, 0.2, 0.14, "#ffb52e", 7, motion ? t * 1.8 : 0.3);
+    sprite(list, [seat.x, y, cz], function (c2, cam2) { halo(c2, cam2, [seat.x, y, cz], 0.75, "255,185,60", 0.35 + 0.3 * k); }, -0.2);
+  }
+  // Which desk is under a point on the screen, if any: the main desks and every extra desk.
+  function pickSeat(cam, model, sx, sy) {
+    var seats = layout((model && model.agents) || {}), best = null, bd = Math.max(36, cam.s * 0.85);
+    Object.keys(seats).forEach(function (id) {
+      var st = seats[id], cz = DESK.chairZ + st.dz;
+      [[st.x, 1.25, cz], [st.x, DESK.top, -2.55 + st.dz], [st.x, 0.6, cz]].forEach(function (p) {
+        var q = proj(cam, p), d = Math.sqrt(Math.pow(q[0] - sx, 2) + Math.pow(q[1] - sy, 2));
+        if (d < bd) { bd = d; best = id; }
+      });
+    });
+    return best;
   }
 
   // ---------- painting ----------
@@ -538,7 +620,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
   function draw(ctx, w, h, view, model, t, an, motion) {
     var S = statics(), cam = makeCam(view, w, h), i;
     model = model || {};
-    syncAnim(an, model, t);
+    syncAnim(an, model, t, motion);
     var pulse = t < an.pulse ? 0 : Math.exp(-(t - an.pulse) * 2.2);
     ctx.clearRect(0, 0, w, h);
     ctx.lineJoin = "round";
@@ -570,19 +652,29 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       if (k === "n") { dec = dec.slice(); stickies(dec, model.phases); clockHands(dec); }
       paint(ctx, cam, dec, false);
     });
-    var list = S.items.slice();
+    var list = S.items.slice(), away = {};
+    an.at = {};
+    an.walks.forEach(function (w) {
+      var p = walkAt(w, t), back = t - w.t0 > w.path.len / WALK.speed + WALK.stay;
+      away[w.seat] = true;
+      an.at[w.seat] = [p[0], 2.0, p[1]];
+      ellipse(ctx, cam, p[0], 0.006, p[1], 0.32, 0.32, "rgba(18,8,24,0.22)");
+      walker(list, w.a, p[0], p[1], t, p[2], back ? -1 : 1);
+    });
     far.forEach(function (k) { list = list.concat(S.mounts[k]); });
     ["claude", "codex"].forEach(function (a) {
       var st = (model.agents && model.agents[a]) || { state: "waiting", level: "unknown" };
-      character(list, a, st, t, motion);
+      if (!away[a]) character(list, a, st, t, motion);
       monitor(list, a, st, t, motion);
     });
     extra.forEach(function (id) {
       var st = model.agents[id], seat = seats[id];
       desk(list, seat.x, seat.dz, seat.hw); chair(list, seat.x, seat.dz);
-      character(list, seat.a, st, t, motion, seat);
+      if (!away[id]) character(list, seat.a, st, t, motion, seat);
       monitor(list, seat.a, st, t, motion, seat);
     });
+    var ask = model.waiting && model.waiting.seat && seats[model.waiting.seat];
+    if (ask) beacon(list, ctx, cam, ask, t, motion);
     var bp = batonPos(an, t, motion);
     if (bp) {
       blob(list, bp[0], bp[1], bp[2], 0.11, 0.17, 0.11, "#f5c542", 1, motion ? t * 1.5 : 0.4);
@@ -614,12 +706,13 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     codex: [AG.codex.x, 2.3, DESK.chairZ]
   };
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
-  function mount(host) {
+  function mount(host, opts) {
+    opts = opts || {};
     var doc = host.ownerDocument, win = doc.defaultView;
     var canvas = doc.createElement("canvas");
     canvas.className = "room"; canvas.tabIndex = 0;
     canvas.setAttribute("role", "img");
-    canvas.setAttribute("aria-label", "The AI Office: Claude and Codex at their desks with the brain in the middle. Drag or use the arrow keys to turn the room, and scroll or press plus and minus to zoom.");
+    canvas.setAttribute("aria-label", "The AI Office: Claude and Codex at their desks with the brain in the middle. Drag or use the arrow keys to turn the room, Shift and drag or Shift and the arrow keys to move it, and scroll or press plus and minus to zoom. Click a desk to see who sits there.");
     host.appendChild(canvas);
     var layer = doc.createElement("div"); layer.className = "labels"; host.appendChild(layer);
     var ctx = null;
@@ -627,8 +720,16 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     var view = { yaw: DEF.yaw, pitch: DEF.pitch, zoom: DEF.zoom, panX: 0, panY: 0 };
     var model = { agents: {}, phases: [], beats: 0 }, an = newAnim(), w = 0, h = 0, dpr = 1;
     var motion = !(win.matchMedia && win.matchMedia("(prefers-reduced-motion: reduce)").matches);
-    var tags = {};
-    function tag(id, cls, html) { var el = doc.createElement("div"); el.className = "lbl " + cls; el.innerHTML = html; layer.appendChild(el); tags[id] = el; }
+    var tags = {}, compact = false, autoCompact = true, goal = null;
+    function pick(id) { if (id && opts.onPick) opts.onPick(id); }
+    function tag(id, cls, html) {
+      var el = doc.createElement("div"); el.className = "lbl " + cls; el.innerHTML = html; layer.appendChild(el); tags[id] = el;
+      if (cls.indexOf("agent") >= 0) {
+        el.tabIndex = 0; el.setAttribute("role", "button");
+        el.addEventListener("click", function () { pick(id); });
+        el.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(id); } });
+      }
+    }
     tag("office", "sign", "THE OFFICE");
     tag("brain", "sign", "THE BRAIN<small>Obsidian notes</small>");
     tag("board", "board", "");
@@ -640,28 +741,83 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
       canvas.style.width = w + "px"; canvas.style.height = h + "px";
     }
+    // Drag turns the room; Shift-drag, or the right or middle button, moves it. A press that
+    // hardly moves is a click, which opens the desk under it.
     var drag = null;
-    canvas.addEventListener("pointerdown", function (e) { drag = { x: e.clientX, y: e.clientY }; try { canvas.setPointerCapture(e.pointerId); } catch (x) {} canvas.classList.add("dragging"); });
+    canvas.addEventListener("pointerdown", function (e) {
+      drag = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, pan: e.shiftKey || e.button === 1 || e.button === 2, moved: 0 };
+      goal = null;
+      try { canvas.setPointerCapture(e.pointerId); } catch (x) {}
+      canvas.classList.add("dragging");
+    });
     canvas.addEventListener("pointermove", function (e) {
       if (!drag) return;
-      view.yaw += (e.clientX - drag.x) * 0.0085;
-      view.pitch = clamp(view.pitch + (e.clientY - drag.y) * 0.006, 0.32, 1.45);
-      drag = { x: e.clientX, y: e.clientY };
+      var dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      drag.moved += Math.abs(dx) + Math.abs(dy);
+      if (drag.pan) { view.panX += dx; view.panY += dy; }
+      else { view.yaw += dx * 0.0085; view.pitch = clamp(view.pitch + dy * 0.006, 0.32, 1.45); }
+      drag.x = e.clientX; drag.y = e.clientY;
     });
-    function end() { drag = null; canvas.classList.remove("dragging"); }
+    function end(e) {
+      var was = drag; drag = null; canvas.classList.remove("dragging");
+      if (was && e && e.type === "pointerup" && was.moved < 6 && !was.pan) {
+        var r = canvas.getBoundingClientRect();
+        pick(pickSeat(makeCam(view, w, h), model, e.clientX - r.left, e.clientY - r.top));
+      }
+    }
     canvas.addEventListener("pointerup", end); canvas.addEventListener("pointercancel", end);
-    canvas.addEventListener("wheel", function (e) { e.preventDefault(); zoomBy(Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
+    canvas.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+    canvas.addEventListener("wheel", function (e) {
+      e.preventDefault();
+      var r = canvas.getBoundingClientRect();
+      zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top);
+    }, { passive: false });
     canvas.addEventListener("keydown", function (e) {
       var k = e.key, used = true;
-      if (k === "ArrowLeft") view.yaw -= 0.15; else if (k === "ArrowRight") view.yaw += 0.15;
+      if (e.shiftKey && k.indexOf("Arrow") === 0) {
+        goal = null;
+        if (k === "ArrowLeft") view.panX += 40; else if (k === "ArrowRight") view.panX -= 40;
+        else if (k === "ArrowUp") view.panY += 40; else view.panY -= 40;
+      }
+      else if (k === "ArrowLeft") view.yaw -= 0.15; else if (k === "ArrowRight") view.yaw += 0.15;
       else if (k === "ArrowUp") view.pitch = clamp(view.pitch + 0.08, 0.32, 1.45);
       else if (k === "ArrowDown") view.pitch = clamp(view.pitch - 0.08, 0.32, 1.45);
       else if (k === "+" || k === "=") zoomBy(1.15); else if (k === "-") zoomBy(1 / 1.15);
       else if (k === "0") reset(); else used = false;
       if (used) e.preventDefault();
     });
-    function zoomBy(f) { view.zoom = clamp(view.zoom * f, 0.6, 2.8); }
-    function reset() { view.yaw = DEF.yaw; view.pitch = DEF.pitch; view.zoom = DEF.zoom; view.panX = 0; view.panY = 0; }
+    var ZMIN = 0.6, ZMAX = 4;
+    function zoomBy(f) { zoomAt(f, w / 2, h / 2); }
+    // Zoom so the point under the pointer stays put.
+    function zoomAt(f, sx, sy) {
+      goal = null;
+      var z = clamp(view.zoom * f, ZMIN, ZMAX), k = z / view.zoom;
+      view.panX = sx - w / 2 - (sx - w / 2 - view.panX) * k;
+      view.panY = sy - h / 2 - (sy - h / 2 - view.panY) * k;
+      view.zoom = z;
+    }
+    function reset() { goal = null; view.yaw = DEF.yaw; view.pitch = DEF.pitch; view.zoom = DEF.zoom; view.panX = 0; view.panY = 0; }
+    // Glide in on one desk, keeping how the room is turned.
+    function focus(id) {
+      var seat = layout(model.agents)[id];
+      if (!seat) return false;
+      var z = Math.max(view.zoom, 1.9), cam = makeCam({ yaw: view.yaw, pitch: view.pitch, zoom: z, panX: 0, panY: 0 }, w, h);
+      var p = proj(cam, [seat.x, 1.0, -2.85 + seat.dz]);
+      goal = { zoom: z, panX: w / 2 - p[0], panY: h / 2 - p[1] };
+      if (!motion) { view.zoom = goal.zoom; view.panX = goal.panX; view.panY = goal.panY; goal = null; }
+      return true;
+    }
+    function ease() {
+      if (!goal) return;
+      var k = 0.16;
+      view.zoom += (goal.zoom - view.zoom) * k; view.panX += (goal.panX - view.panX) * k; view.panY += (goal.panY - view.panY) * k;
+      if (Math.abs(goal.zoom - view.zoom) < 0.002 && Math.abs(goal.panX - view.panX) < 0.5 && Math.abs(goal.panY - view.panY) < 0.5) {
+        view.zoom = goal.zoom; view.panX = goal.panX; view.panY = goal.panY; goal = null;
+      }
+    }
+    // Short labels (name and usage only), for big teams. On by itself past four extra desks until you choose.
+    function setCompact(on) { autoCompact = false; compact = !!on; layer.classList.toggle("compact", compact); }
+    function isCompact() { return compact; }
     if (win.ResizeObserver) new win.ResizeObserver(size).observe(host); else win.addEventListener("resize", size);
     size();
     var raf = win.requestAnimationFrame ? win.requestAnimationFrame.bind(win) : function (f) { return win.setTimeout(function () { f(Date.now()); }, 33); };
@@ -669,11 +825,12 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       var t = now / 1000;
       if (!doc.hidden) {
         var cam;
+        ease();
         if (ctx) { ctx.setTransform(dpr, 0, 0, dpr, 0, 0); cam = draw(ctx, w, h, view, model, t, an, motion); }
         else cam = makeCam(view, w, h);
         Object.keys(ANCHORS).forEach(function (id) {
           if (!tags[id]) return;
-          var p = proj(cam, ANCHORS[id]);
+          var p = proj(cam, (an.at && an.at[id]) || ANCHORS[id]);
           tags[id].style.transform = "translate(" + p[0].toFixed(1) + "px," + p[1].toFixed(1) + "px) translate(-50%,-100%)";
         });
       }
@@ -689,8 +846,9 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     }
     function update(m) {
       model = m || model;
-      var seats = layout(model.agents), extra = extraSeats(seats);
+      var seats = layout(model.agents), extra = extraSeats(seats), askId = model.waiting && model.waiting.seat;
       layer.classList.toggle("many", extra.length > 4);
+      if (autoCompact) { compact = extra.length > 4; layer.classList.toggle("compact", compact); }
       Object.keys(tags).forEach(function (id) { if (id.indexOf("#") > 0 && !seats[id]) { tags[id].hidden = true; delete ANCHORS[id]; } });
       extra.forEach(function (id) {
         var st = model.agents[id], seat = seats[id];
@@ -698,8 +856,10 @@ export const OFFICE_SCENE = String.raw`(function (root) {
         if (!tags[id]) tag(id, "agent helper " + seat.a, "");
         var pct = st.percent == null ? null : Math.round(st.percent);
         tags[id].hidden = false;
-        tags[id].className = "lbl agent helper " + seat.a + " " + (st.state || "waiting");
+        tags[id].className = "lbl agent helper " + seat.a + " " + (st.state || "waiting") + (askId === id ? " ask" : "");
+        tags[id].setAttribute("aria-label", "Open " + (st.name || "this desk") + "'s desk");
         tags[id].innerHTML = '<div class="nm"><b>' + esc(st.name || (seat.a === "claude" ? "Claude " : "Codex ") + seat.n) + "</b>" +
+          (askId === id ? '<span class="needs">needs you</span>' : "") +
           (pct == null ? "" : '<span class="pc ' + esc(st.level) + '">' + pct + "%</span>") + "</div>" +
           meta(st) +
           '<div class="say">' + esc(st.say || st.doing || "") + "</div>";
@@ -707,9 +867,11 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       ["claude", "codex"].forEach(function (a) {
         var st = (model.agents && model.agents[a]) || {};
         var pct = st.percent == null ? null : Math.round(st.percent);
-        tags[a].className = "lbl agent " + a + " " + (st.state || "waiting");
+        tags[a].className = "lbl agent " + a + " " + (st.state || "waiting") + (askId === a ? " ask" : "");
+        tags[a].setAttribute("aria-label", "Open " + (st.name || (a === "claude" ? "Claude" : "Codex")) + "'s desk");
         tags[a].innerHTML = '<div class="nm"><b>' + esc(st.name || (a === "claude" ? "Claude" : "Codex")) + "</b>" +
           (model.holder === a ? '<span class="has">baton</span>' : "") +
+          (askId === a ? '<span class="needs">needs you</span>' : "") +
           (pct == null ? "" : '<span class="pc ' + esc(st.level) + '">' + pct + "%</span>") + "</div>" +
           meta(st) +
           (pct == null ? "" : '<div class="mb"><i class="' + esc(st.level) + '" style="width:' + Math.min(100, pct) + '%"></i></div>') +
@@ -718,9 +880,9 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       tags.board.innerHTML = esc(model.phaseTitle || "");
       tags.board.hidden = !model.phaseTitle;
     }
-    return { update: update, reset: reset, zoomBy: zoomBy };
+    return { update: update, reset: reset, zoomBy: zoomBy, focus: focus, setCompact: setCompact, isCompact: isCompact };
   }
 
-  root.OfficeScene = { draw: draw, mount: mount, makeCam: makeCam, project: proj, newAnim: newAnim, layout: layout, DEF: DEF, ANCHORS: ANCHORS };
+  root.OfficeScene = { draw: draw, mount: mount, makeCam: makeCam, project: proj, newAnim: newAnim, layout: layout, pickSeat: pickSeat, walkPath: walkPath, DEF: DEF, ANCHORS: ANCHORS };
 })(typeof window !== "undefined" ? window : globalThis);
 `;

@@ -49,6 +49,58 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   .lbl.agent .sk { font-size: 10px; color: #9fd3c7; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .lbl.agent .ab { font-size: 10px; color: var(--muted); font-style: italic; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .labels.many .lbl.agent.helper:not(.working) .say { display: none; }
+  .lbl.agent { pointer-events: auto; cursor: pointer; }
+  .lbl.agent:hover { background: rgba(20, 32, 40, .96); }
+  .lbl.agent:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .lbl.agent.picked { box-shadow: 0 0 0 2px #e7eef2; }
+  .lbl.agent.ask { border-left-color: #ffb52e; box-shadow: 0 0 0 2px rgba(255, 181, 46, .75), 0 0 18px rgba(255, 181, 46, .45); }
+  .lbl.agent .needs { font-size: 10px; font-weight: 700; color: #1d1405; background: #ffb52e; border-radius: 4px; padding: 0 5px; }
+  .labels.compact .lbl.agent .md, .labels.compact .lbl.agent .sk, .labels.compact .lbl.agent .ab,
+  .labels.compact .lbl.agent .say, .labels.compact .lbl.agent .mb { display: none; }
+  .labels.compact .lbl.agent { min-width: 0; padding: 2px 7px; font-size: 11px; }
+  .notice { position: absolute; top: 12px; left: 12px; right: 330px; display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 10px;
+    background: rgba(40, 28, 8, .94); border: 1px solid #ffb52e; color: #ffe2a8; font-size: 13px; z-index: 3; }
+  @media (max-width: 760px) { .notice { right: 12px; top: 60px; } }
+  .notice b { color: #ffd27a; display: block; }
+  .notice .where { color: #e9c98c; font-size: 12px; margin-top: 2px; }
+  .notice button { margin-left: auto; flex: none; }
+  .notice code { color: #fff1cf; }
+  .btn { font: inherit; font-weight: 600; min-height: 34px; padding: 0 12px; border-radius: 9px; border: 1px solid #2a3a46; background: #111a21; color: var(--ink); cursor: pointer; }
+  .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .btn[aria-pressed="true"] { background: #23384a; border-color: #4f7ea3; }
+  .desk { position: absolute; left: 12px; bottom: 44px; width: 330px; max-width: calc(100% - 24px); max-height: calc(100% - 120px); overflow: auto; z-index: 4;
+    background: rgba(13, 22, 28, .97); border: 1px solid var(--line); border-left: 4px solid var(--claude); border-radius: 12px; padding: 12px 14px; }
+  .desk.codex { border-left-color: var(--codex); }
+  .desk h3 { margin: 0; font-size: 16px; display: flex; gap: 8px; align-items: baseline; }
+  .desk h3 span { flex: 1; }
+  .desk .x { min-height: 30px; min-width: 30px; padding: 0; font-size: 18px; line-height: 1; }
+  .desk .sub { color: var(--muted); font-size: 12px; margin: 2px 0 8px; }
+  .desk h4 { margin: 10px 0 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); }
+  .desk .now { font-size: 13px; }
+  .desk .chips { display: flex; flex-wrap: wrap; gap: 5px; }
+  .desk .chips span { font-size: 11px; padding: 1px 7px; border-radius: 6px; background: #17303a; color: #9fd3c7; }
+  .desk ul { margin: 0; padding-left: 18px; font-size: 12px; }
+  .desk .plan { white-space: pre-wrap; font-size: 12px; max-height: 220px; overflow: auto; background: var(--floor); border-radius: 8px; padding: 8px; margin-top: 4px; }
+  .desk .row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  .desk .ask { margin-top: 8px; padding: 6px 8px; border-radius: 8px; background: rgba(255, 181, 46, .14); color: #ffd27a; font-size: 12px; }
+  .replay { position: absolute; left: 12px; right: 12px; bottom: 10px; z-index: 3; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+    background: rgba(10, 17, 22, .95); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+  .replay input[type=range] { flex: 1; min-width: 120px; accent-color: var(--accent); }
+  .replay .pos { font-size: 12px; color: var(--muted); min-width: 92px; }
+  .replay .say { flex-basis: 100%; font-size: 13px; }
+  .replay .say .who { font-weight: 600; }
+  .replay .say .finding { display: none; }
+  .stage.replaying .hint { display: none; }
+  .stage.replaying .desk { bottom: 120px; max-height: calc(100% - 190px); }
+  .desks { list-style: none; margin: 0; padding: 0; }
+  .desks li { display: flex; gap: 8px; align-items: center; padding: 6px 4px; border-bottom: 1px solid var(--line); cursor: pointer; border-radius: 6px; }
+  .desks li:last-child { border-bottom: 0; }
+  .desks li:hover, .desks li:focus-visible { background: #18262f; outline: none; }
+  .desks .dot { width: 9px; height: 9px; border-radius: 50%; background: #5b6672; flex: none; }
+  .desks .dot.working { background: var(--ok); } .desks .dot.out { background: var(--bad); } .desks .dot.done { background: #7ad67a; }
+  .desks .dot.ask { background: #ffb52e; box-shadow: 0 0 6px #ffb52e; }
+  .desks .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .desks .st { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 150px; }
   .pc { font-weight: 700; } .pc.ok { color: var(--ok); } .pc.warn { color: var(--warn); } .pc.high { color: var(--bad); }
   .mb { height: 5px; background: #26333d; border-radius: 3px; margin: 3px 0 2px; overflow: hidden; }
   .mb i { display: block; height: 100%; background: var(--ok); transition: width .6s; } .mb i.warn { background: var(--warn); } .mb i.high { background: var(--bad); }
@@ -102,11 +154,29 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   <main>
     <section class="stage" id="stage">
       <div class="controls">
+        <button type="button" id="replayOpen" hidden>Replay</button>
+        <button type="button" id="compact" aria-pressed="false" title="Show only names and usage on the desks">Compact</button>
         <button type="button" id="resetView">Reset view</button>
         <button type="button" class="zoom" id="zoomOut" aria-label="Zoom out">&minus;</button>
         <button type="button" class="zoom plus" id="zoomIn" aria-label="Zoom in">+</button>
       </div>
-      <div class="hint">Drag to turn the room. Scroll to zoom.</div>
+      <div class="notice" id="ask" role="status" hidden>
+        <div><b id="askText"></b><div class="where" id="askWhere"></div></div>
+        <button type="button" class="btn" id="askShow">Show the desk</button>
+      </div>
+      <aside class="desk" id="desk" aria-label="Desk details" hidden></aside>
+      <div class="replay" id="replay" hidden>
+        <button type="button" class="btn" id="rpStart" aria-label="Back to the start">&#x23EE;</button>
+        <button type="button" class="btn" id="rpBack" aria-label="Step back">&#x25C0;</button>
+        <button type="button" class="btn" id="rpPlay" aria-label="Play">Play</button>
+        <button type="button" class="btn" id="rpFwd" aria-label="Step forward">&#x25B6;</button>
+        <input type="range" id="rpAt" min="0" max="0" value="0" aria-label="Where in the run">
+        <span class="pos" id="rpPos"></span>
+        <select id="rpSpeed" aria-label="Replay speed"><option value="1">1x</option><option value="2">2x</option><option value="4">4x</option></select>
+        <button type="button" class="btn" id="rpExit">Back to now</button>
+        <div class="say" id="rpSay" aria-live="polite"></div>
+      </div>
+      <div class="hint">Drag to turn the room. Shift-drag to move it. Scroll to zoom. Click a desk to see who sits there.</div>
     </section>
     <section class="side">
       <div class="card">
@@ -121,6 +191,10 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
           <div class="stat"><b id="cost-claude">$0.00</b><span>Claude cost</span></div>
           <div class="stat"><b id="tok-codex">0</b><span>Codex tokens</span></div>
         </div>
+      </div>
+      <div class="card">
+        <h2>Desks</h2>
+        <ul class="desks" id="desks"></ul>
       </div>
       <div class="card">
         <h2>Usage</h2>
@@ -143,6 +217,9 @@ ${OFFICE_SCENE}
   var mounted = false;
   var scene = null;
   var heard = {};
+  var latest = null, view = null, deskId = null, askId = null, baseTitle = document.title;
+  var rp = { on: false, at: 0, timer: null, data: null };
+  var inApp = window.parent !== window;
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
   function $(id) { return document.getElementById(id); }
   // With a team, desks are numbered per CLI in member order and carry the member's name.
@@ -186,15 +263,56 @@ ${OFFICE_SCENE}
     app.innerHTML = "";
     app.appendChild($("layout").content.cloneNode(true));
     mounted = true;
-    scene = window.OfficeScene.mount($("stage"));
+    scene = window.OfficeScene.mount($("stage"), { onPick: function (id) { openDesk(id === deskId ? null : id); } });
     $("resetView").addEventListener("click", function () { scene.reset(); });
     $("zoomIn").addEventListener("click", function () { scene.zoomBy(1.2); });
     $("zoomOut").addEventListener("click", function () { scene.zoomBy(1 / 1.2); });
+    $("compact").addEventListener("click", function () { scene.setCompact(!scene.isCompact()); syncCompact(); });
+    $("askShow").addEventListener("click", function () { if (askId) { scene.focus(askId); openDesk(askId); } });
+    $("desk").addEventListener("click", function (e) {
+      var b = e.target.closest("button[data-act]"); if (!b) return;
+      if (b.getAttribute("data-act") === "close") openDesk(null);
+      else if (deskId) scene.focus(deskId);
+    });
+    $("desks").addEventListener("click", function (e) { var li = e.target.closest("li[data-id]"); if (li) { scene.focus(li.getAttribute("data-id")); openDesk(li.getAttribute("data-id")); } });
+    $("desks").addEventListener("keydown", function (e) {
+      var li = e.target.closest("li[data-id]");
+      if (li && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); scene.focus(li.getAttribute("data-id")); openDesk(li.getAttribute("data-id")); }
+    });
+    document.addEventListener("keydown", function (e) { if (e.key === "Escape" && deskId) openDesk(null); });
+    $("replayOpen").addEventListener("click", startReplay);
+    $("rpExit").addEventListener("click", stopReplay);
+    $("rpStart").addEventListener("click", function () { pause(); seek(0); });
+    $("rpBack").addEventListener("click", function () { pause(); seek(rp.at - 1); });
+    $("rpFwd").addEventListener("click", function () { pause(); seek(rp.at + 1); });
+    $("rpPlay").addEventListener("click", function () { if (rp.timer) pause(); else play(); });
+    $("rpAt").addEventListener("input", function (e) { pause(); seek(Number(e.target.value)); });
+    $("rpSpeed").addEventListener("change", function () { if (rp.timer) { pause(); play(); } });
+  }
+  function syncCompact() { $("compact").setAttribute("aria-pressed", scene.isCompact() ? "true" : "false"); }
+
+  // With a team, a hand-off names only the CLI; the desks that finished before it and started after it say who.
+  function annotate(events) {
+    var lastLead = null;
+    events.forEach(function (e, i) {
+      if (e.type === "step.finished" && e.lead !== false && !(e.worker > 1 && e.lead === undefined)) lastLead = e;
+      if (e.type !== "handoff") return;
+      if (lastLead && lastLead.agent === e.from) e._fromName = lastLead.name || label(lastLead.agent, lastLead.worker);
+      for (var j = i + 1; j < events.length; j++) {
+        var n = events[j];
+        if (n.type === "step.started" && n.lead !== false && !(n.worker > 1 && n.lead === undefined)) {
+          if (n.agent === e.to) e._toName = n.name || label(n.agent, n.worker);
+          break;
+        }
+      }
+    });
   }
 
   function render(data) {
     var s = data.state, events = data.events;
     mount();
+    setTeam(s.recipe.team);
+    annotate(events);
     $("task").textContent = s.task;
     var pill = $("status");
     pill.hidden = false; pill.className = "pill " + s.status; pill.textContent = s.status;
@@ -225,8 +343,11 @@ ${OFFICE_SCENE}
     var holder = lead ? lead.agent : s.baton.agent;
     if (lastHolder && lastHolder !== holder) heard[holder] = { text: "Got the baton from " + label(lastHolder), until: Date.now() + 5000 };
     lastHolder = holder;
-    var lastFinished = null, beats = 0;
-    events.forEach(function (e) { if (e.type === "step.finished") { lastFinished = e; beats++; } });
+    var lastFinished = null, beats = 0, trips = 0, tripBy = null;
+    events.forEach(function (e) {
+      if (e.type === "step.finished") { lastFinished = e; beats++; }
+      if (e.type === "memory.saved") { trips++; tripBy = seatOf(e); }
+    });
 
     var agents = {}, kind = phase ? phase.kind : "build";
     function seatState(a, id) {
@@ -255,8 +376,11 @@ ${OFFICE_SCENE}
         : Math.min(2, (s.recipe.agents[a] && s.recipe.agents[a].helpers) || 0);
       for (var w = 2; w <= n + 1; w++) agents[a + "#" + w] = seatState(a, a + "#" + w);
     });
+    askId = askSeat(data.waiting, s, events, holder);
+    if (askId && !agents[askId]) askId = holder;
     scene.update({
       status: s.status, holder: holder, agents: agents, beats: beats, lastBy: lastFinished ? seatOf(lastFinished) : null,
+      trips: trips, tripBy: tripBy, waiting: askId ? { seat: askId, kind: data.waiting.kind } : null,
       phaseTitle: phase ? phase.name.charAt(0).toUpperCase() + phase.name.slice(1) + (s.round ? " · review round " + s.round : "") : "All phases done",
       phases: s.recipe.phases.map(function (p, i) { return { name: p.name, state: i < s.phaseIndex ? "past" : i === s.phaseIndex ? "now" : "next" }; })
     });
@@ -273,6 +397,168 @@ ${OFFICE_SCENE}
 
     renderUsage(data.usage || []);
     $("feed").innerHTML = events.slice().reverse().map(feedItem).filter(Boolean).join("");
+    syncCompact();
+    view = { data: data, agents: agents, open: open, holder: holder };
+    renderAsk(data.waiting);
+    renderDesks();
+    renderDesk();
+    $("replayOpen").hidden = rp.on || s.status === "running" || events.length < 2;
+  }
+
+  // ---- something waits on you ----
+  function kindOf(s, phaseName) {
+    var p = s.recipe.phases.filter(function (x) { return x.name === phaseName; })[0];
+    return p ? p.kind : null;
+  }
+  function askSeat(w, s, events, holder) {
+    if (!w) return null;
+    if (w.kind === "push") {
+      var git = null;
+      if (s.recipe.team) Object.keys(teamDesks).forEach(function (id) { if (!git && teamDesks[id].git) git = id; });
+      else ["claude", "codex"].forEach(function (a) { if (!git && s.recipe.agents[a] && s.recipe.agents[a].git) git = a; });
+      return git || holder || "claude";
+    }
+    var want = w.kind === "keep" ? "build" : "plan";
+    for (var i = events.length - 1; i >= 0; i--) {
+      var e = events[i];
+      if (e.type === "step.finished" && e.role !== "review" && e.lead !== false && kindOf(s, e.phase) === want) return seatOf(e);
+    }
+    return holder || "claude";
+  }
+  var WHERE_APP = { plan: "Approve it or ask for changes in the chat beside the office.", pick: "Pick one in the chat beside the office.",
+    keep: "Keep or throw them away in the chat beside the office.", push: "Press Push to GitHub above the chat when you're ready. Nothing is pushed until you do." };
+  var WHERE_CLI = { plan: "Answer it in the ai-connectors app, or run ai-connectors resume (add --change to ask for changes).",
+    pick: "Pick one in the ai-connectors app, or run ai-connectors resume --pick with its number.",
+    keep: "Keep or throw them away in the ai-connectors app.", push: "Push from the ai-connectors app, or run ai-connectors push. Nothing is pushed until you say so." };
+  function renderAsk(w) {
+    var box = $("ask");
+    box.hidden = !w;
+    document.title = (w ? "(1) " : "") + baseTitle;
+    if (!w) return;
+    $("askText").textContent = w.text;
+    $("askWhere").textContent = (inApp ? WHERE_APP : WHERE_CLI)[w.kind] || "";
+    $("askShow").hidden = !askId;
+  }
+
+  // ---- the desks list and one desk's details ----
+  var STATE_WORD = { working: "Working", waiting: "Waiting", out: "Out of usage", done: "Done" };
+  function deskIds() { return view ? Object.keys(view.agents) : []; }
+  function renderDesks() {
+    $("desks").innerHTML = deskIds().map(function (id) {
+      var st = view.agents[id], pct = st.percent == null ? "" : " · " + Math.round(st.percent) + "%";
+      return '<li tabindex="0" role="button" data-id="' + esc(id) + '"' + (id === deskId ? ' aria-current="true"' : "") + ">" +
+        '<span class="dot ' + esc(id === askId ? "ask" : st.state) + '"></span>' +
+        '<span class="nm who ' + esc(id.split("#")[0]) + '">' + esc(st.name) + "</span>" +
+        '<span class="st">' + esc(id === askId ? "Needs you" : (STATE_WORD[st.state] || st.state) + pct) + "</span></li>";
+    }).join("");
+  }
+  function openDesk(id) {
+    deskId = id && view && view.agents[id] ? id : null;
+    renderDesk();
+    renderDesks();
+  }
+  function ofSeat(id) { return function (e) { return seatOf(e) === id; }; }
+  function renderDesk() {
+    var box = $("desk");
+    document.querySelectorAll(".lbl.agent.picked").forEach(function (el) { el.classList.remove("picked"); });
+    if (!deskId || !view || !view.agents[deskId]) { box.hidden = true; box.innerHTML = ""; return; }
+    var st = view.agents[deskId], d = view.data, s = d.state, mine = d.events.filter(ofSeat(deskId));
+    var a = deskId.split("#")[0], o = view.open[deskId];
+    box.className = "desk " + a;
+    var files = {}, steps = [], saved = [];
+    mine.forEach(function (e) {
+      if (e.type === "step.finished") { (e.files || []).forEach(function (f) { files[f] = true; }); steps.push(e); }
+      if (e.type === "memory.saved") saved.push(e);
+    });
+    var fileList = Object.keys(files);
+    var now = st.doing;
+    if (o && s.status === "running") now = "Step " + o.step + ": " + (o.part ? "building " + o.part : roleWord(o.role, kindOf(s, o.phase) || "build")) + " in " + o.phase + (o.round ? ", review round " + o.round : "") + " · since " + timeOf(o.at);
+    var html = '<h3><span class="who ' + esc(a) + '">' + esc(st.name) + "</span>" +
+      '<button type="button" class="btn x" data-act="close" aria-label="Close">&times;</button></h3>' +
+      '<div class="sub">' + esc([a === "claude" ? "Claude Code" : "Codex", st.model, st.percent == null ? null : Math.round(st.percent) + "% of usage"].filter(Boolean).join(" · ")) + "</div>" +
+      (deskId === askId && d.waiting ? '<div class="ask">' + esc(d.waiting.text) + "</div>" : "") +
+      "<h4>Now</h4><div class=\"now\">" + esc(now) + "</div>";
+    if (st.role || st.git) html += "<h4>Job</h4><div class=\"now\">" + esc([st.role, st.git ? "handles git (writes the commit message when you keep changes)" : null].filter(Boolean).join("; ")) + "</div>";
+    if (st.about) html += "<h4>What it does</h4><div class=\"now\">" + esc(st.about) + "</div>";
+    html += "<h4>Skills</h4>" + (st.skills && st.skills.length ? '<div class="chips">' + st.skills.map(function (k) { return "<span>" + esc(k) + "</span>"; }).join("") + "</div>" : '<div class="now">None given.</div>');
+    html += "<h4>Files it changed</h4>" + (fileList.length ? "<ul>" + fileList.slice(0, 30).map(function (f) { return "<li><code>" + esc(f) + "</code></li>"; }).join("") + (fileList.length > 30 ? "<li>and " + (fileList.length - 30) + " more</li>" : "") + "</ul>" : '<div class="now">None yet.</div>');
+    if (steps.length) html += "<h4>Its last steps</h4><ul>" + steps.slice(-3).reverse().map(function (e) { return "<li>" + esc(timeOf(e.at)) + " · " + esc(e.part ? "built " + e.part : stepDone(e.role, e.phase)) + ": " + esc(clip(e.summary, 160)) + "</li>"; }).join("") + "</ul>";
+    if (saved.length) html += "<h4>Saved to the brain</h4><ul>" + saved.slice(-3).reverse().map(function (e) { return "<li>" + esc(clip((e.lessons || []).concat(e.decisions || []).join("; "), 160)) + "</li>"; }).join("") + "</ul>";
+    if (s.baton.plan) html += "<details><summary><h4 style=\"display:inline\">The plan it works from</h4></summary><div class=\"plan\">" + esc(clip(s.baton.plan, 6000)) + "</div></details>";
+    html += '<div class="row"><button type="button" class="btn" data-act="focus">Zoom in on this desk</button></div>';
+    box.innerHTML = html;
+    box.hidden = false;
+  }
+
+  // ---- replay a finished run, step by step ----
+  function captionOf(e) {
+    if (!e) return "";
+    if (e.type === "step.started") return '<span class="who ' + esc(e.agent) + '">' + esc(e.name || label(e.agent, e.worker)) + "</span> started " + esc(e.part ? "building " + e.part : e.merge ? "merging the plans" : roleWord(e.role, kindOf(rp.data.state, e.phase) || "build")) + " (" + esc(e.phase) + ")";
+    var li = feedItem(e);
+    if (!li) return esc(e.type);
+    return li.replace(/^<li>/, "").replace(/<\/li>$/, "").replace(/<time>[^<]*<\/time>/, "");
+  }
+  function replayData(d, i) {
+    var evs = d.events.slice(0, i + 1), s = JSON.parse(JSON.stringify(d.state)), phases = s.recipe.phases;
+    var status = "running", reason = null, step = 0, round = 0, at = 0, holder = d.events.length ? null : s.baton.agent, findings = [], out = [];
+    evs.forEach(function (e) {
+      if (e.type === "step.started") {
+        var k = -1;
+        phases.forEach(function (p, j) { if (k < 0 && p.name === e.phase) k = j; });
+        if (k >= 0) at = k;
+        round = e.round || 0;
+        if (e.lead !== false && !(e.worker > 1)) holder = e.agent;
+      }
+      if (e.type === "step.finished") { step = Math.max(step, e.step || 0); if (e.role === "review") findings = e.findings || []; }
+      if (e.type === "handoff") holder = e.to;
+      if (e.type === "swap" && !e.early && out.indexOf(e.from) < 0) out.push(e.from);
+      if (e.type === "run.finished") { status = e.status; reason = e.reason; if (e.status === "done") at = phases.length; }
+    });
+    var tmp = document.createElement("div");
+    tmp.innerHTML = captionOf(evs[evs.length - 1]);
+    s.status = status; s.reason = reason; s.step = step; s.round = round; s.phaseIndex = at; s.exhausted = out;
+    s.baton = Object.assign({}, s.baton, { agent: holder || s.baton.agent, next: tmp.textContent, openFindings: findings });
+    return { state: s, events: evs, usage: d.usage, waiting: null };
+  }
+  function startReplay() {
+    if (!latest) return;
+    rp.on = true; rp.data = latest; rp.at = 0;
+    lastHolder = null; heard = {};
+    openDesk(null);
+    $("stage").classList.add("replaying");
+    $("replay").hidden = false; $("replayOpen").hidden = true;
+    var n = latest.events.length;
+    $("rpAt").max = String(n - 1);
+    seek(0);
+    play();
+  }
+  function stopReplay() {
+    pause();
+    rp.on = false; rp.data = null; lastHolder = null; heard = {};
+    $("stage").classList.remove("replaying");
+    $("replay").hidden = true;
+    if (latest) render(latest);
+  }
+  function seek(i) {
+    if (!rp.on) return;
+    var n = rp.data.events.length;
+    rp.at = Math.max(0, Math.min(n - 1, i));
+    $("rpAt").value = String(rp.at);
+    $("rpPos").textContent = "Event " + (rp.at + 1) + " of " + n;
+    render(replayData(rp.data, rp.at));
+    $("rpSay").innerHTML = captionOf(rp.data.events[rp.at]);
+    if (rp.at >= n - 1) pause();
+  }
+  function play() {
+    if (!rp.on) return;
+    if (rp.at >= rp.data.events.length - 1) seek(0);
+    $("rpPlay").textContent = "Pause"; $("rpPlay").setAttribute("aria-label", "Pause");
+    rp.timer = setInterval(function () { seek(rp.at + 1); }, 1600 / Number($("rpSpeed").value || 1));
+  }
+  function pause() {
+    if (rp.timer) clearInterval(rp.timer);
+    rp.timer = null;
+    $("rpPlay").textContent = "Play"; $("rpPlay").setAttribute("aria-label", "Play");
   }
 
   function windowName(w) {
@@ -304,8 +590,8 @@ ${OFFICE_SCENE}
     var t = "<time>" + esc(timeOf(e.at)) + "</time>";
     if (e.type === "run.started") return "<li>" + t + "Task started: " + esc(e.task) + "</li>";
     if (e.type === "run.resumed") return "<li>" + t + "Picked the task back up</li>";
-    if (e.type === "handoff") return "<li>" + t + '<span class="who ' + esc(e.from) + '">' + esc(label(e.from)) + "</span> passed the baton to " +
-      '<span class="who ' + esc(e.to) + '">' + esc(label(e.to)) + "</span>: " + esc(e.note) + "</li>";
+    if (e.type === "handoff") return "<li>" + t + '<span class="who ' + esc(e.from) + '">' + esc(e._fromName || label(e.from)) + "</span> passed the baton to " +
+      '<span class="who ' + esc(e.to) + '">' + esc(e._toName || label(e.to)) + "</span>: " + esc(e.note) + "</li>";
     if (e.type === "swap" && e.toName) return "<li>" + t + esc(e.reason) + "</li>";
     if (e.type === "swap") return "<li>" + t + esc(label(e.from)) + (e.early ? " is close to its limit (" + esc(e.reason) + "), so " : " is out of usage, so ") + esc(label(e.to)) + " takes over</li>";
     if (e.type === "usage.warning") return "<li>" + t + '<span class="who ' + esc(e.agent) + '">' + esc(label(e.agent)) + "</span> has used <b>" + esc(e.percent) + "%</b> of " + (/^your /.test(e.label) ? "" : "the ") + esc(e.label) + "</li>";
@@ -323,7 +609,9 @@ ${OFFICE_SCENE}
       }).join("");
       return "<li>" + t + '<span class="who ' + esc(e.agent) + '">' + esc(label(e.agent, e.worker)) + "</span> " + esc(e.part ? "built " + e.part : stepDone(e.role, e.phase)) + ": " + esc(e.summary) + (e.subagents ? " (used " + e.subagents + " subagent" + (e.subagents === 1 ? "" : "s") + ")" : "") + f + "</li>";
     }
-    if (e.type === "memory.saved") return "<li>" + t + '<span class="who ' + esc(e.agent) + '">' + esc(label(e.agent)) + "</span> saved to shared memory: " + e.lessons.map(esc).join("; ") + "</li>";
+    if (e.type === "memory.saved") return "<li>" + t + '<span class="who ' + esc(e.agent) + '">' + esc(e.name || label(e.agent, e.worker)) + "</span> saved to the brain: " +
+      [(e.lessons || []).length ? (e.lessons.length === 1 ? "a lesson, " : "lessons, ") + e.lessons.map(esc).join("; ") : "",
+       (e.decisions || []).length ? (e.decisions.length === 1 ? "a decision, " : "decisions, ") + e.decisions.map(esc).join("; ") : ""].filter(Boolean).join(". Also ") + "</li>";
     if (e.type === "memory.synced") return "<li>" + t + "Shared memory copied into " + e.files.map(esc).join(" and ") + "</li>";
     if (e.type === "run.finished") return "<li>" + t + "<b>Run " + esc(e.status) + "</b>" + (e.reason ? ": " + esc(e.reason) : "") + "</li>";
     return "";
@@ -345,12 +633,17 @@ ${OFFICE_SCENE}
   function tick() {
     refreshList().then(function (id) {
       if (!id) return;
-      return fetch("api/runs/" + encodeURIComponent(id)).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) { if (d) render(d); });
+      return fetch("api/runs/" + encodeURIComponent(id)).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+        if (!d) return;
+        latest = d;
+        if (!rp.on) render(d);
+      });
     }).catch(function () {}).then(function () { setTimeout(tick, 1500); });
   }
 
   $("runs").addEventListener("change", function (e) {
-    selected = e.target.value; lastHolder = null;
+    if (rp.on) stopReplay();
+    selected = e.target.value; lastHolder = null; deskId = null;
     history.replaceState(null, "", "?run=" + encodeURIComponent(selected));
   });
   tick();

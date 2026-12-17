@@ -1,6 +1,7 @@
 import { createServer, type Server } from "node:http";
 import { RunStore, type RunState } from "../core/store.js";
 import { usageForRun } from "../core/usage.js";
+import { pushStatus } from "../core/gitops.js";
 import { OFFICE_PAGE } from "./page.js";
 
 const RUN_ID = /^[A-Za-z0-9._-]+$/;
@@ -27,6 +28,39 @@ function summary(r: RunState) {
   };
 }
 
+/** What a run waits on you for, if anything. Only ever read: answering happens in the app or the CLI. */
+export interface Waiting {
+  kind: "plan" | "pick" | "keep" | "push";
+  text: string;
+}
+
+const PUSH_TTL = 15_000;
+const pushCache = new Map<string, { at: number; value: Promise<Waiting | null> }>();
+
+/** Commits on your branch that the remote doesn't have yet, after you kept a run's changes. Read from git only, never the network. */
+function pushWaiting(repoDir: string): Promise<Waiting | null> {
+  const hit = pushCache.get(repoDir);
+  if (hit && Date.now() - hit.at < PUSH_TTL) return hit.value;
+  const value = pushStatus(repoDir)
+    .then((p): Waiting | null =>
+      p.blocked || !p.ahead || !p.remote
+        ? null
+        : { kind: "push", text: `${p.ahead} commit${p.ahead === 1 ? "" : "s"} on ${p.branch} ${p.ahead === 1 ? "isn't" : "aren't"} on ${p.remote.name} yet. Push when you're ready.` },
+    )
+    .catch(() => null);
+  pushCache.set(repoDir, { at: Date.now(), value });
+  return value;
+}
+
+/** Whether this run waits on you: a plan to approve, plans to pick from, changes to keep, or commits to push. */
+export async function waitingOn(r: RunState, repoDir: string): Promise<Waiting | null> {
+  if (r.status === "paused" && r.approval) return { kind: "plan", text: "The plan is ready. Nothing has changed in your files yet: approve it or say what to change." };
+  if (r.status === "paused" && r.plans?.length) return { kind: "pick", text: `${r.plans.length} plans are ready. Pick the one the team should build.` };
+  if (r.status === "done" && r.worktree && !r.changes) return { kind: "keep", text: `The changes are ready on ${r.worktree.branch}. Keep them or throw them away.` };
+  if (r.changes?.kept && r.changes.commit) return pushWaiting(repoDir);
+  return null;
+}
+
 /**
  * Answers the office's read-only API (api/runs and api/runs/<id>) for one repo.
  * Shared by the standalone office and the desktop app.
@@ -39,7 +73,7 @@ export async function officeApi(store: RunStore, path: string): Promise<{ code: 
     if (!RUN_ID.test(id)) return { code: 400, body: { error: "bad run id" } };
     const state = await store.load(id);
     const events = await store.events(id);
-    return { code: 200, body: { state, events: events.slice(-200), usage: usageForRun(state) } };
+    return { code: 200, body: { state, events: events.slice(-400), usage: usageForRun(state), waiting: await waitingOn(state, store.repoDir) } };
   }
   return { code: 404, body: { error: "not found" } };
 }

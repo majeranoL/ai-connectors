@@ -713,6 +713,7 @@ export class Runner {
           agent: seat.agent,
           round,
           summary: work.summary,
+          files: work.filesChanged.slice(0, 50),
           worker: seat.worker,
           name: this.label(state, seat),
           lead: false,
@@ -723,7 +724,7 @@ export class Runner {
       if (plans.length > 1) {
         const own = report as WorkReport;
         await this.store.saveStep(state.id, stepNo, phase.name, role, lead.agent, own, `-desk-${lead.worker}`);
-        await this.emit(state, { type: "step.finished", step: stepNo, phase: phase.name, role, agent: lead.agent, round, summary: own.summary, worker: lead.worker, name: lead.name, lead: true });
+        await this.emit(state, { type: "step.finished", step: stepNo, phase: phase.name, role, agent: lead.agent, round, summary: own.summary, files: own.filesChanged.slice(0, 50), worker: lead.worker, name: lead.name, lead: true });
         if (state.recipe.team!.mergePlans === "pick") {
           state.plans = plans.map((p) => ({ agent: p.seat.agent, worker: p.seat.worker, name: p.seat.name, report: p.report }));
           await this.emit(state, { type: "plans.ready", names: plans.map((p) => p.seat.name) });
@@ -902,12 +903,22 @@ export class Runner {
       agent,
       round,
       summary: report.summary,
-      ...(isReview ? { findings: (report as ReviewReport).findings } : {}),
+      ...(isReview ? { findings: (report as ReviewReport).findings } : { files: (report as WorkReport).filesChanged.slice(0, 50) }),
       ...(subagents ? { subagents } : {}),
       ...team,
       ...(merge ? { merge: true } : {}),
     });
-    if (learned.length) await this.emit(state, { type: "memory.saved", agent, lessons: learned });
+    const decided = isReview ? [] : (report as WorkReport).decisions;
+    if (learned.length || decided.length) {
+      await this.emit(state, {
+        type: "memory.saved",
+        agent,
+        lessons: learned,
+        ...(decided.length ? { decisions: decided } : {}),
+        ...(seat.worker > 1 ? { worker: seat.worker } : {}),
+        ...(state.recipe.team ? { name: this.label(state, seat) } : {}),
+      });
+    }
     return report;
   }
 
@@ -1024,6 +1035,7 @@ export class Runner {
           agent,
           round: 0,
           summary: work.summary,
+          files: work.filesChanged.slice(0, 50),
           worker,
           part: d.part.title,
           ...(result.subagents ? { subagents: result.subagents } : {}),

@@ -84,8 +84,16 @@ export function describeEvent(e: RunEvent): string | null {
       return e.left.length
         ? `  parts joined: ${e.applied.length} applied cleanly; ${NAME[e.agent]} joins the rest by hand (${e.left.map((t) => `"${t}"`).join(", ")}).`
         : `  parts joined: all ${e.applied.length} applied cleanly.`;
-    case "memory.saved":
-      return `  ${NAME[e.agent]} saved ${e.lessons.length === 1 ? "a lesson" : `${e.lessons.length} lessons`} to shared memory: ${e.lessons.map((l) => `"${l}"`).join("; ")}`;
+    case "memory.saved": {
+      const who = e.name ?? NAME[e.agent];
+      const decisions = e.decisions ?? [];
+      if (!decisions.length) return `  ${who} saved ${e.lessons.length === 1 ? "a lesson" : `${e.lessons.length} lessons`} to shared memory: ${e.lessons.map((l) => `"${l}"`).join("; ")}`;
+      const bits = [
+        e.lessons.length ? `${e.lessons.length === 1 ? "a lesson" : `${e.lessons.length} lessons`} (${e.lessons.map((l) => `"${l}"`).join("; ")})` : "",
+        decisions.length ? `${decisions.length === 1 ? "a decision" : `${decisions.length} decisions`} (${decisions.map((d) => `"${d}"`).join("; ")})` : "",
+      ].filter(Boolean);
+      return `  ${who} saved ${bits.join(" and ")} to shared memory.`;
+    }
     case "memory.synced":
       return `  Shared memory copied into ${e.files.join(" and ")}.`;
     case "run.finished":
