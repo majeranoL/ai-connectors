@@ -54,7 +54,14 @@ export interface ResumeOptions {
   extraRounds?: number;
   /** For a run waiting on you to choose a plan: the plan's number, from 1. Leave out to have the lead planner merge them. */
   pick?: number;
+  /** For a run waiting on you to approve its plan: go on and build it. A plain resume approves too. */
+  approve?: boolean;
+  /** For a run waiting on you to approve its plan: what to change. The planner redoes the plan with it. */
+  feedback?: string;
 }
+
+/** Why a run paused with a plan to approve. */
+export const PLAN_READY_REASON = "the plan is ready. Approve it to start changing files, or say what to change";
 
 const WORK_SCHEMA = jsonSchemaFor(WorkReport);
 const REVIEW_SCHEMA = jsonSchemaFor(ReviewReport);
@@ -90,6 +97,11 @@ interface Crew {
 type Attempt =
   | { kind: "ok"; report: WorkReport | ReviewReport; subagents?: number }
   | { kind: "limit" | "error" | "format"; message: string };
+
+function firstLine(text: string): string {
+  const line = text.split("\n").map((l) => l.trim()).find(Boolean) ?? "";
+  return line.length > 200 ? line.slice(0, 199) + "…" : line;
+}
 
 function findingKey(f: Finding): string {
   return `${f.file ?? ""}|${f.note.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()}`;
@@ -159,6 +171,7 @@ export class Runner {
     state.status = "running";
     state.reason = null;
     await this.emit(state, { type: "run.resumed" });
+    if (state.approval) await this.settleApproval(state, options.feedback);
     if (state.plans?.length) {
       if (options.pick !== undefined && !(options.pick >= 1 && options.pick <= state.plans.length)) {
         throw new Error(`There are ${state.plans.length} plans; pick a number from 1 to ${state.plans.length}.`);
@@ -239,10 +252,17 @@ export class Runner {
   }
 
   private async nextPhase(state: RunState): Promise<void> {
+    const done = state.recipe.phases[state.phaseIndex];
     state.phaseIndex += 1;
     state.stage = "author";
     state.round = 0;
     const next = state.recipe.phases[state.phaseIndex];
+    const plan = state.baton.plan || state.baton.summary;
+    if (state.recipe.approvePlan && done?.kind === "plan" && next?.kind === "build" && plan) {
+      state.approval = { plan, summary: state.baton.summary, planPhase: state.phaseIndex - 1 };
+      await this.finish(state, "paused", PLAN_READY_REASON);
+      return;
+    }
     if (next) await this.handoff(state, this.holder(state, next, "author"), next.name, `on to ${next.name}`);
   }
 
@@ -250,6 +270,23 @@ export class Runner {
   private holder(state: RunState, phase: Phase, stage: Role): AgentName {
     if (!state.recipe.team) return (stage === "review" ? phase.reviewer : phase.author) ?? "claude";
     return this.crew(state, roleFor(phase.kind, stage), false)?.desks[0]?.agent ?? state.baton.agent;
+  }
+
+  /** You answered a plan: approve it (go on to the build), or send it back to the planner with what to change. */
+  private async settleApproval(state: RunState, feedback: string | undefined): Promise<void> {
+    const approval = state.approval!;
+    state.approval = null;
+    const brain = new Brain(this.opts.repoDir, state.recipe.brain);
+    const text = feedback?.trim();
+    if (text) {
+      state.phaseIndex = approval.planPhase;
+      state.stage = "author";
+      state.round = 0;
+      state.task = `${state.task}\n\nChanges you asked for to the plan: ${text}`;
+      await brain.logDecision(state, `Plan sent back with changes: ${text}`).catch(() => undefined);
+    } else {
+      await brain.logDecision(state, `Plan approved: ${firstLine(approval.summary || approval.plan)}`).catch(() => undefined);
+    }
   }
 
   private async setUpWorktree(state: RunState): Promise<void> {

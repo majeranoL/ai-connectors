@@ -117,6 +117,9 @@ export function describeRun(s: RunState): string {
     lines.push(`  usage:   ${v.percent !== null ? `${usageBar(v.percent)} ` : ""}${describeUsage(v)}`);
   }
   if (s.worktree) lines.push(`  branch:  ${s.worktree.branch} (${s.worktree.path})`);
+  if (s.status === "paused" && s.approval) {
+    lines.push(`  plan:    waiting for you. Approve it with \`ai-connectors resume ${s.id}\`, or send it back with --change "what to change".`);
+  }
   lines.push(`  next:    ${s.baton.next}`);
   for (const f of s.baton.openFindings) lines.push(`    - ${renderFinding(f).replace(/\*\*/g, "")}`);
   return lines.join("\n");
@@ -347,7 +350,7 @@ export async function chatCommand(cwd: string, message: string, opts: ChatComman
 export async function resumeCommand(
   cwd: string,
   id: string | undefined,
-  opts: { extraRounds?: number; pick?: number; adapters?: Record<AgentName, AgentAdapter>; signal?: AbortSignal },
+  opts: { extraRounds?: number; pick?: number; change?: string; adapters?: Record<AgentName, AgentAdapter>; signal?: AbortSignal },
   print: Print,
 ): Promise<RunState | null> {
   const repoDir = await repoDirFor(cwd);
@@ -367,7 +370,7 @@ export async function resumeCommand(
       if (line) print(line);
     },
   });
-  const state = await runner.resume(runId, { extraRounds: opts.extraRounds, pick: opts.pick });
+  const state = await runner.resume(runId, { extraRounds: opts.extraRounds, pick: opts.pick, ...(opts.change ? { feedback: opts.change } : {}) });
   print("");
   print(describeRun(state));
   return state;

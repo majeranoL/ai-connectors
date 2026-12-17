@@ -149,6 +149,14 @@ export class Brain {
     return this.saveLines("lesson", report.lessons ?? [], `${who ?? b.agent}, ${this.link(`Runs/${state.id}/Baton`, state.id)}`, who ?? b.agent);
   }
 
+  /** Add one decision you made about a run (approving its plan, keeping or throwing away its changes) to Decisions.md. */
+  async logDecision(state: Pick<RunState, "id">, text: string): Promise<void> {
+    await this.ensure();
+    const line = text.replace(/\s+/g, " ").trim();
+    if (!line) return;
+    await appendFile(join(this.baseDir, "Decisions.md"), `- ${line} (you, ${this.link(`Runs/${state.id}/Baton`, state.id)})\n`);
+  }
+
   /** Save a lesson (to Memory/Lessons.md) or a rule (to Memory/Conventions.md). Returns the lines that were new. */
   async remember(kind: "lesson" | "rule", text: string, from: string, at: Date = new Date()): Promise<string[]> {
     return this.saveLines(kind, [text], `${from}, ${at.toISOString().slice(0, 10)}`, from);

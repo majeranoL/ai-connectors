@@ -165,6 +165,11 @@ export const Recipe = z
     swapOnLimit: z.boolean().default(true),
     /** Test command the author is asked to run (and that Claude is allowed to run). */
     test: z.string().nullable().default(null),
+    /**
+     * Stop after the plan and wait for you to approve it (or say what to change) before any file changes.
+     * Left out, the command line goes straight on and the desktop app asks.
+     */
+    approvePlan: z.boolean().optional(),
     agents: z
       .object({
         claude: AgentSettings.default(() => AgentSettings.parse({})),

@@ -17,7 +17,13 @@ import { chatTurn, rememberRequest } from "../core/chat.js";
 import { ConversationStore } from "../core/conversation.js";
 import { Runner } from "../core/runner.js";
 import type { AgentName } from "../core/schemas.js";
-import { RunStore, type RunEvent } from "../core/store.js";
+import { RunStore, type RunEvent, type RunState } from "../core/store.js";
+import { discardChanges, KeepError, keepChanges, runChanges, type RunChanges } from "../core/git.js";
+
+function firstLineOf(text: string): string {
+  const line = text.split("\n").map((l) => l.trim()).find(Boolean) ?? "changes";
+  return line.length > 72 ? line.slice(0, 71) + "…" : line;
+}
 
 /** A problem to show the person, with the HTTP status the server should answer with. */
 export class AppError extends Error {
@@ -178,9 +184,12 @@ export class AppEngine {
   async settings(id: string) {
     const p = await this.project(id);
     const recipe = await loadRecipe(p.path);
+    const brain = new Brain(p.path, recipe.brain);
     return {
       recipe,
       fromFile: existsSync(join(p.path, RECIPE_FILE)),
+      // Where the shared memory is, and whether that folder is already an Obsidian vault.
+      brain: { dir: brain.baseDir, vault: brain.vaultDir, obsidian: existsSync(join(brain.vaultDir, ".obsidian")) },
       desks: deskList(recipe),
       teamNotes: recipe.team ? teamNotes(recipe) : [],
       fromAgents: teamFromAgents(recipe),
@@ -335,6 +344,7 @@ export class AppEngine {
     let recipe: Recipe;
     try {
       recipe = await loadRecipe(p.path);
+      recipe.approvePlan ??= true;
       applyQuick(recipe, { quick: !!opts.quick, by: opts.quick ? opts.by : undefined, review: opts.quick ? opts.review : undefined, here: opts.quick ? opts.here : undefined });
     } catch (err) {
       throw new AppError((err as Error).message);
@@ -355,6 +365,96 @@ export class AppEngine {
     return this.launch(id, (onEvent, signal) =>
       new Runner({ repoDir: p.path, adapters: this.adaptersFor(saved.recipe), onEvent, signal }).resume(target, { extraRounds, pick }),
     );
+  }
+
+  /**
+   * Answer a plan that's waiting: approve it, or send it back with what to change. When the plan came from
+   * a chat message, the answer goes through the same conversation, so the reply lands there.
+   */
+  async approve(id: string, run: string, feedback?: string | null): Promise<{ run: string; conversation: string | null }> {
+    const text = typeof feedback === "string" ? feedback.trim() : "";
+    if (text.length > MAX_TASK) throw new AppError(`Keep it under ${MAX_TASK} characters.`);
+    const p = await this.project(id);
+    if (this.busy.has(id)) throw new AppError("A task is already running in this project.", 409);
+    const saved = await this.loadRun(p, run);
+    if (saved.status !== "paused" || !saved.approval) throw new AppError("That run isn't waiting for a plan to be approved.", 409);
+    const conversation = await this.conversationFor(p, run);
+    if (conversation) {
+      const res = await this.chat(id, text || "Approved. Go ahead and make the changes.", conversation);
+      return { run: res.run ?? run, conversation: res.conversation };
+    }
+    const res = await this.launch(id, (onEvent, signal) =>
+      new Runner({ repoDir: p.path, adapters: this.adaptersFor(saved.recipe), onEvent, signal }).resume(run, text ? { feedback: text } : { approve: true }),
+    );
+    return { run: res.run, conversation: null };
+  }
+
+  /** What a finished run changed, file by file, with the diff. */
+  async changes(id: string, run: string): Promise<RunChanges & { branch: string | null; kept: RunState["changes"] }> {
+    const p = await this.project(id);
+    const saved = await this.loadRun(p, run);
+    if (!saved.worktree) return { files: [], diff: "", truncated: false, target: null, branch: null, kept: saved.changes ?? null };
+    try {
+      return { ...(await runChanges(saved.worktree, p.path)), branch: saved.worktree.branch, kept: saved.changes ?? null };
+    } catch (err) {
+      throw new AppError(`I couldn't read the changes: ${(err as Error).message}`, 500);
+    }
+  }
+
+  /** Keep a finished run's changes: merge its branch into the branch your project is on. */
+  async keep(id: string, run: string): Promise<{ target: string; files: number }> {
+    const p = await this.project(id);
+    if (this.busy.has(id)) throw new AppError("Wait for the running task to finish first.", 409);
+    const saved = await this.loadRun(p, run);
+    if (saved.status !== "done" || !saved.worktree) throw new AppError("That run has no finished changes to keep.", 409);
+    let res: { target: string; commit: string | null; files: number };
+    try {
+      res = await keepChanges(p.path, saved.worktree, `ai-connectors: ${firstLineOf(saved.task)}`);
+    } catch (err) {
+      throw new AppError((err as Error).message, err instanceof KeepError ? 409 : 500);
+    }
+    await this.closeRun(p, saved, { kept: true, target: res.target, commit: res.commit }, `Kept the changes from ${saved.worktree.branch}: merged into ${res.target}`);
+    return { target: res.target, files: res.files };
+  }
+
+  /** Throw away a finished run's changes: delete its worktree and branch. Your own branch is untouched. */
+  async discard(id: string, run: string): Promise<{ ok: true }> {
+    const p = await this.project(id);
+    if (this.busy.has(id)) throw new AppError("Wait for the running task to finish first.", 409);
+    const saved = await this.loadRun(p, run);
+    if (!saved.worktree || saved.status === "running") throw new AppError("That run has no changes to throw away.", 409);
+    await discardChanges(p.path, saved.worktree);
+    await this.closeRun(p, saved, { kept: false, target: null, commit: null }, `Threw away the changes on ${saved.worktree.branch}`);
+    return { ok: true };
+  }
+
+  private async loadRun(p: Project, run: string): Promise<RunState> {
+    if (typeof run !== "string" || !/^[A-Za-z0-9._-]+$/.test(run)) throw new AppError("That run isn't in this project.", 404);
+    const saved = await new RunStore(p.path).load(run).catch(() => null);
+    if (!saved) throw new AppError("That run isn't in this project.", 404);
+    return saved;
+  }
+
+  private async closeRun(p: Project, state: RunState, outcome: { kept: boolean; target: string | null; commit: string | null }, decision: string): Promise<void> {
+    state.changes = { ...outcome, at: new Date().toISOString() };
+    state.worktree = null;
+    state.baton = { ...state.baton, next: outcome.kept ? `The changes are merged into ${outcome.target}.` : "The changes were thrown away." };
+    state.updatedAt = new Date().toISOString();
+    await new RunStore(p.path).save(state);
+    const brain = new Brain(p.path, state.recipe.brain);
+    await brain.writeRun(state).catch(() => undefined);
+    await brain.logDecision(state, decision).catch(() => undefined);
+  }
+
+  /** The conversation whose newest reply came from this run, if any. */
+  private async conversationFor(p: Project, run: string): Promise<string | null> {
+    const store = new ConversationStore(p.path);
+    for (const c of await store.list()) {
+      const full = await store.load(c.id).catch(() => null);
+      const last = full ? [...full.turns].reverse().find((t) => t.from === "ai") : null;
+      if (last?.run === run) return c.id;
+    }
+    return null;
   }
 
   /** Stop the work going on in a project. It pauses where it was, so it can be picked back up. */
@@ -403,6 +503,7 @@ export class AppEngine {
     let recipe: Recipe;
     try {
       recipe = await loadRecipe(p.path);
+      recipe.approvePlan ??= true;
     } catch (err) {
       throw new AppError((err as Error).message);
     }

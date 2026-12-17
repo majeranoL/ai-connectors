@@ -235,7 +235,8 @@ program
   .argument("[run]", "Run id (defaults to the newest unfinished run)")
   .option("--extra-rounds <n>", "Review rounds to add when a run stopped at its cap", positiveInt)
   .option("--pick <n>", "When several plans wait for you: the number of the one to use (leave out to have them merged)", positiveInt)
-  .action(async (run: string | undefined, opts: { extraRounds?: number; pick?: number }) => {
+  .option("--change <text>", "When a plan waits for your approval: what to change in it (leave out to approve it)")
+  .action(async (run: string | undefined, opts: { extraRounds?: number; pick?: number; change?: string }) => {
     const state = await withStop((signal) => resumeCommand(process.cwd(), run, { ...opts, signal }, print));
     if (state) process.exitCode = state.status === "done" ? 0 : 1;
   });

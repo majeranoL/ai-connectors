@@ -181,6 +181,16 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
             const pick = typeof b.pick === "number" && Number.isInteger(b.pick) && b.pick > 0 ? b.pick : undefined;
             return send(200, await engine.resume(id, typeof b.run === "string" ? b.run : undefined, undefined, pick));
           }
+          case "POST approve": {
+            const b = await readJson(req);
+            return send(200, await engine.approve(id, String(b.run ?? ""), typeof b.feedback === "string" ? b.feedback : null));
+          }
+          case "GET changes":
+            return send(200, await engine.changes(id, url.searchParams.get("run") ?? ""));
+          case "POST keep":
+            return send(200, await engine.keep(id, String((await readJson(req)).run ?? "")));
+          case "POST discard":
+            return send(200, await engine.discard(id, String((await readJson(req)).run ?? "")));
           case "POST stop":
             await engine.project(id);
             return send(200, engine.stop(id));

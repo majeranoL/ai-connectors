@@ -48,6 +48,10 @@ export interface RunState {
   conversation?: string | null;
   /** With a team that picks plans by hand: the plans waiting for you to choose one. */
   plans?: Array<{ agent: AgentName; worker: number; name: string; report: WorkReport }> | null;
+  /** Set while the run waits for you to approve its plan before any file changes. */
+  approval?: { plan: string; summary: string; planPhase: number } | null;
+  /** What you did with a finished run's changes. */
+  changes?: { kept: boolean; target: string | null; commit: string | null; at: string } | null;
   /** What each desk spent, keyed like "claude#1" (the lead) or "codex#2" (a helper). */
   workerCost?: Record<string, { usd: number; tokens: number; steps: number }>;
 }

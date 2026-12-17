@@ -1,0 +1,86 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { approvesPlan } from "../src/core/chat.js";
+import { createWorktree, keepChanges, KeepError, runChanges } from "../src/core/git.js";
+import { defaultRecipe } from "../src/core/recipe.js";
+import { recipeForRoute } from "../src/core/router.js";
+import { PLAN_READY_REASON, Runner } from "../src/core/runner.js";
+import { FakeAgent, ok, review, tempGitRepo, work } from "./helpers.js";
+
+const git = (dir: string, ...args: string[]) =>
+  execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], { cwd: dir, stdio: "pipe" }).toString().trim();
+
+describe("approving a plan", () => {
+  it("knows a plain yes from what to change", () => {
+    for (const yes of ["yes", "Yes, looks good", "approve", "Approved. Go ahead and make the changes.", "go on", "ok go ahead", "LGTM!", "sounds good, ship it"]) {
+      expect(approvesPlan(yes), yes).toBe(true);
+    }
+    for (const no of ["change it", "yes but keep the old API", "use tabs", "no", "please", "", "go ahead and rename the file instead"]) {
+      expect(approvesPlan(no), no).toBe(false);
+    }
+  });
+
+  it("pauses after the plan when asked, and goes on to the build once approved", async () => {
+    const repo = tempGitRepo();
+    const claude = new FakeAgent("claude").then(ok(work({ summary: "Planned.", plan: "1. Add hello.txt" })), ok(review()), ok(review()));
+    const codex = new FakeAgent("codex").then(ok(review()), ok(work({ summary: "Built." })));
+    const recipe = defaultRecipe();
+    recipe.approvePlan = true;
+    const first = await new Runner({ repoDir: repo, adapters: { claude, codex } }).start("Say hello", recipe);
+    expect(first.status).toBe("paused");
+    expect(first.reason).toBe(PLAN_READY_REASON);
+    expect(first.approval).toMatchObject({ plan: "1. Add hello.txt", planPhase: 0 });
+    expect(first.worktree).toBeNull();
+    expect(codex.calls).toHaveLength(1);
+
+    const done = await new Runner({ repoDir: repo, adapters: { claude, codex } }).resume(first.id, { approve: true });
+    expect(done.status).toBe("done");
+    expect(done.approval).toBeNull();
+    expect(codex.calls).toHaveLength(2);
+    expect(codex.calls[1]!.access).toBe("write");
+  });
+
+  it("goes straight on when approval is off, as the command line does", async () => {
+    const repo = tempGitRepo();
+    const claude = new FakeAgent("claude").then(ok(work({ plan: "1. x" })), ok(review()));
+    const codex = new FakeAgent("codex").then(ok(review()), ok(work()));
+    const state = await new Runner({ repoDir: repo, adapters: { claude, codex } }).start("Do it", defaultRecipe());
+    expect(state.status).toBe("done");
+  });
+
+  it("gives a chat change a short plan and its own branch when plans are approved first", () => {
+    const recipe = defaultRecipe();
+    const route = { kind: "change" as const, agent: "codex" as const, reviewer: "claude" as const, text: "x", reason: "" };
+    expect(recipeForRoute(recipe, route).phases.map((p) => [p.kind, p.worktree])).toEqual([["build", false]]);
+    recipe.approvePlan = true;
+    expect(recipeForRoute(recipe, route).phases.map((p) => [p.kind, p.worktree])).toEqual([["plan", false], ["build", true]]);
+  });
+});
+
+describe("keeping a run's changes", () => {
+  it("won't merge over a clash, and leaves your checkout and the run's branch as they were", async () => {
+    const repo = tempGitRepo();
+    const wt = await createWorktree(repo, "run-1");
+    writeFileSync(join(wt.path, "README.md"), "# from the run\n");
+    expect((await runChanges(wt, repo)).files).toEqual([{ path: "README.md", added: 1, removed: 1, status: "changed" }]);
+    writeFileSync(join(repo, "README.md"), "# yours\n");
+    git(repo, "commit", "-qam", "mine");
+    const err = await keepChanges(repo, wt, "keep").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(KeepError);
+    expect((err as Error).message).toContain("clash");
+    expect(readFileSync(join(repo, "README.md"), "utf8")).toBe("# yours\n");
+    expect(git(repo, "status", "--porcelain", "--untracked-files=no")).toBe("");
+    expect(git(repo, "branch", "--list", wt.branch)).toContain(wt.branch);
+  });
+
+  it("asks you to commit your own work first, so nothing of yours gets mixed in", async () => {
+    const repo = tempGitRepo();
+    const wt = await createWorktree(repo, "run-2");
+    writeFileSync(join(wt.path, "new.txt"), "x\n");
+    writeFileSync(join(repo, "README.md"), "# edited, not committed\n");
+    await expect(keepChanges(repo, wt, "keep")).rejects.toThrow("aren't committed yet");
+    expect(existsSync(wt.path)).toBe(true);
+  });
+});

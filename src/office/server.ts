@@ -20,6 +20,9 @@ function summary(r: RunState) {
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
     phase: r.recipe.phases[r.phaseIndex]?.name ?? "done",
+    approval: r.approval ? { plan: r.approval.plan, summary: r.approval.summary } : null,
+    branch: r.worktree?.branch ?? null,
+    changes: r.changes ?? null,
     plans: r.plans ? r.plans.map((p) => ({ name: p.name, summary: p.report.summary, plan: p.report.plan ?? "" })) : null,
   };
 }

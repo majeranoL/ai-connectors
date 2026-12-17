@@ -27,7 +27,8 @@ function loginPath(): Promise<void> {
 function isExternal(url: string): boolean {
   try {
     const u = new URL(url);
-    return u.protocol === "https:" || u.protocol === "http:";
+    // obsidian: opens the shared memory in Obsidian.
+    return u.protocol === "https:" || u.protocol === "http:" || u.protocol === "obsidian:";
   } catch {
     return false;
   }

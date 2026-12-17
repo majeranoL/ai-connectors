@@ -88,3 +88,115 @@ export async function removePartWorktree(repoDir: string, path: string, branch: 
   await git(repoDir, ["worktree", "remove", "--force", path]).catch(() => undefined);
   await git(repoDir, ["branch", "-D", branch]).catch(() => undefined);
 }
+
+export interface RunChanges {
+  files: Array<{ path: string; added: number; removed: number; status: "added" | "changed" | "deleted" }>;
+  /** The changes as a unified diff, cut short past a size you can read. */
+  diff: string;
+  truncated: boolean;
+  /** The branch the changes would merge into: the one your checkout is on. */
+  target: string | null;
+}
+
+const MAX_DIFF = 200_000;
+
+/** What a run changed in its worktree since its base, new files included. */
+export async function runChanges(worktree: { path: string; base: string }, repoDir: string): Promise<RunChanges> {
+  const target = await currentBranch(repoDir);
+  if (!existsSync(worktree.path)) return { files: [], diff: "", truncated: false, target };
+  await git(worktree.path, ["add", "-A"]);
+  const numstat = await git(worktree.path, ["diff", "--cached", "--numstat", "--no-renames", worktree.base]);
+  const status = await git(worktree.path, ["diff", "--cached", "--name-status", "--no-renames", worktree.base]);
+  const kinds = new Map<string, string>();
+  for (const line of status.split("\n").filter(Boolean)) {
+    const [k, ...rest] = line.split("\t");
+    kinds.set(rest.join("\t"), k ?? "M");
+  }
+  const files = numstat
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => {
+      const [a, r, ...rest] = line.split("\t");
+      const path = rest.join("\t");
+      const k = kinds.get(path);
+      return {
+        path,
+        added: a === "-" ? 0 : Number(a),
+        removed: r === "-" ? 0 : Number(r),
+        status: (k === "A" ? "added" : k === "D" ? "deleted" : "changed") as "added" | "changed" | "deleted",
+      };
+    });
+  const { stdout } = await run("git", ["-c", "core.longpaths=true", "diff", "--cached", "--no-renames", worktree.base], {
+    cwd: worktree.path,
+    maxBuffer: 64 * 1024 * 1024,
+    windowsHide: true,
+  });
+  const truncated = stdout.length > MAX_DIFF;
+  return { files, diff: truncated ? stdout.slice(0, MAX_DIFF) : stdout, truncated, target };
+}
+
+/** The branch a checkout is on, or null when it is on no branch. */
+export async function currentBranch(cwd: string): Promise<string | null> {
+  try {
+    const name = await git(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
+    return name || null;
+  } catch {
+    return null;
+  }
+}
+
+export class KeepError extends Error {}
+
+/**
+ * Keep a run's changes: commit them on the run's branch, merge that branch into the branch your
+ * checkout is on, then remove the worktree and the branch. If the merge can't go through cleanly,
+ * nothing in your checkout changes and the run's branch stays as it was.
+ */
+export async function keepChanges(
+  repoDir: string,
+  worktree: { path: string; branch: string; base: string },
+  message: string,
+): Promise<{ target: string; commit: string | null; files: number }> {
+  const target = await currentBranch(repoDir);
+  if (!target) throw new KeepError("Your project isn't on a branch right now, so there's nowhere to merge the changes. Check out a branch first.");
+  // AGENTS.md and CLAUDE.md get the shared memory copied in after each run; those don't count.
+  const dirty = (await git(repoDir, ["status", "--porcelain", "--untracked-files=no"]))
+    .split("\n")
+    .filter((l) => l.trim() && !/(^|\/)(AGENTS|CLAUDE)\.md"?$/.test(l.slice(3)));
+  if (dirty.length) throw new KeepError("Your project has changes that aren't committed yet. Commit or stash them first, so nothing of yours gets mixed in.");
+  const who = await identity(repoDir);
+  let files = 0;
+  if (existsSync(worktree.path)) {
+    await git(worktree.path, ["add", "-A"]);
+    const staged = await git(worktree.path, ["diff", "--cached", "--name-only"]);
+    files = staged.split("\n").filter(Boolean).length;
+    if (files) await git(worktree.path, ["-c", `user.name=${who.name}`, "-c", `user.email=${who.email}`, "commit", "--no-verify", "-q", "-m", message]);
+  }
+  const ahead = await git(repoDir, ["rev-list", "--count", `${target}..${worktree.branch}`]).catch(() => "0");
+  let commit: string | null = null;
+  if (Number(ahead) > 0) {
+    try {
+      await git(repoDir, ["-c", `user.name=${who.name}`, "-c", `user.email=${who.email}`, "merge", "--no-ff", "--no-edit", "-m", message, worktree.branch]);
+      commit = await git(repoDir, ["rev-parse", "HEAD"]);
+    } catch {
+      await git(repoDir, ["merge", "--abort"]).catch(() => undefined);
+      throw new KeepError(
+        `The changes clash with what's on ${target} now, so I didn't merge them. They're still on the branch ${worktree.branch}; merge it by hand, or throw them away.`,
+      );
+    }
+  }
+  await removePartWorktree(repoDir, worktree.path, worktree.branch);
+  return { target, commit, files };
+}
+
+/** Throw a run's changes away: remove its worktree and delete its branch. */
+export async function discardChanges(repoDir: string, worktree: { path: string; branch: string }): Promise<void> {
+  await removePartWorktree(repoDir, worktree.path, worktree.branch);
+  await git(repoDir, ["worktree", "prune"]).catch(() => undefined);
+}
+
+async function identity(repoDir: string): Promise<{ name: string; email: string }> {
+  const name = await git(repoDir, ["config", "user.name"]).catch(() => "");
+  const email = await git(repoDir, ["config", "user.email"]).catch(() => "");
+  return { name: name || "ai-connectors", email: email || "ai-connectors@localhost" };
+}

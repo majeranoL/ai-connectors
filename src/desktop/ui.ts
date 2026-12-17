@@ -147,6 +147,22 @@ export const APP_PAGE = String.raw`<!doctype html>
   .folders .git { font-size: 11.5px; color: var(--ok); border: 1px solid #285a3d; border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
   .folders .none { color: var(--muted); cursor: default; justify-content: center; }
   .folders .none:hover { background: transparent; }
+  .flow { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; margin-bottom: 12px; }
+  .steps { display: flex; gap: 6px; list-style: none; margin: 0; padding: 0; flex-wrap: wrap; }
+  .steps li { border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; color: var(--muted); font-size: 13px; }
+  .steps li b { color: var(--ink); margin-right: 4px; }
+  .steps li.on { border-color: var(--accent); color: var(--ink); background: var(--panel2); }
+  .vaultbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px; color: var(--muted); margin-left: auto; }
+  .vaultbar code { color: var(--ink); max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; vertical-align: bottom; }
+  .vaultbar a { color: var(--accent); }
+  .review { border: 1px solid var(--accent); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; max-height: 55vh; overflow: auto; background: var(--panel2); }
+  .review h3 { margin: 0 0 4px; font-size: 15px; }
+  .review .help { color: var(--muted); margin: 0 0 8px; }
+  .review textarea { width: 100%; min-height: 56px; margin-top: 8px; box-sizing: border-box; }
+  .review ul.files { list-style: none; margin: 6px 0; padding: 0; font-size: 13px; }
+  .review ul.files li { padding: 2px 0; }
+  .review .add { color: var(--ok); } .review .del { color: var(--bad); }
+  .diff { white-space: pre; overflow: auto; max-height: 40vh; font: 12px/1.4 ui-monospace, Consolas, monospace; background: #0b151b; border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
 </style>
 </head>
 <body>
@@ -205,6 +221,17 @@ export const APP_PAGE = String.raw`<!doctype html>
       <div style="flex:1">This project isn't set up yet. Setting it up adds <code>ai-connectors.yaml</code>, the shared memory, and <code>AGENTS.md</code> and <code>CLAUDE.md</code> if they're missing.</div>
       <button id="dosetup" class="primary">Set it up</button>
     </div>
+    <div class="flow">
+      <ol class="steps" aria-label="How it works">
+        <li id="fl-1"><b>1</b>Ask in the chat</li>
+        <li id="fl-2"><b>2</b>Approve the plan</li>
+        <li id="fl-3"><b>3</b>Keep or throw away the changes</li>
+      </ol>
+      <div class="vaultbar">Memory: <code id="vaultpath">…</code>
+        <button id="vaultpick" type="button">Use my Obsidian vault</button>
+        <a id="vaultopen" href="#" target="_blank" rel="noopener">Open in Obsidian</a>
+      </div>
+    </div>
     <div class="work">
       <div id="chat" class="card">
         <div class="chathead">
@@ -213,6 +240,7 @@ export const APP_PAGE = String.raw`<!doctype html>
           <button id="resume" type="button" hidden>Pick up where it stopped</button>
           <button id="stop" type="button" class="stop" hidden>Stop</button>
         </div>
+        <div id="review" class="review" hidden></div>
         <div id="plans" class="plans" hidden></div>
         <div id="messages" aria-live="polite"></div>
         <form id="composer">
@@ -314,6 +342,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       <p class="help">Each step has one agent do the work and the other review it, until nothing blocking is left or the round limit is reached.</p>
       <table><thead id="phasehead"></thead><tbody id="phases"></tbody></table>
       <div class="row" style="margin-top:10px"><button id="addphase" type="button">Add a step</button></div>
+      <label style="display:flex;gap:8px;align-items:center;margin-top:12px"><input id="approvePlan" type="checkbox"> Ask me to approve the plan before any file changes</label>
     </div>
     <div class="card">
       <h2>Usage and hand-over</h2>
@@ -327,7 +356,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     <div class="card">
       <h2>Shared memory (Obsidian)</h2>
       <div class="grid">
-        <label for="vault">Obsidian vault</label><input id="vault" placeholder="Leave empty to keep it in the project">
+        <label for="vault">Obsidian vault</label><div class="row" style="flex-wrap:nowrap"><input id="vault" placeholder="Leave empty to keep it in the project" style="flex:1"><button id="vaultchoose" type="button">Choose…</button></div>
         <label for="folder">Folder in the vault</label><input id="folder">
         <label for="budget">Memory per step (characters)</label><input id="budget" type="number" min="0">
         <label for="agentFiles">Copy it into AGENTS.md and CLAUDE.md</label><input id="agentFiles" type="checkbox">
@@ -428,7 +457,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   $("pick").addEventListener("click", function () {
     if (desktop && window.aic.pickFolder) {
       window.aic.pickFolder().then(function (path) { if (path) addPath(path); });
-    } else openFinder();
+    } else openFinder("project");
   });
 
   function removeProject(id) {
@@ -463,7 +492,11 @@ export const APP_PAGE = String.raw`<!doctype html>
   // ---- the project finder: browse from familiar places, or search by name ----
   var finderDir = null, finderTimer = null, finderSeq = 0;
   function finderOpen() { return !$("finder").hidden; }
-  function openFinder() {
+  var finderMode = "project";
+  function openFinder(mode) {
+    finderMode = mode === "vault" ? "vault" : "project";
+    $("findertitle").textContent = finderMode === "vault" ? "Choose your Obsidian vault folder" : "Choose a project folder";
+    $("findhere").textContent = finderMode === "vault" ? "Use this folder" : "Add this folder";
     $("finder").hidden = false; $("findq").value = ""; say("findmsg", "");
     api("GET", "/api/folders").then(function (r) {
       $("places").innerHTML = r.places.map(function (p) { return '<button type="button" data-open="' + esc(p.path) + '">' + esc(p.label) + "</button>"; }).join("");
@@ -480,7 +513,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       return '<li data-open="' + esc(f.path) + '" title="' + esc(f.path) + '"><span class="fname">' + esc(f.name) +
         (withPath ? "<small>" + esc(f.path) + "</small>" : "") + "</span>" +
         (f.git ? '<span class="git">Git project</span>' : "") +
-        '<button type="button" data-add="' + esc(f.path) + '">Add</button></li>';
+        '<button type="button" data-add="' + esc(f.path) + '">' + (finderMode === "vault" ? "Use" : "Add") + "</button></li>";
     }).join("");
   }
   function browse(path, quiet) {
@@ -523,11 +556,12 @@ export const APP_PAGE = String.raw`<!doctype html>
   $("finder").addEventListener("click", function (e) {
     if (e.target === $("finder")) return closeFinder();
     var add = e.target.closest("[data-add]");
-    if (add) return addPath(add.getAttribute("data-add"));
+    if (add) return pickFolder(add.getAttribute("data-add"));
     var open = e.target.closest("[data-open]");
     if (open && open.getAttribute("data-open")) { $("findq").value = ""; browse(open.getAttribute("data-open")); }
   });
-  $("findhere").addEventListener("click", function () { if (finderDir) addPath(finderDir); });
+  $("findhere").addEventListener("click", function () { if (finderDir) pickFolder(finderDir); });
+  function pickFolder(path) { if (finderMode === "vault") { closeFinder(); setVault(path); } else addPath(path); }
   $("finderclose").addEventListener("click", closeFinder);
   document.addEventListener("keydown", function (e) { if (e.key === "Escape" && finderOpen()) closeFinder(); });
 
@@ -611,7 +645,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       html += '<div class="bubble ai pending"><div class="now">' + (pending.stopping ? "Stopping..." : doer + " is working on it" + (checker ? ", then " + esc(checker) + " checks it" : "") + "...") + "</div>" +
         (steps ? '<ul class="steps">' + steps + "</ul>" : "") + '<div class="who">' + esc(pending.reason) + "</div></div>";
     }
-    if (!html) html = '<div class="hello">Ask anything about ' + esc((proj() || {}).name || "this project") + ' or say what to change. Questions, changes and big tasks each go to whoever fits, and everyone remembers the whole conversation. Say "remember that ..." to save something to the shared memory.</div>';
+    if (!html) html = '<div class="hello">Ask anything about ' + esc((proj() || {}).name || "this project") + ' or say what to change. For a change, you get a plan to approve first, then the changes to keep or throw away. Plans, decisions and lessons all go into the shared memory. Say "remember that ..." to save something yourself.</div>';
     var box = $("messages"); box.innerHTML = html; box.scrollTop = box.scrollHeight;
     var list = box.querySelector(".steps"); if (list) list.scrollTop = list.scrollHeight;
     $("send").disabled = !!pending;
@@ -682,9 +716,15 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (!current) return;
     api("GET", "/p/" + current + "/office/api/runs").then(function (runs) {
       var p = proj(), last = runs[0];
-      var waiting = last && last.status === "paused" && last.plans && last.plans.length && !(p && p.running) ? last : null;
-      $("resume").hidden = !!waiting || !last || last.status === "done" || last.status === "running" || (p && !!p.running);
+      var idle = !(p && p.running);
+      var waiting = last && last.status === "paused" && last.plans && last.plans.length && idle ? last : null;
+      var approving = last && last.status === "paused" && last.approval && idle ? last : null;
+      var ready = last && last.status === "done" && last.branch && !last.changes && idle ? last : null;
+      $("resume").hidden = !!waiting || !!approving || !last || last.status === "done" || last.status === "running" || !idle;
       renderPlans(waiting);
+      renderReview(approving, ready);
+      ["fl-1", "fl-2", "fl-3"].forEach(function (k, i) { $(k).classList.toggle("on", i === (approving ? 1 : ready ? 2 : 0)); });
+      paintVault();
     }).catch(function () {});
   }
   var shownPlans = "";
@@ -711,6 +751,116 @@ export const APP_PAGE = String.raw`<!doctype html>
       return loadProjects();
     }).catch(function (err) { say("chatmsg", err.message); });
   });
+  // ---- the main flow: a plan to approve, then changes to keep or throw away ----
+  var shownReview = "";
+  function renderReview(approving, ready) {
+    var key = approving ? "plan:" + approving.id : ready ? "changes:" + ready.id : "";
+    if (key === shownReview) return;
+    shownReview = key;
+    var box = $("review");
+    box.hidden = !key;
+    if (!key) { box.innerHTML = ""; return; }
+    if (approving) {
+      box.innerHTML = "<h3>The plan is ready</h3>" +
+        '<p class="help">Nothing in your files has changed yet. Read it, then approve it or say what to change.</p>' +
+        '<div class="md">' + md(approving.approval.plan) + "</div>" +
+        '<textarea id="planfix" placeholder="What should change in the plan? For example: keep the old API, and add tests first." aria-label="What to change in the plan"></textarea>' +
+        '<div class="row"><button id="planok" class="primary" type="button" data-run="' + esc(approving.id) + '">Approve and make the changes</button>' +
+        '<button id="planchange" type="button" data-run="' + esc(approving.id) + '">Change the plan</button></div>' +
+        '<div id="reviewmsg" class="msg"></div>';
+      return;
+    }
+    box.innerHTML = "<h3>The changes are ready</h3>" +
+      '<p class="help">They are on their own branch, <code>' + esc(ready.branch) + "</code>. Your own files haven't changed yet.</p>" +
+      '<ul id="changefiles" class="files"><li>Reading what changed…</li></ul>' +
+      '<details><summary>See what changed</summary><div id="changediff" class="diff"></div></details>' +
+      '<div class="row" style="margin-top:8px"><button id="keepchanges" class="primary" type="button" data-run="' + esc(ready.id) + '">Keep the changes</button>' +
+      '<button id="dropchanges" class="stop" type="button" data-run="' + esc(ready.id) + '">Throw them away</button></div>' +
+      '<div id="reviewmsg" class="msg"></div>';
+    api("GET", "/api/projects/" + current + "/changes?run=" + encodeURIComponent(ready.id)).then(function (c) {
+      if (shownReview !== key) return;
+      $("keepchanges").setAttribute("data-target", c.target || "");
+      if (c.target) $("keepchanges").textContent = "Keep the changes (merge into " + c.target + ")";
+      $("changefiles").innerHTML = c.files.length ? c.files.map(function (f) {
+        var word = f.status === "added" ? "new" : f.status === "deleted" ? "deleted" : "changed";
+        return "<li><code>" + esc(f.path) + "</code> " + word + ' <span class="add">+' + f.added + '</span> <span class="del">-' + f.removed + "</span></li>";
+      }).join("") : "<li>No files changed.</li>";
+      $("changediff").textContent = c.diff + (c.truncated ? "\n… (cut short; the rest is on the branch)" : "");
+    }).catch(function (e) { if (shownReview === key) say("reviewmsg", e.message); });
+  }
+  $("review").addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-run]"); if (!b) return;
+    var run = b.getAttribute("data-run");
+    if (b.id === "planok" || b.id === "planchange") {
+      var fix = $("planfix").value.trim();
+      if (b.id === "planchange" && !fix) { say("reviewmsg", "Type what should change in the plan first."); $("planfix").focus(); return; }
+      b.disabled = true;
+      api("POST", "/api/projects/" + current + "/approve", { run: run, feedback: b.id === "planchange" ? fix : null }).then(function (r) {
+        shownReview = ""; $("review").hidden = true;
+        say("chatmsg", b.id === "planok" ? "Approved. The team is making the changes on their own branch." : "Sent back. The planner is redoing the plan with your changes.", true);
+        return loadProjects().then(function () { if (r.conversation) loadChat(r.conversation); });
+      }).catch(function (err) { b.disabled = false; say("reviewmsg", err.message); });
+      return;
+    }
+    if (b.id === "keepchanges") {
+      var target = b.getAttribute("data-target");
+      if (!confirm("Merge these changes into " + (target || "your branch") + "?")) return;
+      b.disabled = true;
+      api("POST", "/api/projects/" + current + "/keep", { run: run }).then(function (r) {
+        shownReview = ""; $("review").hidden = true;
+        say("chatmsg", "Kept. The changes are merged into " + r.target + ", and the decision is in the memory.", true);
+        refreshRuns();
+      }).catch(function (err) { b.disabled = false; say("reviewmsg", err.message); });
+      return;
+    }
+    if (b.id === "dropchanges") {
+      if (!confirm("Throw these changes away? Your own files stay as they are.")) return;
+      b.disabled = true;
+      api("POST", "/api/projects/" + current + "/discard", { run: run }).then(function () {
+        shownReview = ""; $("review").hidden = true;
+        say("chatmsg", "Thrown away. Your files are as they were.", true);
+        refreshRuns();
+      }).catch(function (err) { b.disabled = false; say("reviewmsg", err.message); });
+    }
+  });
+
+  // ---- where the shared memory lives, and pointing it at your own Obsidian vault ----
+  var vaultLoading = false;
+  function paintVault() {
+    if (!current) return;
+    if (!settings) {
+      if (vaultLoading) return;
+      vaultLoading = true;
+      var cur = current;
+      api("GET", "/api/projects/" + cur + "/settings").then(function (s) { vaultLoading = false; if (cur !== current) return; if (!settings) settings = s; paintVault(); })
+        .catch(function () { vaultLoading = false; });
+      return;
+    }
+    var b = settings.brain; if (!b) return;
+    $("vaultpath").textContent = b.dir; $("vaultpath").title = b.dir;
+    $("vaultpick").textContent = settings.recipe.brain.vault ? "Change vault" : "Use my Obsidian vault";
+    $("vaultopen").href = "obsidian://open?path=" + encodeURIComponent(b.vault);
+    $("vaultopen").title = b.obsidian ? "Opens this vault in Obsidian" : "If Obsidian doesn't know this folder yet, choose Open folder as vault in Obsidian and pick it once.";
+  }
+  function chooseVault() {
+    if (desktop && window.aic.pickFolder) window.aic.pickFolder().then(function (path) { if (path) setVault(path); });
+    else openFinder("vault");
+  }
+  function setVault(path) {
+    var go = settings ? Promise.resolve(settings) : api("GET", "/api/projects/" + current + "/settings");
+    go.then(function (s) {
+      settings = s;
+      var r = clone(s.recipe); r.brain.vault = path;
+      return save(r, view === "settings" ? "settingsmsg" : "chatmsg").then(function () {
+        if (!settings || settings.recipe.brain.vault !== path) return;
+        $("vault").value = path; paintVault();
+        if (view !== "settings") say("chatmsg", "The memory now lives in " + path + ". Plans, decisions and lessons go there from now on.", true);
+      });
+    }).catch(function (e) { say("chatmsg", e.message); });
+  }
+  $("vaultpick").addEventListener("click", chooseVault);
+  $("vaultchoose").addEventListener("click", chooseVault);
+
   setInterval(function () { if (current && view === "office") loadProjects().then(refreshRuns).catch(function () {}); }, 4000);
 
   // ---- agents and models ----
@@ -793,6 +943,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     $("phases").innerHTML = r.phases.map(phaseRow).join("");
     $("warnAt").value = r.usage.warnAt; $("swapAt").value = r.usage.swapAt == null ? "" : r.usage.swapAt;
     $("swapOnLimit").checked = r.swapOnLimit; $("testcmd").value = r.test || "";
+    $("approvePlan").checked = r.approvePlan !== false;
     $("vault").value = r.brain.vault || ""; $("folder").value = r.brain.folder; $("budget").value = r.brain.memoryBudget; $("agentFiles").checked = r.brain.agentFiles;
   }
   $("addphase").addEventListener("click", function () {
@@ -821,6 +972,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     r.swapOnLimit = $("swapOnLimit").checked; r.test = blank($("testcmd").value);
     r.brain.vault = blank($("vault").value); r.brain.folder = $("folder").value.trim() || "AI Office";
     r.brain.memoryBudget = Number($("budget").value); r.brain.agentFiles = $("agentFiles").checked;
+    r.approvePlan = $("approvePlan").checked;
     save(r, "settingsmsg");
   });
 

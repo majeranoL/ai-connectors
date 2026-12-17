@@ -225,7 +225,10 @@ export function recipeForRoute(recipe: Recipe, r: Route): Recipe {
     const picks: Array<[AgentName, TeamRole]> = [[r.agent, "code"]];
     if (r.reviewer) picks.push([r.reviewer, "review"]);
     const copy = withoutTeam(recipe, picks);
-    copy.phases = [{ name: "change", kind: "build", author: r.agent, reviewer: r.reviewer, maxRounds: 2, worktree: !recipe.chat.here }];
+    // When you approve plans first, the agent writes a short plan before it touches a file, and the change
+    // goes on its own branch, so you can keep it or throw it away.
+    copy.phases = [{ name: "change", kind: "build", author: r.agent, reviewer: r.reviewer, maxRounds: 2, worktree: !recipe.chat.here || !!recipe.approvePlan }];
+    if (recipe.approvePlan) copy.phases.unshift({ name: "plan", kind: "plan", author: r.agent, reviewer: null, maxRounds: 1, worktree: false });
     return copy;
   }
   const copy: Recipe = JSON.parse(JSON.stringify(recipe)) as Recipe;

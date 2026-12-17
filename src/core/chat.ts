@@ -6,9 +6,9 @@ import { stripSource } from "./memory.js";
 import { ConversationStore, renderContext, writeConversationNote, type Conversation, type Turn } from "./conversation.js";
 import type { Recipe } from "./recipe.js";
 import { recipeForRoute, route, type Route } from "./router.js";
-import { Runner, STOPPED_REASON } from "./runner.js";
+import { Runner, STOPPED_REASON, type ResumeOptions } from "./runner.js";
 import type { AgentName, Finding } from "./schemas.js";
-import { STATE_DIR, type RunEvent, type RunState } from "./store.js";
+import { RunStore, STATE_DIR, type RunEvent, type RunState } from "./store.js";
 import { UsageStore } from "./usage.js";
 
 export interface ChatOptions {
@@ -51,6 +51,21 @@ export function rememberRequest(message: string): { kind: "lesson" | "rule" | "f
   return null;
 }
 
+const APPROVE_WORDS = new Set(
+  "yes yep yeah yup ok okay sure fine approve approved approving go ahead on and now then do it looks good great perfect lgtm build proceed please thanks thank you sounds".split(" "),
+);
+
+/** "yes", "approve", "looks good, go ahead": an answer to a waiting plan that approves it, with nothing to change. */
+export function approvesPlan(message: string): boolean {
+  const words = message
+    .toLowerCase()
+    .replace(/make (?:the )?changes?|start building|go for it|ship it/g, " ")
+    .replace(/[^a-z\s]/g, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+  return words.length > 0 && words.length <= 12 && words.every((w) => APPROVE_WORDS.has(w)) && !/^(?:on|it|please|thanks|thank|you)$/.test(words.join(" "));
+}
+
 function tidy(text: string): string {
   const t = text.trim().replace(/\s+/g, " ");
   return t ? t[0]!.toUpperCase() + t.slice(1) : t;
@@ -69,6 +84,16 @@ function replyText(r: Route, state: RunState, events: RunEvent[]): string {
   const lastReview = reviews[reviews.length - 1];
   const parts: string[] = [];
 
+  if (state.status === "paused" && state.approval) {
+    const plan = state.approval.plan.trim();
+    return [
+      lastWork?.summary.trim() ?? "",
+      `Here's the plan:\n\n${plan.length > 6000 ? plan.slice(0, 6000) + "\n\n…(the full plan is saved with the run)" : plan}`,
+      "Nothing has changed in your files yet. Say yes to approve it, or tell me what to change.",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+  }
   if (lastWork) parts.push(lastWork.summary.trim());
   if (r.kind === "big" && state.baton.plan && !lastWork?.summary.includes(state.baton.plan.slice(0, 40))) {
     parts.push(`The plan is saved with the run (${state.id}).`);
@@ -160,7 +185,10 @@ export async function chatTurn(message: string, opts: ChatOptions): Promise<Chat
   const limits = await new UsageStore(join(opts.repoDir, STATE_DIR)).load();
   // "go on" after a reply that didn't finish picks that run back up.
   const last = [...conversation.turns].reverse().find((t) => t.from === "ai");
-  const resuming = !!last?.run && !!last.status && last.status !== "done" && CONTINUE.test(text);
+  // A plan waiting for your answer: a yes approves it, anything else is what to change.
+  const waiting = last?.run && last.status === "paused" ? await new RunStore(opts.repoDir).load(last.run).catch(() => null) : null;
+  const answer: ResumeOptions | null = waiting?.status === "paused" && waiting.approval ? (approvesPlan(text) ? { approve: true } : { feedback: text }) : null;
+  const resuming = !!last?.run && !!last.status && last.status !== "done" && (!!answer || CONTINUE.test(text));
   const r: Route = resuming
     ? {
         kind: last!.kind === "memory" || !last!.kind ? "change" : last!.kind,
@@ -169,7 +197,7 @@ export async function chatTurn(message: string, opts: ChatOptions): Promise<Chat
         name: last!.name ?? null,
         reviewerName: last!.reviewerName ?? null,
         text,
-        reason: "picking up where it stopped",
+        reason: answer ? (answer.approve ? "you approved the plan" : "redoing the plan with your changes") : "picking up where it stopped",
       }
     : route(text, opts.recipe, { limits, now: now() });
   if (!r.text) throw new Error("Say what you'd like after the @name or /command.");
@@ -192,7 +220,7 @@ export async function chatTurn(message: string, opts: ChatOptions): Promise<Chat
       opts.onEvent?.(e);
     },
   });
-  const state = resuming ? await runner.resume(last!.run!) : await runner.start(r.text, recipeForRoute(opts.recipe, r), { conversation: context });
+  const state = resuming ? await runner.resume(last!.run!, answer ?? {}) : await runner.start(r.text, recipeForRoute(opts.recipe, r), { conversation: context });
 
   // If a limit moved the work mid-way, credit whoever actually wrote the answer.
   const authors = events.filter((e) => e.type === "step.finished" && e.role !== "review") as Array<Extract<RunEvent, { type: "step.finished" }>>;

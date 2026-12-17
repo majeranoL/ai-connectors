@@ -69,7 +69,7 @@ ai-connectors chat          # no message: keep chatting until you type exit
 Each message is routed for you:
 
 - **Questions** go to Claude (by default), which reads the repo and answers without editing anything.
-- **Changes** go to Codex (by default), which edits your checkout, and then Claude checks the work once.
+- **Changes** go to Codex (by default), which edits your checkout, and then Claude checks the work once. In the desktop app (or with `approvePlan: true`), Codex writes a short plan first and waits for your yes, and the change goes on its own branch for you to keep or throw away.
 - **Big tasks** (a long message, a list of steps, or words like "migrate", "redesign" or "from scratch") run the full recipe: plan, build and review.
 - **Usage limits:** when one agent is near its limit, the other one takes the message, so you keep going. If the reviewer is near its limit, the change goes through without a review.
 - **With a team** (see [Your team](#your-team-who-plans-codes-reviews-and-answers)), the roles decide instead: questions go to a member who answers, changes to a member who codes, and a member who reviews checks them, on the other CLI when there is one. Big tasks go to the whole team.
@@ -88,6 +88,7 @@ The idea is close to a gateway like [OmniRoute](https://github.com/diegosouzapw/
 Rather not use a terminal? The app does the same things from a window:
 
 - **Projects:** add a project folder from the sidebar, and set it up with one button. In the browser, **Add a project folder** opens a finder: search your folders by name (it looks under your home folder, Desktop and Documents included), or browse from Home, Desktop, Documents or a drive. Folders with a Git repository are marked, and you can still paste a full path. With no project yet, a Start here screen walks through the three steps: Claude Code and Codex found, a project folder picked, and a first message. The project's folder is always shown under its name, the app warns if the folder is ai-connectors' own code, and Settings can remove a project from the list without touching its files.
+- **Plan, approve, keep:** the main flow once a project is open. Ask for a change in the chat and the agent first writes a plan, shown in a card above the chat with **Approve and make the changes** and **Change the plan** (or just reply "yes", or say what to change). Nothing touches your files until you approve. The team then works on its own branch, and a second card lists the files it changed, shows the diff, and offers **Keep the changes**, which merges the branch into the branch your project is on, or **Throw them away**. If your own uncommitted work or a clash would get in the way, nothing is merged and the card says why. Every plan, approval, keep and throw-away is written to `Decisions.md` in the shared memory, beside the agents' own decisions and lessons. Above the chat, the memory's folder is shown with **Use my Obsidian vault** (the same folder finder) and **Open in Obsidian**. Turn the approval step off in Settings. On the command line, `approvePlan: true` in the recipe does the same: `ai-connectors resume <run>` approves, and `--change "..."` sends the plan back.
 - **Office:** chat with Claude and Codex as one assistant, with the 3D office beside the chat so you can watch who is working. Pick who does it (or which team member) and what kind of work it is, or leave both on auto. Each step shows under your message while it works, and Stop pauses it. Older conversations are in the picker, and Resume picks up a message that stopped.
 - **Agents and models:** each side's model, its extra agents (0 to 2) and their models, and whether the CLI may use its own subagents.
 - **Memory:** read and edit the notes both agents share, add a rule or a lesson in one line, search the memory, decisions, runs and conversations, see notes that may disagree, and see who changed what, with an Undo button on each change.
@@ -143,6 +144,7 @@ phases:
     maxRounds: 2
     worktree: true
 swapOnLimit: true
+approvePlan: false      # stop after the plan until you approve it; the desktop app asks unless this is false
 test: npm test          # the author is asked to run it; Claude may run it without asking
 agents:
   claude: { model: null, extraArgs: [], timeoutMinutes: 30, budgetTokens: null, budgetUsd: null, helpers: 0, helperModels: [], subagents: null }
@@ -381,7 +383,7 @@ Drag to turn the room, scroll or use the buttons to zoom, and press Reset view t
 
 This is version 0.1. What is solid:
 
-- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, helper agents and split builds, the brain and the office, shared memory and quick asks, the app's local server, the one-AI chat, and starting the agents on Windows, team roles, backups and chat by role, Stop, memory search, history and undo, the first-run check and the npm package, covered by 183 tests that run on Windows and Linux, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
+- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, helper agents and split builds, the brain and the office, shared memory and quick asks, the app's local server, the one-AI chat, and starting the agents on Windows, team roles, backups and chat by role, Stop, memory search, history and undo, the first-run check and the npm package, plan approval and keeping or throwing away a run's changes, covered by 190 tests that run on Windows and Linux, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
 
 What to know:
 

@@ -247,11 +247,18 @@ describe("desktop app server", () => {
     expect(lessons.text).toContain("Run the linter before committing");
   });
 
-  it("chats as one AI: routes the message, shows who's on it, and keeps the conversation", async () => {
+  it("chats as one AI: a change gets a plan to approve first, then the changes to keep", async () => {
     const claude = new FakeAgent("claude").then(ok(work({ summary: "It's in `src/app.ts`." })), ok(review([], "Fine.")));
-    const codex = new FakeAgent("codex").then(ok(work({ summary: "Added the check." })));
+    const codex = new FakeAgent("codex").then(
+      ok(work({ summary: "Here's how I'd do it.", plan: "1. Add a null check in src/app.ts" })),
+      ok(work({ summary: "Redid the plan.", plan: "1. Use optional chaining in src/app.ts" })),
+      (req) => {
+        writeFileSync(join(req.cwd, "app.ts"), "export const start = (x?: { go(): void }) => x?.go();\n");
+        return ok(work({ summary: "Added the check.", filesChanged: ["app.ts"] }));
+      },
+    );
     await open({ claude, codex });
-    const { id } = await addRepo();
+    const { dir, id } = await addRepo();
 
     const first = await call(`/api/projects/${id}/chat`, { method: "POST", body: { message: "Where does the app start?" } });
     expect(first.status).toBe(200);
@@ -260,21 +267,102 @@ describe("desktop app server", () => {
 
     const second = await call(`/api/projects/${id}/chat`, { method: "POST", body: { message: "Add a null check there", conversation: convId } });
     expect(second.status).toBe(200);
+    const run = json(second).run as string;
     const busy = await call(`/api/projects/${id}/chat`, { method: "POST", body: { message: "and another", conversation: convId } });
     expect([200, 409]).toContain(busy.status);
     if (busy.status === 200) throw new Error("a second message started while the first was going");
     await app!.engine.settle(id);
 
-    const d = json(await call(`/api/projects/${id}/chat?conversation=${convId}`));
+    // The plan waits for you, and nothing has touched a file yet.
+    let runs = json(await call(`/p/${id}/office/api/runs`));
+    expect(runs[0]).toMatchObject({ id: run, status: "paused", approval: { plan: "1. Add a null check in src/app.ts" } });
+    let d = json(await call(`/api/projects/${id}/chat?conversation=${convId}`));
+    expect(d.current.turns[3].text).toContain("Here's the plan:");
+    expect(d.current.turns[3].text).toContain("Nothing has changed in your files yet.");
+    expect(codex.calls).toHaveLength(1);
+    expect(codex.calls[0]!.access).toBe("read");
+    expect(codex.calls[0]!.prompt).toContain("Person: Where does the app start?");
+
+    // Saying what to change sends the plan back to the planner.
+    expect((await call(`/api/projects/${id}/approve`, { method: "POST", body: { run, feedback: "Use optional chaining instead" } })).status).toBe(200);
+    await app!.engine.settle(id);
+    expect(codex.calls[1]!.prompt).toContain("Use optional chaining instead");
+    runs = json(await call(`/p/${id}/office/api/runs`));
+    expect(runs[0]).toMatchObject({ status: "paused", approval: { plan: "1. Use optional chaining in src/app.ts" } });
+
+    // A plain yes in the chat approves it, and the team builds it on its own branch.
+    expect((await call(`/api/projects/${id}/chat`, { method: "POST", body: { message: "Yes, looks good", conversation: convId } })).status).toBe(200);
+    await app!.engine.settle(id);
+    d = json(await call(`/api/projects/${id}/chat?conversation=${convId}`));
     expect(d.pending).toBeNull();
     expect(d.conversations).toHaveLength(1);
-    expect(d.current.turns.map((t: { from: string; agent?: string }) => `${t.from}:${t.agent ?? ""}`)).toEqual(["you:", "ai:claude", "you:", "ai:codex"]);
-    expect(d.current.turns[3].text).toContain("Claude checked it: Fine.");
-    expect(codex.calls[0]!.prompt).toContain("Person: Where does the app start?");
+    expect(d.current.turns.map((t: { from: string; agent?: string }) => `${t.from}:${t.agent ?? ""}`)).toEqual([
+      "you:", "ai:claude", "you:", "ai:codex", "you:", "ai:codex", "you:", "ai:codex",
+    ]);
+    expect(d.current.turns[7].text).toContain("Claude checked it: Fine.");
+    runs = json(await call(`/p/${id}/office/api/runs`));
+    expect(runs[0]).toMatchObject({ id: run, status: "done", branch: `ai-connectors/${run}`, changes: null });
+    expect(existsSync(join(dir, "app.ts"))).toBe(false);
+
+    const changes = json(await call(`/api/projects/${id}/changes?run=${encodeURIComponent(run)}`));
+    expect(changes.target).toBe("main");
+    expect(changes.files).toEqual([{ path: "app.ts", added: 1, removed: 0, status: "added" }]);
+    expect(changes.diff).toContain("+export const start");
+
+    // Keeping merges it into your branch, and the decisions land in the vault.
+    const kept = await call(`/api/projects/${id}/keep`, { method: "POST", body: { run } });
+    expect(kept.status).toBe(200);
+    expect(json(kept)).toMatchObject({ target: "main", files: 1 });
+    expect(readFileSync(join(dir, "app.ts"), "utf8")).toContain("x?.go()");
+    runs = json(await call(`/p/${id}/office/api/runs`));
+    expect(runs[0]).toMatchObject({ branch: null, changes: { kept: true, target: "main" } });
+    const decisions = readFileSync(join(dir, ".ai-connectors", "brain", "AI Office", "Decisions.md"), "utf8");
+    expect(decisions).toContain("Plan sent back with changes: Use optional chaining instead");
+    expect(decisions).toContain("Plan approved:");
+    expect(decisions).toContain(`Kept the changes from ai-connectors/${run}: merged into main`);
+    expect((await call(`/api/projects/${id}/keep`, { method: "POST", body: { run } })).status).toBe(409);
 
     expect((await call(`/api/projects/${id}/chat?conversation=20990101-000000-abcdef`)).status).toBe(404);
     expect((await call(`/api/projects/${id}/chat?conversation=..%2F..%2Fx`)).status).toBe(404);
     expect((await call(`/api/projects/${id}/chat`, { method: "POST", body: { message: "  " } })).status).toBe(400);
+    expect((await call(`/api/projects/${id}/changes?run=..%2Fx`)).status).toBe(404);
+  });
+
+  it("throws a run's changes away without touching your files, and points the memory at your own vault", async () => {
+    const claude = new FakeAgent("claude").then(ok(review([], "Fine.")));
+    const codex = new FakeAgent("codex").then(
+      ok(work({ summary: "Plan.", plan: "1. Add notes.txt" })),
+      (req) => {
+        writeFileSync(join(req.cwd, "notes.txt"), "hello\n");
+        return ok(work({ summary: "Added notes." }));
+      },
+    );
+    await open({ claude, codex });
+    const { dir, id } = await addRepo();
+    const run = json(await call(`/api/projects/${id}/runs`, { method: "POST", body: { task: "Add notes", quick: true, by: "codex" } })).run as string;
+    await app!.engine.settle(id);
+    // A quick task has no plan step, so it goes straight to the build.
+    let runs = json(await call(`/p/${id}/office/api/runs`));
+    expect(runs[0]).toMatchObject({ id: run, status: "done", approval: null });
+    expect(codex.calls).toHaveLength(1);
+    expect((await call(`/api/projects/${id}/approve`, { method: "POST", body: { run } })).status).toBe(409);
+
+    const branch = runs[0].branch as string;
+    expect(json(await call(`/api/projects/${id}/discard`, { method: "POST", body: { run } }))).toEqual({ ok: true });
+    expect(existsSync(join(dir, "notes.txt"))).toBe(false);
+    expect(existsSync(join(dir, ".ai-connectors", "worktrees", run))).toBe(false);
+    runs = json(await call(`/p/${id}/office/api/runs`));
+    expect(runs[0]).toMatchObject({ branch: null, changes: { kept: false } });
+    expect(readFileSync(join(dir, ".ai-connectors", "brain", "AI Office", "Decisions.md"), "utf8")).toContain(`Threw away the changes on ${branch}`);
+
+    const vault = tempDir();
+    mkdirSync(join(vault, ".obsidian"));
+    const s = json(await call(`/api/projects/${id}/settings`));
+    expect(s.brain.dir).toBe(join(dir, ".ai-connectors", "brain", "AI Office"));
+    s.recipe.brain.vault = vault;
+    expect((await call(`/api/projects/${id}/settings`, { method: "PUT", body: { recipe: s.recipe } })).status).toBe(200);
+    const after = json(await call(`/api/projects/${id}/settings`));
+    expect(after.brain).toEqual({ dir: join(vault, "AI Office"), vault, obsidian: true });
   });
 
   it("tries the real agents only when asked, with a POST", async () => {
