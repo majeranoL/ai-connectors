@@ -206,6 +206,10 @@ For one run only: `run --claude-model haiku --codex-model luna`, plus `--claude-
 | Claude Code | `opus`, `sonnet`, `haiku`, `fable`, `opusplan`, `default`, or a full name like `claude-opus-5-5` | `claude --model` |
 | Codex | `astra`, `sol`, `terra`, `luna`, which become `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.1-terra` and `gpt-6-luna`, or any full model id | `codex exec --model` |
 
+**Effort.** Add the effort after a colon: `opus:high`, `claude-opus-5-5:xhigh`, `luna:max`, or `:low` for the CLI's default model at low effort. The levels are `low`, `medium`, `high`, `xhigh` and `max`. Claude Code gets `--effort <level>`; Codex gets `-c model_reasoning_effort=<level>`. A model that can't run a level uses the nearest one it can, as each CLI decides.
+
+In the app, each model is three menus: the family (Haiku, Sonnet, Opus or Fable for Claude; Astra, Sol, Terra or Luna for Codex), the version (like Opus 5.5, or "Latest", which follows new releases by itself), and the effort. **Other…** takes any model name the CLI accepts.
+
 - A model on the wrong side, like `haiku` for Codex or `luna` for Claude, is refused before anything runs.
 - Any other name is passed through as written, with a note, because both CLIs add models over time. Claude Code says on the first step if it doesn't know a name; Codex does the same.
 - The short Codex names follow Codex's model list as of December 2026. Some models only show for some accounts, and Codex is retiring older ones, so check `codex` itself if a name stops working.
@@ -402,6 +406,8 @@ The readings update after each step, since that's when the CLIs report them. `ai
 - **Walking to the brain:** when someone saves a lesson or a decision, they get up, walk to the brain, drop it in and walk back to their desk. With reduced motion turned on in your system, a spark flies over instead.
 - **Replay** (on any run that isn't running) plays the run back one event at a time: who started what, who passed the baton to whom, what each step found, and what went into the brain. Play, pause, step, drag the slider, or go 2x or 4x; "Back to now" returns to the live view.
 - **Big teams:** past four extra desks the tags go compact (name and usage only); the Compact button switches that either way. The Desks list shows every desk with its state. Zooming follows the pointer and goes in further, and Shift-drag (or the right mouse button, or Shift and the arrow keys) moves the room.
+- **Expand** makes the office fill the window. In the app the chat and the project list step aside until you press Shrink or Escape.
+- **Design** lets you make the office your own. Pick a theme (Warm wood, Night shift, Mint studio, Sakura, Deep sea), add plants, sofas, bean bags, bookshelves, rugs, an arcade machine, a water cooler or an office cat, and drag any desk or piece to a new spot. Click a piece to turn it (R) or remove it (Delete); arrow keys nudge it. "Keep the furniture the office comes with" turns the built-in decor on or off, and "Start over" goes back to how it came. The app saves the design for each project with its own settings, never in the project folder; the office you open from the terminal saves it in that browser. The office opens even before the first run, so you can set it up first.
 - **The side panel** shows where the run stands, every desk, a usage card for each agent, and every hand-off, summary, finding and usage warning.
 
 Drag to turn the room, scroll or use the buttons to zoom, and press Reset view to go back. Arrow keys and +/- work when the room has focus. The office is drawn on a plain canvas by about 900 lines of code in `src/office/scene.ts`, so it needs no 3D library, no download and no network beyond its own local API. The look was inspired by the 3D office in [O2San Base Install](https://github.com/elronnaranja/O2San-Base-Install); no code or assets were copied from it.
@@ -410,7 +416,7 @@ Drag to turn the room, scroll or use the buttons to zoom, and press Reset view t
 
 This is version 0.1. What is solid:
 
-- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, helper agents and split builds, the brain and the office, shared memory and quick asks, the app's local server, the one-AI chat, and starting the agents on Windows, team roles, backups and chat by role, Stop, memory search, history and undo, the first-run check and the npm package, plan approval and keeping or throwing away a run's changes, skills and what each member does, commit messages and pushing to GitHub, the office's clickable desks, notices, walks to the brain and replay, covered by 215 tests that run on Windows and Linux, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
+- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, helper agents and split builds, the brain and the office, shared memory and quick asks, the app's local server, the one-AI chat, and starting the agents on Windows, team roles, backups and chat by role, Stop, memory search, history and undo, the first-run check and the npm package, plan approval and keeping or throwing away a run's changes, skills and what each member does, commit messages and pushing to GitHub, the office's clickable desks, notices, walks to the brain and replay, covered by 221 tests that run on Windows and Linux, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
 
 What to know:
 

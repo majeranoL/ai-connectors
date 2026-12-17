@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { AgentSettings } from "../core/recipe.js";
 import { epochToIso, type LimitReading, type LimitWindow } from "../core/usage.js";
 import { execFileCapture, type Exec } from "./process.js";
-import { resolveModel } from "../core/models.js";
+import { resolveEffort, resolveModel } from "../core/models.js";
 import {
   extractJson,
   looksLikeLimit,
@@ -64,6 +64,9 @@ export class CodexAdapter implements AgentAdapter {
     ];
     const model = resolveModel("codex", req.model ?? this.settings.model);
     if (model) args.push("--model", model);
+    // Codex reads its effort from config; -c sets it for this run only.
+    const effort = resolveEffort(req.model ?? this.settings.model);
+    if (effort) args.push("-c", `model_reasoning_effort=${effort}`);
     // Codex turns its own subagents on by default; `agents.enabled` is the documented switch.
     if (this.settings.subagents === false) args.push("-c", "agents.enabled=false");
     args.push(...(this.settings.extraArgs ?? []));

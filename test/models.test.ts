@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { ClaudeAdapter } from "../src/adapters/claude.js";
 import { CodexAdapter } from "../src/adapters/codex.js";
 import { agentsCommand, describeEvent, describeRun, parseDesk, runCommand } from "../src/cli/commands.js";
-import { deskModel, modelLabel, modelProblem, resolveModel } from "../src/core/models.js";
+import { deskModel, isKnownModel, MODEL_CATALOG, modelLabel, modelProblem, modelShortName, resolveEffort, resolveModel, splitModel } from "../src/core/models.js";
 import { defaultRecipe, loadRecipe, parseRecipe, recipeToYaml } from "../src/core/recipe.js";
 import type { RunEvent } from "../src/core/store.js";
 import { FakeAgent, ok, review, tempGitRepo, work } from "./helpers.js";
@@ -28,6 +28,48 @@ describe("models", () => {
     expect(modelProblem("claude", "gpt-6.2-sol")).toContain("Codex");
     expect(modelProblem("claude", "claude-opus-5-5")).toBeNull();
     expect(modelProblem("codex", "some-new-model")).toBeNull();
+  });
+
+  it("reads an effort after the model, and passes both to each CLI", () => {
+    expect(splitModel("claude-opus-5-5:high")).toEqual({ model: "claude-opus-5-5", effort: "high" });
+    expect(splitModel(":xhigh")).toEqual({ model: null, effort: "xhigh" });
+    expect(splitModel("opus")).toEqual({ model: "opus", effort: null });
+    // A Bedrock id ends in ":0", which is part of the name, not an effort.
+    expect(splitModel("us.anthropic.claude-opus-5-v1:0").model).toBe("us.anthropic.claude-opus-5-v1:0");
+    expect(resolveModel("codex", "luna:max")).toBe("gpt-6-luna");
+    expect(resolveEffort("luna:MAX")).toBe("max");
+    expect(modelLabel("claude", "sonnet:xhigh")).toBe("sonnet, extra high effort");
+    expect(modelLabel("codex", ":low")).toBe("default model, low effort");
+    expect(modelShortName("claude", "claude-opus-5-5:high")).toBe("Opus 5.5 · high");
+    expect(modelShortName("claude", "haiku")).toBe("Haiku");
+    expect(modelShortName("codex", "gpt-6.3-astra")).toBe("Astra 6.3");
+    expect(modelProblem("claude", "opus:ultra")).toContain("isn't an effort level");
+    expect(modelProblem("claude", "opus:high")).toBeNull();
+    expect(modelProblem("codex", "haiku:high")).toContain("is a Claude model");
+    expect(isKnownModel("claude", "claude-sonnet-5-5:medium")).toBe(true);
+    expect(isKnownModel("codex", "gpt-6-astra")).toBe(true);
+
+    const claude = new ClaudeAdapter({ settings: { model: "claude-opus-5-5:xhigh" } }).buildArgs(req);
+    expect(after(claude, "--model")).toBe("claude-opus-5-5");
+    expect(after(claude, "--effort")).toBe("xhigh");
+    const codex = new CodexAdapter({ settings: { model: "astra:high" } }).buildArgs(req, "/tmp/s.json");
+    expect(after(codex, "--model")).toBe("gpt-6.3-astra");
+    expect(after(codex, "-c")).toBe("model_reasoning_effort=high");
+    const plain = new ClaudeAdapter({ settings: { model: "opus" } }).buildArgs(req);
+    expect(plain).not.toContain("--effort");
+    const effortOnly = new ClaudeAdapter({ settings: { model: ":low" } }).buildArgs(req);
+    expect(effortOnly).not.toContain("--model");
+    expect(after(effortOnly, "--effort")).toBe("low");
+  });
+
+  it("lists Haiku, Sonnet and Opus with versions for Claude, and every version id is unique", () => {
+    expect(MODEL_CATALOG.claude.map((f) => f.name)).toEqual(expect.arrayContaining(["Haiku", "Sonnet", "Opus"]));
+    expect(MODEL_CATALOG.claude.find((f) => f.name === "Opus")?.versions[0]).toEqual({ id: "claude-opus-5-5", label: "5.5" });
+    for (const agent of ["claude", "codex"] as const) {
+      const ids = MODEL_CATALOG[agent].flatMap((f) => [f.latest, ...f.versions.map((v) => v.id)]);
+      expect(new Set(ids).size).toBe(ids.length);
+      for (const id of ids) expect(modelProblem(agent, id)).toBeNull();
+    }
   });
 
   it("gives helpers their own model, or their lead's", () => {

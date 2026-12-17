@@ -24,12 +24,16 @@ export const OFFICE_SCENE = String.raw`(function (root) {
   function layout(agents) {
     var ids = Object.keys(agents || {}).filter(function (id) { return id.indexOf("#") > 0 && AG[id.split("#")[0]]; });
     ids.sort(function (p, q) { return deskNo(p) - deskNo(q) || (p < q ? -1 : 1); });
-    var key = ids.join(",");
+    var key = ids.join(",") + "|" + JSON.stringify(DESIGN.desks);
     if (layoutMemo.key === key) return layoutMemo.seats;
     var seats = { claude: MAIN.claude, codex: MAIN.codex }, free = { claude: POOL.claude.slice(), codex: POOL.codex.slice() }, wait = [];
     function sit(id, a, spot) { seats[id] = { a: a, x: spot[0], dz: spot[1], hw: spot[2], n: deskNo(id) }; }
     ids.forEach(function (id) { var a = id.split("#")[0], spot = free[a].shift(); if (spot) sit(id, a, spot); else wait.push(id); });
     wait.forEach(function (id) { var a = id.split("#")[0], spot = free[a === "claude" ? "codex" : "claude"].shift(); if (spot) sit(id, a, spot); });
+    Object.keys(seats).forEach(function (id) {
+      var o = DESIGN.desks[id], st = seats[id];
+      if (o) seats[id] = { a: st.a, x: o[0], dz: o[1], hw: st.hw, n: st.n, moved: true };
+    });
     layoutMemo = { key: key, seats: seats };
     return seats;
   }
@@ -39,6 +43,44 @@ export const OFFICE_SCENE = String.raw`(function (root) {
   var STICKY = { past: "#7ad67a", now: "#ffd84d", next: "#e9ecf1" };
   var SUB = 0.45;
   var MON = -0.42; // monitors sit left of centre so the agents' faces show
+
+  // ---------- the office's look: a theme, the built-in furniture on or off, your own pieces, and where desks stand ----------
+  var THEMES = {
+    classic: { name: "Warm wood", floor: ["#a86a52", "#9e6249", "#b0735a", "#a46650"], grout: "rgba(70,36,26,0.55)", wallLo: "#6d5a54", wallHi: "#9b9794", cap: "#c9bdb3", rail: "#857169", slab: "#221d33", wood: "#b5805a", woodTop: "#c8916a", leg: "#5b3f2c", chair: "#343b57", chairTop: "#424a6b", bg: "#173440" },
+    night: { name: "Night shift", floor: ["#2f3752", "#2a314a", "#353e5b", "#2c344e"], grout: "rgba(8,10,22,0.6)", wallLo: "#222941", wallHi: "#3b4565", cap: "#59648a", rail: "#7f8fd0", slab: "#0b0e1b", wood: "#56617f", woodTop: "#67739a", leg: "#1f2436", chair: "#1d2335", chairTop: "#2a3150", bg: "#141a33" },
+    mint: { name: "Mint studio", floor: ["#cdd8cd", "#c4cfc4", "#d5ded4", "#c8d2c7"], grout: "rgba(70,95,80,0.35)", wallLo: "#5a8a7b", wallHi: "#d8e6de", cap: "#eef4f0", rail: "#93bba9", slab: "#1b3832", wood: "#e8e0cf", woodTop: "#f3eee2", leg: "#86978b", chair: "#3e6e63", chairTop: "#4e8477", bg: "#1d3f3a" },
+    sakura: { name: "Sakura", floor: ["#e6c6c1", "#e0bdb8", "#ebcfca", "#e3c2bd"], grout: "rgba(120,70,70,0.3)", wallLo: "#b46a7b", wallHi: "#f5dde1", cap: "#fff0f2", rail: "#e3a3b1", slab: "#381c29", wood: "#f0d7c3", woodTop: "#f7e5d4", leg: "#9d7767", chair: "#994d64", chairTop: "#b2617a", bg: "#3d2333" },
+    ocean: { name: "Deep sea", floor: ["#1f4f60", "#1b4858", "#245667", "#1d4c5c"], grout: "rgba(4,24,34,0.55)", wallLo: "#0f3441", wallHi: "#2a6a7c", cap: "#3e8697", rail: "#5ab7c9", slab: "#05141b", wood: "#d6b889", woodTop: "#e3c99e", leg: "#6a5134", chair: "#17313c", chairTop: "#20414e", bg: "#0c2a36" }
+  };
+  var T = THEMES.classic;
+  var DESIGN = { theme: "classic", classic: true, items: [], desks: {} };
+  var SEAT_ID = /^(claude|codex)(#[1-9][0-9]?)?$/;
+  function num(v, a, b) { v = Number(v); return isFinite(v) ? clamp(Math.round(v * 20) / 20, a, b) : null; }
+  // Everything the page saves comes back through here, so a bad file can't break the room.
+  function cleanDesign(d) {
+    d = d && typeof d === "object" ? d : {};
+    var out = { theme: THEMES[d.theme] ? d.theme : "classic", classic: d.classic !== false, items: [], desks: {} };
+    (Array.isArray(d.items) ? d.items : []).slice(0, 60).forEach(function (it) {
+      if (!it || !KINDS[it.k]) return;
+      var x = num(it.x, R.x0 + 0.35, R.x1 - 0.35), z = num(it.z, R.z0 + 0.35, R.z1 - 0.35);
+      if (x == null || z == null) return;
+      out.items.push({ k: it.k, x: x, z: z, r: ((Math.round(Number(it.r) || 0) % 4) + 4) % 4 });
+    });
+    Object.keys(d.desks && typeof d.desks === "object" ? d.desks : {}).slice(0, 24).forEach(function (id) {
+      var v = d.desks[id];
+      if (!SEAT_ID.test(id) || !Array.isArray(v)) return;
+      var x = num(v[0], DESK_X[0], DESK_X[1]), dz = num(v[1], DESK_DZ[0], DESK_DZ[1]);
+      if (x != null && dz != null) out.desks[id] = [x, dz];
+    });
+    return out;
+  }
+  var DESK_X = [R.x0 + 1.1, R.x1 - 1.1], DESK_DZ = [-1.1, 6.5];
+  function setDesign(d) {
+    DESIGN = cleanDesign(d);
+    T = THEMES[DESIGN.theme];
+    STATIC = null; layoutMemo.key = null;
+    return DESIGN;
+  }
 
   // ---------- small maths ----------
   function norm(v) { var l = Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; }
@@ -164,12 +206,12 @@ export const OFFICE_SCENE = String.raw`(function (root) {
   function buildWall(key, height) {
     var W = WALLS[key], out = [], b = W.box;
     // top cap and the two cut ends; the inner face is drawn in two bands
-    box(out, b[0], 0, b[1], b[2], height, b[3], "#c9bdb3", { whole: true });
+    box(out, b[0], 0, b[1], b[2], height, b[3], T.cap, { whole: true });
     out = out.filter(function (f) { return f.n[1] === 1 || dot(f.n, W.n) === 0 || height < 1; });
     if (height < 1) return out;
     var lo = 0.6;
-    face(out, [W.pt(W.a, 0, 0), W.pt(W.b, 0, 0), W.pt(W.b, lo, 0), W.pt(W.a, lo, 0)], W.n, "#6d5a54", WHOLE);
-    face(out, [W.pt(W.a, lo, 0), W.pt(W.b, lo, 0), W.pt(W.b, height, 0), W.pt(W.a, height, 0)], W.n, "#9b9794", WHOLE);
+    face(out, [W.pt(W.a, 0, 0), W.pt(W.b, 0, 0), W.pt(W.b, lo, 0), W.pt(W.a, lo, 0)], W.n, T.wallLo, WHOLE);
+    face(out, [W.pt(W.a, lo, 0), W.pt(W.b, lo, 0), W.pt(W.b, height, 0), W.pt(W.a, height, 0)], W.n, T.wallHi, WHOLE);
     return out;
   }
   function win(out, W, u0, u1, v0, v1) {
@@ -191,7 +233,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
   }
   function buildDecor() {
     var d = { n: [], s: [], w: [], e: [] }, N = WALLS.n, S = WALLS.s, Wl = WALLS.w, E = WALLS.e;
-    ["n", "s", "w", "e"].forEach(function (k) { var W = WALLS[k]; wq(d[k], W, W.a, 0.58, W.b, 0.64, 0.01, "#857169"); });
+    ["n", "s", "w", "e"].forEach(function (k) { var W = WALLS[k]; wq(d[k], W, W.a, 0.58, W.b, 0.64, 0.01, T.rail); });
     win(d.n, N, -2.7, -1.3, 1.2, 2.3);
     win(d.n, N, 3.4, 4.8, 1.2, 2.3);
     wq(d.n, N, 0.2, 1.2, 2.6, 2.5, 0.02, "#cdd3da");
@@ -224,8 +266,8 @@ export const OFFICE_SCENE = String.raw`(function (root) {
   }
   function desk(out, x, dz, hw) {
     dz = dz || 0; hw = hw || 1;
-    var z0 = DESK.z0 + dz, z1 = DESK.z1 + dz, y = DESK.top, wood = "#b5805a", leg = "#5b3f2c";
-    box(out, x - hw, y - 0.06, z0, x + hw, y, z1, wood, { top: "#c8916a" });
+    var z0 = DESK.z0 + dz, z1 = DESK.z1 + dz, y = DESK.top, wood = T.wood, leg = T.leg;
+    box(out, x - hw, y - 0.06, z0, x + hw, y, z1, wood, { top: T.woodTop });
     [[-hw + 0.05, z0 + 0.05], [hw - 0.12, z0 + 0.05], [-hw + 0.05, z1 - 0.12], [hw - 0.12, z1 - 0.12]].forEach(function (l) {
       box(out, x + l[0], 0, l[1], x + l[0] + 0.07, y - 0.06, l[1] + 0.07, leg);
     });
@@ -236,17 +278,107 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     box(out, x + 0.12, y + 0.05, -2.58 + dz, x + 0.36, y + 0.07, -2.38 + dz, "#fafaf7");
   }
   function chair(out, x, dz) {
-    var z = DESK.chairZ + (dz || 0), c = "#343b57";
-    box(out, x - 0.3, 0.42, z - 0.3, x + 0.3, 0.52, z + 0.25, c, { top: "#424a6b" });
+    var z = DESK.chairZ + (dz || 0), c = T.chair;
+    box(out, x - 0.3, 0.42, z - 0.3, x + 0.3, 0.52, z + 0.25, c, { top: T.chairTop });
     box(out, x - 0.3, 0.52, z - 0.36, x + 0.3, 1.25, z - 0.27, c);
     prism(out, x, z, 0.08, 0.42, 0.05, 0.05, 6, "#20242f");
     box(out, x - 0.3, 0.03, z - 0.04, x + 0.3, 0.08, z + 0.04, "#20242f");
     box(out, x - 0.04, 0.03, z - 0.3, x + 0.04, 0.08, z + 0.25, "#20242f");
   }
+  // The furniture the office comes with. You can turn it off and furnish the room yourself.
+  // Your own furniture, built around its spot and turned in quarter turns. Its front faces the room's front.
+  function turn(r, lx, lz) { return r === 1 ? [-lz, lx] : r === 2 ? [-lx, -lz] : r === 3 ? [lz, -lx] : [lx, lz]; }
+  function rb(out, it, lx0, y0, lz0, lx1, y1, lz1, color, o) {
+    var a = turn(it.r, lx0, lz0), b = turn(it.r, lx1, lz1);
+    box(out, it.x + Math.min(a[0], b[0]), y0, it.z + Math.min(a[1], b[1]), it.x + Math.max(a[0], b[0]), y1, it.z + Math.max(a[1], b[1]), color, o);
+  }
+  function at(it, lx, lz) { var p = turn(it.r, lx, lz); return [it.x + p[0], it.z + p[1]]; }
+  function flatRect(out, it, lx0, lz0, lx1, lz1, y, color) {
+    var a = turn(it.r, lx0, lz0), b = turn(it.r, lx1, lz1), x0 = it.x + Math.min(a[0], b[0]), x1 = it.x + Math.max(a[0], b[0]), z0 = it.z + Math.min(a[1], b[1]), z1 = it.z + Math.max(a[1], b[1]);
+    face(out, [[x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1]], [0, 1, 0], color, { whole: true });
+  }
+  // rad is how far a click reaches it; sh is its shadow, wide and deep, before turning.
+  var KINDS = {
+    plant: { name: "Plant", rad: 0.4, sh: [0.4, 0.4], build: function (o, it) { plant(o, it.x, it.z, 1, "#a85d3e"); } },
+    tree: { name: "Tall plant", rad: 0.5, sh: [0.5, 0.5], build: function (o, it) { plant(o, it.x, it.z, 1.5, "#e3e6ea"); } },
+    sofa: { name: "Sofa", rad: 1.0, sh: [1.25, 0.5], build: function (o, it) {
+      var c = "#b3a3ea";
+      rb(o, it, -1.1, 0, -0.4, 1.1, 0.1, 0.4, "#3e3557");
+      rb(o, it, -1.15, 0.1, -0.45, 1.15, 0.42, 0.45, c, { top: "#c7baf2" });
+      rb(o, it, -1.15, 0.42, -0.45, 1.15, 0.98, -0.2, c);
+      rb(o, it, -1.15, 0.42, -0.45, -0.92, 0.66, 0.45, c);
+      rb(o, it, 0.92, 0.42, -0.45, 1.15, 0.66, 0.45, c);
+      rb(o, it, -0.6, 0.42, -0.2, -0.15, 0.74, -0.04, "#f6d04d");
+      rb(o, it, 0.15, 0.42, -0.2, 0.6, 0.74, -0.04, "#7fe0ef");
+    } },
+    beanbag: { name: "Beanbag", rad: 0.45, sh: [0.48, 0.48], build: function (o, it) {
+      blob(o, it.x, 0.27, it.z, 0.46, 0.28, 0.46, "#ff8a3d", it.x + it.z);
+      var b = at(it, 0, -0.18); blob(o, b[0], 0.5, b[1], 0.32, 0.22, 0.26, "#ff9d5a", it.x - it.z);
+    } },
+    shelf: { name: "Bookshelf", rad: 0.75, sh: [0.8, 0.3], build: function (o, it) {
+      rb(o, it, -0.7, 0, -0.22, 0.7, 1.9, 0.2, T.wood, { top: T.woodTop });
+      var books = ["#e05555", "#4a6ee0", "#f6d04d", "#5fd18a", "#b3a3ea", "#ff8a3d"];
+      [0.08, 0.7, 1.32].forEach(function (y, row) {
+        rb(o, it, -0.66, y - 0.03, -0.18, 0.66, y, 0.22, T.leg);
+        for (var i = 0; i < 6; i++) rb(o, it, -0.62 + i * 0.21, y, 0.04, -0.47 + i * 0.21, y + 0.28 + ((i + row) % 3) * 0.05, 0.23, books[(i + row * 2) % books.length]);
+      });
+    } },
+    table: { name: "Coffee table", rad: 0.55, sh: [0.55, 0.4], build: function (o, it) {
+      rb(o, it, -0.5, 0.36, -0.35, 0.5, 0.42, 0.35, T.wood, { top: T.woodTop });
+      [[-0.46, -0.31], [0.41, -0.31], [-0.46, 0.26], [0.41, 0.26]].forEach(function (l) { rb(o, it, l[0], 0, l[1], l[0] + 0.05, 0.36, l[1] + 0.05, T.leg); });
+      var m = at(it, 0.22, 0.05); prism(o, m[0], m[1], 0.42, 0.52, 0.05, 0.05, 8, "#f2f2f2");
+      rb(o, it, -0.35, 0.42, -0.15, -0.05, 0.47, 0.12, "#6a7de0");
+    } },
+    lamp: { name: "Floor lamp", rad: 0.3, sh: [0.22, 0.22], build: function (o, it) {
+      prism(o, it.x, it.z, 0, 0.05, 0.2, 0.2, 10, "#3a3550");
+      box(o, it.x - 0.025, 0.05, it.z - 0.025, it.x + 0.025, 1.36, it.z + 0.025, "#3a3550");
+      prism(o, it.x, it.z, 1.3, 1.62, 0.28, 0.17, 10, "#fff1c1", { flat: true });
+      sprite(o, [it.x, 1.5, it.z], function (ctx, cam) { halo(ctx, cam, [it.x, 1.45, it.z], 1.1, "255,225,160", 0.32); }, -0.3);
+    } },
+    arcade: { name: "Arcade machine", rad: 0.45, sh: [0.42, 0.4], build: function (o, it) {
+      rb(o, it, -0.35, 0, -0.35, 0.35, 1.72, 0.26, "#3a2a6e", { top: "#46348a" });
+      rb(o, it, -0.33, 0.86, 0.26, 0.33, 0.98, 0.5, "#2a1f52", { top: "#3b2d70" });
+      rb(o, it, -0.27, 1.06, 0.26, 0.27, 1.46, 0.3, "#59f0ff", { flat: true });
+      rb(o, it, -0.35, 1.56, 0.26, 0.35, 1.72, 0.34, "#ff5fa2", { flat: true });
+      var b1 = at(it, -0.12, 0.38), b2 = at(it, 0.12, 0.4);
+      prism(o, b1[0], b1[1], 0.98, 1.08, 0.03, 0.03, 6, "#f6d04d");
+      prism(o, b2[0], b2[1], 0.98, 1.02, 0.04, 0.04, 8, "#ef5b5b");
+      var sc = at(it, 0, 0.35);
+      sprite(o, [sc[0], 1.26, sc[1]], function (ctx, cam) { halo(ctx, cam, [sc[0], 1.26, sc[1]], 0.6, "89,240,255", 0.4); }, -0.25);
+    } },
+    cooler: { name: "Water cooler", rad: 0.3, sh: [0.28, 0.28], build: function (o, it) {
+      box(o, it.x - 0.2, 0, it.z - 0.2, it.x + 0.2, 0.95, it.z + 0.2, "#eef2f5");
+      var t = at(it, 0, 0.21); box(o, t[0] - 0.05, 0.62, t[1] - 0.03, t[0] + 0.05, 0.7, t[1] + 0.03, "#3c7be0");
+      prism(o, it.x, it.z, 0.95, 1.4, 0.17, 0.17, 10, "#a8d8f2");
+      prism(o, it.x, it.z, 1.4, 1.46, 0.08, 0.08, 8, "#3c7be0");
+    } },
+    cat: { name: "Office cat", rad: 0.3, sh: [0.3, 0.2], build: function (o, it) {
+      var c = "#f0a24b", h = at(it, 0.25, 0.02), t = at(it, -0.3, 0);
+      blob(o, it.x, 0.16, it.z, 0.28, 0.15, 0.17, c, 3);
+      blob(o, h[0], 0.32, h[1], 0.14, 0.13, 0.14, c, 4);
+      var e1 = at(it, 0.25, -0.08), e2 = at(it, 0.25, 0.1);
+      prism(o, e1[0], e1[1], 0.4, 0.5, 0.05, 0.01, 4, "#d9862f");
+      prism(o, e2[0], e2[1], 0.4, 0.5, 0.05, 0.01, 4, "#d9862f");
+      blob(o, t[0], 0.3, t[1], 0.05, 0.16, 0.05, "#d9862f", 6);
+    } },
+    rug: { name: "Rug", rad: 1.1, rug: true, build: function (o, it) {
+      flatRect(o, it, -1.2, -0.8, 1.2, 0.8, 0.012, "#3c4f8a");
+      flatRect(o, it, -1.08, -0.68, 1.08, 0.68, 0.014, "#e9c46a");
+      flatRect(o, it, -0.94, -0.54, 0.94, 0.54, 0.016, "#3c4f8a");
+    } },
+    roundrug: { name: "Round rug", rad: 0.9, rug: true, build: function (o, it) {
+      prism(o, it.x, it.z, 0.006, 0.012, 0.95, 0.95, 28, "#d9757a", { flat: true });
+      prism(o, it.x, it.z, 0.012, 0.016, 0.7, 0.7, 28, "#f4d3c4", { flat: true });
+    } }
+  };
+  function buildPlaced() { var out = []; DESIGN.items.forEach(function (it) { if (!KINDS[it.k].rug) KINDS[it.k].build(out, it); }); return out; }
+  function buildRugs() { var out = []; DESIGN.items.forEach(function (it) { if (KINDS[it.k].rug) KINDS[it.k].build(out, it); }); return out; }
   function buildItems() {
     var it = [];
-    desk(it, AG.claude.x); chair(it, AG.claude.x);
-    desk(it, AG.codex.x); chair(it, AG.codex.x);
+    // the brain's pedestal stays whatever you choose
+    prism(it, BRAIN.x, BRAIN.z, 0.06, 0.62, 0.8, 0.62, 8, "#3b3152");
+    prism(it, BRAIN.x, BRAIN.z, 0.62, 0.86, 0.64, 0.5, 8, "#86e6f7");
+    if (!DESIGN.classic) return it;
     // cabinet with a little plant, back left
     box(it, -5.0, 0, -4.8, -3.75, 1.85, -4.3, "#8a5f3c", { top: "#9c6d47" });
     [0.62, 1.24].forEach(function (y) { box(it, -4.95, y - 0.02, -4.3, -3.8, y + 0.01, -4.28, "#5f4029"); });
@@ -300,14 +432,12 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     box(it, 1.73, 0.62, 4.37, 1.8, 0.8, 4.43, "#3fae6a");
     box(it, 1.4, 0.48, 4.37, 1.53, 0.55, 4.43, "#3fae6a");
     box(it, 1.4, 0.55, 4.37, 1.47, 0.7, 4.43, "#3fae6a");
-    // the brain's pedestal
-    prism(it, BRAIN.x, BRAIN.z, 0.06, 0.62, 0.8, 0.62, 8, "#3b3152");
-    prism(it, BRAIN.x, BRAIN.z, 0.62, 0.86, 0.64, 0.5, 8, "#86e6f7");
     return it;
   }
   // things fixed to a wall are drawn only while that wall is shown
   function buildMounts() {
     var m = { n: [], s: [], w: [], e: [] };
+    if (!DESIGN.classic) return m;
     box(m.w, -5.8, 1.55, -3.4, -5.45, 1.6, -2.4, "#8a5f3c");
     prism(m.w, -5.62, -3.15, 1.6, 1.76, 0.07, 0.07, 8, "#ff8a3d");
     prism(m.w, -5.62, -2.7, 1.6, 1.72, 0.08, 0.09, 8, "#e3e6ea", { top: "#4a3326" });
@@ -324,7 +454,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     return out;
   }
   function buildFloor() {
-    var out = [], w = 0.5, rows = Math.round((R.z1 - R.z0) / w), tones = ["#a86a52", "#9e6249", "#b0735a", "#a46650"];
+    var out = [], w = 0.5, rows = Math.round((R.z1 - R.z0) / w), tones = T.floor;
     for (var r = 0; r < rows; r++) {
       var z0 = R.z0 + r * w, z1 = z0 + w, cur = R.x0, k = 0;
       while (cur < R.x1 - 0.01) {
@@ -337,7 +467,6 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     return out;
   }
   var SHADOWS = [
-    [AG.claude.x, -2.6, 1.25, 0.7], [AG.codex.x, -2.6, 1.25, 0.7], [AG.claude.x, DESK.chairZ, 0.45, 0.45], [AG.codex.x, DESK.chairZ, 0.45, 0.45],
     [-4.4, -4.5, 0.8, 0.35], [-5.35, -4.35, 0.45, 0.45], [5.3, -4.4, 0.38, 0.38], [-5.38, 2.7, 0.55, 1.35], [-4.15, 2.7, 0.5, 0.55],
     [-3.55, 4.35, 0.32, 0.32], [5.4, -0.8, 0.5, 1.0], [5.35, 1.05, 0.3, 0.3], [5.3, 2.25, 0.32, 0.32], [5.15, 4.35, 0.42, 0.42],
     [3.0, 4.25, 0.55, 0.4], [1.6, 4.4, 0.22, 0.22], [-5.4, 4.45, 0.22, 0.22]
@@ -345,9 +474,13 @@ export const OFFICE_SCENE = String.raw`(function (root) {
   var STATIC = null;
   function statics() {
     if (STATIC) return STATIC;
-    var slab = []; box(slab, R.x0 - 0.3, -0.32, R.z0 - 0.3, R.x1 + 0.3, 0, R.z1 + 0.3, "#221d33", { whole: true });
+    var slab = []; box(slab, R.x0 - 0.3, -0.32, R.z0 - 0.3, R.x1 + 0.3, 0, R.z1 + 0.3, T.slab, { whole: true });
     STATIC = {
-      slab: slab, floor: buildFloor(), platform: buildPlatform(), items: buildItems(), mounts: buildMounts(), decor: buildDecor(),
+      slab: slab, floor: buildFloor(), platform: buildPlatform(), items: buildItems().concat(buildPlaced()), rugs: buildRugs(), mounts: buildMounts(), decor: buildDecor(),
+      shadows: (DESIGN.classic ? SHADOWS : []).concat(DESIGN.items.filter(function (it) { return KINDS[it.k].sh; }).map(function (it) {
+        var sh = KINDS[it.k].sh, sw = it.r % 2 === 1;
+        return [it.x, it.z, sw ? sh[1] : sh[0], sw ? sh[0] : sh[1]];
+      })),
       walls: { n: buildWall("n", R.h), s: buildWall("s", R.h), w: buildWall("w", R.h), e: buildWall("e", R.h) },
       rims: { n: buildWall("n", 0.28), s: buildWall("s", 0.28), w: buildWall("w", 0.28), e: buildWall("e", 0.28) }
     };
@@ -355,7 +488,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
   }
 
   // ---------- people and moving things ----------
-  function deskSpot(a) { return [AG[a].x + 0.55, 1.04, -2.3]; }
+  function deskSpot(a) { var st = (layoutMemo.seats && layoutMemo.seats[a]) || MAIN[a]; return [st.x + 0.55, 1.04, -2.3 + st.dz]; }
   function character(out, a, st, t, motion, seat) {
     seat = seat || MAIN[a];
     var c = AG[a], x = seat.x, z = DESK.chairZ + 0.02 + seat.dz, off = st.state === "out", work = st.state === "working";
@@ -620,7 +753,8 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     wcirc(out, N, cu, cv, 0.025, 0.055, "#ff8a3d", 10);
   }
 
-  function draw(ctx, w, h, view, model, t, an, motion) {
+  // ui, when you're designing the office: { sel: { type: "item", i } or { type: "desk", id } }.
+  function draw(ctx, w, h, view, model, t, an, motion, ui) {
     var S = statics(), cam = makeCam(view, w, h), i;
     model = model || {};
     syncAnim(an, model, t, motion);
@@ -630,17 +764,26 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     paint(ctx, cam, S.slab);
     for (i = 0; i < S.floor.length; i++) {
       var f = S.floor[i];
-      poly(ctx, f.p.map(function (p) { return proj(cam, p); }), f.f, "rgba(70,36,26,0.55)", 1);
+      poly(ctx, f.p.map(function (p) { return proj(cam, p); }), f.f, T.grout, 1);
     }
+    paint(ctx, cam, S.rugs, false);
     paint(ctx, cam, S.platform);
     var ringA = 0.35 + 0.25 * pulse + (motion ? 0.1 * Math.sin(t * 2) : 0);
     ctx.save(); ctx.globalAlpha = Math.min(1, ringA);
     ellipse(ctx, cam, BRAIN.x, 0.062, BRAIN.z, 1.6, 1.6, "rgba(160,245,255,0.35)");
     ellipse(ctx, cam, BRAIN.x, 0.064, BRAIN.z, 1.52, 1.52, "rgba(74,128,171,1)");
     ctx.restore();
-    SHADOWS.forEach(function (s) { ellipse(ctx, cam, s[0], 0.005, s[1], s[2], s[3], "rgba(18,8,24,0.18)"); });
+    S.shadows.forEach(function (s) { ellipse(ctx, cam, s[0], 0.005, s[1], s[2], s[3], "rgba(18,8,24,0.18)"); });
     var seats = layout(model.agents), extra = extraSeats(seats);
-    extra.forEach(function (id) {
+    var sel = ui && ui.sel;
+    if (sel && sel.type === "item" && DESIGN.items[sel.i]) {
+      var si = DESIGN.items[sel.i], sr = KINDS[si.k].rad + 0.12;
+      ellipse(ctx, cam, si.x, 0.02, si.z, sr, sr, "rgba(255,138,61,0.38)");
+    } else if (sel && sel.type === "desk" && seats[sel.id]) {
+      var sd = seats[sel.id];
+      ellipse(ctx, cam, sd.x, 0.02, -2.85 + sd.dz, 1.45 * sd.hw, 1.25, "rgba(255,138,61,0.38)");
+    }
+    Object.keys(seats).forEach(function (id) {
       var seat = seats[id];
       ellipse(ctx, cam, seat.x, 0.005, -2.6 + seat.dz, 1.25 * seat.hw, 0.7, "rgba(18,8,24,0.18)");
       ellipse(ctx, cam, seat.x, 0.005, DESK.chairZ + seat.dz, 0.45, 0.45, "rgba(18,8,24,0.18)");
@@ -666,9 +809,10 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     });
     far.forEach(function (k) { list = list.concat(S.mounts[k]); });
     ["claude", "codex"].forEach(function (a) {
-      var st = (model.agents && model.agents[a]) || { state: "waiting", level: "unknown" };
-      if (!away[a]) character(list, a, st, t, motion);
-      monitor(list, a, st, t, motion);
+      var st = (model.agents && model.agents[a]) || { state: "waiting", level: "unknown" }, seat = seats[a];
+      desk(list, seat.x, seat.dz, seat.hw); chair(list, seat.x, seat.dz);
+      if (!away[a]) character(list, a, st, t, motion, seat);
+      monitor(list, a, st, t, motion, seat);
     });
     extra.forEach(function (id) {
       var st = model.agents[id], seat = seats[id];
@@ -724,6 +868,66 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     var model = { agents: {}, phases: [], beats: 0 }, an = newAnim(), w = 0, h = 0, dpr = 1;
     var motion = !(win.matchMedia && win.matchMedia("(prefers-reduced-motion: reduce)").matches);
     var tags = {}, compact = false, autoCompact = true, goal = null, extraCount = 0;
+    // Designing: armed is a piece waiting to be put down; sel is what you picked to move, turn or take away.
+    var designOn = false, armed = null, sel = null;
+    if (opts.design) setDesign(opts.design);
+    function saved() { if (opts.onDesign) opts.onDesign(cleanDesign(DESIGN)); }
+    function selInfo() {
+      if (!sel) return null;
+      if (sel.type === "item") { var it = DESIGN.items[sel.i]; return it ? { type: "item", name: KINDS[it.k].name } : null; }
+      var st = model.agents && model.agents[sel.id];
+      return { type: "desk", name: (st && st.name) || (sel.id.split("#")[0] === "claude" ? "Claude" : "Codex") + (sel.id.indexOf("#") > 0 ? " " + sel.id.split("#")[1] : "") + "'s desk", moved: !!DESIGN.desks[sel.id] };
+    }
+    function select(x) { sel = x; if (opts.onSelect) opts.onSelect(selInfo(), armed); }
+    function floorAt(sx, sy) {
+      var c = makeCam(view, w, h), xr = (sx - c.ox) / c.s, zr = (sy - c.oy) / (c.s * c.sp);
+      return [xr * c.cy + zr * c.sy, -xr * c.sy + zr * c.cy];
+    }
+    function inRoom(p) { return p[0] > R.x0 + 0.3 && p[0] < R.x1 - 0.3 && p[1] > R.z0 + 0.3 && p[1] < R.z1 - 0.3; }
+    function hitItem(p) {
+      for (var i = DESIGN.items.length - 1; i >= 0; i--) {
+        var it = DESIGN.items[i], k = KINDS[it.k];
+        if (Math.sqrt(Math.pow(it.x - p[0], 2) + Math.pow(it.z - p[1], 2)) < k.rad && !k.rug) return i;
+      }
+      for (var j = DESIGN.items.length - 1; j >= 0; j--) {
+        var r = DESIGN.items[j];
+        if (KINDS[r.k].rug && Math.sqrt(Math.pow(r.x - p[0], 2) + Math.pow(r.z - p[1], 2)) < KINDS[r.k].rad) return j;
+      }
+      return -1;
+    }
+    function hitDesk(p, sx, sy) {
+      var seats = layout(model.agents), hit = null;
+      Object.keys(seats).forEach(function (id) {
+        var st = seats[id];
+        if (Math.abs(p[0] - st.x) < st.hw + 0.15 && p[1] > -3.9 + st.dz && p[1] < -2.0 + st.dz) hit = id;
+      });
+      return hit || pickSeat(makeCam(view, w, h), model, sx, sy);
+    }
+    function moveItem(i, x, z) {
+      var it = DESIGN.items[i]; if (!it) return;
+      it.x = num(x, R.x0 + 0.35, R.x1 - 0.35); it.z = num(z, R.z0 + 0.35, R.z1 - 0.35);
+      STATIC = null;
+    }
+    function moveDesk(id, x, dz) {
+      DESIGN.desks[id] = [num(x, DESK_X[0], DESK_X[1]), num(dz, DESK_DZ[0], DESK_DZ[1])];
+      layoutMemo.key = null;
+    }
+    function nudge(dx, dz) {
+      if (!sel) return;
+      if (sel.type === "item") { var it = DESIGN.items[sel.i]; if (it) moveItem(sel.i, it.x + dx, it.z + dz); }
+      else { var st = layout(model.agents)[sel.id]; if (st) moveDesk(sel.id, st.x + dx, st.dz + dz); }
+      saved();
+    }
+    function turnSel() {
+      if (!sel || sel.type !== "item" || !DESIGN.items[sel.i]) return;
+      DESIGN.items[sel.i].r = (DESIGN.items[sel.i].r + 1) % 4; STATIC = null; saved();
+    }
+    function removeSel() {
+      if (!sel) return;
+      if (sel.type === "item") { DESIGN.items.splice(sel.i, 1); STATIC = null; }
+      else { delete DESIGN.desks[sel.id]; layoutMemo.key = null; }
+      saved(); select(null);
+    }
     function pick(id) { if (id && opts.onPick) opts.onPick(id); }
     function tag(id, cls, html) {
       var el = doc.createElement("div"); el.className = "lbl " + cls; el.innerHTML = html; layer.appendChild(el); tags[id] = el;
@@ -749,6 +953,35 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     // hardly moves is a click, which opens the desk under it.
     var drag = null;
     canvas.addEventListener("pointerdown", function (e) {
+      if (designOn && e.button === 0 && !e.shiftKey) {
+        var r0 = canvas.getBoundingClientRect(), sx = e.clientX - r0.left, sy = e.clientY - r0.top, p = floorAt(sx, sy);
+        if (armed) {
+          if (inRoom(p)) {
+            DESIGN.items.push({ k: armed, x: num(p[0], R.x0 + 0.35, R.x1 - 0.35), z: num(p[1], R.z0 + 0.35, R.z1 - 0.35), r: 0 });
+            if (DESIGN.items.length > 60) DESIGN.items.shift();
+            STATIC = null; armed = null; canvas.classList.remove("placing");
+            saved(); select({ type: "item", i: DESIGN.items.length - 1 });
+          }
+          return;
+        }
+        var hi = hitItem(p);
+        if (hi >= 0) {
+          select({ type: "item", i: hi });
+          drag = { what: "item", off: [DESIGN.items[hi].x - p[0], DESIGN.items[hi].z - p[1]], moved: 0, x: e.clientX, y: e.clientY };
+        } else {
+          var hd = hitDesk(p, sx, sy);
+          if (hd) {
+            var st0 = layout(model.agents)[hd];
+            select({ type: "desk", id: hd });
+            drag = { what: "desk", off: [st0.x - p[0], st0.dz - p[1]], moved: 0, x: e.clientX, y: e.clientY };
+          } else select(null);
+        }
+        if (drag) {
+          try { canvas.setPointerCapture(e.pointerId); } catch (x) {}
+          canvas.classList.add("dragging");
+          return;
+        }
+      }
       drag = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, pan: e.shiftKey || e.button === 1 || e.button === 2, moved: 0 };
       goal = null;
       try { canvas.setPointerCapture(e.pointerId); } catch (x) {}
@@ -758,13 +991,21 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       if (!drag) return;
       var dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       drag.moved += Math.abs(dx) + Math.abs(dy);
+      if (drag.what) {
+        var rr = canvas.getBoundingClientRect(), p = floorAt(e.clientX - rr.left, e.clientY - rr.top);
+        if (drag.what === "item") moveItem(sel.i, p[0] + drag.off[0], p[1] + drag.off[1]);
+        else moveDesk(sel.id, p[0] + drag.off[0], p[1] + drag.off[1]);
+        drag.x = e.clientX; drag.y = e.clientY;
+        return;
+      }
       if (drag.pan) { view.panX += dx; view.panY += dy; }
       else { view.yaw += dx * 0.0085; view.pitch = clamp(view.pitch + dy * 0.006, 0.32, 1.45); }
       drag.x = e.clientX; drag.y = e.clientY;
     });
     function end(e) {
       var was = drag; drag = null; canvas.classList.remove("dragging");
-      if (was && e && e.type === "pointerup" && was.moved < 6 && !was.pan) {
+      if (was && was.what) { if (was.moved > 2) { saved(); select(sel); } return; }
+      if (was && e && e.type === "pointerup" && was.moved < 6 && !was.pan && !designOn) {
         var r = canvas.getBoundingClientRect();
         pick(pickSeat(makeCam(view, w, h), model, e.clientX - r.left, e.clientY - r.top));
       }
@@ -778,6 +1019,18 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     }, { passive: false });
     canvas.addEventListener("keydown", function (e) {
       var k = e.key, used = true;
+      if (designOn && (sel || armed)) {
+        if (k === "Escape") { armed = null; canvas.classList.remove("placing"); select(null); e.preventDefault(); return; }
+        if (sel && (k === "Delete" || k === "Backspace")) { removeSel(); e.preventDefault(); return; }
+        if (sel && (k === "r" || k === "R")) { turnSel(); e.preventDefault(); return; }
+        if (sel && !e.shiftKey && k.indexOf("Arrow") === 0) {
+          // Arrows move what you picked along the floor, the way the room is turned.
+          var c0 = Math.cos(view.yaw), s0 = Math.sin(view.yaw), step = 0.2, mx = 0, mz = 0;
+          if (k === "ArrowLeft") { mx = -c0; mz = s0; } else if (k === "ArrowRight") { mx = c0; mz = -s0; }
+          else if (k === "ArrowUp") { mx = -s0; mz = -c0; } else { mx = s0; mz = c0; }
+          nudge(mx * step, mz * step); e.preventDefault(); return;
+        }
+      }
       if (e.shiftKey && k.indexOf("Arrow") === 0) {
         goal = null;
         if (k === "ArrowLeft") view.panX += 40; else if (k === "ArrowRight") view.panX -= 40;
@@ -834,9 +1087,11 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       if (!doc.hidden) {
         var cam;
         ease();
-        if (ctx) { ctx.setTransform(dpr, 0, 0, dpr, 0, 0); cam = draw(ctx, w, h, view, model, t, an, motion); }
+        if (ctx) { ctx.setTransform(dpr, 0, 0, dpr, 0, 0); cam = draw(ctx, w, h, view, model, t, an, motion, designOn ? { sel: sel } : null); }
         else cam = makeCam(view, w, h);
-        var desks = [], signs = [];
+        var desks = [], signs = [], now = layout(model.agents);
+        ["claude", "codex"].forEach(function (a) { ANCHORS[a] = [now[a].x, 2.3, DESK.chairZ + now[a].dz]; });
+        Object.keys(now).forEach(function (id) { if (id.indexOf("#") > 0) ANCHORS[id] = [now[id].x, 2.3, DESK.chairZ + now[id].dz]; });
         Object.keys(ANCHORS).forEach(function (id) {
           if (!tags[id]) return;
           var p = proj(cam, (an.at && an.at[id]) || ANCHORS[id]);
@@ -918,9 +1173,26 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       tags.board.innerHTML = esc(model.phaseTitle || "");
       tags.board.hidden = !model.phaseTitle;
     }
-    return { update: update, reset: reset, zoomBy: zoomBy, focus: focus, setCompact: setCompact, isCompact: isCompact };
+    function setDesignMode(on) {
+      designOn = !!on; armed = null; sel = null;
+      canvas.classList.toggle("designing", designOn); canvas.classList.remove("placing");
+      if (opts.onSelect) opts.onSelect(null, null);
+    }
+    function arm(kind) {
+      armed = KINDS[kind] ? kind : null; sel = null;
+      canvas.classList.toggle("placing", !!armed);
+      if (opts.onSelect) opts.onSelect(null, armed);
+    }
+    function useDesign(d) { setDesign(d); sel = null; if (opts.onSelect && designOn) opts.onSelect(null, armed); return cleanDesign(DESIGN); }
+    return {
+      update: update, reset: reset, zoomBy: zoomBy, focus: focus, setCompact: setCompact, isCompact: isCompact,
+      setDesign: useDesign, design: function () { return cleanDesign(DESIGN); }, setDesignMode: setDesignMode, arm: arm, turn: turnSel, remove: removeSel,
+      themeBackground: function () { return T.bg; }
+    };
   }
 
-  root.OfficeScene = { draw: draw, mount: mount, makeCam: makeCam, project: proj, newAnim: newAnim, layout: layout, pickSeat: pickSeat, walkPath: walkPath, DEF: DEF, ANCHORS: ANCHORS };
+  var KIND_LIST = Object.keys(KINDS).map(function (k) { return { id: k, name: KINDS[k].name }; });
+  var THEME_LIST = Object.keys(THEMES).map(function (k) { return { id: k, name: THEMES[k].name, swatch: [THEMES[k].floor[0], THEMES[k].wallHi, THEMES[k].wallLo] }; });
+  root.OfficeScene = { draw: draw, mount: mount, setDesign: setDesign, cleanDesign: cleanDesign, kinds: KIND_LIST, themes: THEME_LIST, makeCam: makeCam, project: proj, newAnim: newAnim, layout: layout, pickSeat: pickSeat, walkPath: walkPath, DEF: DEF, ANCHORS: ANCHORS };
 })(typeof window !== "undefined" ? window : globalThis);
 `;

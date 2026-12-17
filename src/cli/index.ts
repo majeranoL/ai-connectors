@@ -94,8 +94,8 @@ program
   .option("--no-swap", "Pause instead of swapping agents when one hits a usage limit")
   .option("--office", "Open the AI Office view while it runs")
   .option("--port <n>", "Port for the office view", positiveInt)
-  .option("--claude-model <name>", "Model for Claude's lead, e.g. opus, sonnet or haiku")
-  .option("--codex-model <name>", "Model for Codex's lead, e.g. sol, terra or luna")
+  .option("--claude-model <name>", "Model for Claude's lead, e.g. opus, sonnet, haiku or claude-opus-5-5:high (model:effort)")
+  .option("--codex-model <name>", "Model for Codex's lead, e.g. astra, sol or luna:max (model:effort)")
   .option("--claude-helpers <n>", "Extra Claude agents for this run (0 to 2)", wholeNumber)
   .option("--codex-helpers <n>", "Extra Codex agents for this run (0 to 2)", wholeNumber)
   .option("--claude-helper-model <name>", "Model for Claude's helpers")
@@ -118,8 +118,8 @@ program
   .option("--here", "Work in this checkout instead of a separate branch")
   .option("--office", "Open the AI Office view while it runs")
   .option("--port <n>", "Port for the office view", positiveInt)
-  .option("--claude-model <name>", "Model for Claude, e.g. opus, sonnet or haiku")
-  .option("--codex-model <name>", "Model for Codex, e.g. sol, terra or luna")
+  .option("--claude-model <name>", "Model for Claude, e.g. opus, sonnet, haiku or claude-opus-5-5:high (model:effort)")
+  .option("--codex-model <name>", "Model for Codex, e.g. astra, sol or luna:max (model:effort)")
   .addHelpText("after", '\nExamples:\n  ai-connectors ask "Fix the typo in the signup page"\n  ai-connectors ask "Add a test for parseDate" --by claude --here')
   .action(async (task: string, opts: RunFlags) => {
     const state = await withOffice(opts.office, opts.port, () => withStop((signal) => runCommand(process.cwd(), task, { ...opts, quick: true, signal }, print)));

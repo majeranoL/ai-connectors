@@ -7,7 +7,7 @@ import type { AgentAdapter } from "../adapters/types.js";
 import { applyQuick, describeEvent, deskList, doctorCommand, initCommand, makeAdapters, memoryCommand, repoDirFor } from "../cli/commands.js";
 import { syncAgentFiles } from "../core/agentfiles.js";
 import { Brain, stripFrontmatter } from "../core/brain.js";
-import { CLAUDE_ALIASES, CODEX_SHORT_NAMES } from "../core/models.js";
+import { CLAUDE_ALIASES, CODEX_SHORT_NAMES, EFFORTS, MODEL_CATALOG } from "../core/models.js";
 import { teamFromAgents, teamNotes } from "../core/team.js";
 import { findSkills } from "../core/skills.js";
 import { describeDisagreement } from "../core/memory.js";
@@ -189,6 +189,28 @@ export class AppEngine {
     return p;
   }
 
+  /** The office's look for this project: kept with the app's own files, not in the project folder. */
+  private designFile(id: string): string {
+    return join(this.opts.configDir, "office", `${id}.json`);
+  }
+
+  async officeDesign(id: string): Promise<OfficeDesign | null> {
+    const p = await this.project(id);
+    try {
+      return cleanOfficeDesign(JSON.parse(await readFile(this.designFile(p.id), "utf8")));
+    } catch {
+      return null;
+    }
+  }
+
+  async saveOfficeDesign(id: string, body: unknown): Promise<OfficeDesign> {
+    const p = await this.project(id);
+    const design = cleanOfficeDesign(body);
+    await mkdir(join(this.opts.configDir, "office"), { recursive: true });
+    await writeFile(this.designFile(p.id), JSON.stringify(design, null, 2) + "\n");
+    return design;
+  }
+
   async settings(id: string) {
     const p = await this.project(id);
     const recipe = await loadRecipe(p.path);
@@ -203,7 +225,7 @@ export class AppEngine {
       fromAgents: teamFromAgents(recipe),
       // Skills on this computer that the agents and members can be given.
       skills: safeSkills(p.path, this.opts.home),
-      models: { claude: [...CLAUDE_ALIASES], codex: Object.keys(CODEX_SHORT_NAMES) },
+      models: { claude: [...CLAUDE_ALIASES], codex: Object.keys(CODEX_SHORT_NAMES), catalog: MODEL_CATALOG, efforts: EFFORTS },
     };
   }
 
@@ -709,4 +731,43 @@ export function isAppSource(dir: string): boolean {
   } catch {
     return false;
   }
+}
+
+export interface OfficeDesign {
+  theme: string;
+  classic: boolean;
+  items: { k: string; x: number; z: number; r: number }[];
+  desks: Record<string, [number, number]>;
+}
+
+const finite = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && Math.abs(v) < 100 ? Math.round(v * 100) / 100 : null);
+
+/**
+ * Keeps only the shape the office reads: a theme name, furniture with a spot and a turn, and desk spots.
+ * The office itself checks names against its own lists and keeps everything inside the room.
+ */
+export function cleanOfficeDesign(raw: unknown): OfficeDesign {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new AppError("The office design should be an object.");
+  const d = raw as Record<string, unknown>;
+  const out: OfficeDesign = {
+    theme: typeof d.theme === "string" && /^[a-z]{1,20}$/.test(d.theme) ? d.theme : "classic",
+    classic: d.classic !== false,
+    items: [],
+    desks: {},
+  };
+  for (const it of Array.isArray(d.items) ? d.items.slice(0, 60) : []) {
+    if (!it || typeof it !== "object") continue;
+    const { k, x, z, r } = it as Record<string, unknown>;
+    const fx = finite(x), fz = finite(z);
+    if (typeof k !== "string" || !/^[a-z]{1,20}$/.test(k) || fx === null || fz === null) continue;
+    out.items.push({ k, x: fx, z: fz, r: ((Math.round(finite(r) ?? 0) % 4) + 4) % 4 });
+  }
+  const desks = d.desks && typeof d.desks === "object" && !Array.isArray(d.desks) ? (d.desks as Record<string, unknown>) : {};
+  for (const id of Object.keys(desks).slice(0, 24)) {
+    const v = desks[id];
+    if (!/^(claude|codex)(#\d{1,2})?$/.test(id) || !Array.isArray(v)) continue;
+    const x = finite(v[0]), dz = finite(v[1]);
+    if (x !== null && dz !== null) out.desks[id] = [x, dz];
+  }
+  return out;
 }

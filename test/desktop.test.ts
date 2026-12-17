@@ -128,6 +128,11 @@ describe("desktop app server", () => {
     const s = json(await call(`/api/projects/${id}/settings`));
     expect(s.models.claude).toContain("haiku");
     expect(s.models.codex).toContain("luna");
+    expect(s.models.catalog.claude.map((f: { name: string }) => f.name)).toEqual(expect.arrayContaining(["Haiku", "Sonnet", "Opus"]));
+    expect(s.models.efforts.claude).toEqual(["low", "medium", "high", "xhigh", "max"]);
+    s.recipe.agents.claude.model = "opus:xhigh";
+    expect((await call(`/api/projects/${id}/settings`, { method: "PUT", body: { recipe: s.recipe } })).status).toBe(200);
+    expect(readFileSync(join(dir, "ai-connectors.yaml"), "utf8")).toContain("model: opus:xhigh");
     s.recipe.agents.claude.model = "haiku";
     s.recipe.agents.codex.helpers = 1;
     s.recipe.agents.codex.helperModels = ["luna"];
@@ -141,6 +146,23 @@ describe("desktop app server", () => {
     const wrong = await call(`/api/projects/${id}/settings`, { method: "PUT", body: { recipe: s.recipe } });
     expect(wrong.status).toBe(400);
     expect(readFileSync(join(dir, "ai-connectors.yaml"), "utf8")).toContain("model: haiku");
+  });
+
+  it("keeps each project's office design with the app, not in the project folder", async () => {
+    await open();
+    const { dir, id } = await addRepo();
+    const at = `/p/${id}/office/api/design`;
+    expect(json(await call(at))).toBeNull();
+    const design = { theme: "night", classic: false, items: [{ k: "plant", x: 1.234, z: -2, r: 5 }, { k: "<b>", x: 0, z: 0 }], desks: { claude: [-2, 1], evil: [0, 0] } };
+    expect((await call(at, { method: "PUT", body: design, origin: "http://evil.example" })).status).toBe(403);
+    const saved = await call(at, { method: "PUT", body: design });
+    expect(saved.status).toBe(200);
+    expect(json(saved)).toEqual({ theme: "night", classic: false, items: [{ k: "plant", x: 1.23, z: -2, r: 1 }], desks: { claude: [-2, 1] } });
+    expect(json(await call(at))).toEqual(json(saved));
+    expect(existsSync(join(dir, ".ai-connectors", "office"))).toBe(false);
+    expect((await call(at, { method: "PUT", body: [1, 2] })).status).toBe(400);
+    expect((await call(at, { method: "DELETE" })).status).toBe(405);
+    expect((await call(`/p/${"0".repeat(12)}/office/api/design`)).status).toBe(404);
   });
 
   it("answers the first-run check with each tool's version", async () => {

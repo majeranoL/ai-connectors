@@ -3,10 +3,16 @@ import { OFFICE_SCENE } from "../src/office/scene.js";
 import { OFFICE_PAGE } from "../src/office/page.js";
 
 type Scene = {
-  draw: (ctx: unknown, w: number, h: number, view: object, model: object, t: number, anim: object, motion: boolean) => unknown;
+  draw: (ctx: unknown, w: number, h: number, view: object, model: object, t: number, anim: object, motion: boolean, ui?: object) => unknown;
   newAnim: () => { holder: string | null; parts: unknown[] };
   DEF: { yaw: number; pitch: number };
+  setDesign: (d: unknown) => Design;
+  cleanDesign: (d: unknown) => Design;
+  kinds: { id: string; name: string }[];
+  themes: { id: string; name: string; swatch: string[] }[];
+  layout: (agents: object) => Record<string, { x: number; dz: number; moved?: boolean }>;
 };
+type Design = { theme: string; classic: boolean; items: { k: string; x: number; z: number; r: number }[]; desks: Record<string, [number, number]> };
 
 function load(): Scene {
   const root: { OfficeScene?: Scene } = {};
@@ -76,9 +82,56 @@ describe("office scene", () => {
     expect(anim.parts).toHaveLength(1);
   });
 
+  it("draws every theme and every piece of furniture, turned every way", () => {
+    const scene = load();
+    expect(scene.themes.map((t) => t.id)).toEqual(["classic", "night", "mint", "sakura", "ocean"]);
+    expect(scene.kinds.length).toBeGreaterThanOrEqual(10);
+    for (const t of scene.themes) {
+      const items = scene.kinds.flatMap((k, i) => [0, 1, 2, 3].map((r) => ({ k: k.id, x: -4 + (i % 8), z: -3 + r, r })));
+      for (const classic of [true, false]) {
+        const d = scene.setDesign({ theme: t.id, classic, items, desks: { claude: [-2, 1] } });
+        expect(d.theme).toBe(t.id);
+        const { ctx, counts } = recorder();
+        scene.draw(ctx, 900, 600, { yaw: 0.62, pitch: 0.68, zoom: 1, panX: 0, panY: 0 }, model, 2, scene.newAnim(), true, { sel: { type: "item", i: 0 } });
+        expect(counts.fill).toBeGreaterThan(300);
+      }
+    }
+    scene.setDesign({});
+  });
+
+  it("keeps a saved design to what the office can draw", () => {
+    const scene = load();
+    const d = scene.cleanDesign({
+      theme: "disco", classic: false,
+      items: [{ k: "plant", x: 999, z: -999, r: 7 }, { k: "rocket", x: 0, z: 0 }, { k: "sofa", x: "x", z: 1 }, null],
+      desks: { claude: [99, 99], "codex#2": [0, 2], evil: [0, 0], "claude#3": "no" },
+    });
+    expect(d.theme).toBe("classic");
+    expect(d.classic).toBe(false);
+    expect(d.items).toHaveLength(1);
+    expect(d.items[0]!.k).toBe("plant");
+    expect(d.items[0]!.r).toBe(3);
+    expect(Math.abs(d.items[0]!.x)).toBeLessThan(20);
+    expect(Object.keys(d.desks).sort()).toEqual(["claude", "codex#2"]);
+    expect(scene.cleanDesign(null)).toEqual({ theme: "classic", classic: true, items: [], desks: {} });
+  });
+
+  it("moves a desk to the spot you dragged it to", () => {
+    const scene = load();
+    const agents = { claude: { state: "waiting" }, codex: { state: "working" } };
+    const before = scene.layout(agents).claude!;
+    scene.setDesign({ desks: { claude: [-2, 1] } });
+    const after = scene.layout(agents).claude!;
+    expect(after).toMatchObject({ x: -2, dz: 1, moved: true });
+    expect(after.x).not.toBe(before.x);
+    scene.setDesign({});
+    expect(scene.layout(agents).claude!.moved).toBeFalsy();
+  });
+
   it("is inlined in the office page", () => {
     expect(OFFICE_PAGE).toContain("window.OfficeScene.mount");
     expect(OFFICE_PAGE).toContain("root.OfficeScene =");
     expect(OFFICE_PAGE).not.toContain("${");
+    for (const id of ["designOpen", "expand", "dsThemes", "dsKinds", "dsTurn", "dsRemove", "dsClassic", "dsReset"]) expect(OFFICE_PAGE).toContain(`id="${id}"`);
   });
 });

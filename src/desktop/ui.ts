@@ -56,6 +56,11 @@ export const APP_PAGE = String.raw`<!doctype html>
   .card p.help { color: var(--muted); margin: -4px 0 12px; }
   .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
   .grid { display: grid; grid-template-columns: 190px 1fr; gap: 8px 14px; align-items: center; }
+  .mpick { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; min-width: 0; }
+  .mpick select { min-width: 0; flex: 1 1 110px; }
+  .mpick select[data-k=eff] { flex: 1 1 130px; }
+  .mpick input { flex: 2 1 160px; min-width: 0; }
+  td .mpick { min-width: 300px; }
   .grid label { color: var(--muted); }
   .sides { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
   .profile { grid-column: 1 / -1; display: grid; gap: 8px; margin-top: 6px; }
@@ -93,6 +98,11 @@ export const APP_PAGE = String.raw`<!doctype html>
   .start .help { color: var(--muted); font-size: 13px; margin-top: 2px; }
   .work { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-height: 0; }
   @media (min-width: 1250px) { .work { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); } }
+  /* The office at full size: everything else steps aside until you press Shrink or Escape. */
+  body.officebig aside, body.officebig nav, body.officebig #view-office > .banner, body.officebig .flow, body.officebig #chat { display: none !important; }
+  body.officebig #view-office.on { padding: 8px; }
+  body.officebig .work { grid-template-columns: minmax(0, 1fr) !important; }
+  body.officebig #office { min-height: 0; }
   #chat { display: flex; flex-direction: column; min-height: 460px; margin: 0; padding: 0; overflow: hidden; }
   .chathead { display: flex; gap: 8px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--line); }
   .chathead select { flex: 1; min-width: 0; }
@@ -279,8 +289,6 @@ export const APP_PAGE = String.raw`<!doctype html>
     <div class="sides" id="sides"></div>
     <div class="row"><button id="saveagents" class="primary">Save agents and models</button></div>
     <div id="agentsmsg" class="msg"></div>
-    <datalist id="models-claude"></datalist>
-    <datalist id="models-codex"></datalist>
   </section>
 
   <section id="view-team" class="view">
@@ -461,6 +469,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   function select(id) {
     if (firstrun) { firstrun = false; localStorage.setItem("aic.firstrun", "done"); }
     current = id; localStorage.setItem("aic.project", id); settings = null; conv = null; pending = null;
+    officeBig(false, false);
     renderProjects(); $("office").src = "/p/" + encodeURIComponent(id) + "/office/"; show(view);
   }
   function addPath(path) {
@@ -622,7 +631,19 @@ export const APP_PAGE = String.raw`<!doctype html>
 
   // ---- tabs ----
   $("nav").addEventListener("click", function (e) { var b = e.target.closest("button[data-view]"); if (b) show(b.getAttribute("data-view")); });
+  // The office asks for more room with Expand; the app hides the chat and side list until it shrinks again.
+  function officeBig(on, tell) {
+    document.body.classList.toggle("officebig", on);
+    if (tell) { try { $("office").contentWindow.postMessage({ type: "ai-connectors:office-big", on: on, from: "app" }, location.origin); } catch (e) {} }
+  }
+  window.addEventListener("message", function (e) {
+    if (e.origin !== location.origin || e.source !== $("office").contentWindow || !e.data || e.data.type !== "ai-connectors:office-big" || e.data.from) return;
+    officeBig(!!e.data.on, false);
+  });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && document.body.classList.contains("officebig")) officeBig(false, true); });
+
   function show(v) {
+    if (v !== "office") officeBig(false, true);
     view = v;
     document.querySelectorAll("nav button[data-view]").forEach(function (b) { b.classList.toggle("on", b.getAttribute("data-view") === v); });
     renderProjects();
@@ -921,12 +942,69 @@ export const APP_PAGE = String.raw`<!doctype html>
 
   setInterval(function () { if (current && view === "office") loadProjects().then(refreshRuns).catch(function () {}); }, 4000);
 
+  // ---- model picker: family, version and effort, or any model name under Other ----
+  var EFFORT_LABEL = { low: "Low effort", medium: "Medium effort", high: "High effort", xhigh: "Extra high effort", max: "Max effort" };
+  function catalog(cli) { return (settings && settings.models && settings.models.catalog && settings.models.catalog[cli]) || []; }
+  function efforts(cli) { return (settings && settings.models && settings.models.efforts && settings.models.efforts[cli]) || ["low", "medium", "high", "xhigh", "max"]; }
+  function splitSpec(v) {
+    var m = /^(.*?)(?::(low|medium|high|xhigh|max))?$/i.exec(String(v || "").trim());
+    return { model: (m && m[1] || "").trim(), effort: (m && m[2] || "").toLowerCase() };
+  }
+  // Which family and version a model name is: ver "" is the family's "latest" alias. null for a name the menus don't list.
+  function findModel(cli, model) {
+    var id = String(model || "").toLowerCase(), hit = null;
+    catalog(cli).forEach(function (f) {
+      if (id === f.latest) hit = { fam: f.name, ver: "" };
+      f.versions.forEach(function (v) { if (v.id === id) hit = { fam: f.name, ver: v.id }; });
+    });
+    return hit;
+  }
+  function famOf(cli, name) { return catalog(cli).filter(function (f) { return f.name === name; })[0] || null; }
+  function versionOptions(cli, fam, ver) {
+    var f = famOf(cli, fam);
+    if (!f) return "";
+    return '<option value=""' + (ver ? "" : " selected") + ">Latest " + esc(f.name) + "</option>" + f.versions.map(function (v) {
+      return '<option value="' + esc(v.id) + '"' + (v.id === ver ? " selected" : "") + ">" + esc(f.name + " " + v.label) + "</option>";
+    }).join("");
+  }
+  function pickerHtml(cli, value, id, defLabel, label) {
+    var sp = splitSpec(value), hit = sp.model ? findModel(cli, sp.model) : { fam: "", ver: "" }, other = !hit;
+    var fam = other ? "other" : hit.fam;
+    return '<div class="mpick" id="' + esc(id) + '" data-cli="' + cli + '" role="group" aria-label="' + esc(label || "Model") + '">' +
+      '<select data-k="fam" aria-label="' + esc((label || "Model") + ": model") + '">' +
+        '<option value=""' + (fam === "" ? " selected" : "") + ">" + esc(defLabel) + "</option>" +
+        catalog(cli).map(function (f) { return '<option value="' + esc(f.name) + '"' + (fam === f.name ? " selected" : "") + ">" + esc(f.name) + "</option>"; }).join("") +
+        '<option value="other"' + (other ? " selected" : "") + ">Other…</option></select>" +
+      '<select data-k="ver" aria-label="' + esc((label || "Model") + ": version") + '"' + (fam === "" || other ? " hidden" : "") + ">" + (other ? "" : versionOptions(cli, fam, hit.ver)) + "</select>" +
+      '<input data-k="custom" aria-label="' + esc((label || "Model") + ": model name") + '" placeholder="Any model name the CLI takes" value="' + esc(other ? sp.model : "") + '"' + (other ? "" : " hidden") + ">" +
+      '<select data-k="eff" aria-label="' + esc((label || "Model") + ": effort") + '"><option value="">Default effort</option>' +
+        efforts(cli).map(function (e) { return '<option value="' + e + '"' + (sp.effort === e ? " selected" : "") + ">" + esc(EFFORT_LABEL[e] || e) + "</option>"; }).join("") + "</select>" +
+      "</div>";
+  }
+  // The model setting a picker stands for: "claude-opus-5-5:high", "sonnet", ":high", or null for the CLI's default.
+  function pickerValue(box) {
+    if (!box) return null;
+    var cli = box.getAttribute("data-cli"), fam = box.querySelector("[data-k=fam]").value, model = "";
+    if (fam === "other") model = box.querySelector("[data-k=custom]").value.trim();
+    else if (fam) { var f = famOf(cli, fam); model = box.querySelector("[data-k=ver]").value || (f ? f.latest : ""); }
+    var eff = box.querySelector("[data-k=eff]").value;
+    return model || eff ? model + (eff ? ":" + eff : "") : null;
+  }
+  // Keep the version menu and the name box in step with the family menu.
+  document.addEventListener("change", function (e) {
+    var box = e.target.closest && e.target.closest(".mpick");
+    if (!box || e.target.getAttribute("data-k") !== "fam") return;
+    var cli = box.getAttribute("data-cli"), fam = e.target.value, ver = box.querySelector("[data-k=ver]"), custom = box.querySelector("[data-k=custom]");
+    ver.innerHTML = fam && fam !== "other" ? versionOptions(cli, fam, "") : "";
+    ver.hidden = !fam || fam === "other";
+    custom.hidden = fam !== "other";
+    if (fam === "other") custom.focus();
+  });
+
   // ---- agents and models ----
   function loadSettings() {
     return api("GET", "/api/projects/" + current + "/settings").then(function (s) {
       settings = s;
-      $("models-claude").innerHTML = s.models.claude.map(function (m) { return '<option value="' + esc(m) + '">'; }).join("");
-      $("models-codex").innerHTML = s.models.codex.map(function (m) { return '<option value="' + esc(m) + '">'; }).join("");
       renderAgents(); renderSettings(); renderTeam();
     }).catch(function (err) { say(view === "agents" ? "agentsmsg" : view === "team" ? "teammsg" : "settingsmsg", err.message); });
   }
@@ -938,10 +1016,10 @@ export const APP_PAGE = String.raw`<!doctype html>
       var s = settings.recipe.agents[a], hm = s.helperModels || [];
       var sub = s.subagents === true ? "on" : s.subagents === false ? "off" : "";
       return '<div class="card side ' + a + '"><h2><span class="dot"></span>' + NAMES[a] + "</h2><div class=\"grid\">" +
-        '<label for="' + a + '-model">Model</label><input id="' + a + '-model" list="models-' + a + '" value="' + esc(s.model || "") + '" placeholder="' + esc(NAMES[a]) + '\'s default">' +
+        '<label>Model</label>' + pickerHtml(a, s.model, a + "-model", NAMES[a] + "'s default", NAMES[a] + " model") +
         '<label for="' + a + '-helpers">Extra agents (helpers)</label><select id="' + a + '-helpers">' + [0, 1, 2].map(function (n) { return '<option' + (n === s.helpers ? " selected" : "") + ">" + n + "</option>"; }).join("") + "</select>" +
-        '<label for="' + a + '-h2">' + NAMES[a] + ' 2 model</label><input id="' + a + '-h2" list="models-' + a + '" value="' + esc(hm[0] || "") + '" placeholder="Same as the lead">' +
-        '<label for="' + a + '-h3">' + NAMES[a] + ' 3 model</label><input id="' + a + '-h3" list="models-' + a + '" value="' + esc(hm[1] || "") + '" placeholder="Same as the lead">' +
+        '<label>' + NAMES[a] + ' 2 model</label>' + pickerHtml(a, hm[0], a + "-h2", "Same as the lead", NAMES[a] + " 2 model") +
+        '<label>' + NAMES[a] + ' 3 model</label>' + pickerHtml(a, hm[1], a + "-h3", "Same as the lead", NAMES[a] + " 3 model") +
         '<label for="' + a + '-sub">Its own subagents</label><select id="' + a + '-sub"><option value=""' + (sub === "" ? " selected" : "") + '>The CLI decides</option><option value="on"' + (sub === "on" ? " selected" : "") + '>Allowed</option><option value="off"' + (sub === "off" ? " selected" : "") + ">Off</option></select>" +
         profileHtml(s, a + "-profile") +
         "</div></div>";
@@ -982,9 +1060,9 @@ export const APP_PAGE = String.raw`<!doctype html>
     var r = clone(settings.recipe);
     ["claude", "codex"].forEach(function (a) {
       var s = r.agents[a], sub = $(a + "-sub").value;
-      s.model = blank($(a + "-model").value);
+      s.model = pickerValue($(a + "-model"));
       s.helpers = Number($(a + "-helpers").value);
-      var hm = [blank($(a + "-h2").value), blank($(a + "-h3").value)];
+      var hm = [pickerValue($(a + "-h2")), pickerValue($(a + "-h3"))];
       while (hm.length && hm[hm.length - 1] === null) hm.pop();
       s.helperModels = hm;
       s.subagents = sub === "on" ? true : sub === "off" ? false : null;
@@ -1067,7 +1145,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     return '<tr data-i="' + i + '">' +
       '<td><input data-k="name" value="' + esc(m.name) + '" placeholder="For example: Opus planner" aria-label="Member name"></td>' +
       '<td><select data-k="cli" aria-label="CLI"><option value="claude"' + (cli === "claude" ? " selected" : "") + '>Claude Code</option><option value="codex"' + (cli === "codex" ? " selected" : "") + ">Codex</option></select></td>" +
-      '<td><input data-k="model" list="models-' + cli + '" value="' + esc(m.model || "") + '" placeholder="The CLI\'s default" aria-label="Model"></td>' +
+      '<td data-k="modelcell">' + pickerHtml(cli, m.model, "member-model-" + i, "The CLI's default", "Model for " + (m.name || "this member")) + "</td>" +
       ROLES.map(function (r) { return '<td><input type="checkbox" data-role="' + r + '"' + (m.roles.indexOf(r) >= 0 ? " checked" : "") + ' aria-label="' + r + '"></td>'; }).join("") +
       '<td><button type="button" data-drop>Remove</button></td></tr>' +
       '<tr class="memmore" data-more="' + i + '"><td colspan="8">' + profileHtml(m, "member-" + i) + "</td></tr>";
@@ -1077,7 +1155,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       var q = function (k) { return tr.querySelector("[data-k=" + k + "]"); };
       var pr = readProfile(tr.nextElementSibling && tr.nextElementSibling.classList.contains("memmore") ? tr.nextElementSibling : null);
       return {
-        name: q("name").value.trim(), cli: q("cli").value, model: blank(q("model").value),
+        name: q("name").value.trim(), cli: q("cli").value, model: pickerValue(tr.querySelector(".mpick")),
         roles: ROLES.filter(function (r) { return tr.querySelector("[data-role=" + r + "]").checked; }),
         skills: pr.skills, about: pr.about, git: pr.git
       };
@@ -1120,7 +1198,11 @@ export const APP_PAGE = String.raw`<!doctype html>
     $("teamnotes").innerHTML = (fresh ? [] : settings.teamNotes || []).map(function (n) { return "<li>" + esc(n) + "</li>"; }).join("");
   }
   $("members").addEventListener("change", function (e) {
-    if (e.target.getAttribute("data-k") === "cli") e.target.closest("tr").querySelector("[data-k=model]").setAttribute("list", "models-" + e.target.value);
+    // Another CLI has other models: start its menu over, keeping the effort.
+    if (e.target.getAttribute("data-k") === "cli") {
+      var tr = e.target.closest("tr"), cell = tr.querySelector("[data-k=modelcell]"), eff = splitSpec(pickerValue(cell.querySelector(".mpick"))).effort;
+      cell.innerHTML = pickerHtml(e.target.value, eff ? ":" + eff : null, "member-model-" + tr.getAttribute("data-i"), "The CLI's default", "Model for " + (tr.querySelector("[data-k=name]").value || "this member"));
+    }
     renderLead(readMembers(), $("leadplanner").value);
     renderBackups(readMembers(), readBackups());
   });

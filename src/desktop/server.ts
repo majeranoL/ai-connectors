@@ -104,6 +104,11 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
 
       // The office, one per project, reading that project's runs.
       const office = /^\/p\/([a-f0-9]{12})\/office(\/.*)?$/.exec(url.pathname);
+      if (office && office[2] === "/api/design") {
+        if (method === "GET") return send(200, await engine.officeDesign(office[1]!));
+        if (method === "PUT") return send(200, await engine.saveOfficeDesign(office[1]!, await readJson(req)));
+        return send(405, { error: "Use GET or PUT here." });
+      }
       if (office && method === "GET") {
         const p = await engine.project(office[1]!);
         const rest = office[2] ?? "";

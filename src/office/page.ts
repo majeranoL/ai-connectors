@@ -1,3 +1,4 @@
+import { MODEL_CATALOG } from "../core/models.js";
 import { OFFICE_SCENE } from "./scene.js";
 
 // The office page is one self-contained file: no build step and no network requests
@@ -47,7 +48,7 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   .lbl.agent .say { color: var(--muted); white-space: normal; font-size: 11px; margin-top: 2px; }
   .lbl.agent.helper { min-width: 90px; max-width: 150px; font-size: 11px; padding: 3px 7px; }
   .lbl.agent.helper .say { font-size: 10px; }
-  .lbl.agent .md { color: var(--muted); font-size: 10px; letter-spacing: .02em; }
+  .lbl.agent .md { color: var(--muted); font-size: 10px; letter-spacing: .02em; overflow: hidden; text-overflow: ellipsis; }
   .lbl.agent .sk { font-size: 10px; color: #9fd3c7; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .lbl.agent .ab { font-size: 10px; color: var(--muted); font-style: italic; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .labels.many .lbl.agent.helper:not(.working) .say { display: none; }
@@ -144,6 +145,32 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   .meter .what, .meter .note { font-size: 12px; color: var(--muted); }
   .basis { font-size: 11px; padding: 0 6px; border-radius: 5px; border: 1px solid var(--line); color: var(--muted); }
   code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+  /* A bigger office: the room takes the whole window. */
+  body.big header, body.big .side { display: none; }
+  body.big main { grid-template-columns: 1fr; padding: 8px; }
+  body.big .stage { height: calc(100vh - 16px); }
+  /* Designing the office */
+  .stage canvas.designing { cursor: default; }
+  .stage canvas.placing { cursor: crosshair; }
+  .stage.designing .notice, .stage.designing .desk { display: none; }
+  .design { position: absolute; right: 12px; top: 60px; width: 300px; max-width: calc(100% - 24px); max-height: calc(100% - 110px); overflow: auto; z-index: 4;
+    background: rgba(13, 22, 28, .97); border: 1px solid var(--line); border-top: 4px solid var(--accent); border-radius: 12px; padding: 12px 14px; }
+  .design h3 { margin: 0; font-size: 16px; display: flex; gap: 8px; align-items: center; }
+  .design h3 span { flex: 1; }
+  .design h4 { margin: 12px 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); }
+  .design .x { min-height: 30px; min-width: 30px; padding: 0; font-size: 18px; line-height: 1; }
+  .themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 6px; }
+  .themes button { display: flex; flex-direction: column; gap: 4px; align-items: stretch; padding: 6px; min-height: 0; font-size: 11px; font-weight: 600; text-align: left; }
+  .themes .sw { display: flex; height: 16px; border-radius: 4px; overflow: hidden; }
+  .themes .sw i { flex: 1; }
+  .kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .kinds button { min-height: 32px; font-size: 12px; text-align: left; }
+  .design .tip { font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .design .picked { margin-top: 10px; padding: 8px; border-radius: 8px; background: #1b2a33; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .design .picked b { flex-basis: 100%; font-size: 13px; }
+  .design .chk { display: flex; gap: 8px; align-items: center; margin-top: 12px; font-size: 13px; }
+  .design .row { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  .design .saved { font-size: 12px; color: var(--muted); margin-top: 6px; min-height: 1em; }
 </style>
 </head>
 <body>
@@ -159,6 +186,8 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
     <section class="stage" id="stage">
       <div class="controls">
         <button type="button" id="replayOpen" hidden>Replay</button>
+        <button type="button" id="designOpen" aria-pressed="false" title="Choose a theme, add furniture and move the desks">Design</button>
+        <button type="button" id="expand" aria-pressed="false" title="Make the office fill the window">Expand</button>
         <button type="button" id="compact" aria-pressed="false" title="Show only names and usage on the desks">Compact</button>
         <button type="button" id="resetView">Reset view</button>
         <button type="button" class="zoom" id="zoomOut" aria-label="Zoom out">&minus;</button>
@@ -169,6 +198,25 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
         <button type="button" class="btn" id="askShow">Show the desk</button>
       </div>
       <aside class="desk" id="desk" aria-label="Desk details" hidden></aside>
+      <aside class="design" id="design" aria-label="Design the office" hidden>
+        <h3><span>Design your office</span><button type="button" class="btn x" id="dsClose" aria-label="Done designing">&times;</button></h3>
+        <h4>Theme</h4>
+        <div class="themes" id="dsThemes"></div>
+        <h4>Add something</h4>
+        <div class="kinds" id="dsKinds"></div>
+        <div class="tip" id="dsTip">Pick something, then click the floor to put it down. Drag furniture or a desk to move it.</div>
+        <div class="picked" id="dsPicked" hidden>
+          <b id="dsPickedName"></b>
+          <button type="button" class="btn" id="dsTurn">Turn</button>
+          <button type="button" class="btn" id="dsRemove">Remove</button>
+        </div>
+        <label class="chk"><input type="checkbox" id="dsClassic"> Keep the furniture the office comes with</label>
+        <div class="row">
+          <button type="button" class="btn" id="dsReset">Start over</button>
+          <button type="button" class="btn" id="dsDone">Done</button>
+        </div>
+        <div class="saved" id="dsSaved" aria-live="polite"></div>
+      </aside>
       <div class="replay" id="replay" hidden>
         <button type="button" class="btn" id="rpStart" aria-label="Back to the start">&#x23EE;</button>
         <button type="button" class="btn" id="rpBack" aria-label="Step back">&#x25C0;</button>
@@ -180,7 +228,7 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
         <button type="button" class="btn" id="rpExit">Back to now</button>
         <div class="say" id="rpSay" aria-live="polite"></div>
       </div>
-      <div class="hint">Drag to turn the room. Shift-drag to move it. Scroll to zoom. Click a desk to see who sits there.</div>
+      <div class="hint" id="hint">Drag to turn the room. Shift-drag to move it. Scroll to zoom. Click a desk to see who sits there.</div>
     </section>
     <section class="side">
       <div class="card">
@@ -247,6 +295,18 @@ ${OFFICE_SCENE}
     var m = teamDesks[worker > 1 ? a + "#" + worker : a];
     return m ? m.name : (a === "claude" ? "Claude" : "Codex") + (worker > 1 ? " " + worker : "");
   }
+  // "claude-opus-5-5:high" reads as "Opus 5.5 · high"; names it doesn't know stay as written.
+  var MODELS = ${JSON.stringify(MODEL_CATALOG)};
+  var EFFORT_WORD = { low: "low", medium: "medium", high: "high", xhigh: "extra high", max: "max" };
+  function prettyModel(cli, spec) {
+    if (!spec) return null;
+    var m = /^(.*?)(?::(low|medium|high|xhigh|max))?$/i.exec(String(spec)), id = (m[1] || "").toLowerCase(), base = m[1] || "Default";
+    (MODELS[cli] || []).forEach(function (f) {
+      if (id === f.latest) base = f.name;
+      f.versions.forEach(function (v) { if (v.id === id) base = f.name + " " + v.label; });
+    });
+    return m[2] ? base + " · " + EFFORT_WORD[m[2].toLowerCase()] : base;
+  }
   function seatOf(e) { return e.worker > 1 ? e.agent + "#" + e.worker : e.agent; }
   function roleWord(role, kind) {
     if (role === "review") return kind === "plan" ? "reviewing the plan" : "reviewing the code";
@@ -267,7 +327,32 @@ ${OFFICE_SCENE}
     app.innerHTML = "";
     app.appendChild($("layout").content.cloneNode(true));
     mounted = true;
-    scene = window.OfficeScene.mount($("stage"), { onPick: function (id) { openDesk(id === deskId ? null : id); } });
+    scene = window.OfficeScene.mount($("stage"), {
+      onPick: function (id) { openDesk(id === deskId ? null : id); },
+      design: design, onDesign: saveDesign, onSelect: showPicked
+    });
+    paintStage();
+    buildDesignPanel();
+    $("designOpen").addEventListener("click", function () { setDesigning(!designing); });
+    $("dsClose").addEventListener("click", function () { setDesigning(false); });
+    $("dsDone").addEventListener("click", function () { setDesigning(false); });
+    $("dsTurn").addEventListener("click", function () { scene.turn(); });
+    $("dsRemove").addEventListener("click", function () { scene.remove(); });
+    $("dsClassic").addEventListener("change", function (e) { var d = scene.design(); d.classic = e.target.checked; saveDesign(scene.setDesign(d)); });
+    $("dsReset").addEventListener("click", function () {
+      if (!window.confirm("Start over with the office as it came? Your theme, furniture and desk spots go back to how they were.")) return;
+      saveDesign(scene.setDesign({})); syncDesignPanel(); paintStage();
+    });
+    $("dsThemes").addEventListener("click", function (e) {
+      var b = e.target.closest("button[data-theme]"); if (!b) return;
+      var d = scene.design(); d.theme = b.getAttribute("data-theme"); saveDesign(scene.setDesign(d)); syncDesignPanel(); paintStage();
+    });
+    $("dsKinds").addEventListener("click", function (e) {
+      var b = e.target.closest("button[data-kind]"); if (!b) return;
+      var k = b.getAttribute("data-kind");
+      scene.arm(b.getAttribute("aria-pressed") === "true" ? null : k);
+    });
+    $("expand").addEventListener("click", function () { setBig(!document.body.classList.contains("big")); });
     $("resetView").addEventListener("click", function () { scene.reset(); });
     $("zoomIn").addEventListener("click", function () { scene.zoomBy(1.2); });
     $("zoomOut").addEventListener("click", function () { scene.zoomBy(1 / 1.2); });
@@ -285,7 +370,11 @@ ${OFFICE_SCENE}
       var li = e.target.closest("li[data-id]");
       if (li && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); scene.focus(li.getAttribute("data-id"), panelRoom()); openDesk(li.getAttribute("data-id")); }
     });
-    document.addEventListener("keydown", function (e) { if (e.key === "Escape" && deskId) openDesk(null); });
+    document.addEventListener("keydown", function (e) {
+      if (e.key !== "Escape") return;
+      if (deskId) openDesk(null);
+      else if (document.body.classList.contains("big") && !designing) setBig(false);
+    });
     $("replayOpen").addEventListener("click", startReplay);
     $("rpExit").addEventListener("click", stopReplay);
     $("rpStart").addEventListener("click", function () { pause(); seek(0); });
@@ -296,6 +385,87 @@ ${OFFICE_SCENE}
     $("rpSpeed").addEventListener("change", function () { if (rp.timer) { pause(); play(); } });
   }
   function syncCompact() { $("compact").setAttribute("aria-pressed", scene.isCompact() ? "true" : "false"); }
+
+  // ---- a bigger office ----
+  // In the app, the window around the office makes room for it too.
+  function setBig(on) {
+    document.body.classList.toggle("big", on);
+    $("expand").setAttribute("aria-pressed", on ? "true" : "false");
+    $("expand").textContent = on ? "Shrink" : "Expand";
+    $("expand").title = on ? "Back to the usual size" : "Make the office fill the window";
+    if (inApp) { try { window.parent.postMessage({ type: "ai-connectors:office-big", on: on }, location.origin); } catch (e) {} }
+  }
+  window.addEventListener("message", function (e) {
+    if (e.origin === location.origin && e.data && e.data.type === "ai-connectors:office-big" && e.data.from === "app" && $("expand")) setBig(!!e.data.on);
+  });
+
+  // ---- designing the office ----
+  // Saved for this project by the app, or in this browser for the office you open from the terminal.
+  var design = null, designing = false, DKEY = "ai-connectors-office-design", saveTimer = null;
+  function loadDesign() {
+    return fetch("api/design").then(function (r) { if (!r.ok) throw new Error("no design"); return r.json(); })
+      .catch(function () { try { return JSON.parse(localStorage.getItem(DKEY) || "null"); } catch (e) { return null; } });
+  }
+  function savedSay(t) { if ($("dsSaved")) $("dsSaved").textContent = t; }
+  function saveDesign(d) {
+    design = d;
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(function () {
+      fetch("api/design", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(d) })
+        .then(function (r) { if (!r.ok) throw new Error("no"); savedSay("Saved for this project."); })
+        .catch(function () {
+          try { localStorage.setItem(DKEY, JSON.stringify(d)); savedSay("Saved in this browser."); } catch (e) { savedSay("Couldn't save the design."); }
+        });
+    }, 350);
+  }
+  function paintStage() {
+    var bg = scene && scene.themeBackground ? scene.themeBackground() : "#173440";
+    $("stage").style.background = "radial-gradient(ellipse at 50% 42%, " + bg + " 0%, #0f1d24 55%, #0b151a 100%)";
+  }
+  function buildDesignPanel() {
+    $("dsThemes").innerHTML = window.OfficeScene.themes.map(function (t) {
+      return '<button type="button" class="btn" data-theme="' + esc(t.id) + '" aria-pressed="false"><span class="sw">' +
+        t.swatch.map(function (c) { return '<i style="background:' + esc(c) + '"></i>'; }).join("") + "</span>" + esc(t.name) + "</button>";
+    }).join("");
+    $("dsKinds").innerHTML = window.OfficeScene.kinds.map(function (k) {
+      return '<button type="button" class="btn" data-kind="' + esc(k.id) + '" aria-pressed="false">' + esc(k.name) + "</button>";
+    }).join("");
+    syncDesignPanel();
+  }
+  function syncDesignPanel() {
+    var d = scene.design();
+    Array.prototype.forEach.call($("dsThemes").querySelectorAll("button"), function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-theme") === d.theme ? "true" : "false"); });
+    $("dsClassic").checked = d.classic;
+  }
+  function showPicked(info, armed) {
+    Array.prototype.forEach.call($("dsKinds").querySelectorAll("button"), function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-kind") === armed ? "true" : "false"); });
+    $("dsPicked").hidden = !info;
+    if (info) {
+      $("dsPickedName").textContent = info.name;
+      $("dsTurn").hidden = info.type !== "item";
+      $("dsRemove").textContent = info.type === "item" ? "Remove" : "Put it back";
+      $("dsRemove").hidden = info.type === "desk" && !info.moved;
+    }
+    var names = {}; window.OfficeScene.kinds.forEach(function (k) { names[k.id] = k.name; });
+    $("dsTip").textContent = armed ? "Click the floor to put down the " + names[armed].toLowerCase() + ". Press Escape to stop." :
+      info ? "Drag it to move it, or use the arrow keys. R turns it and Delete " + (info.type === "item" ? "removes it." : "puts the desk back.") :
+      "Pick something, then click the floor to put it down. Drag furniture or a desk to move it.";
+  }
+  function setDesigning(on) {
+    designing = on;
+    if (on) openDesk(null);
+    scene.setDesignMode(on);
+    $("design").hidden = !on;
+    $("stage").classList.toggle("designing", on);
+    $("designOpen").setAttribute("aria-pressed", on ? "true" : "false");
+    $("hint").textContent = on ? "Designing: click to pick, drag to move. Drag empty floor to turn the room." : "Drag to turn the room. Shift-drag to move it. Scroll to zoom. Click a desk to see who sits there.";
+    if (on) { syncDesignPanel(); savedSay(""); }
+  }
+  loadDesign().then(function (d) {
+    if (!d) return;
+    design = d;
+    if (scene) { scene.setDesign(d); syncDesignPanel(); paintStage(); }
+  });
 
   // With a team, a hand-off names only the CLI; the desks that finished before it and started after it say who.
   function annotate(events) {
@@ -371,7 +541,7 @@ ${OFFICE_SCENE}
       var model = w > 1 ? ((cfg.helperModels || [])[w - 2] || cfg.model) : cfg.model;
       var role = null, own = w === 1 ? cfg : null;
       if (s.recipe.team) { model = teamDesks[id] ? teamDesks[id].model : null; role = rolesOf(teamDesks[id], s.recipe.team); own = teamDesks[id] || null; }
-      return { name: label(a, w), state: state, doing: doing, say: say, model: model || null, role: role,
+      return { name: label(a, w), state: state, doing: doing, say: say, model: prettyModel(a, model), role: role,
         skills: own && own.skills ? own.skills : [], about: own && own.about ? own.about : null, git: !!(own && own.git), percent: u && u.percent != null ? u.percent : null, level: u ? u.level : "unknown" };
     }
     // One desk per team member (or per helper without a team).
@@ -636,9 +806,19 @@ ${OFFICE_SCENE}
     });
   }
 
+  // No runs yet: the office still opens, so you can look around and design it.
+  function showEmpty() {
+    if (mounted) return;
+    mount();
+    scene.update({ agents: { claude: { state: "waiting", say: "Waiting for a task" }, codex: { state: "waiting", say: "Waiting for a task" } }, phases: [] });
+    $("task").textContent = "No runs yet";
+    $("phaseTitle").textContent = "Nothing running";
+    $("next").innerHTML = inApp ? "Ask in the chat to start a task. You can design the office while you wait." :
+      "Start a run with <code>ai-connectors run \"your task\"</code>. You can design the office while you wait.";
+  }
   function tick() {
     refreshList().then(function (id) {
-      if (!id) return;
+      if (!id) { showEmpty(); return; }
       return fetch("api/runs/" + encodeURIComponent(id)).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
         if (!d) return;
         latest = d;
