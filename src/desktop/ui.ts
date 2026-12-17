@@ -116,6 +116,24 @@ export const APP_PAGE = String.raw`<!doctype html>
   .tool a { color: var(--codex); }
   #toolsbtn { background: transparent; border: 0; color: var(--muted); text-align: left; padding: 2px 0; font-size: 12.5px; }
   #toolsbtn:hover { color: var(--ink); }
+  .modal { position: fixed; inset: 0; background: rgba(4, 9, 12, .72); display: flex; align-items: flex-start; justify-content: center; padding: 6vh 16px; z-index: 10; }
+  .modal[hidden] { display: none; }
+  .sheet { width: min(760px, 100%); max-height: 86vh; display: flex; flex-direction: column; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+  .sheet h2 { flex: 1; margin: 0; font-size: 16px; }
+  #findq { width: 100%; }
+  .places { display: flex; flex-wrap: wrap; gap: 6px; }
+  .places button { padding: 4px 10px; font-size: 12.5px; }
+  .crumb { display: flex; gap: 8px; align-items: center; }
+  .crumb code { flex: 1; padding: 6px 8px; overflow-x: auto; white-space: nowrap; }
+  .folders { list-style: none; margin: 0; padding: 0; overflow: auto; min-height: 160px; border: 1px solid var(--line); border-radius: 10px; }
+  .folders li { display: flex; gap: 10px; align-items: center; padding: 7px 10px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .folders li:last-child { border-bottom: 0; }
+  .folders li:hover { background: var(--panel2); }
+  .folders .fname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .folders .fname small { display: block; color: var(--muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; }
+  .folders .git { font-size: 11.5px; color: var(--ok); border: 1px solid #285a3d; border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
+  .folders .none { color: var(--muted); cursor: default; justify-content: center; }
+  .folders .none:hover { background: transparent; }
 </style>
 </head>
 <body>
@@ -125,10 +143,6 @@ export const APP_PAGE = String.raw`<!doctype html>
   <ul id="projects"></ul>
   <div class="add">
     <button id="pick" class="primary">Add a project folder</button>
-    <div id="pathbox" class="row" hidden>
-      <input id="path" placeholder="/path/to/your/project" style="flex:1;min-width:0">
-      <button id="addpath">Add</button>
-    </div>
     <div id="addmsg" class="msg bad"></div>
     <button id="toolsbtn" type="button">Check Claude Code, Codex and Git</button>
   </div>
@@ -311,6 +325,16 @@ export const APP_PAGE = String.raw`<!doctype html>
     </div>
   </section>
 </main>
+<div id="finder" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="findertitle">
+  <div class="sheet">
+    <div class="row"><h2 id="findertitle">Choose a project folder</h2><button id="finderclose" type="button">Close</button></div>
+    <input id="findq" placeholder="Search your folders by name, or paste a full path" autocomplete="off" spellcheck="false" aria-label="Search folders">
+    <div id="places" class="places"></div>
+    <div class="crumb"><button id="findup" type="button">Up</button><code id="findpath"></code><button id="findhere" class="primary" type="button">Add this folder</button></div>
+    <ul id="folders" class="folders"></ul>
+    <div id="findmsg" class="msg"></div>
+  </div>
+</div>
 <script>
 (function () {
   "use strict";
@@ -361,18 +385,88 @@ export const APP_PAGE = String.raw`<!doctype html>
     renderProjects(); $("office").src = "/p/" + encodeURIComponent(id) + "/office/"; show(view);
   }
   function addPath(path) {
-    say("addmsg", "");
+    say("addmsg", ""); say("findmsg", "");
     return api("POST", "/api/projects", { path: path }).then(function (p) {
-      return loadProjects().then(function () { select(p.id); $("pathbox").hidden = true; $("path").value = ""; });
-    }).catch(function (e) { say("addmsg", e.message); });
+      closeFinder();
+      return loadProjects().then(function () { select(p.id); });
+    }).catch(function (e) { say(finderOpen() ? "findmsg" : "addmsg", e.message); });
   }
   $("pick").addEventListener("click", function () {
     if (desktop && window.aic.pickFolder) {
       window.aic.pickFolder().then(function (path) { if (path) addPath(path); });
-    } else { $("pathbox").hidden = false; $("path").focus(); }
+    } else openFinder();
   });
-  $("addpath").addEventListener("click", function () { addPath($("path").value); });
-  $("path").addEventListener("keydown", function (e) { if (e.key === "Enter") addPath($("path").value); });
+
+  // ---- the project finder: browse from familiar places, or search by name ----
+  var finderDir = null, finderTimer = null, finderSeq = 0;
+  function finderOpen() { return !$("finder").hidden; }
+  function openFinder() {
+    $("finder").hidden = false; $("findq").value = ""; say("findmsg", "");
+    api("GET", "/api/folders").then(function (r) {
+      $("places").innerHTML = r.places.map(function (p) { return '<button type="button" data-open="' + esc(p.path) + '">' + esc(p.label) + "</button>"; }).join("");
+      var last = localStorage.getItem("aic.lastdir");
+      var desk = r.places.filter(function (p) { return /desktop$/i.test(p.label); })[0];
+      browse(last || (desk || r.places[0]).path, true);
+    }).catch(function (e) { say("findmsg", e.message); });
+    $("findq").focus();
+  }
+  function closeFinder() { $("finder").hidden = true; }
+  function folderRows(list, withPath) {
+    if (!list.length) return '<li class="none">' + (withPath ? "No folders with that name yet. Try fewer letters." : "No folders in here.") + "</li>";
+    return list.map(function (f) {
+      return '<li data-open="' + esc(f.path) + '" title="' + esc(f.path) + '"><span class="fname">' + esc(f.name) +
+        (withPath ? "<small>" + esc(f.path) + "</small>" : "") + "</span>" +
+        (f.git ? '<span class="git">Git project</span>' : "") +
+        '<button type="button" data-add="' + esc(f.path) + '">Add</button></li>';
+    }).join("");
+  }
+  function browse(path, quiet) {
+    var seq = ++finderSeq;
+    return api("GET", "/api/folders?path=" + encodeURIComponent(path)).then(function (r) {
+      if (seq !== finderSeq) return;
+      var l = r.listing; finderDir = l.path; localStorage.setItem("aic.lastdir", l.path);
+      $("findpath").textContent = l.path + (l.git ? "  (Git project)" : "");
+      $("findup").disabled = !l.parent; $("findup").setAttribute("data-open", l.parent || "");
+      $("findhere").disabled = false;
+      $("folders").innerHTML = folderRows(l.folders, false); say("findmsg", "");
+    }).catch(function (e) {
+      if (seq !== finderSeq) return;
+      if (quiet) { localStorage.removeItem("aic.lastdir"); var first = $("places").querySelector("[data-open]"); if (first && first.getAttribute("data-open") !== path) browse(first.getAttribute("data-open")); }
+      else say("findmsg", e.message);
+    });
+  }
+  function looksLikePath(q) { return /^([a-zA-Z]:[\/]|[\/]|~)/.test(q); }
+  function search(q) {
+    var seq = ++finderSeq;
+    $("findpath").textContent = "Searching your folders for “" + q + "”…"; $("findhere").disabled = true; $("findup").disabled = true;
+    api("GET", "/api/folders/search?q=" + encodeURIComponent(q)).then(function (r) {
+      if (seq !== finderSeq) return;
+      $("findpath").textContent = r.folders.length + " folder" + (r.folders.length === 1 ? "" : "s") + " named like “" + q + "”";
+      $("folders").innerHTML = folderRows(r.folders, true);
+    }).catch(function (e) { if (seq === finderSeq) say("findmsg", e.message); });
+  }
+  $("findq").addEventListener("input", function () {
+    clearTimeout(finderTimer);
+    var q = $("findq").value.trim();
+    if (!q) { if (finderDir) browse(finderDir); return; }
+    if (looksLikePath(q)) { $("findpath").textContent = "Press Enter to open " + q; return; }
+    finderTimer = setTimeout(function () { search(q); }, 300);
+  });
+  $("findq").addEventListener("keydown", function (e) {
+    if (e.key !== "Enter") return;
+    var q = $("findq").value.trim();
+    if (looksLikePath(q)) browse(q);
+  });
+  $("finder").addEventListener("click", function (e) {
+    if (e.target === $("finder")) return closeFinder();
+    var add = e.target.closest("[data-add]");
+    if (add) return addPath(add.getAttribute("data-add"));
+    var open = e.target.closest("[data-open]");
+    if (open && open.getAttribute("data-open")) { $("findq").value = ""; browse(open.getAttribute("data-open")); }
+  });
+  $("findhere").addEventListener("click", function () { if (finderDir) addPath(finderDir); });
+  $("finderclose").addEventListener("click", closeFinder);
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && finderOpen()) closeFinder(); });
 
   // ---- first run: are Claude Code, Codex and Git here? ----
   function loadTools(again) {

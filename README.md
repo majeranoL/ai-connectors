@@ -87,7 +87,7 @@ The idea is close to a gateway like [OmniRoute](https://github.com/diegosouzapw/
 
 Rather not use a terminal? The app does the same things from a window:
 
-- **Projects:** add a project folder from the sidebar, and set it up with one button.
+- **Projects:** add a project folder from the sidebar, and set it up with one button. In the browser, **Add a project folder** opens a finder: search your folders by name (it looks under your home folder, Desktop and Documents included), or browse from Home, Desktop, Documents or a drive. Folders with a Git repository are marked, and you can still paste a full path.
 - **Office:** chat with Claude and Codex as one assistant, with the 3D office beside the chat so you can watch who is working. Pick who does it (or which team member) and what kind of work it is, or leave both on auto. Each step shows under your message while it works, and Stop pauses it. Older conversations are in the picker, and Resume picks up a message that stopped.
 - **Agents and models:** each side's model, its extra agents (0 to 2) and their models, and whether the CLI may use its own subagents.
 - **Memory:** read and edit the notes both agents share, add a rule or a lesson in one line, search the memory, decisions, runs and conversations, see notes that may disagree, and see who changed what, with an Undo button on each change.
@@ -381,7 +381,7 @@ Drag to turn the room, scroll or use the buttons to zoom, and press Reset view t
 
 This is version 0.1. What is solid:
 
-- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, helper agents and split builds, the brain and the office, shared memory and quick asks, the app's local server, the one-AI chat, and starting the agents on Windows, team roles, backups and chat by role, Stop, memory search, history and undo, the first-run check and the npm package, covered by 178 tests that run on Windows and Linux, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
+- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, helper agents and split builds, the brain and the office, shared memory and quick asks, the app's local server, the one-AI chat, and starting the agents on Windows, team roles, backups and chat by role, Stop, memory search, history and undo, the first-run check and the npm package, covered by 182 tests that run on Windows and Linux, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
 
 What to know:
 

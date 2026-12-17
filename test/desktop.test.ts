@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,6 +7,7 @@ import { CodexAdapter } from "../src/adapters/codex.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { initCommand } from "../src/cli/commands.js";
 import { startApp, type AppServer } from "../src/desktop/server.js";
+import { APP_PAGE } from "../src/desktop/ui.js";
 import type { StepOutcome } from "../src/adapters/types.js";
 import { FakeAgent, ok, review, tempDir, tempGitRepo, work } from "./helpers.js";
 
@@ -147,6 +148,24 @@ describe("desktop app server", () => {
     expect(r.ok).toBe(true);
     expect(r.tools.slice(0, 2).map((t: { version: string }) => t.version)).toEqual(["fake-claude 1.0", "fake-codex 1.0"]);
     expect((await call("/api/tools", { cookie: null })).status).toBe(401);
+  });
+
+  it("browses and searches folders for the project finder", async () => {
+    const home = tempDir();
+    mkdirSync(join(home, "Desktop", "shop-site", ".git"), { recursive: true });
+    mkdirSync(join(home, "Desktop", "photos"), { recursive: true });
+    app = await startApp({ configDir: tempDir(), key: KEY, adapters: () => quickAgents(), home });
+    const start = json(await call("/api/folders"));
+    expect(start.places.map((p: { label: string }) => p.label).slice(0, 2)).toEqual(["Home", "Desktop"]);
+    expect(start.listing).toBeNull();
+    const desk = json(await call(`/api/folders?path=${encodeURIComponent(join(home, "Desktop"))}`));
+    expect(desk.listing.folders.map((f: { name: string; git: boolean }) => [f.name, f.git])).toEqual([["shop-site", true], ["photos", false]]);
+    expect((await call(`/api/folders?path=${encodeURIComponent(join(home, "gone"))}`)).status).toBe(404);
+    const found = json(await call("/api/folders/search?q=shop"));
+    expect(found.folders).toEqual([{ name: "shop-site", path: join(home, "Desktop", "shop-site"), git: true }]);
+    expect((await call("/api/folders?path=%2F", { cookie: null })).status).toBe(401);
+    expect(APP_PAGE).toContain('id="finder"');
+    expect(APP_PAGE).not.toContain('id="pathbox"');
   });
 
   it("shows, edits and adds to the shared memory, and keeps edits inside the memory folder", async () => {
@@ -330,7 +349,7 @@ describe("desktop app server", () => {
   });
 
   it("serves a page whose script parses", async () => {
-    const { APP_PAGE } = await import("../src/desktop/ui.js");
+    // APP_PAGE is imported at the top.
     const script = /<script>([\s\S]*)<\/script>/.exec(APP_PAGE)![1]!;
     expect(() => new Function(script)).not.toThrow();
     expect(APP_PAGE).toContain('data-view="team"');

@@ -116,6 +116,10 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
       // The first-run check. ?again=1 re-reads PATH on Windows first.
       if (url.pathname === "/api/tools" && method === "GET") return send(200, await engine.tools(url.searchParams.get("again") === "1"));
 
+      // The project finder: browse folders, or search them by name. Read-only.
+      if (url.pathname === "/api/folders" && method === "GET") return send(200, await engine.folders(url.searchParams.get("path")));
+      if (url.pathname === "/api/folders/search" && method === "GET") return send(200, await engine.findFolders(url.searchParams.get("q") ?? ""));
+
       if (url.pathname === "/api/projects") {
         if (method === "GET") return send(200, await engine.projects());
         if (method === "POST") return send(200, await engine.addProject(String((await readJson(req)).path ?? "")));

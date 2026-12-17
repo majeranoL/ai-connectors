@@ -10,6 +10,7 @@ import { Brain, stripFrontmatter } from "../core/brain.js";
 import { CLAUDE_ALIASES, CODEX_SHORT_NAMES } from "../core/models.js";
 import { teamFromAgents, teamNotes } from "../core/team.js";
 import { describeDisagreement } from "../core/memory.js";
+import { FolderError, folderPlaces, listFolder, searchFolders, type FolderEntry, type FolderListing, type FolderPlace } from "../core/folders.js";
 import { findTools, freshWindowsPath, type ToolStatus } from "../core/tools.js";
 import { checkModels, defaultRecipe, loadRecipe, Recipe, RECIPE_FILE, RecipeError, recipeToYaml } from "../core/recipe.js";
 import { chatTurn, rememberRequest } from "../core/chat.js";
@@ -97,6 +98,8 @@ export interface EngineOptions {
   /** Runs git and PowerShell for the first-run check; a stand-in for tests. */
   exec?: Exec;
   platform?: NodeJS.Platform;
+  /** The folder the project finder starts from; a stand-in for tests. */
+  home?: string;
 }
 
 const MEMORY_FILE = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,80}\.md$/;
@@ -281,6 +284,25 @@ export class AppEngine {
     const recipe = await loadRecipe(p.path).catch(() => null);
     const ok = await doctorCommand(p.path, (l) => lines.push(l), recipe ? this.adaptersFor(recipe) : undefined, { live });
     return { ok, lines };
+  }
+
+  /** The project finder: the places to start from, and the folders inside one folder. */
+  async folders(path?: string | null): Promise<{ places: FolderPlace[]; listing: FolderListing | null }> {
+    const opts = { home: this.opts.home, platform: this.opts.platform };
+    const places = folderPlaces(opts);
+    if (!path) return { places, listing: null };
+    try {
+      return { places, listing: await listFolder(path) };
+    } catch (err) {
+      if (err instanceof FolderError) throw new AppError(err.message, 404);
+      throw err;
+    }
+  }
+
+  /** Folders under the home folder whose name contains the words typed. */
+  async findFolders(query: string): Promise<{ folders: FolderEntry[] }> {
+    if (query.trim().length > 200) throw new AppError("That search is too long.");
+    return { folders: await searchFolders(query, { home: this.opts.home }) };
   }
 
   /**
