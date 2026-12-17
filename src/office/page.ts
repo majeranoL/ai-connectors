@@ -105,6 +105,7 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   .desks .dot.working { background: var(--ok); } .desks .dot.out { background: var(--bad); } .desks .dot.done { background: #7ad67a; }
   .desks .dot.ask { background: #ffb52e; box-shadow: 0 0 6px #ffb52e; }
   .desks .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .desks .nm .tt { color: var(--muted); font-weight: 400; }
   .desks .st { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 150px; }
   .pc { font-weight: 700; } .pc.ok { color: var(--ok); } .pc.warn { color: var(--warn); } .pc.high { color: var(--bad); }
   .mb { height: 5px; background: #26333d; border-radius: 3px; margin: 3px 0 2px; overflow: hidden; }
@@ -539,9 +540,9 @@ ${OFFICE_SCENE}
       var u = (data.usage || []).filter(function (v) { return v.agent === a; })[0];
       var cfg = s.recipe.agents[a] || {}, w = id === a ? 1 : Number(id.split("#")[1]);
       var model = w > 1 ? ((cfg.helperModels || [])[w - 2] || cfg.model) : cfg.model;
-      var role = null, own = w === 1 ? cfg : null;
-      if (s.recipe.team) { model = teamDesks[id] ? teamDesks[id].model : null; role = rolesOf(teamDesks[id], s.recipe.team); own = teamDesks[id] || null; }
-      return { name: label(a, w), state: state, doing: doing, say: say, model: prettyModel(a, model), role: role,
+      var role = null, title = null, own = w === 1 ? cfg : null;
+      if (s.recipe.team) { model = teamDesks[id] ? teamDesks[id].model : null; role = rolesOf(teamDesks[id], s.recipe.team); own = teamDesks[id] || null; title = own && own.title ? own.title : null; }
+      return { name: label(a, w), state: state, doing: doing, say: say, model: prettyModel(a, model), role: role, title: title,
         skills: own && own.skills ? own.skills : [], about: own && own.about ? own.about : null, git: !!(own && own.git), percent: u && u.percent != null ? u.percent : null, level: u ? u.level : "unknown" };
     }
     // One desk per team member (or per helper without a team).
@@ -624,7 +625,7 @@ ${OFFICE_SCENE}
       var st = view.agents[id], pct = st.percent == null ? "" : " · " + Math.round(st.percent) + "%";
       return '<li tabindex="0" role="button" data-id="' + esc(id) + '"' + (id === deskId ? ' aria-current="true"' : "") + ">" +
         '<span class="dot ' + esc(id === askId ? "ask" : st.state) + '"></span>' +
-        '<span class="nm who ' + esc(id.split("#")[0]) + '">' + esc(st.name) + "</span>" +
+        '<span class="nm who ' + esc(id.split("#")[0]) + '">' + esc(st.name) + (st.title && st.title.toLowerCase() !== st.name.toLowerCase() ? '<span class="tt"> · ' + esc(st.title) + "</span>" : "") + "</span>" +
         '<span class="st">' + esc(id === askId ? "Needs you" : (STATE_WORD[st.state] || st.state) + pct) + "</span></li>";
     }).join("");
   }
@@ -654,7 +655,7 @@ ${OFFICE_SCENE}
       '<div class="sub">' + esc([a === "claude" ? "Claude Code" : "Codex", st.model, st.percent == null ? null : Math.round(st.percent) + "% of usage"].filter(Boolean).join(" · ")) + "</div>" +
       (deskId === askId && d.waiting ? '<div class="ask">' + esc(d.waiting.text) + "</div>" : "") +
       "<h4>Now</h4><div class=\"now\">" + esc(now) + "</div>";
-    if (st.role || st.git) html += "<h4>Job</h4><div class=\"now\">" + esc([st.role, st.git ? "handles git (writes the commit message when you keep changes)" : null].filter(Boolean).join("; ")) + "</div>";
+    if (st.title || st.role || st.git) html += "<h4>Job</h4><div class=\"now\">" + esc([st.title, st.role, st.git ? "handles git (writes the commit message when you keep changes)" : null].filter(Boolean).join("; ")) + "</div>";
     if (st.about) html += "<h4>What it does</h4><div class=\"now\">" + esc(st.about) + "</div>";
     html += "<h4>Skills</h4>" + (st.skills && st.skills.length ? '<div class="chips">' + st.skills.map(function (k) { return "<span>" + esc(k) + "</span>"; }).join("") + "</div>" : '<div class="now">None given.</div>');
     html += "<h4>Files it changed</h4>" + (fileList.length ? "<ul>" + fileList.slice(0, 30).map(function (f) { return "<li><code>" + esc(f) + "</code></li>"; }).join("") + (fileList.length > 30 ? "<li>and " + (fileList.length - 30) + " more</li>" : "") + "</ul>" : '<div class="now">None yet.</div>');

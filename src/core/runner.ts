@@ -17,6 +17,7 @@ import {
 import { agentLabel, buildPrompt, type Profile, type PromptContext } from "./prompts.js";
 import { findSkills, skillsForPrompt, type Skill } from "./skills.js";
 import type { Phase, Recipe, TeamRole } from "./recipe.js";
+import { assignParts } from "./presets.js";
 import { BACKUP_WORDS, deskModelFor, deskName, isReviewed, membersFor, pickMember, ROLE_WORDS, roleFor, type TeamDesk } from "./team.js";
 import {
   jsonSchemaFor,
@@ -382,6 +383,18 @@ export class Runner {
     return n;
   }
 
+  /** With a team: the coders who would share the next build, with their job titles, so the plan can name an owner for each part. */
+  private splitCoders(state: RunState): Array<{ name: string; title: string | null; focus: string[] }> | null {
+    const team = state.recipe.team;
+    if (!team) return null;
+    const desks = this.crew(state, "code", true)?.desks ?? [];
+    return desks.map((d) => {
+      const name = this.label(state, d);
+      const m = team.members.find((x) => x.name === name);
+      return { name, title: m?.title ?? null, focus: m?.focus ?? [] };
+    });
+  }
+
   /** How many agents the next build phase can be split across, for the plan's parts. */
   private splitInto(state: RunState): number | null {
     const build = state.recipe.phases.slice(state.phaseIndex + 1).find((p) => p.kind === "build");
@@ -437,7 +450,8 @@ export class Runner {
     const own = member ?? state.recipe.agents[agent];
     const picked = own.skills ?? [];
     const about = own.about ?? null;
-    if (!about && !picked.length) return null;
+    const title = member?.title ?? null;
+    if (!about && !picked.length && !title) return null;
     if (picked.length && !this.skillCache) {
       try {
         this.skillCache = findSkills(this.opts.repoDir, this.opts.home);
@@ -446,7 +460,7 @@ export class Runner {
       }
     }
     const { skills, missing } = picked.length ? skillsForPrompt(picked, this.skillCache ?? []) : { skills: [], missing: [] };
-    return { about, skills, missing };
+    return { title, about, skills, missing };
   }
 
   /** One agent at one desk does one step: call the CLI, keep its session, count usage, retry once on a bad answer. */
@@ -483,6 +497,7 @@ export class Runner {
         worker: desk.worker,
         subagents: state.recipe.agents[agent].subagents === true,
         splitInto: phase.kind === "plan" && !isReview ? this.splitInto(state) : null,
+        ...(phase.kind === "plan" && !isReview && state.recipe.team ? { splitCoders: this.splitCoders(state) } : {}),
         profile: this.profileFor(state, agent, desk.name),
         ...desk.extra,
       });
@@ -946,21 +961,31 @@ export class Runner {
       if (!pick || pick.agent !== lead) return null;
       seats = Array.from({ length: helpers + 1 }, (_, i) => ({ agent: lead, worker: i + 1 }));
     }
-    const leadSeat = seats[0]!;
     const named = (s: Seat) => (team ? { name: this.label(state, s) } : {});
 
-    const workers = Math.min(parts.length, seats.length);
+    // Each part goes to the coder the plan named, else the one whose job fits it, else whoever is free.
+    const members = state.recipe.team?.members ?? [];
+    const coders = seats.map((s) => {
+      const m = team ? members.find((x) => x.name === this.label(state, s)) : undefined;
+      return { name: team ? this.label(state, s) : null, title: m?.title ?? null, focus: m?.focus ?? [] };
+    });
+    const owners = assignParts(parts, coders);
     const shares: Array<{ n: number; seat: Seat; part: Part }> = [];
-    for (let i = 0; i < workers; i++) shares.push({ n: i + 1, seat: seats[i]!, part: parts[i]! });
-    // More parts than desks: the lead takes the rest too.
-    for (const extra of parts.slice(workers)) {
-      const mine = shares[0]!.part;
-      shares[0]!.part = {
-        title: `${mine.title} + ${extra.title}`,
-        brief: `${mine.brief}\n\n${extra.title}: ${extra.brief}`,
-        files: [...mine.files, ...extra.files],
-      };
-    }
+    seats.forEach((seat, c) => {
+      const mine = parts.filter((_, p) => owners[p] === c);
+      if (!mine.length) return;
+      // A coder with more than one part builds them together.
+      const part = mine.reduce((a, b) => ({
+        title: `${a.title} + ${b.title}`,
+        brief: `${a.brief}\n\n${b.title}: ${b.brief}`,
+        files: [...a.files, ...b.files],
+        owner: a.owner ?? null,
+      }));
+      shares.push({ n: shares.length + 1, seat, part });
+    });
+    if (shares.length < 2) return null;
+    // Whoever builds first works in place; the others work in their own copies.
+    const leadSeat = shares[0]!.seat;
     await this.emit(state, {
       type: "split",
       agent: leadSeat.agent,

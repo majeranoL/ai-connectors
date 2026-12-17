@@ -13,6 +13,7 @@ import { gitRoot, hasCommits } from "../core/git.js";
 import { installSteps } from "../core/tools.js";
 import { findSkills, skillDirs } from "../core/skills.js";
 import { pushBranch, pushStatus } from "../core/gitops.js";
+import { softwareTeam } from "../core/presets.js";
 import { checkModels, defaultRecipe, loadRecipe, parseRecipe, RECIPE_FILE, RecipeError, recipeToYaml, type Recipe, type Team, type TeamMember, type TeamRole } from "../core/recipe.js";
 import { BACKUP_WORDS, describeTeam, deskName, membersFor, phasesForTeam, teamDesks, teamFromAgents, teamNotes, withoutTeam } from "../core/team.js";
 import { deskModel, isKnownModel, modelLabel } from "../core/models.js";
@@ -674,7 +675,7 @@ function parseMember(spec: string): TeamMember {
     throw new RecipeError(`"${spec}" should read name:cli:model:roles, like "Opus planner:claude:opus:plan,review".`);
   }
   const [name, cli, model, roles] = bits as [string, string, string, string];
-  return { name: name.trim(), cli: parseCli(cli.trim()), model: model.trim() === "default" || !model.trim() ? null : model.trim(), roles: parseRoles(roles), skills: [], about: null };
+  return { name: name.trim(), cli: parseCli(cli.trim()), model: model.trim() === "default" || !model.trim() ? null : model.trim(), roles: parseRoles(roles), title: null, focus: [], skills: [], about: null };
 }
 
 function findMember(team: Team, name: string | undefined): TeamMember {
@@ -703,7 +704,7 @@ export async function teamCommand(
   cwd: string,
   action: string | undefined,
   args: string[],
-  opts: { cli?: string; model?: string; roles?: string; skills?: string; about?: string },
+  opts: { cli?: string; model?: string; roles?: string; skills?: string; about?: string; title?: string },
   print: Print,
 ): Promise<void> {
   const repoDir = await repoDirFor(cwd);
@@ -758,6 +759,8 @@ export async function teamCommand(
         if (!name) throw new RecipeError('Name the new member: ai-connectors team add "Opus planner" --cli claude --model opus --roles plan,review');
         team.members.push({
           name,
+          title: opts.title?.trim().slice(0, 40) || null,
+          focus: [],
           cli: parseCli(opts.cli),
           model: !opts.model || opts.model === "default" ? null : opts.model,
           roles: parseRoles(opts.roles),
@@ -800,6 +803,30 @@ export async function teamCommand(
         return `${m.name} now has ${m.skills.length ? `these skills: ${m.skills.join(", ")}` : "no skills"}.` +
           (unknown.length ? ` Not found on this computer yet: ${unknown.join(", ")}. See \`ai-connectors skills\`.` : "");
       });
+    case "title":
+      return done((r) => {
+        const m = findMember(needTeam(r), args.slice(0, -1).join(" "));
+        const text = args.at(-1)?.trim();
+        if (!text) throw new RecipeError('Say the member and its job title: ai-connectors team title "Frontend" "Frontend developer" (or none)');
+        m.title = text === "none" ? null : text.slice(0, 40);
+        return m.title ? `${m.name} is now the ${m.title}. Work that fits that job goes to ${m.name} first.` : `Cleared ${m.name}'s job title.`;
+      });
+    case "preset": {
+      const which = (args[0] ?? "").toLowerCase();
+      if (which !== "software") throw new RecipeError("The preset is called software: ai-connectors team preset software");
+      return done((r) => {
+        const preset = softwareTeam(findSkills(repoDir));
+        r.team = preset.team;
+        r.phases = phasesForTeam(r.phases);
+        const lines = preset.team.members.map((m) => {
+          const s = preset.suggestions[m.name] ?? [];
+          const on = s.filter((x) => x.ticked).map((x) => x.name);
+          const missing = s.filter((x) => !x.installed).map((x) => x.name);
+          return `  ${m.name} (${m.title}): ${on.length ? on.join(", ") : "no skills found on this computer"}${missing.length ? `; not on this computer: ${missing.join(", ")}` : ""}`;
+        });
+        return ["Saved the software team: a project manager, frontend and backend developers, a UI/UX designer, QA and DevOps.", "Skills each one uses (change them with: ai-connectors team skills <member> <names>):", ...lines].join("\n");
+      });
+    }
     case "about":
       return done((r) => {
         const m = findMember(needTeam(r), args.slice(0, -1).join(" "));

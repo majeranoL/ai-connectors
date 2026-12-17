@@ -3,7 +3,7 @@ import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentAdapter, StepOutcome, StepRequest } from "../src/adapters/types.js";
-import type { AgentName, ReviewReport, WorkReport } from "../src/core/schemas.js";
+import type { AgentName, Part, ReviewReport, WorkReport } from "../src/core/schemas.js";
 import type { LimitReading } from "../src/core/usage.js";
 
 export function tempDir(prefix = "ai-connectors-test-"): string {
@@ -23,18 +23,19 @@ export function tempGitRepo(): string {
   return dir;
 }
 
-export function work(partial: Partial<WorkReport> = {}): WorkReport {
+export function work(partial: Partial<Omit<WorkReport, "parts">> & { parts?: Part[] | null } = {}): WorkReport {
+  const { parts, ...rest } = partial;
   return {
     summary: "Did the work.",
     plan: null,
-    parts: null,
     decisions: [],
     filesChanged: [],
     tests: { command: null, passed: null },
     openQuestions: [],
     next: "Review it.",
     lessons: [],
-    ...partial,
+    ...rest,
+    parts: parts ? parts.map((p) => ({ owner: null, ...p })) : null,
   };
 }
 

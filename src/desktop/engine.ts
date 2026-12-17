@@ -10,6 +10,7 @@ import { Brain, stripFrontmatter } from "../core/brain.js";
 import { CLAUDE_ALIASES, CODEX_SHORT_NAMES, EFFORTS, MODEL_CATALOG } from "../core/models.js";
 import { teamFromAgents, teamNotes } from "../core/team.js";
 import { findSkills } from "../core/skills.js";
+import { softwareTeam } from "../core/presets.js";
 import { describeDisagreement } from "../core/memory.js";
 import { FolderError, folderPlaces, listFolder, searchFolders, type FolderEntry, type FolderListing, type FolderPlace } from "../core/folders.js";
 import { findTools, freshWindowsPath, type ToolStatus } from "../core/tools.js";
@@ -225,6 +226,7 @@ export class AppEngine {
     const p = await this.project(id);
     const recipe = await loadRecipe(p.path);
     const brain = new Brain(p.path, recipe.brain);
+    const skills = safeSkills(p.path, this.opts.home);
     return {
       recipe,
       fromFile: existsSync(join(p.path, RECIPE_FILE)),
@@ -234,7 +236,9 @@ export class AppEngine {
       teamNotes: recipe.team ? teamNotes(recipe) : [],
       fromAgents: teamFromAgents(recipe),
       // Skills on this computer that the agents and members can be given.
-      skills: safeSkills(p.path, this.opts.home),
+      skills,
+      // Ready-made teams, with the skills found here ticked. Nothing is saved until you press Save.
+      presets: { software: softwareTeam(skills) },
       models: { claude: [...CLAUDE_ALIASES], codex: Object.keys(CODEX_SHORT_NAMES), catalog: MODEL_CATALOG, efforts: EFFORTS },
     };
   }

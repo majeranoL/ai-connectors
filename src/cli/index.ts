@@ -207,13 +207,14 @@ program
 program
   .command("team")
   .description("Choose who plans, codes, reviews and answers, and on which CLI and model")
-  .argument("[action]", "list, set, add, remove, model, roles, skills, about, git, lead, merge, max, backup, from-agents or off")
+  .argument("[action]", "list, set, add, remove, model, roles, title, skills, about, git, lead, merge, max, backup, preset, from-agents or off")
   .argument("[args...]", "members as name:cli:model:roles for set; a member's name for the others")
   .option("--cli <cli>", "With add: claude or codex")
   .option("--model <name>", "With add: the member's model, e.g. opus, haiku, astra or luna")
   .option("--roles <roles>", "With add: plan, code, review and/or answer, separated by commas")
   .option("--skills <names>", "With add: skills this member uses, separated by commas (see `ai-connectors skills`)")
   .option("--about <text>", "With add: what this member does and may do, in your own words")
+  .option("--title <title>", 'With add: its job title, like "Frontend developer"; work that fits the job goes to it first')
   .addHelpText(
     "after",
     [
@@ -221,6 +222,8 @@ program
       "Examples:",
       '  ai-connectors team set "Opus coder:claude:opus:code" "Opus planner:claude:opus:plan,review" "Astra:codex:astra:plan,review"',
       '  ai-connectors team add "Luna reviewer" --cli codex --model luna --roles review',
+      '  ai-connectors team preset software   (a project manager, frontend, backend, designer, QA and DevOps)',
+      '  ai-connectors team title "Frontend" "Frontend developer"   (frontend work goes to Frontend first)',
       '  ai-connectors team lead "Opus planner"',
       '  ai-connectors team skills "Opus planner" db-migrations,review-checklist   (see: ai-connectors skills)',
       '  ai-connectors team about "Opus planner" "Plans the database work. Leaves the payment code alone."',
@@ -232,7 +235,7 @@ program
       "  ai-connectors team off",
     ].join("\n"),
   )
-  .action(async (action: string | undefined, args: string[], opts: { cli?: string; model?: string; roles?: string; skills?: string; about?: string }) => {
+  .action(async (action: string | undefined, args: string[], opts: { cli?: string; model?: string; roles?: string; skills?: string; about?: string; title?: string }) => {
     await teamCommand(process.cwd(), action, args, opts, print);
   });
 

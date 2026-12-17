@@ -31,10 +31,35 @@ export function skillDirs(repoDir: string, home = homedir()): Array<{ dir: strin
   ];
 }
 
+/**
+ * Skills that come with Claude Code plugins you installed, like superpowers:
+ * ~/.claude/plugins/cache/<marketplace>/<plugin>/<version>/skills. The newest version of each plugin counts.
+ */
+export function pluginSkillDirs(home = homedir()): Array<{ dir: string; from: string }> {
+  const cache = join(home, ".claude", "plugins", "cache");
+  const out: Array<{ dir: string; from: string }> = [];
+  const list = (dir: string) => {
+    try {
+      return readdirSync(dir).filter((n) => !n.startsWith("."));
+    } catch {
+      return [];
+    }
+  };
+  for (const market of list(cache).sort()) {
+    for (const plugin of list(join(cache, market)).sort()) {
+      const versions = list(join(cache, market, plugin)).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+      const newest = versions.find((v) => existsSync(join(cache, market, plugin, v, "skills")));
+      if (newest) out.push({ dir: join(cache, market, plugin, newest, "skills"), from: `your Claude Code plugin ${plugin}` });
+      if (out.length >= 40) return out;
+    }
+  }
+  return out;
+}
+
 /** Every skill on this computer that the project can use. A name found twice keeps the project's own. */
 export function findSkills(repoDir: string, home = homedir()): Skill[] {
   const seen = new Map<string, Skill>();
-  for (const { dir, from } of skillDirs(repoDir, home)) {
+  for (const { dir, from } of [...skillDirs(repoDir, home), ...pluginSkillDirs(home)]) {
     let names: string[];
     try {
       names = readdirSync(dir);

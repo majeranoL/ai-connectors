@@ -1,5 +1,6 @@
 import type { ChatSettings, Recipe, Team, TeamMember, TeamRole } from "./recipe.js";
 import { BACKUP_WORDS, backupFor, membersFor, pickMember, ROLE_WORDS, teamDesks, withoutTeam, type TeamDesk } from "./team.js";
+import { bestFit, focusScore, focusWords } from "./presets.js";
 import { AGENTS, type AgentName, otherAgent } from "./schemas.js";
 import { liveWindows, type LimitReading } from "./usage.js";
 
@@ -175,6 +176,15 @@ function teamRoute(team: Team, t: TeamRouteInput): Route {
     else why.push(`nobody in the team uses ${t.pinned === "claude" ? "Claude Code" : "Codex"}`);
   }
   if (!desk) {
+    // Job titles: frontend work goes to the frontend developer, if more than one member has the role.
+    const ready = membersFor(team, role).filter((d) => !out(d.agent) && !t.over(d.agent));
+    const fit = ready.length > 1 ? bestFit(ready, t.text) : null;
+    if (fit) {
+      desk = fit.desk;
+      why.push(`it's about ${fit.matched.slice(0, 3).join(", ")}, which is ${desk.name}'s job${desk.title && desk.title.toLowerCase() !== desk.name.toLowerCase() ? ` as ${desk.title}` : ""}`);
+    }
+  }
+  if (!desk) {
     const pick = pickMember(team, role, { out, near: t.over, swap: t.swap });
     const holders = membersFor(team, role);
     desk = pick?.desk ?? holders[0] ?? teamDesks(team)[0]!;
@@ -196,7 +206,10 @@ function teamRoute(team: Team, t: TeamRouteInput): Route {
     const coder = desk;
     // A member on the other CLI first: a second AI catches more than a second look from the same one.
     const all = membersFor(team, "review").filter((d) => d.name !== coder.name);
-    const others = [...all.filter((d) => d.agent !== coder.agent), ...all.filter((d) => d.agent === coder.agent)];
+    // Within that, the reviewer whose job fits the change looks first.
+    const fits = (d: TeamDesk) => focusScore(focusWords(d.title, d.focus), t.text);
+    const byFit = (list: TeamDesk[]) => list.map((d, i) => ({ d, i, f: fits(d) })).sort((a, b) => b.f - a.f || a.i - b.i).map((x) => x.d);
+    const others = [...byFit(all.filter((d) => d.agent !== coder.agent)), ...byFit(all.filter((d) => d.agent === coder.agent))];
     let check = others.find((d) => !t.over(d.agent)) ?? null;
     const backup = backupFor(team, "review");
     if (!check && t.swap && backup && backup.name !== coder.name && !t.over(backup.agent)) check = backup;

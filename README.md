@@ -243,15 +243,32 @@ How a run uses the team:
 
 - **Plan.** Every planner writes its own plan at the same time. Then the lead planner reads all of them and merges them into one, saying which disagreements it settled. With `mergePlans: pick` the run waits instead, and you choose: `ai-connectors resume <run> --pick 2`, or the plan cards in the app. Leave out `--pick` to have them merged after all. Every planner's own plan is kept with the run.
 - **Review.** Everyone with the review role checks the work at the same time, each with a focus, and their findings are merged.
-- **Build.** The first coder builds. With two or more coders, the plan is split into parts and each coder builds one, on whichever CLI it runs on, as with helpers below.
-- **Chat.** Questions go to the first member with the answer role, changes to the first coder, and a reviewer checks the change, preferring one on the other CLI. `@Name` picks a member.
+- **Build.** The first coder builds. With two or more coders, the plan is split into parts and each coder builds one, on whichever CLI it runs on, as with helpers below. The planner names an owner for each part from the coders' job titles, so the frontend developer gets the page and the backend developer the API.
+- **Chat.** Questions go to the first member with the answer role, changes to the first coder, and a reviewer checks the change, preferring one on the other CLI. With job titles, the member whose job fits the message takes it first: "fix the button CSS" goes to the frontend developer, "add an API endpoint" to the backend developer, and the reviewer whose job fits (DevOps for a CI change) looks first. `@Name` picks a member.
 - **Limits.** A member whose CLI is near or at its limit sits out, and the next member with the role takes over. When everyone with a role is low, the role's backup takes it (for example, if the Opus planner is out, Astra plans). With no backup, anyone in the team with usage left stands in. All of this needs `swapOnLimit` on. Members on one CLI share that account's usage, so a backup helps most on the other CLI; `doctor` says so when it doesn't.
 
-The `team` command: `list`, `set`, `add "<name>" --cli codex --model luna --roles review` (with `--skills a,b` and `--about "..."` if you like), `remove`, `model`, `roles`, `skills "<name>" a,b` (or `none`), `about "<name>" "what it does"`, `git "<name>"` (or `none`: who writes commit messages), `lead`, `merge auto|pick`, `max <n>`, `backup plan "Astra"` (or `backup plan none`), `from-agents` (turns today's Claude, Codex and helpers into an equal team) and `off`. The app has a Team page with the same choices. `doctor` lists the team and warns about gaps, like nobody reviewing.
+The `team` command: `list`, `set`, `add "<name>" --cli codex --model luna --roles review` (with `--skills a,b` and `--about "..."` if you like), `remove`, `model`, `roles`, `skills "<name>" a,b` (or `none`), `about "<name>" "what it does"`, `title "<name>" "Frontend developer"` (or `none`), `preset software`, `git "<name>"` (or `none`: who writes commit messages), `lead`, `merge auto|pick`, `max <n>`, `backup plan "Astra"` (or `backup plan none`), `from-agents` (turns today's Claude, Codex and helpers into an equal team) and `off`. The app has a Team page with the same choices. `doctor` lists the team and warns about gaps, like nobody reviewing.
+
+### Job titles and the software team preset
+
+A member can have a job title, like "Frontend developer", and extra words for what it works on, like `payments` or `src/admin`. Titles steer the work as above: each title brings its own words (a frontend developer knows CSS, components and pages are its job; a backend developer knows APIs, databases and migrations), and your words add to them. In `ai-connectors.yaml` they're `title:` and `focus:` on a member.
+
+**Use the software team preset** on the Team page (or `ai-connectors team preset software`) fills in six members:
+
+| Member | Job title | CLI and model | Roles | Skills it suggests |
+| --- | --- | --- | --- | --- |
+| PM | Project manager | Claude, Opus, high effort | plans (lead planner), answers | brainstorming, writing-plans; caveman offered |
+| Frontend | Frontend developer | Claude, Sonnet, high effort | codes, answers | test-driven-development, systematic-debugging, frontend-design |
+| Backend | Backend developer | Codex, Astra, high effort | codes, answers | test-driven-development, systematic-debugging |
+| Designer | UI/UX designer | Claude, Opus | plans, reviews | brainstorming, frontend-design |
+| QA | QA engineer | Codex, Sol | reviews | verification-before-completion, requesting-code-review, systematic-debugging; caveman offered |
+| DevOps | DevOps engineer | Codex, Luna | reviews, handles git | finishing-a-development-branch, using-git-worktrees, caveman |
+
+A skill is ticked only if it's on your computer. The preset also reads the description of every other skill it finds and adds up to three that fit each job, like a design skill under another name for the designer, or a short-answers skill for DevOps. Before anything is saved, the page shows each member's suggestions: ticked, offered, matched by description, or not installed. Untick what you don't want, change anything else, then press **Save team**, or **Put my team back**.
 
 ### Skills and what each one does
 
-Every member (or, without a team, Claude and Codex) can have its own skills and a line, in your words, on what it does and may do. A skill is a folder with a `SKILL.md` file, the same format Claude Code and Codex use. ai-connectors looks in the project's `.claude/skills`, `.codex/skills` and `.agents/skills`, then in the same folders under your home folder (`~/.claude/skills` and so on); a name found in the project wins. `ai-connectors skills` lists what it found.
+Every member (or, without a team, Claude and Codex) can have its own skills and a line, in your words, on what it does and may do. A skill is a folder with a `SKILL.md` file, the same format Claude Code and Codex use. ai-connectors looks in the project's `.claude/skills`, `.codex/skills` and `.agents/skills`, then in the same folders under your home folder (`~/.claude/skills` and so on), then in the Claude Code plugins you installed (like superpowers); a name found in the project wins. `ai-connectors skills` lists what it found.
 
 Before each step, a member gets the instructions of the skills you picked for it (up to 6,000 characters each and 16,000 in all; the rest stays in the file, and the prompt says where) and your line on what it does, with a note to stay within it. Skills work the same on either CLI, because they go into the prompt rather than relying on each CLI's own skill loader. The other members don't see them. `Team.md` in the brain lists everyone with their model, roles, skills and what they do, and the office shows the skills and that line on each desk.
 
@@ -268,7 +285,7 @@ team:
       about: Plans the database work. Leaves the payment code alone.
 ```
 
-Each member is its own session, so a team of five uses your plan limits like five sessions. `ai-connectors status` shows each desk's steps and spend for the run. The office gives every member a desk of its own, up to twelve, labelled with its role and model. Without a `team`, everything below works as before.
+Each member is its own session, so a team of five uses your plan limits like five sessions. `ai-connectors status` shows each desk's steps and spend for the run. The office gives every member a desk of its own, up to twelve, labelled with its job title (or its roles) and model. Without a `team`, everything below works as before.
 
 ## More agents per side
 
@@ -416,7 +433,7 @@ Drag to turn the room, scroll or use the buttons to zoom, and press Reset view t
 
 This is version 0.1. What is solid:
 
-- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, helper agents and split builds, the brain and the office, shared memory and quick asks, the app's local server, the one-AI chat, and starting the agents on Windows, team roles, backups and chat by role, Stop, memory search, history and undo, the first-run check and the npm package, plan approval and keeping or throwing away a run's changes, skills and what each member does, commit messages and pushing to GitHub, the office's clickable desks, notices, walks to the brain and replay, covered by 223 tests that run on Windows and Linux, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
+- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, helper agents and split builds, the brain and the office, shared memory and quick asks, the app's local server, the one-AI chat, and starting the agents on Windows, team roles, backups and chat by role, Stop, memory search, history and undo, the first-run check and the npm package, plan approval and keeping or throwing away a run's changes, skills and what each member does, job titles and the software team preset, commit messages and pushing to GitHub, the office's clickable desks, notices, walks to the brain and replay, covered by 239 tests that run on Windows and Linux, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
 
 What to know:
 

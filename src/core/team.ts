@@ -10,6 +10,10 @@ export interface TeamDesk {
   name: string;
   model: string | null;
   roles: TeamRole[];
+  /** Job title, like "Frontend developer", or null. */
+  title: string | null;
+  /** More words for what it works on. */
+  focus: string[];
 }
 
 export const ROLE_WORDS: Record<TeamRole, string> = { plan: "plans", code: "writes code", review: "reviews", answer: "answers questions" };
@@ -20,7 +24,15 @@ const KIND_ROLE: Record<Phase["kind"], TeamRole> = { plan: "plan", build: "code"
 
 export function teamDesks(team: Team): TeamDesk[] {
   const count: Record<AgentName, number> = { claude: 0, codex: 0 };
-  return team.members.map((m) => ({ agent: m.cli, worker: ++count[m.cli], name: m.name, model: m.model, roles: [...m.roles] }));
+  return team.members.map((m) => ({
+    agent: m.cli,
+    worker: ++count[m.cli],
+    name: m.name,
+    model: m.model,
+    roles: [...m.roles],
+    title: m.title ?? null,
+    focus: [...(m.focus ?? [])],
+  }));
 }
 
 /** The role a step needs: reviews need reviewers; plan, build and answer steps need planners, coders and answerers. */
@@ -75,12 +87,12 @@ export function teamFromAgents(recipe: Recipe): Team {
     if (!roles.size) continue;
     const a = recipe.agents[agent];
     const name = agentLabel(agent);
-    members.push({ name, cli: agent, model: a.model, roles: [...roles], skills: [...a.skills], about: a.about });
+    members.push({ name, title: null, focus: [], cli: agent, model: a.model, roles: [...roles], skills: [...a.skills], about: a.about });
     if (roles.has("plan") && !leadPlanner) leadPlanner = name;
     const helperRoles = [...roles].filter((r) => r === "review" || r === "code");
     if (!helperRoles.length) continue;
     for (let w = 2; w <= 1 + a.helpers; w++) {
-      members.push({ name: agentLabel(agent, w), cli: agent, model: deskModel(a, w), roles: helperRoles, skills: [...a.skills], about: a.about });
+      members.push({ name: agentLabel(agent, w), title: null, focus: [], cli: agent, model: deskModel(a, w), roles: helperRoles, skills: [...a.skills], about: a.about });
     }
   }
   return { members, leadPlanner, mergePlans: "auto", maxAtOnce: 4, backups: {} };
@@ -161,7 +173,7 @@ export function describeTeam(team: Team): string[] {
       if (backupFor(team, role)?.name === d.name) tags.push(`backup for ${BACKUP_WORDS[role]}`);
     }
     const shown = tags.filter(Boolean);
-    return `${d.name} (${cli}, ${modelLabel(d.agent, d.model)}): ${d.roles.map((r) => ROLE_WORDS[r]).join(", ")}${shown.length ? `; ${shown.join(", ")}` : ""}`;
+    return `${d.name}${d.title && d.title.toLowerCase() !== d.name.toLowerCase() ? `, ${d.title}` : ""} (${cli}, ${modelLabel(d.agent, d.model)}): ${d.roles.map((r) => ROLE_WORDS[r]).join(", ")}${shown.length ? `; ${shown.join(", ")}` : ""}`;
   });
 }
 

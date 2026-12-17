@@ -123,6 +123,10 @@ export const TeamMember = z
   .object({
     /** Shown in the office, the terminal and the app, like "Opus planner". */
     name: z.string().trim().min(1).max(40),
+    /** Job title, like "Frontend developer". It steers work: frontend work goes to the frontend developer. */
+    title: z.string().trim().max(40).nullable().default(null),
+    /** More words for what it works on, like "payments" or "src/admin". Work that mentions them goes to it first. */
+    focus: z.array(z.string().trim().min(1).max(40)).max(12).default([]),
     /** Which CLI runs it. */
     cli: AgentName,
     /** Passed to the CLI's --model. null uses the CLI's default. */
@@ -284,5 +288,18 @@ export function recipeToYaml(recipe: Recipe): string {
     "# With a team, every member with a role works on that role's steps at the same time.\n" +
     "# Each phase: an author does the work, a reviewer checks it, and the loop\n" +
     "# stops when no blocking findings are left or maxRounds is reached.\n";
-  return header + stringifyYaml(recipe);
+  // A member with no job title or extra words keeps the file as short as it was.
+  const tidy = recipe.team
+    ? {
+        ...recipe,
+        team: {
+          ...recipe.team,
+          members: recipe.team.members.map((m) => {
+            const { name, title, focus, ...rest } = m;
+            return { name, ...(title ? { title } : {}), ...(focus?.length ? { focus } : {}), ...rest };
+          }),
+        },
+      }
+    : recipe;
+  return header + stringifyYaml(tidy);
 }

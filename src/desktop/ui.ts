@@ -74,6 +74,18 @@ export const APP_PAGE = String.raw`<!doctype html>
   .skillpick .chip.gone { opacity: .7; text-decoration: line-through; }
   .skillpick .help { margin: 0; }
   tr.memmore td { padding-top: 0; border-top: none; }
+  .jobline { display: grid; grid-template-columns: minmax(160px, 1fr) minmax(200px, 2fr); gap: 8px; margin-top: 6px; }
+  .jobline label { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
+  .preset { background: #10232e; border: 1px solid #2c5970; border-radius: 10px; padding: 12px 14px; margin-bottom: 12px; }
+  .preset h3 { margin: 0 0 4px; font-size: 14px; }
+  .preset ul { list-style: none; margin: 8px 0 10px; padding: 0; display: grid; gap: 6px; }
+  .preset li { font-size: 12.5px; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+  .preset li b { min-width: 74px; }
+  .preset .job { color: var(--muted); margin-right: 4px; }
+  .preset .sg { border-radius: 999px; padding: 1px 8px; border: 1px solid var(--line); }
+  .preset .sg.on { border-color: #3d6b86; background: #163648; }
+  .preset .sg.off { color: var(--muted); }
+  .preset .sg.no { color: var(--muted); text-decoration: line-through; opacity: .75; }
   .side h2 .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
   .claude .dot { background: var(--claude); } .codex .dot { background: var(--codex); }
   table { border-collapse: collapse; width: 100%; }
@@ -294,12 +306,14 @@ export const APP_PAGE = String.raw`<!doctype html>
   <section id="view-team" class="view">
     <div class="card">
       <h2>Your team</h2>
-      <p class="help">Give each member a name, the CLI that runs it, a model and what it does. Under each one, say in your own words what it does and may do, and tick the skills it should use: both go into its instructions and into the vault. Everyone with a role works on that role's steps at the same time: planners each write a plan, then the lead planner merges them; reviewers each check the work; coders share a build that splits into parts.</p>
-      <div id="noteam" class="help" hidden>No team yet, so Claude and Codex share the work the classic way. Start from your current agents, or add members one by one.</div>
+      <p class="help">Give each member a name, the CLI that runs it, a model and what it does. Under each one, say in your own words what it does and may do, and tick the skills it should use: both go into its instructions and into the vault. Everyone with a role works on that role's steps at the same time: planners each write a plan, then the lead planner merges them; reviewers each check the work; coders share a build that splits into parts. A job title steers the work: frontend work goes to the frontend developer, backend work to the backend developer.</p>
+      <div id="noteam" class="help" hidden>No team yet, so Claude and Codex share the work the classic way. Start from the software team preset or your current agents, or add members one by one.</div>
+      <div id="presetinfo" class="preset" hidden></div>
       <table><thead><tr><th>Name</th><th>CLI</th><th>Model</th><th>Plans</th><th>Codes</th><th>Reviews</th><th>Answers</th><th></th></tr></thead><tbody id="members"></tbody></table>
       <div class="row" style="margin-top:10px">
         <button id="addmember" type="button">Add a member</button>
         <button id="fromagents" type="button">Start from my current agents</button>
+        <button id="presetsoftware" type="button">Use the software team preset</button>
       </div>
     </div>
     <div class="card">
@@ -1037,7 +1051,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     return '<div class="profile" id="' + esc(id) + '"><label class="gitpick"><input type="checkbox" data-k="git"' + (p && p.git ? " checked" : "") + "> Handles git: writes the commit message when you keep changes. Pushing to GitHub always waits for your press.</label>" +
       '<label>What it does and may do<textarea data-k="about" maxlength="600" placeholder="For example: Plans the database changes and writes the migrations. Leaves the payment code alone.">' + esc((p && p.about) || "") + "</textarea></label>" +
       '<div class="skillpick"><span class="lbl">Skills</span>' + (chips.length ? chips.join("") :
-        '<span class="help">No skills found yet. A skill is a folder with a SKILL.md file in ~/.claude/skills, ~/.codex/skills or this project\'s .claude/skills.</span>') + "</div></div>";
+        '<span class="help">No skills found yet. A skill is a folder with a SKILL.md file in ~/.claude/skills, ~/.codex/skills, ~/.agents/skills, this project\'s .claude/skills, or a Claude Code plugin you installed.</span>') + "</div></div>";
   }
   function readProfile(box) {
     if (!box) return { about: null, skills: [], git: false };
@@ -1148,14 +1162,20 @@ export const APP_PAGE = String.raw`<!doctype html>
       '<td data-k="modelcell">' + pickerHtml(cli, m.model, "member-model-" + i, "The CLI's default", "Model for " + (m.name || "this member")) + "</td>" +
       ROLES.map(function (r) { return '<td><input type="checkbox" data-role="' + r + '"' + (m.roles.indexOf(r) >= 0 ? " checked" : "") + ' aria-label="' + r + '"></td>'; }).join("") +
       '<td><button type="button" data-drop>Remove</button></td></tr>' +
-      '<tr class="memmore" data-more="' + i + '"><td colspan="8">' + profileHtml(m, "member-" + i) + "</td></tr>";
+      '<tr class="memmore" data-more="' + i + '"><td colspan="8"><div class="jobline">' +
+      '<label>Job title<input data-k="title" maxlength="40" value="' + esc(m.title || "") + '" placeholder="For example: Frontend developer"></label>' +
+      '<label>Also works on (words, separated by commas)<input data-k="focus" value="' + esc((m.focus || []).join(", ")) + '" placeholder="For example: payments, src/admin"></label></div>' +
+      profileHtml(m, "member-" + i) + "</td></tr>";
   }
   function readMembers() {
     return Array.prototype.map.call($("members").querySelectorAll("tr[data-i]"), function (tr) {
       var q = function (k) { return tr.querySelector("[data-k=" + k + "]"); };
-      var pr = readProfile(tr.nextElementSibling && tr.nextElementSibling.classList.contains("memmore") ? tr.nextElementSibling : null);
+      var more = tr.nextElementSibling && tr.nextElementSibling.classList.contains("memmore") ? tr.nextElementSibling : null;
+      var pr = readProfile(more);
+      var title = more ? blank(more.querySelector("[data-k=title]").value) : null;
+      var focus = more ? more.querySelector("[data-k=focus]").value.split(",").map(function (w) { return w.trim(); }).filter(Boolean).slice(0, 12) : [];
       return {
-        name: q("name").value.trim(), cli: q("cli").value, model: pickerValue(tr.querySelector(".mpick")),
+        name: q("name").value.trim(), title: title, focus: focus, cli: q("cli").value, model: pickerValue(tr.querySelector(".mpick")),
         roles: ROLES.filter(function (r) { return tr.querySelector("[data-role=" + r + "]").checked; }),
         skills: pr.skills, about: pr.about, git: pr.git
       };
@@ -1189,6 +1209,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (!settings) return;
     var t = fresh || settings.recipe.team;
     draft = t ? clone(t) : { members: [], leadPlanner: null, mergePlans: "auto", maxAtOnce: 4, backups: {} };
+    if (!fresh || fresh !== presetShown) { $("presetinfo").hidden = true; presetShown = null; }
     $("noteam").hidden = !!t;
     $("teamoff").hidden = !settings.recipe.team;
     $("members").innerHTML = draft.members.map(memberRow).join("");
@@ -1210,7 +1231,40 @@ export const APP_PAGE = String.raw`<!doctype html>
   $("addmember").addEventListener("click", function () {
     var n = 0;
     $("members").querySelectorAll("tr[data-i]").forEach(function (tr) { n = Math.max(n, Number(tr.getAttribute("data-i")) + 1); });
-    $("members").insertAdjacentHTML("beforeend", memberRow({ name: "", cli: "claude", model: null, roles: [], skills: [], about: null }, n));
+    $("members").insertAdjacentHTML("beforeend", memberRow({ name: "", title: null, focus: [], cli: "claude", model: null, roles: [], skills: [], about: null }, n));
+  });
+  // The software team preset: fills the rows, ticks the skills found on this computer, and shows what it
+  // suggests for each member so you can untick anything before you save.
+  var presetShown = null;
+  var WHY = { named: "suggested", optional: "offered, not ticked", matched: "matched by its description" };
+  function presetHtml(p) {
+    var rows = p.team.members.map(function (m) {
+      var sg = (p.suggestions[m.name] || []).map(function (k) {
+        var cls = !k.installed ? "no" : k.ticked ? "on" : "off";
+        var tip = !k.installed ? "Not on this computer, so it can't be ticked" : WHY[k.why] || "";
+        return '<span class="sg ' + cls + '" title="' + esc(tip) + '">' + (k.ticked ? "&#10003; " : "") + esc(k.name) + (k.installed ? (k.why === "matched" ? " (matched)" : k.ticked ? "" : " (offered)") : " (not installed)") + "</span>";
+      }).join("");
+      return "<li><b>" + esc(m.name) + '</b><span class="job">' + esc(m.title || "") + "</span>" + (sg || '<span class="sg off">no skills suggested</span>') + "</li>";
+    }).join("");
+    return "<h3>Software team preset, not saved yet</h3>" +
+      '<div class="help">Six members with job titles, so frontend work goes to the frontend developer, backend work to the backend developer, and so on. Ticked skills were found on this computer. Look over each member below, untick any skill you don\'t want, then press Save team.</div>' +
+      "<ul>" + rows + "</ul>" +
+      '<button type="button" id="presetundo">Put my team back</button>';
+  }
+  $("presetsoftware").addEventListener("click", function () {
+    if (!settings || !settings.presets) return;
+    var p = settings.presets.software;
+    presetShown = p.team;
+    renderTeam(p.team);
+    $("presetinfo").innerHTML = presetHtml(p);
+    $("presetinfo").hidden = false;
+    say("teammsg", "Filled in the software team. Check the skills, then save.", true);
+  });
+  $("presetinfo").addEventListener("click", function (e) {
+    if (e.target.id !== "presetundo") return;
+    presetShown = null;
+    renderTeam();
+    say("teammsg", "");
   });
   $("fromagents").addEventListener("click", function () {
     if (!settings) return;

@@ -35,8 +35,11 @@ export const Part = z.object({
   title: z.string(),
   brief: z.string(),
   files: z.array(z.string()),
+  /** With a team: the coder whose job fits this part best, by name, or null. */
+  owner: z.string().nullable().default(null),
 });
-export type Part = z.infer<typeof Part>;
+/** A part as written: owner may be left out. */
+export type Part = z.input<typeof Part>;
 
 /** What an author step (plan, build, fix) hands back. */
 export const WorkReport = z.object({

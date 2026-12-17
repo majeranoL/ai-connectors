@@ -24,6 +24,8 @@ export interface PromptContext {
   focus?: string;
   /** For a plan step: how many agents the build can be split across (2 or more), or null. */
   splitInto?: number | null;
+  /** With a team: the coders who would share the build, so each part can name its owner. */
+  splitCoders?: Array<{ name: string; title: string | null; focus: string[] }> | null;
   /** For a split build: the part this agent builds, and who builds the others. */
   part?: { part: Part; index: number; others: Array<{ title: string; who: string }> };
   /** For the step after a split build: what came back from each part. */
@@ -41,6 +43,8 @@ export interface PromptContext {
 }
 
 export interface Profile {
+  /** With a team: its job title, like "Frontend developer". */
+  title?: string | null;
   about: string | null;
   skills: Array<{ name: string; description: string; body: string }>;
   /** Skills that were picked but could not be found on this computer. */
@@ -50,8 +54,9 @@ export interface Profile {
 /** The person's own words on what this agent does, and the skills they gave it. */
 function profileLines(ctx: PromptContext): string[] {
   const p = ctx.profile;
-  if (!p || (!p.about && !p.skills.length)) return [];
+  if (!p || (!p.about && !p.skills.length && !p.title)) return [];
   const lines: string[] = [];
+  if (p.title) lines.push("", `Your job in this team: ${p.title}. Work that fits that job is yours; leave the rest to the members whose job it is, and say so in your summary.`);
   if (p.about) {
     lines.push("", `What you do here, in the person's words: ${p.about}`, "Keep to that. If this step asks for something outside it, do your part and say in your summary what you left for someone else.");
   }
@@ -190,11 +195,17 @@ const REVIEW_FORMAT =
   " Also give lessons." +
   LESSONS_NOTE;
 
-function splitNote(n: number | null | undefined): string {
+function splitNote(n: number | null | undefined, coders?: PromptContext["splitCoders"]): string {
   if (!n || n < 2) return " Set parts to null.";
+  const who = (coders ?? []).filter((c) => c.title || c.focus.length);
+  const owners = who.length
+    ? ` The coders are: ${(coders ?? []).map((c) => `${c.name}${c.title ? ` (${c.title}${c.focus.length ? `, works on ${c.focus.join(", ")}` : ""})` : c.focus.length ? ` (works on ${c.focus.join(", ")})` : ""}`).join("; ")}.` +
+      " Split along their jobs where you can, and set each part's owner to the name of the coder whose job fits it best, or null if any of them could build it."
+    : " Set each part's owner to null.";
   return (
     ` The build will be shared by up to ${n} agents working at the same time, each in its own copy of the repository.` +
-    ` If the work splits cleanly, put up to ${n} parts in parts: each with a title, a brief that someone could build from alone, and the files it changes.` +
+    ` If the work splits cleanly, put up to ${n} parts in parts: each with a title, a brief that someone could build from alone, the files it changes, and an owner.` +
+    owners +
     " Parts must not change the same files. If the work can't be split safely, set parts to null."
   );
 }
@@ -220,13 +231,13 @@ export function buildPrompt(ctx: PromptContext): string {
       "Keep the strongest ideas, settle any disagreements, drop duplicates, and keep the plan buildable in order. Look around the repository if you need to settle a disagreement, but do not edit any files.",
       "",
       ...plans.flatMap((p) => [`<plan by="${p.who}">`, `Summary: ${p.summary}`, "", clip(p.plan, MAX_PLAN), "</plan>", ""]),
-      WORK_FORMAT + " Put the complete merged plan in the plan field, and say in decisions which disagreements you settled and how." + splitNote(ctx.splitInto),
+      WORK_FORMAT + " Put the complete merged plan in the plan field, and say in decisions which disagreements you settled and how." + splitNote(ctx.splitInto, ctx.splitCoders),
     );
   } else if (phase.kind === "plan" && role === "author") {
     parts.push(
       `Your job (${phase.name}): write an implementation plan for the task. Look around the repository as much as you need, but do not edit any files.`,
       "The plan should name the files to change, the steps in order, and how to check the result.",
-      WORK_FORMAT + splitNote(ctx.splitInto),
+      WORK_FORMAT + splitNote(ctx.splitInto, ctx.splitCoders),
     );
   } else if (phase.kind === "plan" && role === "fix") {
     parts.push(
@@ -235,7 +246,7 @@ export function buildPrompt(ctx: PromptContext): string {
       "Findings:",
       findingsList(ctx.baton),
       "",
-      WORK_FORMAT + " Put the complete revised plan in the plan field." + splitNote(ctx.splitInto),
+      WORK_FORMAT + " Put the complete revised plan in the plan field." + splitNote(ctx.splitInto, ctx.splitCoders),
     );
   } else if (phase.kind === "plan" && role === "review") {
     parts.push(

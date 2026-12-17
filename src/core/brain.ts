@@ -372,7 +372,7 @@ export class Brain {
     const rows: string[] = [];
     if (recipe.team) {
       for (const m of recipe.team.members) {
-        rows.push(`| ${cell(m.name)} | ${m.cli === "claude" ? "Claude Code" : "Codex"} | ${cell(m.model ?? "default")} | ${[...m.roles, ...(m.git ? ["handles git"] : [])].join(", ") || "none"} | ${cell(m.skills.join(", ") || "none")} | ${cell(m.about ?? "")} |`);
+        rows.push(`| ${cell(m.title ? `${m.name} (${m.title})` : m.name)} | ${m.cli === "claude" ? "Claude Code" : "Codex"} | ${cell(m.model ?? "default")} | ${[...m.roles, ...(m.git ? ["handles git"] : [])].join(", ") || "none"} | ${cell(m.skills.join(", ") || "none")} | ${cell(m.about ?? "")} |`);
       }
     } else {
       for (const agent of ["claude", "codex"] as const) {

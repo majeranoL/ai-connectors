@@ -148,6 +148,20 @@ describe("desktop app server", () => {
     expect(readFileSync(join(dir, "ai-connectors.yaml"), "utf8")).toContain("model: haiku");
   });
 
+  it("offers the software team preset, which saves with its job titles", async () => {
+    await open();
+    const { dir, id } = await addRepo();
+    const s = json(await call(`/api/projects/${id}/settings`));
+    const preset = s.presets.software;
+    expect(preset.team.members.map((m: { name: string }) => m.name)).toEqual(["PM", "Frontend", "Backend", "Designer", "QA", "DevOps"]);
+    expect(preset.suggestions.PM.map((k: { name: string }) => k.name)).toEqual(expect.arrayContaining(["brainstorming", "writing-plans"]));
+    s.recipe.team = preset.team;
+    expect((await call(`/api/projects/${id}/settings`, { method: "PUT", body: { recipe: s.recipe } })).status).toBe(200);
+    const yaml = readFileSync(join(dir, "ai-connectors.yaml"), "utf8");
+    expect(yaml).toContain("title: Frontend developer");
+    expect(json(await call(`/api/projects/${id}/settings`)).recipe.team.leadPlanner).toBe("PM");
+  });
+
   it("keeps each project's office design with the app, not in the project folder", async () => {
     await open();
     const { dir, id } = await addRepo();
