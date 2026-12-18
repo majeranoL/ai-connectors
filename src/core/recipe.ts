@@ -379,7 +379,8 @@ export function onlyAgent(r: RecipeShape): AgentName | null {
   return Object.keys(r.agents).find((id) => r.agents[id]!.provider === r.only) ?? r.only;
 }
 
-function onlyLabelOf(r: RecipeShape): string {
+/** What only names, in words: an agent's label or a provider's. */
+export function onlyLabelOf(r: RecipeShape): string {
   if (!r.only) return "";
   if (r.agents[r.only]) return AGENT_LABEL[r.only] ?? r.only;
   return resolveProvider(r.only, r.providers)?.label ?? r.only;
@@ -519,12 +520,13 @@ export function recipeToYaml(recipe: Recipe): string {
       }
     : recipe;
   // Token saving left at its defaults stays out of the file.
-  const { saving, only, qa, deploy, tickets, ...restOf } = tidy;
+  const { saving, only, qa, deploy, tickets, providers, ...restOf } = tidy;
   const qaDefault = QaSettings.parse({});
   const out = {
     ...restOf,
     ...(saving && (saving.on || saving.runTokens !== null) ? { saving } : {}),
     ...(only ? { only } : {}),
+    ...(providers && Object.keys(providers).length ? { providers } : {}),
     ...(qa && JSON.stringify(qa) !== JSON.stringify(qaDefault) ? { qa } : {}),
     ...(deploy && deploy.command ? { deploy } : {}),
     ...(tickets && tickets.autoShip ? { tickets } : {}),

@@ -195,7 +195,8 @@ export function teamNotes(recipe: Recipe): string[] {
     const backup = backupFor(team, role);
     if (!backup) continue;
     const holders = membersFor(team, role);
-    if (holders.length && holders.every((d) => d.agent === backup.agent)) {
+    // With one AI or one provider only, there's no other account to back up onto.
+    if (!recipe.only && holders.length && holders.every((d) => d.agent === backup.agent)) {
       notes.push(
         `${backup.name} is the backup for ${BACKUP_WORDS[role]}, but it uses ${toolName(backup.agent)} like everyone it backs up, so it runs low at the same time. A backup on the other CLI helps more.`,
       );

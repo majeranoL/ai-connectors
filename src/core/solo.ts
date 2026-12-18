@@ -72,8 +72,10 @@ export function canSwapTo(recipe: Recipe, agent: AgentName): boolean {
  */
 export function fallbackOrder(recipe: Recipe, agent: AgentName): AgentName[] {
   const used = agentsUsed(recipe);
+  // Agents named in usage.fallback count even when no step names them: that's what the list is for.
+  const ok = (a: AgentName) => (recipe.usage.fallback ? !!recipe.agents?.[a] && (!recipe.only || used.includes(a) || recipe.agents[a]?.provider === recipe.only) : used.includes(a));
   const list = recipe.usage.fallback ?? used;
-  return list.filter((a, i) => a !== agent && list.indexOf(a) === i && used.includes(a));
+  return list.filter((a, i) => a !== agent && list.indexOf(a) === i && ok(a));
 }
 
 /**

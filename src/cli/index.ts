@@ -244,6 +244,7 @@ program
       '  ai-connectors team add "Luna reviewer" --cli codex --model luna --roles review',
       '  ai-connectors team preset software   (a project manager, frontend, backend, designer, QA and DevOps)',
       '  ai-connectors team preset software-lean   (the same jobs on cheaper models, one member per step)',
+      '  ai-connectors team preset deepseek   (the whole office on DeepSeek through Claude Code; also kimi, mimo)',
       '  ai-connectors team title "Frontend" "Frontend developer"   (frontend work goes to Frontend first)',
       '  ai-connectors team lead "Opus planner"',
       '  ai-connectors team skills "Opus planner" db-migrations,review-checklist   (see: ai-connectors skills)',

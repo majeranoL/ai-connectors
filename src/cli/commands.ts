@@ -15,11 +15,12 @@ import { gitRoot, hasCommits } from "../core/git.js";
 import { installSteps } from "../core/tools.js";
 import { findSkills, skillDirs } from "../core/skills.js";
 import { pushBranch, pushStatus } from "../core/gitops.js";
-import { presetFor, softwareTeam, softwareTeamLean } from "../core/presets.js";
+import { presetFor, providerOffice, softwareTeam, softwareTeamLean } from "../core/presets.js";
+import { PROVIDER_PRESETS, resolveProvider } from "../core/providers.js";
 import { describeEstimate, estimateRun, fitOrder, formatTokens, lean, LEAN, parseTokens, quickByDefault, tokensPerStep } from "../core/saving.js";
 import { AGENT_LABEL, agentsUsed, looksSoloDefault, moveMember, soloNote } from "../core/solo.js";
 import { parseOnly, setOnly } from "../core/useonly.js";
-import { agentSettings, checkModels, onlyAgent, defaultRecipe, loadRecipe, parseRecipe, RECIPE_FILE, RecipeError, recipeToYaml, type Recipe, type Team, type TeamMember, type TeamRole } from "../core/recipe.js";
+import { agentSettings, checkModels, onlyAgent, onlyLabelOf, defaultRecipe, loadRecipe, parseRecipe, RECIPE_FILE, RecipeError, recipeToYaml, type Recipe, type Team, type TeamMember, type TeamRole } from "../core/recipe.js";
 import { BACKUP_WORDS, describeTeam, deskName, membersFor, phasesForTeam, teamDesks, teamFromAgents, teamNotes, withoutTeam } from "../core/team.js";
 import { deskModel, isKnownModel, modelLabel } from "../core/models.js";
 import { chatTurn } from "../core/chat.js";
@@ -28,17 +29,16 @@ import { ConversationStore } from "../core/conversation.js";
 import { Runner } from "../core/runner.js";
 import { agentLabel } from "../core/prompts.js";
 import { toolName } from "../core/agents.js";
+import { makeAdapters as buildAdapters } from "../adapters/registry.js";
 import { AGENTS, type AgentName } from "../core/schemas.js";
 import { RunStore, STATE_DIR, type RunEvent, type RunState } from "../core/store.js";
 import { computeUsage, describeUsage, usageBar, usageForRun, usageSettings, UsageStore } from "../core/usage.js";
 
 export type Print = (line: string) => void;
 
+/** One adapter for every agent in the recipe: Claude, Codex and any the person added. */
 export function makeAdapters(recipe: Recipe): Adapters {
-  return {
-    claude: new ClaudeAdapter({ settings: recipe.agents.claude }),
-    codex: new CodexAdapter({ settings: recipe.agents.codex }),
-  };
+  return buildAdapters(recipe);
 }
 
 const NAME = AGENT_LABEL;
@@ -294,7 +294,7 @@ export function applyQuick(recipe: Recipe, opts: QuickOptions, task?: string): v
   const by = (opts.by ?? firstCoder ?? recipe.phases.find((p) => p.kind === "build")?.author ?? used[used.length - 1] ?? "claude").toLowerCase();
   if (by !== "claude" && by !== "codex") throw new RecipeError(`--by: "${opts.by}" isn't an agent; use claude or codex.`);
   if (recipe.only && by !== recipe.only) {
-    throw new RecipeError(`--by ${by}: this project uses only ${AGENT_LABEL[recipe.only]}. Leave --by out, or use both again with ai-connectors agents only both.`);
+    throw new RecipeError(`--by ${by}: this project uses only ${onlyLabelOf(recipe)}. Leave --by out, or use both again with ai-connectors agents only both.`);
   }
   const build = recipe.phases.find((p) => p.kind === "build");
   // Who checks it: the other AI when the project uses both, else the same AI in a fresh session.
@@ -524,7 +524,7 @@ export async function doctorCommand(
     if (c.ok) print(`ok   ${name} ${c.version ?? ""}`.trimEnd());
     else if (!used.includes(name)) {
       missing.add(name);
-      print(`skip ${name}: not installed, and this project doesn't use it${recipe.only ? ` (it uses only ${AGENT_LABEL[recipe.only]})` : ""}.`);
+      print(`skip ${name}: not installed, and this project doesn't use it${recipe.only ? ` (it uses only ${onlyLabelOf(recipe)})` : ""}.`);
     } else {
       ok = false;
       missing.add(name);
@@ -534,6 +534,17 @@ export async function doctorCommand(
       print(`       install it with: ${steps.install[0]}`);
       print(`       then: ${steps.after}`);
       print(`       full steps: ${steps.link}`);
+    }
+  }
+  // Agents the person added: Claude Code on a provider checks the CLI and the key; a provider's API lists its models.
+  for (const name of Object.keys(checks).filter((id) => !AGENTS.includes(id))) {
+    const c = await checks[name]!.check();
+    const label = `${name} (${toolName(name)})`;
+    if (c.ok) print(`ok   ${label} ${c.version ?? ""}`.trimEnd());
+    else if (!used.includes(name)) print(`skip ${label}: ${c.message ?? "not ready"}, and no step uses it.`);
+    else {
+      ok = false;
+      print(`FAIL ${label}: ${c.message ?? "not ready"}`);
     }
   }
   for (const name of AGENTS) {
@@ -904,8 +915,29 @@ export async function teamCommand(
       });
     case "preset": {
       const which = (args[0] ?? "").toLowerCase();
+      if (!which) {
+        throw new RecipeError(
+          `Say which preset: software, software-lean, or a provider for the whole office (${Object.keys(PROVIDER_PRESETS).join(", ")}). For example: ai-connectors team preset deepseek`,
+        );
+      }
       if (which !== "software" && which !== "software-lean") {
-        throw new RecipeError("The presets are software and software-lean: ai-connectors team preset software-lean");
+        return done((r) => {
+          const office = providerOffice(which, findSkills(repoDir), r.providers);
+          for (const [id, a] of Object.entries(office.agents)) r.agents[id] = { ...agentSettings(r, id), ...a };
+          r.team = office.team;
+          r.phases = phasesForTeam(r.phases);
+          r.only = which;
+          r.usage.fallback = office.fallback;
+          r.saving.on = true;
+          const [pro, flash] = office.fallback;
+          const env = resolveProvider(which, r.providers)?.apiKeyEnv;
+          return [
+            `Saved the software team on ${AGENT_LABEL[pro!]} and ${AGENT_LABEL[flash!]} only, through Claude Code, with token saving on.`,
+            `PM, Frontend and Backend use ${pro} (${office.agents[pro!]!.model}); Designer, QA and DevOps use ${flash} (${office.agents[flash!]!.model}).`,
+            env ? `Claude Code reads the key from ${env}. Set it before a run; ai-connectors never writes it to a file.` : "This provider needs no key.",
+            "Check it with: ai-connectors doctor",
+          ].join("\n");
+        });
       }
       const leanTeam = which === "software-lean";
       return done((r) => {
@@ -927,7 +959,7 @@ export async function teamCommand(
                 ? "Every member uses Claude: Opus only plans, Sonnet builds at medium effort, and Haiku reviews and tests at low effort."
                 : "Opus only plans; Sonnet and Codex build at medium effort; Haiku and Codex Luna review at low effort.",
             ]
-          : [`Saved the software team: a project manager, frontend and backend developers, a UI/UX designer, QA and DevOps${r.only ? `, all on ${AGENT_LABEL[r.only]}` : ""}.`];
+          : [`Saved the software team: a project manager, frontend and backend developers, a UI/UX designer, QA and DevOps${r.only ? `, all on ${onlyLabelOf(r)}` : ""}.`];
         return [...head, "Skills each one uses (change them with: ai-connectors team skills <member> <names>):", ...lines].join("\n");
       });
     }
