@@ -39,18 +39,19 @@ export const APP_PAGE = String.raw`<!doctype html>
   #projects .path { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #projects .tag { font-size: 11px; color: var(--ok); }
   #projects .tag.warn { color: var(--warn); } #projects .tag.bad { color: var(--bad); }
+  #projects .tag.ask { color: #1d1405; background: var(--warn); border-radius: 6px; padding: 1px 7px; align-self: flex-start; margin-top: 3px; font-weight: 600; }
   .add { padding: 10px 12px 14px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
 
   main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-  nav { display: flex; gap: 4px; padding: 10px 18px 0; border-bottom: 1px solid var(--line); align-items: flex-end; }
+  nav { display: flex; gap: 4px; padding: 6px 18px 0; border-bottom: 1px solid var(--line); align-items: flex-end; }
   .ptitle { margin: 0 18px 8px 0; min-width: 0; max-width: 320px; }
   .ptitle h1 { font-size: 16px; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #ppath { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  nav button { border: 0; border-radius: 8px 8px 0 0; background: transparent; color: var(--muted); padding: 8px 14px; }
+  nav button { border: 0; border-radius: 8px 8px 0 0; background: transparent; color: var(--muted); padding: 7px 13px; }
   nav button.on { background: var(--panel); color: var(--ink); }
   .view { flex: 1; overflow: auto; padding: 18px; display: none; }
   .view.on { display: block; }
-  #view-office.on { display: flex; flex-direction: column; gap: 12px; padding-bottom: 0; }
+  #view-office.on { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px 0; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 14px; }
   .card h2 { font-size: 15px; margin: 0 0 10px; }
   .card p.help { color: var(--muted); margin: -4px 0 12px; }
@@ -182,13 +183,14 @@ export const APP_PAGE = String.raw`<!doctype html>
   .folders .git { font-size: 11.5px; color: var(--ok); border: 1px solid #285a3d; border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
   .folders .none { color: var(--muted); cursor: default; justify-content: center; }
   .folders .none:hover { background: transparent; }
-  .flow { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; margin-bottom: 12px; }
-  .flowsteps { display: flex; gap: 6px; list-style: none; margin: 0; padding: 0; flex-wrap: wrap; }
-  .flowsteps li { border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; color: var(--muted); font-size: 13px; }
+  .flow { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+  .flowsteps { display: flex; gap: 4px; list-style: none; margin: 0; padding: 0; flex-wrap: wrap; }
+  .flowsteps li { border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; color: var(--muted); font-size: 12.5px; }
   .flowsteps li b { color: var(--ink); margin-right: 4px; }
   .flowsteps li.on { border-color: var(--accent); color: var(--ink); background: var(--panel2); }
-  .vaultbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px; color: var(--muted); margin-left: auto; }
-  .vaultbar code { color: var(--ink); max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; vertical-align: bottom; }
+  .vaultbar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); margin-left: auto; }
+  .vaultbar code { color: var(--ink); max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; vertical-align: bottom; direction: rtl; text-align: left; }
+  .vaultbar button { padding: 4px 10px; font-size: 12.5px; }
   .vaultbar a { color: var(--accent); }
   .review { border: 1px solid var(--accent); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; max-height: 55vh; overflow: auto; background: var(--panel2); }
   .review h3 { margin: 0 0 4px; font-size: 15px; }
@@ -198,6 +200,19 @@ export const APP_PAGE = String.raw`<!doctype html>
   .review ul.files li { padding: 2px 0; }
   .review .qa { margin: 6px 0; font-size: 13px; } .review .qa.ok { color: var(--ok); } .review .qa.bad { color: var(--bad); }
   .review .add { color: var(--ok); } .review .del { color: var(--bad); } .review .by { color: var(--muted); }
+  /* One place for what waits on you, just above where you type: one card open, the rest one line each. */
+  .needs { flex: none; max-height: 52%; overflow: auto; border-top: 1px solid var(--line); padding: 10px 12px 0; background: #0f1b22; }
+  .needs > div { margin-bottom: 10px; max-height: none; overflow: visible; }
+  .needs > .folded { padding: 7px 12px; cursor: pointer; border-color: var(--line); }
+  .needs > .folded > :not(h3) { display: none !important; }
+  .needs > .folded h3 { margin: 0; font-size: 13.5px; display: flex; gap: 10px; }
+  .needs > .folded h3::after { content: "Show"; margin-left: auto; color: var(--accent); font-weight: 500; font-size: 12.5px; }
+  .kp { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 8px; }
+  .kp h4 { margin: 0 0 4px; font-size: 14px; }
+  .keyhint { color: var(--muted); font-size: 12px; }
+  details.more > summary { cursor: pointer; color: var(--muted); font-size: 12.5px; padding: 2px 0; }
+  details.more > summary small { color: var(--ink); margin-left: 6px; }
+  details.more[open] > summary { margin-bottom: 4px; }
   .diff { white-space: pre; overflow: auto; max-height: 40vh; font: 12px/1.4 ui-monospace, Consolas, monospace; background: #0b151b; border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
 </style>
 </head>
@@ -259,10 +274,10 @@ export const APP_PAGE = String.raw`<!doctype html>
     </div>
     <div class="flow">
       <ol class="flowsteps" aria-label="How it works">
-        <li id="fl-1"><b>1</b>Ask in the chat</li>
-        <li id="fl-2"><b>2</b>Approve the plan</li>
-        <li id="fl-3"><b>3</b>Keep or throw away the changes</li>
-        <li id="fl-4"><b>4</b>Push to GitHub when you choose</li>
+        <li id="fl-1" title="Ask a question or say what to change"><b>1</b>Ask</li>
+        <li id="fl-2" title="Read the plan, then approve it or ask for changes"><b>2</b>Approve the plan</li>
+        <li id="fl-3" title="Keep the changes or throw them away"><b>3</b>Keep the changes</li>
+        <li id="fl-4" title="Push to GitHub when you choose"><b>4</b>Push</li>
       </ol>
       <div class="vaultbar">Memory: <code id="vaultpath">…</code>
         <button id="vaultpick" type="button">Use my Obsidian vault</button>
@@ -279,11 +294,13 @@ export const APP_PAGE = String.raw`<!doctype html>
           <button id="resume" type="button" hidden>Pick up where it stopped</button>
           <button id="stop" type="button" class="stop" hidden>Stop</button>
         </div>
-        <div id="review" class="review" hidden></div>
-        <div id="pushcard" class="review" hidden></div>
-        <div id="deploycard" class="review" hidden></div>
-        <div id="plans" class="plans" hidden></div>
         <div id="messages" aria-live="polite"></div>
+        <div id="needs" class="needs" hidden aria-label="Waiting on you">
+          <div id="plans" class="plans" hidden></div>
+          <div id="review" class="review" hidden></div>
+          <div id="pushcard" class="review" hidden></div>
+          <div id="deploycard" class="review" hidden></div>
+        </div>
         <form id="composer">
           <textarea id="message" placeholder="Ask a question or say what to change. Enter sends, Shift+Enter adds a line." aria-label="Message"></textarea>
           <div class="row">
@@ -309,7 +326,8 @@ export const APP_PAGE = String.raw`<!doctype html>
   <section id="view-team" class="view">
     <div class="card">
       <h2>Your team</h2>
-      <p class="help">Give each member a name, the CLI that runs it, a model and what it does. Under each one, say in your own words what it does and may do, and tick the skills it should use: both go into its instructions and into the vault. Everyone with a role works on that role's steps at the same time: planners each write a plan, then the lead planner merges them; reviewers each check the work; coders share a build that splits into parts. A job title steers the work: frontend work goes to the frontend developer, backend work to the backend developer.</p>
+      <p class="help">One row per member: a name, the CLI that runs it, a model and its roles. Open <b>Job, skills and what it may do</b> under a member to give it a job title and skills.</p>
+      <details class="more"><summary>How members share the work</summary><p class="help" style="margin:4px 0 8px">Everyone with a role works on that role's steps at the same time: planners each write a plan, then the lead planner merges them; reviewers each check the work; coders share a build that splits into parts. A job title steers the work: frontend work goes to the frontend developer, backend work to the backend developer. What a member may do and its skills go into its instructions and into the vault.</p></details>
       <div id="noteam" class="help" hidden>No team yet, so Claude and Codex share the work the classic way. Start from the software team preset or your current agents, or add members one by one.</div>
       <div id="presetinfo" class="preset" hidden></div>
       <table><thead><tr><th>Name</th><th>CLI</th><th>Model</th><th>Plans</th><th>Codes</th><th>Reviews</th><th>Answers</th><th></th></tr></thead><tbody id="members"></tbody></table>
@@ -491,13 +509,44 @@ export const APP_PAGE = String.raw`<!doctype html>
       var known = function (id) { return !!id && list.some(function (p) { return p.id === id; }); };
       if (!known(current)) current = known(localStorage.getItem("aic.project")) ? localStorage.getItem("aic.project") : list.length ? list[0].id : null;
       renderProjects();
+      noticeWaits(list);
     });
+  }
+  // ---- telling you when something waits: the window title, the sidebar, and a notice when you're away ----
+  var WAIT_WORD = { plan: "approve the plan", pick: "pick a plan", keep: "keep the changes" };
+  var seenWaits = null;
+  function noticeWaits(list) {
+    var keys = {}, n = 0, fresh = [];
+    list.forEach(function (p) {
+      if (!p.waiting || p.running) return;
+      n++;
+      var k = p.id + ":" + p.waiting.kind + ":" + p.waiting.text;
+      keys[k] = true;
+      if (seenWaits && !seenWaits[k]) fresh.push(p);
+    });
+    seenWaits = keys;
+    document.title = (n ? "(" + n + ") " : "") + "ai-connectors";
+    if (!fresh.length || (!document.hidden && document.hasFocus())) return;
+    if (window.aic && window.aic.attention) window.aic.attention().catch(function () {});
+    if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+    fresh.forEach(function (p) {
+      try {
+        var note = new Notification(p.name + " needs you", { body: p.waiting.text, tag: "aic-" + p.id });
+        note.onclick = function () { window.focus(); if (current !== p.id) select(p.id); show("office"); note.close(); };
+      } catch (e) {}
+    });
+  }
+  function askToNotify() {
+    if (typeof Notification !== "undefined" && Notification.permission === "default" && Notification.requestPermission) {
+      try { Notification.requestPermission(); } catch (e) {}
+    }
   }
   function proj() { return projects.filter(function (p) { return p.id === current; })[0] || null; }
   function renderProjects() {
     $("projects").innerHTML = projects.map(function (p) {
       var tag = p.running ? '<span class="tag">Working on a task</span>' : !p.exists ? '<span class="tag bad">Folder is missing</span>' :
-        p.isApp ? '<span class="tag warn">ai-connectors\' own code</span>' : !p.setUp ? '<span class="tag warn">Not set up yet</span>' : "";
+        p.isApp ? '<span class="tag warn">ai-connectors\' own code</span>' : !p.setUp ? '<span class="tag warn">Not set up yet</span>' :
+        p.waiting ? '<span class="tag ask" title="' + esc(p.waiting.text) + '">Needs you: ' + esc(WAIT_WORD[p.waiting.kind] || "a look") + "</span>" : "";
       return '<li data-id="' + esc(p.id) + '" class="' + (p.id === current ? "on" : "") + '" title="' + esc(p.path) + '"><span>' + esc(p.name) + '</span><span class="path">' + esc(p.path) + "</span>" + tag + "</li>";
     }).join("");
     var p = proj();
@@ -773,7 +822,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   function send() {
     var text = $("message").value.trim(); if (!text || pending) return;
     var prefix = ($("who").value ? "@" + $("who").value + " " : "") + ($("kind").value ? "/" + $("kind").value + " " : "");
-    say("chatmsg", ""); $("send").disabled = true;
+    say("chatmsg", ""); $("send").disabled = true; askToNotify();
     api("POST", "/api/projects/" + current + "/chat", { message: prefix + text, conversation: conv ? conv.id : null }).then(function (d) {
       $("message").value = ""; return loadChat(d.conversation).then(loadProjects);
     }).catch(function (err) { say("chatmsg", err.message); $("send").disabled = false; });
@@ -816,6 +865,33 @@ export const APP_PAGE = String.raw`<!doctype html>
       paintVault();
     }).catch(function () {});
   }
+  // ---- the bar above the composer: whatever waits on you, one card open at a time ----
+  var NEEDS = ["review", "plans", "pushcard", "deploycard"], needOpen = null;
+  function syncNeeds(opened) {
+    var shown = NEEDS.map($).filter(function (c) { return !c.hidden; });
+    $("needs").hidden = !shown.length;
+    if (opened && !opened.hidden) needOpen = opened;
+    if (!needOpen || needOpen.hidden) needOpen = shown[0] || null;
+    NEEDS.map($).forEach(function (c) { c.classList.toggle("folded", !c.hidden && c !== needOpen); });
+    if (opened && needOpen === opened && opened.scrollIntoView) opened.scrollIntoView({ block: "nearest" });
+  }
+  var needsWatch = new MutationObserver(function (list) {
+    var opened = null;
+    list.forEach(function (m) { if (!m.target.hidden && m.oldValue !== null) opened = m.target; });
+    syncNeeds(opened);
+  });
+  NEEDS.forEach(function (id) { needsWatch.observe($(id), { attributes: true, attributeFilter: ["hidden"], attributeOldValue: true }); });
+  $("needs").addEventListener("click", function (e) {
+    var card = e.target.closest(".folded");
+    if (card && card.parentNode === $("needs")) { e.stopPropagation(); syncNeeds(card); }
+  }, true);
+  // Ctrl+Enter approves the plan you're reading (or sends your changes to it), or keeps the changes.
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Enter" || !(e.ctrlKey || e.metaKey) || e.isComposing) return;
+    if (document.activeElement === $("message") || $("review").hidden || $("review").classList.contains("folded")) return;
+    var b = $("planok") ? ($("planfix").value.trim() ? $("planchange") : $("planok")) : $("kpgo") || $("keepchanges");
+    if (b && !b.disabled) { e.preventDefault(); b.click(); }
+  });
   var shownPlans = "";
   function renderPlans(run) {
     var key = run ? run.id + ":" + run.plans.length : "";
@@ -854,8 +930,8 @@ export const APP_PAGE = String.raw`<!doctype html>
         '<p class="help">Nothing in your files has changed yet. Read it, then approve it or say what to change.</p>' +
         '<div class="md">' + md(approving.approval.plan) + "</div>" +
         '<textarea id="planfix" placeholder="What should change in the plan? For example: keep the old API, and add tests first." aria-label="What to change in the plan"></textarea>' +
-        '<div class="row"><button id="planok" class="primary" type="button" data-run="' + esc(approving.id) + '">Approve and make the changes</button>' +
-        '<button id="planchange" type="button" data-run="' + esc(approving.id) + '">Change the plan</button></div>' +
+        '<div class="row"><button id="planok" class="primary" type="button" data-run="' + esc(approving.id) + '" title="Ctrl+Enter">Approve and make the changes</button>' +
+        '<button id="planchange" type="button" data-run="' + esc(approving.id) + '">Change the plan</button><span class="keyhint">Ctrl+Enter approves, or sends what you typed</span></div>' +
         '<div id="reviewmsg" class="msg"></div>';
       return;
     }
@@ -864,9 +940,12 @@ export const APP_PAGE = String.raw`<!doctype html>
       '<ul id="changefiles" class="files"><li>Reading what changed…</li></ul>' +
       '<div id="qaline"></div>' +
       '<details><summary>See what changed</summary><div id="changediff" class="diff"></div></details>' +
-      '<div class="row" style="margin-top:8px"><button id="keepchanges" class="primary" type="button" data-run="' + esc(ready.id) + '">Keep the changes</button>' +
+      '<div class="row" style="margin-top:8px"><button id="keepchanges" class="primary" type="button" data-run="' + esc(ready.id) + '" title="Ctrl+Enter">Keep the changes</button>' +
+      '<button id="keeppush" type="button" data-run="' + esc(ready.id) + '" hidden>Keep and push</button>' +
       '<button id="dropchanges" class="stop" type="button" data-run="' + esc(ready.id) + '">Throw them away</button></div>' +
+      '<div id="kpbox" class="kp" hidden></div>' +
       '<div id="reviewmsg" class="msg"></div>';
+    kp = null;
     api("GET", "/api/projects/" + current + "/changes?run=" + encodeURIComponent(ready.id)).then(function (c) {
       if (shownReview !== key) return;
       $("keepchanges").setAttribute("data-target", c.target || "");
@@ -879,7 +958,30 @@ export const APP_PAGE = String.raw`<!doctype html>
       }).join("") : "<li>No files changed.</li>";
       $("changediff").textContent = c.diff + (c.truncated ? "\n… (cut short; the rest is on the branch)" : "");
       $("qaline").innerHTML = qaHtml(c.qa);
+      kpFiles = c.files.length;
+      // Offer to push in the same press only when a push could go now, to the branch the changes land on.
+      return api("GET", "/api/projects/" + current + "/push").then(function (st) {
+        // Every block but "nothing to push yet" comes without a remote; that one is fine, as keeping adds the commits that go.
+        if (shownReview !== key || !st.remote || !st.head || (c.target && st.branch !== c.target)) return;
+        kp = st;
+        $("keeppush").hidden = false;
+        $("keeppush").textContent = "Keep and push to " + st.upstream;
+      }).catch(function () {});
     }).catch(function (e) { if (shownReview === key) say("reviewmsg", e.message); });
+  }
+  // Keep and push: shows exactly where it goes and what goes with it, and pushes only on the second press.
+  var kp = null, kpFiles = 0;
+  function showKeepPush(run) {
+    var st = kp, extra = st.commits.length;
+    $("kpbox").hidden = false;
+    $("kpbox").innerHTML = "<h4>Keep and push to GitHub?</h4>" +
+      '<p class="help">Merges these changes into <code>' + esc(st.branch) + "</code>, then pushes to <code>" + esc(st.upstream) + "</code> on " + esc(st.remote.name) + " (" + esc(st.remote.url) + "). It goes out under your own git name. Nothing is forced.</p>" +
+      '<ul class="files"><li>' + (kpFiles ? "The changes to these " + kpFiles + (kpFiles === 1 ? " file" : " files") + ", merged in as you keep them (the commit message is written then)" : "No files changed in this run, so keeping adds nothing new") + "</li>" +
+      st.commits.map(function (c) { return "<li><code>" + esc(c.sha.slice(0, 7)) + "</code> " + esc(c.subject) + " <span class=\"by\">already waiting to go</span></li>"; }).join("") +
+      (st.ahead > extra ? "<li>and " + (st.ahead - extra) + " more already waiting</li>" : "") + "</ul>" +
+      '<div class="row"><button id="kpgo" class="primary" type="button" data-run="' + esc(run) + '" title="Ctrl+Enter">Keep and push to ' + esc(st.upstream) + "</button>" +
+      '<button id="kpcancel" type="button" data-run="' + esc(run) + '">Not now</button></div>';
+    $("kpgo").focus();
   }
   // Notes from the server mark commands with backticks; the cards show them plain.
   function plain(text) { return String(text || "").split(String.fromCharCode(96)).join(""); }
@@ -909,6 +1011,21 @@ export const APP_PAGE = String.raw`<!doctype html>
         shownReview = ""; $("review").hidden = true;
         say("chatmsg", b.id === "planok" ? "Approved. The team is making the changes on their own branch." : "Sent back. The planner is redoing the plan with your changes.", true);
         return loadProjects().then(function () { if (r.conversation) loadChat(r.conversation); });
+      }).catch(function (err) { b.disabled = false; say("reviewmsg", err.message); });
+      return;
+    }
+    if (b.id === "keeppush" && kp) { showKeepPush(run); return; }
+    if (b.id === "kpcancel") { $("kpbox").hidden = true; $("kpbox").innerHTML = ""; return; }
+    if (b.id === "kpgo" && kp) {
+      var st = kp;
+      b.disabled = true;
+      say("reviewmsg", "Keeping the changes, then pushing…", true);
+      api("POST", "/api/projects/" + current + "/keeppush", { run: run, remote: st.remote.name, branch: st.branch, head: st.head }).then(function (r) {
+        shownReview = ""; $("review").hidden = true; kp = null;
+        var kept = "Kept. The changes are merged into " + r.target + (r.messageBy ? ", with a commit message by " + r.messageBy : "") + ". ";
+        if (r.pushed !== null) say("chatmsg", kept + "Pushed " + r.pushed + (r.pushed === 1 ? " commit" : " commits") + " to " + r.to + ".", true);
+        else { say("chatmsg", kept + r.pushError); openPush(); }
+        refreshRuns(); loadProjects();
       }).catch(function (err) { b.disabled = false; say("reviewmsg", err.message); });
       return;
     }
@@ -1055,7 +1172,11 @@ export const APP_PAGE = String.raw`<!doctype html>
   $("vaultpick").addEventListener("click", chooseVault);
   $("vaultchoose").addEventListener("click", chooseVault);
 
-  setInterval(function () { if (current && view === "office") loadProjects().then(refreshRuns).catch(function () {}); }, 4000);
+  // Look every 4 seconds on any page, so the title and the sidebar say when something waits on you.
+  setInterval(function () {
+    if (!projects.length || firstrun) return;
+    loadProjects().then(function () { if (current && view === "office") refreshRuns(); }).catch(function () {});
+  }, 4000);
 
   // ---- model picker: family, version and effort, or any model name under Other ----
   var EFFORT_LABEL = { low: "Low effort", medium: "Medium effort", high: "High effort", xhigh: "Extra high effort", max: "Max effort" };
@@ -1287,10 +1408,20 @@ export const APP_PAGE = String.raw`<!doctype html>
       '<td data-k="modelcell">' + pickerHtml(cli, m.model, "member-model-" + i, "The CLI's default", "Model for " + (m.name || "this member")) + "</td>" +
       ROLES.map(function (r) { return '<td><input type="checkbox" data-role="' + r + '"' + (m.roles.indexOf(r) >= 0 ? " checked" : "") + ' aria-label="' + r + '"></td>'; }).join("") +
       '<td><button type="button" data-drop>Remove</button></td></tr>' +
-      '<tr class="memmore" data-more="' + i + '"><td colspan="8"><div class="jobline">' +
+      '<tr class="memmore" data-more="' + i + '"><td colspan="8"><details class="more"' + (m.name ? "" : " open") + "><summary>Job, skills and what it may do<small>" + esc(memberSummary(m)) + "</small></summary>" +
+      '<div class="jobline">' +
       '<label>Job title<input data-k="title" maxlength="40" value="' + esc(m.title || "") + '" placeholder="For example: Frontend developer"></label>' +
       '<label>Also works on (words, separated by commas)<input data-k="focus" value="' + esc((m.focus || []).join(", ")) + '" placeholder="For example: payments, src/admin"></label></div>' +
-      profileHtml(m, "member-" + i) + "</td></tr>";
+      profileHtml(m, "member-" + i) + "</details></td></tr>";
+  }
+  function memberSummary(m) {
+    var bits = [];
+    if (m.title) bits.push(m.title);
+    var n = (m.skills || []).length;
+    if (n) bits.push(n + (n === 1 ? " skill" : " skills"));
+    if (m.git) bits.push("handles git");
+    if (m.about) bits.push("has its own instructions");
+    return bits.length ? bits.join(" · ") : "nothing set yet";
   }
   function readMembers() {
     return Array.prototype.map.call($("members").querySelectorAll("tr[data-i]"), function (tr) {

@@ -137,6 +137,14 @@ export function safeUrl(url: string): string {
   return url.replace(/^(\w+:\/\/)[^@/]+@/, "$1");
 }
 
+/** Whether commit a is part of commit b's history. */
+export async function isAncestor(repoDir: string, a: string, b: string): Promise<boolean> {
+  return git(repoDir, ["merge-base", "--is-ancestor", a, b]).then(
+    () => true,
+    () => false,
+  );
+}
+
 /** What a push would send, and where. */
 export async function pushStatus(repoDir: string): Promise<PushStatus> {
   const branch = await git(repoDir, ["symbolic-ref", "--quiet", "--short", "HEAD"]).catch(() => null);

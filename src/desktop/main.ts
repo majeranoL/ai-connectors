@@ -39,6 +39,8 @@ async function main(): Promise<void> {
     app.quit();
     return;
   }
+  // Windows shows the app's notices only for an app with its own id, the one the installer uses.
+  if (process.platform === "win32") app.setAppUserModelId("io.github.majeranol.ai-connectors");
   await app.whenReady();
   await loginPath();
 
@@ -66,6 +68,13 @@ async function main(): Promise<void> {
     return res.canceled ? null : (res.filePaths[0] ?? null);
   });
 
+  // Something waits on you: flash the taskbar button until you look at the window.
+  ipcMain.handle("aic:attention", (event) => {
+    if (!fromApp(event.senderFrame?.url ?? "")) return;
+    const w = BrowserWindow.fromWebContents(event.sender);
+    if (w && !w.isFocused()) w.flashFrame(true);
+  });
+
   const win = new BrowserWindow({
     width: 1360,
     height: 880,
@@ -88,6 +97,7 @@ async function main(): Promise<void> {
   win.webContents.on("will-navigate", (event, url) => {
     if (!fromApp(url)) event.preventDefault();
   });
+  win.on("focus", () => win.flashFrame(false));
   app.on("second-instance", () => {
     if (win.isMinimized()) win.restore();
     win.focus();

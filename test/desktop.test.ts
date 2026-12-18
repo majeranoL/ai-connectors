@@ -471,6 +471,80 @@ describe("desktop app server", () => {
     expect(decisions).toContain(`Pushed ${st.ahead} commits to origin/main (you)`);
   });
 
+  it("says in the project list when a run waits on you, and keeps and pushes in one press", async () => {
+    const claude = new FakeAgent("claude").then(ok(review([], "Fine.")));
+    const codex = new FakeAgent("codex").then((req) => {
+      writeFileSync(join(req.cwd, "notes.txt"), "notes\n");
+      return ok(work({ summary: "Added notes.txt", filesChanged: ["notes.txt"] }));
+    });
+    await open({ claude, codex });
+    const { dir, id } = await addRepo();
+    const g = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], { cwd: dir, stdio: "pipe" }).toString().trim();
+    g("add", "-A");
+    g("commit", "-q", "-m", "Set up ai-connectors");
+    const remote = tempDir();
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main"], { cwd: remote, stdio: "pipe" });
+    g("remote", "add", "origin", remote);
+    g("push", "-q", "-u", "origin", "main");
+    const onRemote = () => execFileSync("git", ["rev-parse", "main"], { cwd: remote }).toString().trim();
+    const listed = async () => (json(await call("/api/projects")) as Array<{ id: string; waiting: { kind: string } | null }>).find((p) => p.id === id)!;
+    expect((await listed()).waiting).toBeNull();
+
+    const run = json(await call(`/api/projects/${id}/runs`, { method: "POST", body: { task: "Add a notes file", quick: true } })).run as string;
+    await app!.engine.settle(id);
+    expect((await listed()).waiting).toMatchObject({ kind: "keep" });
+
+    // What you were shown has to match, or nothing is kept or pushed.
+    const st = json(await call(`/api/projects/${id}/push`));
+    const pushedBefore = onRemote();
+    const stale = await call(`/api/projects/${id}/keeppush`, { method: "POST", body: { run, remote: "origin", branch: "main", head: "0".repeat(40) } });
+    expect(stale.status).toBe(409);
+    expect(json(stale).error).toMatch(/nothing was kept or pushed/);
+    expect(existsSync(join(dir, "notes.txt"))).toBe(false);
+    expect((await call(`/api/projects/${id}/keeppush`, { method: "POST", body: { run } })).status).toBe(400);
+
+    const both = await call(`/api/projects/${id}/keeppush`, { method: "POST", body: { run, remote: "origin", branch: st.branch, head: st.head } });
+    expect(both.status).toBe(200);
+    expect(json(both)).toMatchObject({ target: "main", files: 1, to: "origin/main", pushError: null });
+    expect(readFileSync(join(dir, "notes.txt"), "utf8")).toBe("notes\n");
+    expect(onRemote()).not.toBe(pushedBefore);
+    expect(onRemote()).toBe(g("rev-parse", "HEAD"));
+    expect((await listed()).waiting).toBeNull();
+  });
+
+  it("keeps but doesn't push when there's nowhere to push to", async () => {
+    const claude = new FakeAgent("claude").then(ok(review([], "Fine.")));
+    const codex = new FakeAgent("codex").then((req) => {
+      writeFileSync(join(req.cwd, "notes.txt"), "notes\n");
+      return ok(work({ summary: "Added notes.txt", filesChanged: ["notes.txt"] }));
+    });
+    await open({ claude, codex });
+    const { dir, id } = await addRepo();
+    execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "-am", "x", "--allow-empty"], { cwd: dir, stdio: "pipe" });
+    const run = json(await call(`/api/projects/${id}/runs`, { method: "POST", body: { task: "Add a notes file", quick: true } })).run as string;
+    await app!.engine.settle(id);
+    const st = json(await call(`/api/projects/${id}/push`));
+    expect(st.blocked).toBeTruthy();
+    const res = await call(`/api/projects/${id}/keeppush`, { method: "POST", body: { run, remote: "origin", branch: "main", head: st.head ?? "x" } });
+    expect(res.status).toBe(409);
+    expect(existsSync(join(dir, "notes.txt"))).toBe(false);
+  });
+
+  it("puts what waits on you above the composer, and tells you when you're away", () => {
+    const at = (s: string) => APP_PAGE.indexOf(s);
+    expect(at('id="messages"')).toBeLessThan(at('id="needs"'));
+    expect(at('id="needs"')).toBeLessThan(at('id="composer"'));
+    for (const card of ['id="review"', 'id="plans"', 'id="pushcard"', 'id="deploycard"']) {
+      expect(at(card)).toBeGreaterThan(at('id="needs"'));
+      expect(at(card)).toBeLessThan(at('id="composer"'));
+    }
+    expect(APP_PAGE).toContain("new Notification(");
+    expect(APP_PAGE).toContain("aic.attention");
+    expect(APP_PAGE).toContain('"/keeppush"');
+    // The push only happens from the second press, on the card that shows where it goes.
+    expect(APP_PAGE).toMatch(/b\.id === "keeppush" && kp\) \{ showKeepPush\(run\); return; \}/);
+  });
+
   it("tries the real agents only when asked, with a POST", async () => {
     const bin = (name: string) => fileURLToPath(new URL(`./fixtures/bin/${name}`, import.meta.url));
     await open({ claude: new ClaudeAdapter({ command: bin("fake-claude.mjs") }), codex: new CodexAdapter({ command: bin("fake-codex.mjs"), sessionsDir: tempDir() }) } as any);

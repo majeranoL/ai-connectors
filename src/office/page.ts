@@ -66,6 +66,11 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   .notice { position: absolute; bottom: 40px; left: 12px; right: 12px; max-width: 760px; display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 10px;
     background: rgba(40, 28, 8, .94); border: 1px solid #ffb52e; color: #ffe2a8; font-size: 13px; z-index: 3; }
     .stage.replaying .notice, .stage:has(.desk:not([hidden])) .notice { display: none; }
+  .notice > div { min-width: 0; }
+  /* In the app the same ask sits in the chat beside the office, so here it's one line. */
+  .inapp .notice { padding: 6px 10px; align-items: center; }
+  .inapp .notice b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .inapp .notice .where { display: none; }
   .notice b { color: #ffd27a; display: block; }
   .notice .where { color: #e9c98c; font-size: 12px; margin-top: 2px; }
   .notice button { margin-left: auto; flex: none; }
@@ -110,8 +115,15 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   .pc { font-weight: 700; } .pc.ok { color: var(--ok); } .pc.warn { color: var(--warn); } .pc.high { color: var(--bad); }
   .mb { height: 5px; background: #26333d; border-radius: 3px; margin: 3px 0 2px; overflow: hidden; }
   .mb i { display: block; height: 100%; background: var(--ok); transition: width .6s; } .mb i.warn { background: var(--warn); } .mb i.high { background: var(--bad); }
-  .controls { position: absolute; top: 12px; right: 12px; display: flex; gap: 8px; z-index: 5; }
-  .controls button { font: inherit; font-weight: 600; min-height: 38px; min-width: 38px; padding: 0 14px; border-radius: 10px; border: 1px solid #2a3a46; background: #111a21; color: var(--ink); cursor: pointer; }
+  .controls { position: absolute; top: 10px; right: 10px; display: flex; gap: 6px; z-index: 5; align-items: flex-start; }
+  .controls button, .controls summary { font: inherit; font-size: 13px; font-weight: 600; min-height: 34px; min-width: 34px; padding: 0 12px; border-radius: 9px; border: 1px solid #2a3a46; background: #111a21; color: var(--ink); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+  .controls summary { list-style: none; user-select: none; }
+  .controls summary::-webkit-details-marker { display: none; }
+  .controls summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .controls details { position: relative; }
+  .controls details[open] summary { border-color: var(--accent); }
+  .controls .menu { position: absolute; right: 0; top: 40px; display: flex; flex-direction: column; gap: 6px; background: #0b151a; border: 1px solid var(--line); border-radius: 10px; padding: 8px; min-width: 160px; box-shadow: 0 8px 24px rgba(0, 0, 0, .4); }
+  .controls .menu button { width: 100%; justify-content: flex-start; }
   .controls button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .controls button.zoom { padding: 0; font-size: 20px; line-height: 1; }
   .controls button.plus { background: var(--accent); border-color: var(--accent); color: #1a0e05; }
@@ -187,11 +199,15 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   <main>
     <section class="stage" id="stage">
       <div class="controls">
-        <button type="button" id="replayOpen" hidden>Replay</button>
-        <button type="button" id="designOpen" aria-pressed="false" title="Choose a theme, add furniture and move the desks">Design</button>
+        <details id="viewmenu"><summary title="Replay, design, compact desks and reset the view">View</summary>
+          <div class="menu">
+            <button type="button" id="replayOpen" hidden>Replay</button>
+            <button type="button" id="designOpen" aria-pressed="false" title="Choose a theme, add furniture and move the desks">Design</button>
+            <button type="button" id="compact" aria-pressed="false" title="Show only names and usage on the desks">Compact desks</button>
+            <button type="button" id="resetView">Reset view</button>
+          </div>
+        </details>
         <button type="button" id="expand" aria-pressed="false" title="Make the office fill the window">Expand</button>
-        <button type="button" id="compact" aria-pressed="false" title="Show only names and usage on the desks">Compact</button>
-        <button type="button" id="resetView">Reset view</button>
         <button type="button" class="zoom" id="zoomOut" aria-label="Zoom out">&minus;</button>
         <button type="button" class="zoom plus" id="zoomIn" aria-label="Zoom in">+</button>
       </div>
@@ -274,6 +290,7 @@ ${OFFICE_SCENE}
   var latest = null, view = null, deskId = null, askId = null, baseTitle = document.title;
   var rp = { on: false, at: 0, timer: null, data: null };
   var inApp = window.parent !== window;
+  if (inApp) document.documentElement.classList.add("inapp");
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
   function $(id) { return document.getElementById(id); }
   // With a team, desks are numbered per CLI in member order and carry the member's name.
@@ -355,6 +372,9 @@ ${OFFICE_SCENE}
       scene.arm(b.getAttribute("aria-pressed") === "true" ? null : k);
     });
     $("expand").addEventListener("click", function () { setBig(!document.body.classList.contains("big")); });
+    // A choice in the View menu closes it.
+    $("viewmenu").addEventListener("click", function (e) { if (e.target.closest(".menu button")) $("viewmenu").open = false; });
+    document.addEventListener("click", function (e) { if ($("viewmenu").open && !e.target.closest("#viewmenu")) $("viewmenu").open = false; });
     $("resetView").addEventListener("click", function () { scene.reset(); });
     $("zoomIn").addEventListener("click", function () { scene.zoomBy(1.2); });
     $("zoomOut").addEventListener("click", function () { scene.zoomBy(1 / 1.2); });

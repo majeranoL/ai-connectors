@@ -25,7 +25,8 @@ import { AGENTS, type AgentName } from "../core/schemas.js";
 import { RunStore, type RunEvent, type RunState } from "../core/store.js";
 import { discardChanges, KeepError, keepChanges, runChanges, type RunChanges } from "../core/git.js";
 import { DeployError, deployInfo, deploySummary, runDeploy, type DeployInfo, type DeployRecord } from "../core/deploy.js";
-import { gitHelperFor, pushBranch, PushError, pushStatus, recentSubjects, writeCommitMessage, type PushStatus } from "../core/gitops.js";
+import { gitHelperFor, isAncestor, pushBranch, PushError, pushStatus, recentSubjects, writeCommitMessage, type PushStatus } from "../core/gitops.js";
+import { waitingOn, type Waiting } from "../office/server.js";
 
 /** A plain commit subject from a task, for when no agent writes the message. */
 function commitSubject(task: string): string {
@@ -161,16 +162,38 @@ export class AppEngine {
     await writeFile(this.listFile, JSON.stringify({ projects }, null, 2) + "\n");
   }
 
-  async projects(): Promise<Array<Project & { exists: boolean; setUp: boolean; isApp: boolean; running: string | null; stopping: boolean; error: string | null }>> {
-    return (await this.load()).map((p) => ({
-      ...p,
-      exists: existsSync(p.path),
-      isApp: isAppSource(p.path),
-      setUp: existsSync(join(p.path, RECIPE_FILE)),
-      running: this.running.get(p.id)?.run ?? null,
-      stopping: !!this.running.get(p.id)?.stopping && this.busy.has(p.id),
-      error: this.running.get(p.id)?.error ?? null,
-    }));
+  async projects(): Promise<
+    Array<Project & { exists: boolean; setUp: boolean; isApp: boolean; running: string | null; stopping: boolean; error: string | null; waiting: Waiting | null }>
+  > {
+    return Promise.all(
+      (await this.load()).map(async (p) => {
+        const exists = existsSync(p.path);
+        const setUp = exists && existsSync(join(p.path, RECIPE_FILE));
+        const running = this.running.get(p.id)?.run ?? null;
+        return {
+          ...p,
+          exists,
+          isApp: exists && isAppSource(p.path),
+          setUp,
+          running,
+          stopping: !!this.running.get(p.id)?.stopping && this.busy.has(p.id),
+          error: this.running.get(p.id)?.error ?? null,
+          waiting: setUp && !running && !this.busy.has(p.id) ? await this.waitingFor(p.path) : null,
+        };
+      }),
+    );
+  }
+
+  /** What the newest run waits on you for: a plan to approve, plans to pick from or changes to keep. A push you can make any time isn't counted. */
+  private async waitingFor(dir: string): Promise<Waiting | null> {
+    try {
+      const last = await new RunStore(dir).latest();
+      if (!last) return null;
+      const w = await waitingOn(last, dir);
+      return w && w.kind !== "push" ? w : null;
+    } catch {
+      return null;
+    }
   }
 
   async addProject(path: string): Promise<Project> {
@@ -504,7 +527,7 @@ export class AppEngine {
    * Keep a finished run's changes: commit them under your own git name and merge the branch into
    * the branch your project is on. The agent or member that handles git writes the commit message.
    */
-  async keep(id: string, run: string): Promise<{ target: string; files: number; message: string; messageBy: string | null }> {
+  async keep(id: string, run: string): Promise<{ target: string; files: number; message: string; messageBy: string | null; commit: string | null }> {
     const p = await this.project(id);
     if (this.busy.has(id)) throw new AppError("Wait for the running task to finish first.", 409);
     const saved = await this.loadRun(p, run);
@@ -547,7 +570,7 @@ export class AppEngine {
         { kept: true, target: res.target, commit: res.commit },
         `Kept the changes from ${saved.worktree.branch}: merged into ${res.target}${messageBy ? ` (commit message by ${messageBy})` : ""}`,
       );
-      return { target: res.target, files: res.files, message, messageBy };
+      return { target: res.target, files: res.files, message, messageBy, commit: res.commit };
     } finally {
       this.busy.delete(id);
     }
@@ -580,6 +603,51 @@ export class AppEngine {
       throw new AppError((err as Error).message, err instanceof PushError ? 409 : 500);
     } finally {
       this.busy.delete(id);
+    }
+  }
+
+  /**
+   * Keep a run's changes and push them in one press. You were shown the remote, the branch and the
+   * commits already waiting; if any of that changed, nothing is kept or pushed. After the keep, it
+   * pushes only if the branch moved by exactly the keep, so nothing you didn't see goes out.
+   */
+  async keepAndPush(
+    id: string,
+    run: string,
+    confirmed: unknown,
+  ): Promise<{ target: string; files: number; message: string; messageBy: string | null; pushed: number | null; to: string | null; pushError: string | null }> {
+    const p = await this.project(id);
+    if (this.busy.has(id)) throw new AppError("Wait for the running task to finish first.", 409);
+    const c = (confirmed ?? {}) as { remote?: unknown; branch?: unknown; head?: unknown };
+    if (typeof c.remote !== "string" || typeof c.branch !== "string" || typeof c.head !== "string") {
+      throw new AppError("Say which remote, branch and commit to push.", 400);
+    }
+    const before = await pushStatus(p.path);
+    // Nothing waiting to go yet is fine: the keep adds the commits that go.
+    if (before.blocked && !(before.remote && before.ahead === 0)) throw new AppError(`${before.blocked} Nothing was kept or pushed.`, 409);
+    if (before.remote?.name !== c.remote || before.branch !== c.branch || before.head !== c.head) {
+      throw new AppError("Your branch changed since you looked, so nothing was kept or pushed. Look again.", 409);
+    }
+    const kept = await this.keep(id, run);
+    const done = { target: kept.target, files: kept.files, message: kept.message, messageBy: kept.messageBy };
+    const after = await pushStatus(p.path);
+    const movedByKeep =
+      kept.target === c.branch &&
+      !after.blocked &&
+      after.remote?.name === c.remote &&
+      after.branch === c.branch &&
+      !!after.head &&
+      (kept.commit ? after.head === kept.commit : after.head === c.head) &&
+      (await isAncestor(p.path, c.head, after.head));
+    if (!kept.commit && !after.ahead) return { ...done, pushed: null, to: null, pushError: "No files changed, so there was nothing new to push." };
+    if (!movedByKeep) {
+      return { ...done, pushed: null, to: null, pushError: "The changes are kept, but your branch isn't where I expected, so I didn't push. Press Push to GitHub to see what would go." };
+    }
+    try {
+      const pushed = await this.push(id, { remote: c.remote, branch: c.branch, head: after.head });
+      return { ...done, pushed: pushed.pushed, to: pushed.to, pushError: null };
+    } catch (err) {
+      return { ...done, pushed: null, to: null, pushError: (err as Error).message };
     }
   }
 

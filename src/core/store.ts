@@ -218,6 +218,24 @@ export class RunStore {
       });
   }
 
+  /** The newest run, or null. Reads one run instead of all of them. */
+  async latest(): Promise<RunState | null> {
+    const dir = runsDir(this.repoDir);
+    if (!existsSync(dir)) return null;
+    const ids = (await readdir(dir, { withFileTypes: true })).filter((d) => d.isDirectory()).map((d) => d.name);
+    let best: RunState | null = null;
+    // Run ids start with their time, so the last few by name hold the newest; createdAt decides.
+    for (const id of ids.sort().slice(-5)) {
+      try {
+        const s = await this.load(id);
+        if (!best || s.createdAt > best.createdAt) best = s;
+      } catch {
+        // half-written run; skip
+      }
+    }
+    return best;
+  }
+
   /** All runs, newest first. */
   async list(): Promise<RunState[]> {
     const dir = runsDir(this.repoDir);
