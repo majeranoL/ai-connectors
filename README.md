@@ -116,6 +116,8 @@ ai-connectors app        # or open the same screens in your browser
 | `ai-connectors ask "<task>"` | A quick task: one agent does it and the other reviews it once, with no plan step. `--by claude` picks who does it, `--no-review` skips the review, `--here` works in your checkout instead of a separate branch. Same as `run --quick`. |
 | `ai-connectors memory [show\|add\|search\|history\|undo\|sync]` | Shows the memory both agents share, saves a line to it (`add "Use pnpm" --rule`, or a lesson with `--from claude`), searches it with runs and conversations (`search "auth tests"`), lists who changed what (`history`), takes one change back (`undo 12`), or copies it into `AGENTS.md`/`CLAUDE.md` again. |
 | `ai-connectors team` | Shows or changes your team: who plans, codes, reviews and answers, on which CLI and model, with each member's skills and what it does. See below. |
+| `ai-connectors qa [on\|off\|test\|app\|deploy\|run]` | What QA checks by itself after each build. Shows the test command (set or found), sets it (`test "npm test"`), turns on the app check (`app "npm run dev" http://localhost:3000`), sets the deploy command (`deploy "npm run deploy"`), or runs the checks now on your folder (`run`, no tokens used). See Tests, QA and deploy. |
+| `ai-connectors deploy [--yes]` | Runs your deploy command in your project folder: shows the command, branch and commit first and asks, unless you pass `--yes`. Never runs on its own. |
 | `ai-connectors push [--yes]` | Pushes your branch to the remote it tracks (usually GitHub): lists the commits that would go and asks first, unless you pass `--yes`. Never forces. |
 | `ai-connectors skills` | Lists the skills on this computer that agents and team members can be given, and where each one comes from. |
 | `ai-connectors run "<task>"` | Runs the recipe. `--max-rounds <n>` caps review rounds, `--no-swap` pauses instead of swapping on limits, `--office` opens the office view. `--claude-model`/`--codex-model` and the helper flags pick models and helpers for this run. `--lean` saves tokens for this run, `--budget 300k` stops it before it passes 300,000 tokens, and `--full` runs the whole plan even when token saving would make it a quick ask. |
@@ -176,7 +178,7 @@ Swap the agents around, drop a review, or add phases (for example a second `plan
 | Step | Claude Code | Codex |
 | --- | --- | --- |
 | Plan, any review | Read, Grep, Glob and read-only `git` commands. Edit and Write are blocked. | `--sandbox read-only` |
-| Build, fix | Edits accepted automatically, plus your `test` command. Nothing else in the shell. | `--sandbox workspace-write` |
+| Build, fix | Edits accepted automatically, plus the test command (yours, or the one QA found). Nothing else in the shell. | `--sandbox workspace-write` |
 
 Each agent keeps its own session across the run (`--resume` for Claude, `codex exec resume` for Codex), so it remembers its own earlier steps. The baton is how it learns what the other one did.
 
@@ -408,6 +410,19 @@ ai-connectors agents only claude    # or: Settings > Which AI does the work > On
 - **When it's done:** the changes are on their own branch, and the Keep card lists every file with who changed it, like `src/api/orders.ts changed +40 -2 by Backend`.
 - **After Keep:** they're merged into the branch you're on, so you see them in your editor and in git.
 
+## Tests, QA and deploy
+
+After every build and every fix, ai-connectors runs your tests itself on the run's own branch, before anyone reviews the work. It doesn't ask an agent to do it, so it uses no tokens.
+
+- **The test command:** the one you set in Settings (or `ai-connectors qa test "npm test"`), or the one it finds: your `package.json` test script (with npm, pnpm, yarn or bun), pytest, `cargo test`, `go test ./...` or `make test`.
+- **When the tests fail:** the failure and the last lines of the output go straight back to the builder as a blocking finding, so no review is spent on broken code. The builder is told to fix the code, not loosen the tests. After as many tries as the step's review rounds, the run stops and says how to give it one more.
+- **When they pass:** the reviewer is told so and doesn't run them again, and the Keep card shows "Tests passed" with the command and how long it took.
+- **The app check:** set a start command and a local address (`ai-connectors qa app "npm run dev" http://localhost:3000`). After the tests pass, QA starts your app from the run's branch, checks the page answers without an error, and stops it again. If something else already answers there, like your own copy of the app, it says so instead of checking the wrong one. It opens the page; it doesn't click through it.
+- **Dependencies:** a run's branch is a fresh copy without `node_modules`, so QA links your project's `node_modules` into it. Nothing is installed, and the link is kept out of git.
+- **Turning it off:** untick it in Settings or run `ai-connectors qa off`. Reviewers still read the code.
+
+**Deploy** runs a command you set, like `npm run deploy` or `vercel --prod`, in your project folder. It only ever runs when you press Deploy in the app (next to Push to GitHub) or say yes to `ai-connectors deploy`. The card shows the command, the branch and the commit first, and warns about files that aren't committed and finished runs you haven't kept yet, because those aren't in the deploy. If the commit or the command changed after you looked, nothing runs. What it printed shows on the card, and the last 20 deploys are kept in `.ai-connectors/local/`, which is never committed.
+
 ## Saving tokens
 
 More agents use more tokens, but only the members that work on a step spend any. On a small plan like Claude Pro, turn token saving on with `ai-connectors saving on`, the Save tokens box in the app's settings, or the low-usage team preset.
@@ -480,7 +495,7 @@ Drag to turn the room, scroll or use the buttons to zoom, and press Reset view t
 
 This is version 0.1. What is solid:
 
-- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, helper agents and split builds, the brain and the office, shared memory and quick asks, the app's local server, the one-AI chat, and starting the agents on Windows, team roles, backups and chat by role, Stop, memory search, history and undo, the first-run check and the npm package, plan approval and keeping or throwing away a run's changes, skills and what each member does, job titles and the software team preset, token saving and run budgets, using only Claude or only Codex, commit messages and pushing to GitHub, the office's clickable desks, notices, walks to the brain and replay, covered by 271 tests that run on Windows and Linux, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
+- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, helper agents and split builds, the brain and the office, shared memory and quick asks, the app's local server, the one-AI chat, and starting the agents on Windows, team roles, backups and chat by role, Stop, memory search, history and undo, the first-run check and the npm package, plan approval and keeping or throwing away a run's changes, skills and what each member does, job titles and the software team preset, token saving and run budgets, using only Claude or only Codex, QA running the tests and the app check after each build, deploy on your press, commit messages and pushing to GitHub, the office's clickable desks, notices, walks to the brain and replay, covered by 282 tests that run on Windows and Linux, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
 
 What to know:
 

@@ -19,6 +19,8 @@ import {
   resumeCommand,
   skillsCommand,
   pushCommand,
+  qaCommand,
+  deployCommand,
   runCommand,
   savingCommand,
   statusCommand,
@@ -270,6 +272,43 @@ program
     } finally {
       rl.close();
     }
+  });
+
+program
+  .command("deploy")
+  .description("Run your deploy command: shows what would run where, then asks")
+  .option("--yes", "Deploy without asking")
+  .action(async (opts: { yes?: boolean }) => {
+    const rl = createInterface({ input: process.stdin, output: process.stdout });
+    try {
+      const ok = await deployCommand(process.cwd(), opts, print, (q) => rl.question(q));
+      if (!ok) process.exitCode = 1;
+    } finally {
+      rl.close();
+    }
+  });
+
+program
+  .command("qa")
+  .description("What QA checks by itself after each build (tests, the app's page), and the deploy command")
+  .argument("[action]", "show, on, off, test, app, deploy or run")
+  .argument("[args...]", "The command or address")
+  .addHelpText(
+    "after",
+    [
+      "",
+      "Examples:",
+      "  ai-connectors qa                                       (what QA runs, and the deploy command)",
+      '  ai-connectors qa test "npm test"                       (or none to find it by itself)',
+      '  ai-connectors qa app "npm run dev" http://localhost:3000',
+      '  ai-connectors qa deploy "npm run deploy"',
+      "  ai-connectors qa run                                   (run the checks now, no tokens used)",
+      "  ai-connectors qa off                                   (reviewers still read the code)",
+    ].join("\n"),
+  )
+  .action(async (action: string | undefined, args: string[]) => {
+    const ok = await qaCommand(process.cwd(), action, args, print);
+    if (!ok) process.exitCode = 1;
   });
 
 program

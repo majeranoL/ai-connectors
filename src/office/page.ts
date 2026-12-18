@@ -128,6 +128,7 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   .feed { list-style: none; margin: 0; padding: 0; max-height: 420px; overflow: auto; }
   .feed li { padding: 8px 0; border-bottom: 1px solid var(--line); }
   .feed li:last-child { border-bottom: 0; }
+  .feed li.bad { color: #ff9b8a; }
   .who { font-weight: 600; } .who.claude { color: var(--claude); } .who.codex { color: var(--codex); }
   .feed time { color: var(--muted); font-size: 12px; float: right; }
   .finding { font-size: 12px; margin: 3px 0 0 10px; }
@@ -790,6 +791,8 @@ ${OFFICE_SCENE}
     if (e.type === "swap" && e.toName) return "<li>" + t + esc(e.reason) + "</li>";
     if (e.type === "swap") return "<li>" + t + esc(label(e.from)) + (e.early ? " is close to its limit (" + esc(e.reason) + "), so " : " is out of usage, so ") + esc(label(e.to)) + " takes over</li>";
     if (e.type === "budget") return "<li>" + t + esc(e.note) + "</li>";
+    if (e.type === "qa.started") return "<li>" + t + "QA " + (e.what === "tests" ? "is running the tests: " : "is starting the app to check its page: ") + "<code>" + esc(e.command) + "</code></li>";
+    if (e.type === "qa.finished") return "<li" + (e.passed === false ? ' class="bad"' : "") + ">" + t + "QA: " + esc(String(e.note || "").split(String.fromCharCode(96)).join("")) + "</li>";
     if (e.type === "usage.warning") return "<li>" + t + '<span class="who ' + esc(e.agent) + '">' + esc(label(e.agent)) + "</span> has used <b>" + esc(e.percent) + "%</b> of " + (/^your /.test(e.label) ? "" : "the ") + esc(e.label) + "</li>";
     if (e.type === "retry") return "<li>" + t + esc(label(e.agent, e.worker)) + "'s answer was malformed; asked again</li>";
     if (e.type === "split") return "<li>" + t + '<span class="who ' + esc(e.agent) + '">' + esc(label(e.agent)) + "</span> split " + esc(e.phase) + " into " + e.parts.length + " parts: " +

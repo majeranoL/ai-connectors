@@ -14,6 +14,7 @@ import {
   hasCommits,
   removePartWorktree,
 } from "./git.js";
+import { checkPage, detectTestCommand, formatMs, linkDependencies, qaFinding, runCommand, type QaResult } from "./qa.js";
 import { agentLabel, buildPrompt, type Profile, type PromptContext } from "./prompts.js";
 import { findSkills, skillsForPrompt, type Skill } from "./skills.js";
 import type { Phase, Recipe, TeamRole } from "./recipe.js";
@@ -257,6 +258,14 @@ export class Runner {
         const report = await this.step(state, phase, state.stage, state.round, brain, extra);
         if (!report) break;
         state.join = null;
+        if (phase.kind === "build") {
+          const gate = await this.qaGate(state, phase);
+          if (gate === "stop") break;
+          if (gate === "fix") {
+            await this.persist(state);
+            continue;
+          }
+        }
         await this.afterWork(state, phase);
       } else {
         const round = state.round + 1;
@@ -299,6 +308,7 @@ export class Runner {
     state.phaseIndex += 1;
     state.stage = "author";
     state.round = 0;
+    state.qaTries = 0;
     const next = state.recipe.phases[state.phaseIndex];
     const plan = state.baton.plan || state.baton.summary;
     if (state.recipe.approvePlan && done?.kind === "plan" && next?.kind === "build" && plan) {
@@ -307,6 +317,84 @@ export class Runner {
       return;
     }
     if (next) await this.handoff(state, this.holder(state, next, "author"), next.name, `on to ${next.name}`);
+  }
+
+  /** The test command for this run: the one you set, else the one QA found in the project. */
+  private testCommand(state: RunState): string | null {
+    if (state.recipe.test) return state.recipe.test;
+    if (state.qa?.tests?.command) return state.qa.tests.command;
+    return detectTestCommand(state.worktree?.path ?? this.opts.repoDir);
+  }
+
+  /**
+   * QA's own checks after a build or fix, before any review: run the tests on the run's branch and,
+   * if you set one up, start the app and check its page answers. No tokens are spent here. A failure
+   * goes straight back to the builder as a blocking finding, so no review is spent on broken code.
+   */
+  private async qaGate(state: RunState, phase: Phase): Promise<"pass" | "fix" | "stop"> {
+    const qa = state.recipe.qa;
+    if (!qa || this.stopped) return "pass";
+    const cwd = state.worktree?.path ?? this.opts.repoDir;
+    const at = () => this.now().toISOString();
+    const result: QaResult = { tests: null, page: null };
+    let failed: Finding | null = null;
+
+    if (qa.tests) {
+      const command = this.testCommand(state);
+      if (!command) {
+        result.noTests = true;
+        if (!state.qa?.noTests) {
+          await this.emit(state, {
+            type: "qa.finished",
+            what: "tests",
+            command: "",
+            passed: null,
+            note: "No test command was set or found, so QA only reviewed the code. Set one in Settings to have QA run your tests.",
+          });
+        }
+      } else {
+        if (state.worktree) await linkDependencies(state.worktree.path, this.opts.repoDir).catch(() => false);
+        await this.emit(state, { type: "qa.started", what: "tests", command });
+        const res = await runCommand(command, cwd, qa.timeoutMinutes * 60_000);
+        result.tests = { ...res, at: at() };
+        const note = res.missing
+          ? `\`${command}\` couldn't run on this computer, so QA skipped the tests. Check the test command in Settings.`
+          : res.timedOut
+            ? `\`${command}\` took longer than ${qa.timeoutMinutes} minutes, so QA stopped it.`
+            : res.passed
+              ? `\`${command}\` passed in ${formatMs(res.ms)}.`
+              : `\`${command}\` failed (exit code ${res.code}).`;
+        await this.emit(state, { type: "qa.finished", what: "tests", command, passed: res.missing ? null : res.passed, note, ms: res.ms });
+        state.baton.tests = { command, passed: res.missing ? null : res.passed };
+        if (!res.passed && !res.missing) failed = qaFinding("tests", note, res.output);
+      }
+    }
+
+    if (!failed && qa.start && qa.url && !this.stopped) {
+      await this.emit(state, { type: "qa.started", what: "page", command: qa.start });
+      const page = await checkPage({ start: qa.start, url: qa.url, cwd });
+      result.page = { url: qa.url, ok: page.ok, status: page.status, note: page.note, at: at() };
+      await this.emit(state, { type: "qa.finished", what: "page", command: qa.start, passed: page.ok, note: page.note });
+      if (!page.ok) failed = qaFinding("page", page.note, page.output);
+    }
+
+    state.qa = result;
+    if (!failed) return "pass";
+    const tries = (state.qaTries ?? 0) + 1;
+    state.qaTries = tries;
+    state.baton = { ...state.baton, openFindings: [failed], next: "Make QA's checks pass: fix the code, not the tests." };
+    state.stage = "fix";
+    if (tries >= phase.maxRounds) {
+      await this.finish(
+        state,
+        "stopped",
+        `QA's checks still fail after ${tries} ${tries === 1 ? "try" : "tries"} in ${phase.name}. ` +
+          `Read what failed in the office, then run \`ai-connectors resume ${state.id}\` for one more try, or throw the changes away.`,
+      );
+      return "stop";
+    }
+    await this.handoff(state, this.holder(state, phase, "fix"), phase.name, "QA's checks failed");
+    return "fix";
   }
 
   /** Which agent is expected to take the baton for this stage of a phase. */
@@ -532,6 +620,8 @@ export class Runner {
     const key = isReview && this.wroteThis(state, phase, agent, desk.worker) ? `${sessionKey(agent, desk.worker)}:review` : sessionKey(agent, desk.worker);
     let schemaError: string | undefined;
     let schemaRetried = false;
+    // The test command, set or found: the prompt names it, and Claude may run it in a build.
+    const testCmd = this.testCommand(state);
     for (;;) {
       if (this.stopped) return { kind: "error", message: STOPPED_REASON };
       const prompt = buildPrompt({
@@ -544,7 +634,8 @@ export class Runner {
         baton: state.baton,
         batonPath: shared.batonPath,
         memory: shared.memory,
-        testCommand: state.recipe.test,
+        testCommand: testCmd,
+        checked: state.qa?.tests && !state.qa.tests.missing ? { command: state.qa.tests.command, passed: state.qa.tests.passed } : null,
         reviewBase: state.worktree?.base ?? null,
         schemaError,
         worker: desk.worker,
@@ -562,7 +653,7 @@ export class Runner {
         schema: isReview ? REVIEW_SCHEMA : WORK_SCHEMA,
         // Helpers start fresh each step: the baton tells them what they need.
         sessionId: lead ? state.sessions[key] : undefined,
-        allowedCommands: state.recipe.test ? [state.recipe.test] : [],
+        allowedCommands: testCmd ? [testCmd] : [],
         model: deskModelFor(state.recipe, agent, desk.worker),
         ...(this.opts.signal ? { signal: this.opts.signal } : {}),
       });

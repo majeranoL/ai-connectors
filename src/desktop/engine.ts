@@ -24,6 +24,7 @@ import { Runner } from "../core/runner.js";
 import { AGENTS, type AgentName } from "../core/schemas.js";
 import { RunStore, type RunEvent, type RunState } from "../core/store.js";
 import { discardChanges, KeepError, keepChanges, runChanges, type RunChanges } from "../core/git.js";
+import { DeployError, deployInfo, deploySummary, runDeploy, type DeployInfo, type DeployRecord } from "../core/deploy.js";
 import { gitHelperFor, pushBranch, PushError, pushStatus, recentSubjects, writeCommitMessage, type PushStatus } from "../core/gitops.js";
 
 /** A plain commit subject from a task, for when no agent writes the message. */
@@ -99,6 +100,8 @@ const LIVE = new Set<RunEvent["type"]>([
   "plans.ready",
   "parts.merged",
   "memory.saved",
+  "qa.started",
+  "qa.finished",
 ]);
 const MAX_LIVE = 40;
 
@@ -485,12 +488,13 @@ export class AppEngine {
   }
 
   /** What a finished run changed, file by file, with the diff. */
-  async changes(id: string, run: string): Promise<RunChanges & { branch: string | null; kept: RunState["changes"]; by: Record<string, string[]> }> {
+  async changes(id: string, run: string): Promise<RunChanges & { branch: string | null; kept: RunState["changes"]; by: Record<string, string[]>; qa: RunState["qa"] }> {
     const p = await this.project(id);
     const saved = await this.loadRun(p, run);
-    if (!saved.worktree) return { files: [], diff: "", truncated: false, target: null, branch: null, kept: saved.changes ?? null, by: {} };
+    const qa = saved.qa ?? null;
+    if (!saved.worktree) return { files: [], diff: "", truncated: false, target: null, branch: null, kept: saved.changes ?? null, by: {}, qa };
     try {
-      return { ...(await runChanges(saved.worktree, p.path)), branch: saved.worktree.branch, kept: saved.changes ?? null, by: await whoChanged(new RunStore(p.path), run, saved) };
+      return { ...(await runChanges(saved.worktree, p.path)), branch: saved.worktree.branch, kept: saved.changes ?? null, by: await whoChanged(new RunStore(p.path), run, saved), qa };
     } catch (err) {
       throw new AppError(`I couldn't read the changes: ${(err as Error).message}`, 500);
     }
@@ -574,6 +578,37 @@ export class AppEngine {
       return { pushed: res.pushed, to: res.to };
     } catch (err) {
       throw new AppError((err as Error).message, err instanceof PushError ? 409 : 500);
+    } finally {
+      this.busy.delete(id);
+    }
+  }
+
+  /** What Deploy would run, and where. It changes nothing. */
+  async deployInfo(id: string): Promise<DeployInfo> {
+    const p = await this.project(id);
+    return deployInfo(p.path, await loadRecipe(p.path).catch(() => defaultRecipe()));
+  }
+
+  /**
+   * Run your deploy command. Only ever called from your press on the deploy card, with the command
+   * and commit you were shown; if either changed since, nothing runs. Never runs on its own.
+   */
+  async deploy(id: string, confirmed: unknown): Promise<DeployRecord & { summary: string }> {
+    const p = await this.project(id);
+    if (this.busy.has(id)) throw new AppError("Wait for the running task to finish first.", 409);
+    const c = (confirmed ?? {}) as { command?: unknown; head?: unknown };
+    if (typeof c.command !== "string" || !(typeof c.head === "string" || c.head === null)) {
+      throw new AppError("Say which command and commit to deploy.", 400);
+    }
+    this.busy.add(id);
+    try {
+      const recipe = await loadRecipe(p.path);
+      const res = await runDeploy(p.path, recipe, { command: c.command, head: c.head });
+      const summary = deploySummary(res);
+      await new Brain(p.path, recipe.brain).logNote(summary).catch(() => undefined);
+      return { ...res, summary };
+    } catch (err) {
+      throw new AppError((err as Error).message, err instanceof DeployError ? 409 : 500);
     } finally {
       this.busy.delete(id);
     }

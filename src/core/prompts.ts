@@ -14,6 +14,8 @@ export interface PromptContext {
   batonPath: string;
   memory: string;
   testCommand: string | null;
+  /** What QA's own test run on this branch found, if it ran. */
+  checked?: { command: string; passed: boolean } | null;
   /** Commit to diff against when reviewing a build. */
   reviewBase: string | null;
   /** Set when the step is retried because the last answer did not match the schema. */
@@ -310,6 +312,17 @@ export function buildPrompt(ctx: PromptContext): string {
       ctx.testCommand ? `Run the tests with \`${ctx.testCommand}\` before you finish and report the result.` : "Run the project's tests if it has any and report the result.",
       WORK_FORMAT + " Leave plan and parts as null.",
     );
+  } else if (phase.kind === "build" && role === "fix" && ctx.baton.openFindings.some((f) => /^(Tests failed|The app check failed):/.test(f.note))) {
+    parts.push(
+      `Your job (${phase.name}, fixing what QA found): ai-connectors ran its checks on your changes and they failed. Fix the code so they pass.`,
+      "Don't skip, delete or loosen tests to make them pass. If a test itself is wrong, fix it and say why in your summary.",
+      "",
+      "What failed:",
+      findingsList(ctx.baton),
+      "",
+      ctx.testCommand ? `Run \`${ctx.testCommand}\` again when you are done; ai-connectors runs it again too.` : "Run the tests again when you are done.",
+      WORK_FORMAT + " Leave plan and parts as null.",
+    );
   } else if (phase.kind === "build" && role === "fix") {
     const blocking = blockingFindings(ctx.baton.openFindings).length;
     parts.push(
@@ -328,6 +341,9 @@ export function buildPrompt(ctx: PromptContext): string {
         ? `See them with \`git diff ${ctx.reviewBase}\` and \`git status\` in this directory.`
         : "See them with `git diff` and `git status`, or read the files listed in the baton.",
       "Check them against the plan and the task: correctness, missing pieces, tests, and anything unsafe.",
+      ctx.checked?.passed
+        ? `ai-connectors already ran \`${ctx.checked.command}\` on this branch and it passed, so you don't need to run it again. Look for what the tests don't cover.`
+        : "",
       ...focusNote(ctx),
       REVIEW_FORMAT,
     );

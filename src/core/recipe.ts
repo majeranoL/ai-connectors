@@ -110,6 +110,36 @@ export const SavingSettings = z
   .strict();
 export type SavingSettings = z.infer<typeof SavingSettings>;
 
+/** Only addresses on this computer: the app check is for your own app, not other sites. */
+const LocalUrl = z
+  .string()
+  .trim()
+  .regex(/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/.*)?$/i, "use an address on this computer, like http://localhost:3000");
+
+/** What QA checks by itself after each build, before any review. None of it uses tokens. */
+export const QaSettings = z
+  .object({
+    /** Run the project's tests on the run's branch after every build and fix. Failures go back to the builder. */
+    tests: z.boolean().default(true),
+    /** Give up on a test run that takes longer than this. */
+    timeoutMinutes: z.number().positive().max(120).default(10),
+    /** Command that starts your app, like "npm run dev". With url, QA starts it and checks the page answers. */
+    start: z.string().trim().min(1).nullable().default(null),
+    /** Where the started app answers, like http://localhost:3000. */
+    url: LocalUrl.nullable().default(null),
+  })
+  .strict();
+export type QaSettings = z.infer<typeof QaSettings>;
+
+/** A deploy command you run from the app or the command line. It only ever runs when you press Deploy. */
+export const DeploySettings = z
+  .object({
+    command: z.string().trim().min(1).nullable().default(null),
+    timeoutMinutes: z.number().positive().max(120).default(15),
+  })
+  .strict();
+export type DeploySettings = z.infer<typeof DeploySettings>;
+
 /** How the one-AI chat decides who handles each message. */
 export const ChatSettings = z
   .object({
@@ -211,6 +241,8 @@ export const Recipe = z
     usage: UsageSettings.default(() => UsageSettings.parse({})),
     chat: ChatSettings.default(() => ChatSettings.parse({})),
     saving: SavingSettings.default(() => SavingSettings.parse({})),
+    qa: QaSettings.default(() => QaSettings.parse({})),
+    deploy: DeploySettings.default(() => DeploySettings.parse({})),
     /**
      * Use one AI only, for someone with just one plan: "claude" runs every step and review with
      * Claude, so Codex needn't be installed. null uses both, as the steps and team say.
@@ -334,11 +366,14 @@ export function recipeToYaml(recipe: Recipe): string {
       }
     : recipe;
   // Token saving left at its defaults stays out of the file.
-  const { saving, only, ...restOf } = tidy;
+  const { saving, only, qa, deploy, ...restOf } = tidy;
+  const qaDefault = QaSettings.parse({});
   const out = {
     ...restOf,
     ...(saving && (saving.on || saving.runTokens !== null) ? { saving } : {}),
     ...(only ? { only } : {}),
+    ...(qa && JSON.stringify(qa) !== JSON.stringify(qaDefault) ? { qa } : {}),
+    ...(deploy && deploy.command ? { deploy } : {}),
   };
   return header + stringifyYaml(out);
 }

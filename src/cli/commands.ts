@@ -1,3 +1,5 @@
+import { checkPage, detectTestCommand, formatMs, runCommand as runShell } from "../core/qa.js";
+import { deployInfo, deploySummary, runDeploy } from "../core/deploy.js";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -68,6 +70,10 @@ export function describeEvent(e: RunEvent): string | null {
         : `! ${NAME[e.from]} hit a usage limit; ${NAME[e.to]} takes over. (${e.reason})`;
     case "budget":
       return `$ ${e.note}`;
+    case "qa.started":
+      return e.what === "tests" ? `> QA is running \`${e.command}\` on the run's branch...` : `> QA is starting the app with \`${e.command}\` to check its page...`;
+    case "qa.finished":
+      return `${e.passed === false ? "!" : " "} QA: ${e.note}`;
     case "usage.warning":
       return `! ${NAME[e.agent]} has used ${e.percent}% of ${e.label.startsWith("your ") ? e.label : `its ${e.label}`}.`;
     case "retry":
@@ -377,7 +383,7 @@ export interface ChatCommandOptions {
 }
 
 const AGENT_NAME: Record<AgentName, string> = { claude: "Claude", codex: "Codex" };
-const PROGRESS = new Set(["step.started", "swap", "handoff", "retry", "usage.warning", "budget", "helper.dropped", "plans.merged", "plans.ready", "split", "parts.merged"]);
+const PROGRESS = new Set(["step.started", "swap", "handoff", "retry", "usage.warning", "budget", "helper.dropped", "plans.merged", "plans.ready", "split", "parts.merged", "qa.started", "qa.finished"]);
 
 /** Send one message to the one-AI chat and print the reply. Returns the conversation id. */
 export async function chatCommand(cwd: string, message: string, opts: ChatCommandOptions, print: Print): Promise<{ conversation: string; ok: boolean }> {
@@ -1148,6 +1154,117 @@ export async function pushCommand(cwd: string, opts: { yes?: boolean }, print: P
   const recipe = await loadRecipe(repoDir).catch(() => null);
   if (recipe) await new Brain(repoDir, recipe.brain).logNote(`Pushed ${res.pushed} commit${res.pushed === 1 ? "" : "s"} to ${res.to}`).catch(() => undefined);
   return true;
+}
+
+/** `ai-connectors qa`: what QA checks by itself after each build, and the deploy command. */
+export async function qaCommand(cwd: string, action: string | undefined, args: string[], print: Print): Promise<boolean> {
+  const repoDir = await repoDirFor(cwd);
+  const show = async () => {
+    const r = await loadRecipe(repoDir);
+    const found = r.test ? null : detectTestCommand(repoDir);
+    const testLine = r.test ? `\`${r.test}\`` : found ? `\`${found}\` (found in the project)` : "none found; set one with ai-connectors qa test \"npm test\"";
+    print(`QA runs the tests after each build: ${r.qa.tests ? "on" : "off"}. Test command: ${testLine}. Gives up after ${r.qa.timeoutMinutes} minutes.`);
+    print(r.qa.start && r.qa.url ? `App check: starts \`${r.qa.start}\` and checks ${r.qa.url} answers.` : "App check: off. Turn it on with ai-connectors qa app \"npm run dev\" http://localhost:3000");
+    print(r.deploy.command ? `Deploy: \`${r.deploy.command}\`, only when you run ai-connectors deploy and say yes.` : "Deploy: no command yet. Set one with ai-connectors qa deploy \"<your deploy command>\"");
+    return true;
+  };
+  const edit = async (change: (r: Recipe) => string) => {
+    print(await editTeam(repoDir, change));
+    return show();
+  };
+  const text = args.join(" ").trim();
+  const none = /^(none|off|-)$/i.test(text);
+  switch ((action ?? "show").toLowerCase()) {
+    case "show":
+    case "list":
+      return show();
+    case "on":
+    case "off": {
+      const on = action!.toLowerCase() === "on";
+      return edit((r) => {
+        r.qa.tests = on;
+        return on ? "QA runs the tests after every build now." : "QA no longer runs the tests by itself; reviewers still read the code.";
+      });
+    }
+    case "test":
+      if (!text) throw new RecipeError('Give the test command, like ai-connectors qa test "npm test", or none to find it by itself.');
+      return edit((r) => {
+        r.test = none ? null : text;
+        return none ? "QA finds the test command by itself again." : `QA runs \`${text}\` after every build.`;
+      });
+    case "app": {
+      if (none) {
+        return edit((r) => {
+          r.qa.start = null;
+          r.qa.url = null;
+          return "QA no longer starts the app.";
+        });
+      }
+      const url = args[args.length - 1] ?? "";
+      const start = args.slice(0, -1).join(" ").trim();
+      if (!start || !/^https?:\/\//i.test(url)) throw new RecipeError('Give the start command and the address, like ai-connectors qa app "npm run dev" http://localhost:3000');
+      return edit((r) => {
+        r.qa.start = start;
+        r.qa.url = url;
+        return `After the tests pass, QA starts \`${start}\` on the run's branch and checks ${url} answers.`;
+      });
+    }
+    case "deploy":
+      if (!text) throw new RecipeError('Give the deploy command, like ai-connectors qa deploy "npm run deploy", or none.');
+      return edit((r) => {
+        r.deploy.command = none ? null : text;
+        return none ? "This project has no deploy command now." : `Deploy runs \`${text}\` in this folder, only when you ask for it and say yes.`;
+      });
+    case "run": {
+      // Run the checks now on this folder as it is. No agent is asked, so no tokens are used.
+      const r = await loadRecipe(repoDir);
+      const command = r.test ?? detectTestCommand(repoDir);
+      let ok = true;
+      if (command) {
+        print(`Running \`${command}\`...`);
+        const res = await runShell(command, repoDir, r.qa.timeoutMinutes * 60_000);
+        if (res.output) print(res.output.split("\n").slice(-30).join("\n"));
+        print(res.passed ? `Tests passed in ${formatMs(res.ms)}.` : res.missing ? `\`${command}\` couldn't run on this computer.` : `Tests failed (exit code ${res.code}).`);
+        ok = res.passed;
+      } else print("No test command was set or found.");
+      if (ok && r.qa.start && r.qa.url) {
+        print(`Starting \`${r.qa.start}\` and checking ${r.qa.url}...`);
+        const page = await checkPage({ start: r.qa.start, url: r.qa.url, cwd: repoDir });
+        print(page.note);
+        ok = page.ok;
+      }
+      return ok;
+    }
+    default:
+      throw new RecipeError(`I don't know "qa ${action}". Use show, on, off, test, app, deploy or run.`);
+  }
+}
+
+/** `ai-connectors deploy`: shows what would run where, then asks. Never runs on its own. */
+export async function deployCommand(cwd: string, opts: { yes?: boolean }, print: Print, ask: (q: string) => Promise<string>): Promise<boolean> {
+  const repoDir = await repoDirFor(cwd);
+  const recipe = await loadRecipe(repoDir);
+  const info = await deployInfo(repoDir, recipe);
+  if (!info.command) {
+    print('This project has no deploy command yet. Set one with ai-connectors qa deploy "<your deploy command>".');
+    return false;
+  }
+  print(`Deploy runs \`${info.command}\` in ${info.dir}, on ${info.branch ?? "a detached commit"} at ${info.head ? info.head.slice(0, 7) : "no commit"}.`);
+  if (info.uncommitted) print(`! ${info.uncommitted} file${info.uncommitted === 1 ? "" : "s"} in this folder aren't committed; they go out too.`);
+  if (info.notKept.length) print(`! Not in this deploy, because you haven't kept them yet: ${info.notKept.map((t) => `"${t}"`).join(", ")}.`);
+  if (!opts.yes) {
+    const answer = (await ask("Run it? [y/N] ")).trim().toLowerCase();
+    if (answer !== "y" && answer !== "yes") {
+      print("Nothing was deployed.");
+      return false;
+    }
+  }
+  const res = await runDeploy(repoDir, recipe, { command: info.command, head: info.head });
+  if (res.output) print(res.output.split("\n").slice(-40).join("\n"));
+  const summary = deploySummary(res);
+  print(summary);
+  await new Brain(repoDir, recipe.brain).logNote(summary).catch(() => undefined);
+  return res.ok;
 }
 
 /** `ai-connectors saving`: token saving for small plans, and a token budget per run. */

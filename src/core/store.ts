@@ -1,3 +1,4 @@
+import type { QaResult } from "./qa.js";
 import { appendFile, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -58,6 +59,10 @@ export interface RunState {
   overBudget?: boolean;
   /** The budget the run started with: picking it up after a budget stop adds this much again. */
   budgetStep?: number | null;
+  /** What QA ran by itself on the run's branch: the tests and the app check. */
+  qa?: QaResult | null;
+  /** How many times QA's checks failed in this build step, to stop a loop that isn't getting better. */
+  qaTries?: number;
 }
 
 /** Where a desk keeps its CLI session between steps. */
@@ -123,6 +128,8 @@ export type RunEvent = { at: string; run: string } & (
   | { type: "memory.saved"; agent: AgentName; lessons: string[]; decisions?: string[]; worker?: number; name?: string }
   | { type: "memory.synced"; files: string[] }
   | { type: "budget"; note: string; tokens: number; limit: number | null }
+  | { type: "qa.started"; command: string; what: "tests" | "page" }
+  | { type: "qa.finished"; what: "tests" | "page"; command: string; passed: boolean | null; note: string; ms?: number }
   | { type: "run.finished"; status: RunStatus; reason: string | null }
 );
 

@@ -200,6 +200,10 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
             return send(200, await engine.pushInfo(id));
           case "POST push":
             return send(200, await engine.push(id, await readJson(req)));
+          case "GET deploy":
+            return send(200, await engine.deployInfo(id));
+          case "POST deploy":
+            return send(200, await engine.deploy(id, await readJson(req)));
           case "POST discard":
             return send(200, await engine.discard(id, String((await readJson(req)).run ?? "")));
           case "POST stop":

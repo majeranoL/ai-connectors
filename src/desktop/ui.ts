@@ -196,6 +196,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   .review textarea { width: 100%; min-height: 56px; margin-top: 8px; box-sizing: border-box; }
   .review ul.files { list-style: none; margin: 6px 0; padding: 0; font-size: 13px; }
   .review ul.files li { padding: 2px 0; }
+  .review .qa { margin: 6px 0; font-size: 13px; } .review .qa.ok { color: var(--ok); } .review .qa.bad { color: var(--bad); }
   .review .add { color: var(--ok); } .review .del { color: var(--bad); } .review .by { color: var(--muted); }
   .diff { white-space: pre; overflow: auto; max-height: 40vh; font: 12px/1.4 ui-monospace, Consolas, monospace; background: #0b151b; border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
 </style>
@@ -267,6 +268,7 @@ export const APP_PAGE = String.raw`<!doctype html>
         <button id="vaultpick" type="button">Use my Obsidian vault</button>
         <a id="vaultopen" href="#" target="_blank" rel="noopener">Open in Obsidian</a>
         <button id="pushopen" type="button" title="See what would be pushed. Nothing is pushed until you press Push.">Push to GitHub</button>
+        <button id="deployopen" type="button" title="See what Deploy would run. Nothing runs until you press Deploy.">Deploy</button>
       </div>
     </div>
     <div class="work">
@@ -279,6 +281,7 @@ export const APP_PAGE = String.raw`<!doctype html>
         </div>
         <div id="review" class="review" hidden></div>
         <div id="pushcard" class="review" hidden></div>
+        <div id="deploycard" class="review" hidden></div>
         <div id="plans" class="plans" hidden></div>
         <div id="messages" aria-live="polite"></div>
         <form id="composer">
@@ -402,7 +405,17 @@ export const APP_PAGE = String.raw`<!doctype html>
         <label for="warnAt">Warn at (% of the limit)</label><input id="warnAt" type="number" min="1" max="100">
         <label for="swapAt">Hand over at (% of the limit)</label><input id="swapAt" type="number" min="1" max="100" placeholder="off">
         <label for="swapOnLimit">Hand over when one runs out</label><input id="swapOnLimit" type="checkbox">
-        <label for="testcmd">Test command</label><input id="testcmd" placeholder="npm test">
+      </div>
+    </div>
+    <div class="card">
+      <h2>Tests and deploy</h2>
+      <p class="help">After every build and fix, QA runs your tests on the run's own branch before anyone reviews it. A failure goes straight back to the builder, so no review is spent on broken code. This uses no tokens. Deploy only ever runs when you press it.</p>
+      <div class="grid">
+        <label for="qaTests">Run the tests after each build</label><input id="qaTests" type="checkbox">
+        <label for="testcmd">Test command</label><input id="testcmd" placeholder="Found by itself, like npm test">
+        <label for="qaStart">Start the app with</label><input id="qaStart" placeholder="Optional, like npm run dev">
+        <label for="qaUrl">Then check this page answers</label><input id="qaUrl" placeholder="Optional, like http://localhost:3000">
+        <label for="deploycmd">Deploy command</label><input id="deploycmd" placeholder="Optional, like npm run deploy">
       </div>
     </div>
     <div class="card">
@@ -849,6 +862,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     box.innerHTML = "<h3>The changes are ready</h3>" +
       '<p class="help">They are on their own branch, <code>' + esc(ready.branch) + "</code>. Your own files haven't changed yet.</p>" +
       '<ul id="changefiles" class="files"><li>Reading what changed…</li></ul>' +
+      '<div id="qaline"></div>' +
       '<details><summary>See what changed</summary><div id="changediff" class="diff"></div></details>' +
       '<div class="row" style="margin-top:8px"><button id="keepchanges" class="primary" type="button" data-run="' + esc(ready.id) + '">Keep the changes</button>' +
       '<button id="dropchanges" class="stop" type="button" data-run="' + esc(ready.id) + '">Throw them away</button></div>' +
@@ -864,7 +878,25 @@ export const APP_PAGE = String.raw`<!doctype html>
           (who ? ' <span class="by">by ' + esc(who.join(" and ")) + "</span>" : "") + "</li>";
       }).join("") : "<li>No files changed.</li>";
       $("changediff").textContent = c.diff + (c.truncated ? "\n… (cut short; the rest is on the branch)" : "");
+      $("qaline").innerHTML = qaHtml(c.qa);
     }).catch(function (e) { if (shownReview === key) say("reviewmsg", e.message); });
+  }
+  // Notes from the server mark commands with backticks; the cards show them plain.
+  function plain(text) { return String(text || "").split(String.fromCharCode(96)).join(""); }
+  // What QA ran on the branch by itself: the tests and the app check.
+  function qaHtml(qa) {
+    if (!qa) return "";
+    var out = "";
+    if (qa.tests) {
+      var t = qa.tests, secs = Math.round(t.ms / 1000);
+      var word = t.missing ? "couldn't run" : t.timedOut ? "took too long" : t.passed ? "passed" : "failed";
+      out += '<p class="qa ' + (t.passed ? "ok" : "bad") + '">Tests ' + word + ": <code>" + esc(t.command) + "</code>" + (t.missing ? "" : " (" + secs + "s)") + "</p>";
+      if (!t.passed && t.output) out += "<details><summary>What the tests printed</summary><div class=\"diff\">" + esc(t.output.slice(-6000)) + "</div></details>";
+    } else if (qa.noTests) {
+      out += '<p class="qa">No tests ran: no test command was set or found. Set one in Settings, under Tests and deploy.</p>';
+    }
+    if (qa.page) out += '<p class="qa ' + (qa.page.ok ? "ok" : "bad") + '">App check: ' + esc(plain(qa.page.note)) + "</p>";
+    return out;
   }
   $("review").addEventListener("click", function (e) {
     var b = e.target.closest("button[data-run]"); if (!b) return;
@@ -941,6 +973,48 @@ export const APP_PAGE = String.raw`<!doctype html>
         $("pushcard").hidden = true; pushShown = null;
         say("chatmsg", "Pushed " + r.pushed + (r.pushed === 1 ? " commit" : " commits") + " to " + r.to + ".", true);
       }).catch(function (err) { b.disabled = false; say("pushmsg", err.message); });
+    }
+  });
+
+  // ---- deploying: only ever on your press, showing exactly what runs where ----
+  var deployShown = null;
+  function openDeploy() {
+    var box = $("deploycard");
+    box.hidden = false;
+    box.innerHTML = "<h3>Deploy</h3><p class=\"help\">Checking what would run…</p>";
+    api("GET", "/api/projects/" + current + "/deploy").then(function (d) {
+      deployShown = d;
+      if (!d.command) {
+        box.innerHTML = "<h3>Deploy</h3><p class=\"help\">This project has no deploy command yet. Add the command you deploy with in Settings, under Tests and deploy. It only ever runs when you press Deploy here.</p>" +
+          '<div class="row"><button id="deploycancel" type="button">Close</button></div>';
+        return;
+      }
+      var warn = "";
+      if (d.uncommitted) warn += "<li>" + d.uncommitted + " file" + (d.uncommitted === 1 ? " isn't" : "s aren't") + " committed yet; they go out too.</li>";
+      if (d.notKept.length) warn += "<li>Not in this deploy, because you haven't kept them yet: " + d.notKept.map(esc).join(", ") + ".</li>";
+      box.innerHTML = "<h3>Run your deploy?</h3>" +
+        '<p class="help">Runs <code>' + esc(d.command) + "</code> in your project folder, on <code>" + esc(d.branch || "a detached commit") + "</code> at <code>" + esc(d.head ? d.head.slice(0, 7) : "no commit") + "</code>.</p>" +
+        (warn ? '<ul class="files">' + warn + "</ul>" : "") +
+        (d.last ? '<p class="help">Last deploy: ' + (d.last.ok ? "worked" : "failed") + ", " + esc(new Date(d.last.at).toLocaleString()) + ".</p>" : "") +
+        '<div class="row"><button id="deploygo" class="primary" type="button">Deploy</button><button id="deploycancel" type="button">Not now</button></div><div id="deploymsg" class="msg"></div>';
+    }).catch(function (err) {
+      box.innerHTML = "<h3>Deploy</h3><p class=\"help\">" + esc(err.message) + '</p><div class="row"><button id="deploycancel" type="button">Close</button></div>';
+    });
+  }
+  $("deployopen").addEventListener("click", function () { if (current) openDeploy(); });
+  $("deploycard").addEventListener("click", function (e) {
+    var b = e.target.closest("button"); if (!b) return;
+    if (b.id === "deploycancel") { $("deploycard").hidden = true; deployShown = null; return; }
+    if (b.id === "deploygo" && deployShown) {
+      b.disabled = true;
+      say("deploymsg", "Deploying… this can take a few minutes.", true);
+      var d = deployShown;
+      api("POST", "/api/projects/" + current + "/deploy", { command: d.command, head: d.head }).then(function (r) {
+        deployShown = null;
+        $("deploycard").innerHTML = "<h3>" + (r.ok ? "Deployed" : "The deploy didn't work") + '</h3><p class="qa ' + (r.ok ? "ok" : "bad") + '">' + esc(plain(r.summary)) + "</p>" +
+          (r.output ? "<details" + (r.ok ? "" : " open") + "><summary>What it printed</summary><div class=\"diff\">" + esc(r.output) + "</div></details>" : "") +
+          '<div class="row"><button id="deploycancel" type="button">Close</button></div>';
+      }).catch(function (err) { b.disabled = false; say("deploymsg", err.message); });
     }
   });
 
@@ -1145,6 +1219,9 @@ export const APP_PAGE = String.raw`<!doctype html>
     $("phases").innerHTML = r.phases.map(phaseRow).join("");
     $("warnAt").value = r.usage.warnAt; $("swapAt").value = r.usage.swapAt == null ? "" : r.usage.swapAt;
     $("swapOnLimit").checked = r.swapOnLimit; $("testcmd").value = r.test || "";
+    var qa = r.qa || { tests: true, start: null, url: null };
+    $("qaTests").checked = qa.tests !== false; $("qaStart").value = qa.start || ""; $("qaUrl").value = qa.url || "";
+    $("deploycmd").value = (r.deploy && r.deploy.command) || "";
     $("approvePlan").checked = r.approvePlan !== false;
     $("onlyPick").value = r.only || "both";
     var sv = r.saving || { on: false, runTokens: null };
@@ -1187,6 +1264,9 @@ export const APP_PAGE = String.raw`<!doctype html>
     r.usage.warnAt = Number($("warnAt").value);
     r.usage.swapAt = $("swapAt").value === "" ? null : Number($("swapAt").value);
     r.swapOnLimit = $("swapOnLimit").checked; r.test = blank($("testcmd").value);
+    r.qa = r.qa || {}; r.qa.tests = $("qaTests").checked; r.qa.start = blank($("qaStart").value); r.qa.url = blank($("qaUrl").value);
+    if (!!r.qa.start !== !!r.qa.url) return say("settingsmsg", "To check the app, give both the start command and the page address, or leave both empty.");
+    r.deploy = r.deploy || {}; r.deploy.command = blank($("deploycmd").value);
     r.brain.vault = blank($("vault").value); r.brain.folder = $("folder").value.trim() || "AI Office";
     r.brain.memoryBudget = Number($("budget").value); r.brain.agentFiles = $("agentFiles").checked;
     r.approvePlan = $("approvePlan").checked;
