@@ -506,7 +506,8 @@ describe("desktop app server", () => {
     const both = await call(`/api/projects/${id}/keeppush`, { method: "POST", body: { run, remote: "origin", branch: st.branch, head: st.head } });
     expect(both.status).toBe(200);
     expect(json(both)).toMatchObject({ target: "main", files: 1, to: "origin/main", pushError: null });
-    expect(readFileSync(join(dir, "notes.txt"), "utf8")).toBe("notes\n");
+    // Git on Windows may check it out with \r\n.
+    expect(readFileSync(join(dir, "notes.txt"), "utf8").trim()).toBe("notes");
     expect(onRemote()).not.toBe(pushedBefore);
     expect(onRemote()).toBe(g("rev-parse", "HEAD"));
     expect((await listed()).waiting).toBeNull();
