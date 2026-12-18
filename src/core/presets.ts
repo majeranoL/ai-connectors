@@ -1,4 +1,5 @@
-import type { Team, TeamMember, TeamRole } from "./recipe.js";
+import { RecipeError, type Team, type TeamMember, type TeamRole } from "./recipe.js";
+import { PROVIDER_PRESETS, resolveProvider, type ProviderSettings } from "./providers.js";
 import type { AgentName } from "./schemas.js";
 import { moveMember } from "./solo.js";
 
@@ -333,4 +334,45 @@ function presetTeam(
     team: { members, leadPlanner: "PM", mergePlans: "auto", maxAtOnce: opts.maxAtOnce, backups: { plan: "Backend" } },
     suggestions,
   };
+}
+
+/**
+ * The whole office on one provider: two agents, a strong model for planning and building and a fast one
+ * for reviews, both running through Claude Code on the provider's Anthropic-style address so every member
+ * can read, edit and run tests. DeepSeek is the first: ds-pro on deepseek-v4-pro, ds-flash on deepseek-flash.
+ */
+export interface ProviderOffice extends PresetTeam {
+  provider: string;
+  /** The agent entries to add under agents. */
+  agents: Record<string, { provider: string; model: string; label: string }>;
+  /** Who takes over near a limit, strongest first. */
+  fallback: string[];
+}
+
+const SHORT_ID: Record<string, string> = { deepseek: "ds", kimi: "kimi", mimo: "mimo" };
+
+/** Which jobs get the strong model; the rest review and check on the fast one. */
+const STRONG_JOBS = new Set(["PM", "Frontend", "Backend"]);
+
+export function providerOffice(providerId: string, installed: ReadonlyArray<{ name: string; description: string }>, providers: Record<string, ProviderSettings> = {}): ProviderOffice {
+  const p = resolveProvider(providerId, providers);
+  if (!p) throw new RecipeError(`There's no provider called "${providerId}". Add it under providers, or use one of ${Object.keys(PROVIDER_PRESETS).join(", ")}.`);
+  if (!p.anthropicUrl) {
+    throw new RecipeError(`${p.label} has no Anthropic-style address, so its models can't edit files and can't run a whole office. Use it for reviews and answers instead.`);
+  }
+  const [strong, fast] = [p.models[0], p.models[1] ?? p.models[0]];
+  if (!strong || !fast) throw new RecipeError(`Say which ${p.label} models to use: add them as agents with a model, then build the team by hand.`);
+  const short = SHORT_ID[providerId.toLowerCase()] ?? providerId.toLowerCase();
+  const pro = `${short}-pro`;
+  const flash = `${short}-flash`;
+  const agents = {
+    [pro]: { provider: providerId, model: strong, label: `${p.label} Pro` },
+    [flash]: { provider: providerId, model: fast, label: `${p.label} Flash` },
+  };
+  const defs: PresetMember[] = SOFTWARE_TEAM_LEAN.map((m) => {
+    const onStrong = STRONG_JOBS.has(m.name);
+    return { ...m, cli: onStrong ? pro : flash, model: onStrong ? strong : fast };
+  });
+  const preset = presetTeam(defs, installed, { maxAtOnce: 1, maxMatched: 0 });
+  return { ...preset, provider: providerId, agents, fallback: [pro, flash] };
 }

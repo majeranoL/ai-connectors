@@ -1,3 +1,4 @@
+import { labelOf } from "./agents.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { z } from "zod";
@@ -35,7 +36,7 @@ export function gitHelperFor(recipe: Recipe): GitHelper | null {
   }
   for (const agent of ["claude", "codex"] as const) {
     const a = recipe.agents[agent];
-    if (a.git) return { agent, model: a.model, name: agent === "claude" ? "Claude" : "Codex", about: a.about };
+    if (a.git) return { agent, model: a.model, name: labelOf(agent), about: a.about };
   }
   return null;
 }

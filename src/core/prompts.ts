@@ -1,6 +1,7 @@
 import { blockingFindings, renderBatonMarkdown, renderFinding } from "./baton.js";
 import type { Phase } from "./recipe.js";
 import type { AgentName, Baton, Part, Role } from "./schemas.js";
+import { labelOf, toolName } from "./agents.js";
 
 export interface PromptContext {
   task: string;
@@ -10,6 +11,8 @@ export interface PromptContext {
   role: Role;
   round: number;
   agent: AgentName;
+  /** Who this agent works with on the step: the reviewer for an author, the author for a reviewer. Defaults to the other built-in agent. */
+  partner?: AgentName | null;
   baton: Baton;
   batonPath: string;
   memory: string;
@@ -75,7 +78,7 @@ function profileLines(ctx: PromptContext): string[] {
 }
 
 export function agentLabel(agent: AgentName, worker = 1): string {
-  const name = agent === "claude" ? "Claude" : "Codex";
+  const name = labelOf(agent);
   return worker > 1 ? `${name} ${worker}` : name;
 }
 
@@ -99,7 +102,7 @@ function inlineBaton(b: Baton, path: string, lean = false): string {
 }
 
 function teamHeader(ctx: PromptContext): string[] {
-  const cli = ctx.agent === "claude" ? "Claude Code" : "Codex";
+  const cli = toolName(ctx.agent);
   const lines = [
     `You are ${ctx.name}, a ${cli} agent in a team that works on this task through ai-connectors.`,
     "ai-connectors passes the work between the team. The baton below is the shared record of what was decided and what is still open.",
@@ -125,7 +128,7 @@ function togetherLines(ctx: PromptContext): string[] {
 }
 
 function header(ctx: PromptContext): string {
-  const partner = ctx.agent === "claude" ? "Codex" : "Claude";
+  const partner = ctx.partner ? labelOf(ctx.partner) : ctx.agent === "claude" ? "Codex" : "Claude";
   const me = agentLabel(ctx.agent, ctx.worker ?? 1);
   if (ctx.conversation !== undefined && ctx.conversation !== null) return chatHeader(ctx, me, partner);
   const lines = ctx.name ? teamHeader(ctx) : [
@@ -138,7 +141,7 @@ function header(ctx: PromptContext): string {
     inlineBaton(ctx.baton, ctx.batonPath, ctx.lean),
   ];
   if (!ctx.name && (ctx.worker ?? 1) > 1) {
-    lines.push("", `You are a helper: other ${ctx.agent === "claude" ? "Claude" : "Codex"} sessions work on this step at the same time. Stay within your own share of the work.`);
+    lines.push("", `You are a helper: other ${labelOf(ctx.agent)} sessions work on this step at the same time. Stay within your own share of the work.`);
   }
   if (ctx.subagents) {
     lines.push("", "You may hand pieces of this step to your own subagents when they can run in parallel. They share your usage limits, so use them only when it clearly saves time.");
@@ -154,7 +157,7 @@ function header(ctx: PromptContext): string {
 function chatHeader(ctx: PromptContext, me: string, partner: string): string {
   const lines = [
     ctx.name
-      ? `You are ${ctx.name}, a ${ctx.agent === "claude" ? "Claude Code" : "Codex"} agent in a team. The team's members take turns behind one assistant called ai-connectors, which the person chats with as if it were one AI.`
+      ? `You are ${ctx.name}, a ${toolName(ctx.agent)} agent in a team. The team's members take turns behind one assistant called ai-connectors, which the person chats with as if it were one AI.`
       : `You are ${me}. You and ${partner} take turns behind one assistant called ai-connectors, which the person chats with as if it were one AI.`,
     "Speak as ai-connectors: say \"I\", not your own name, and don't mention the hand-over unless the person asks.",
     `The conversation so far is below, oldest first. Some earlier answers were written by ${ctx.name ? "other members" : "the other agent"}; treat them as your own and build on them.`,

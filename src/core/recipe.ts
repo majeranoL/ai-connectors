@@ -2,10 +2,12 @@ import { readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { modelProblem } from "./models.js";
-import { AGENT_LABEL, solo } from "./solo.js";
+import { solo } from "./solo.js";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { z } from "zod";
 import { AgentName } from "./schemas.js";
+import { ADAPTER_TYPES, AGENT_LABEL, agentType, registerAgents, type AdapterType } from "./agents.js";
+import { ProviderSettings, providerProblems, resolveProvider } from "./providers.js";
 
 export const Phase = z
   .object({
@@ -39,8 +41,33 @@ const Profile = {
   git: z.boolean().optional(),
 };
 
+/** Price per million tokens, in US dollars, from the provider's price page. Used to count cost against budgetUsd. */
+export const Price = z
+  .object({
+    inputPerM: z.number().min(0),
+    outputPerM: z.number().min(0),
+    /** Input tokens the provider served from its cache, where it charges less for them. Leave out to count them as input. */
+    cachedInputPerM: z.number().min(0).optional(),
+  })
+  .strict();
+export type Price = z.infer<typeof Price>;
+
 export const AgentSettings = z
   .object({
+    /**
+     * What runs this agent: claude (Claude Code), codex, or custom-api (a provider's OpenAI-style API,
+     * which plans, reviews and answers but can't edit files). claude and codex entries are their own type;
+     * an entry with a provider and no type runs through Claude Code when the provider allows it.
+     */
+    type: z.enum(ADAPTER_TYPES as [AdapterType, ...AdapterType[]]).optional(),
+    /** The provider it runs on, from providers (or a preset name like deepseek). Leave out for Claude's and Codex's own accounts. */
+    provider: z.string().trim().min(1).optional(),
+    /** Shown in the app, the office and prompts, like "DeepSeek Pro". */
+    label: z.string().trim().min(1).max(40).optional(),
+    /** What the provider charges, so cost counts against budgetUsd. Claude and Codex plans don't need it. */
+    price: Price.optional(),
+    /** The model's context size in tokens, for Claude Code on a provider (it compacts the conversation before then). */
+    contextWindow: z.number().int().positive().optional(),
     /** Model for this agent's lead desk, passed to the CLI's --model. null uses the CLI's default. */
     model: z.string().nullable().default(null),
     /** Models for helper desks 2 and 3, in order. A missing or null entry uses the lead's model. */
@@ -93,6 +120,11 @@ export const UsageSettings = z
     warnAt: z.number().min(1).max(100).default(80),
     /** Hand the next step to the other agent once one passes this percentage. null turns early swaps off. */
     swapAt: z.number().min(1).max(100).nullable().default(95),
+    /**
+     * Who takes over near a limit, in order, by agent id. Left out: every other agent in the recipe, in
+     * order, which with only Claude and Codex is the other one.
+     */
+    fallback: z.array(AgentName).max(12).optional(),
   })
   .strict();
 export type UsageSettings = z.infer<typeof UsageSettings>;
@@ -156,10 +188,10 @@ export type TicketSettings = z.infer<typeof TicketSettings>;
 /** How the one-AI chat decides who handles each message. */
 export const ChatSettings = z
   .object({
-    /** Who answers questions. "auto" picks whoever has more usage left. */
-    answer: z.enum(["claude", "codex", "auto"]).default("claude"),
-    /** Who makes code changes. */
-    change: z.enum(["claude", "codex", "auto"]).default("codex"),
+    /** Who answers questions, by agent id. "auto" picks whoever has more usage left. */
+    answer: AgentName.default("claude"),
+    /** Who makes code changes, by agent id, or "auto". Needs an agent that can edit files. */
+    change: AgentName.default("codex"),
     /** The other agent checks every change before the answer comes back. */
     review: z.boolean().default(true),
     /** Changes go straight into your checkout, like Claude Code or Codex on their own. false gives each change its own branch. */
@@ -184,14 +216,20 @@ export const TeamMember = z
     title: z.string().trim().max(40).nullable().default(null),
     /** More words for what it works on, like "payments" or "src/admin". Work that mentions them goes to it first. */
     focus: z.array(z.string().trim().min(1).max(40)).max(12).default([]),
-    /** Which CLI runs it. */
-    cli: AgentName,
+    /** Which agent runs it, by id: claude, codex, or one set up under agents. */
+    agent: AgentName.optional(),
+    /** The older name for agent, still read so saved teams keep loading. */
+    cli: AgentName.optional(),
     /** Passed to the CLI's --model. null uses the CLI's default. */
     model: z.string().nullable().default(null),
     roles: z.array(TeamRole).min(1),
     ...Profile,
   })
-  .strict();
+  .strict()
+  .refine((m) => !!(m.agent ?? m.cli), { message: "say which agent runs this member (agent: claude, codex or one set up under agents)", path: ["agent"] })
+  .refine((m) => !m.agent || !m.cli || m.agent === m.cli, { message: "agent and cli name different agents; keep just agent", path: ["cli"] })
+  .transform(({ agent, cli, ...rest }) => ({ ...rest, cli: (agent ?? cli)! }));
+/** A member as the app uses it: cli is the agent id, whichever field the file used. */
 export type TeamMember = z.infer<typeof TeamMember>;
 
 /**
@@ -228,7 +266,7 @@ function defaultPhases(): Phase[] {
 
 const KIND_ROLE: Record<Phase["kind"], TeamRole> = { plan: "plan", build: "code", answer: "answer" };
 
-export const Recipe = z
+const RecipeBase = z
   .object({
     version: z.literal(1).default(1),
     phases: z.array(Phase).min(1).default(defaultPhases),
@@ -243,13 +281,13 @@ export const Recipe = z
      * Left out, the command line goes straight on and the desktop app asks.
      */
     approvePlan: z.boolean().optional(),
+    /** Services you bring, by id: a preset (deepseek, kimi, mimo, openrouter, ollama) or any OpenAI-style API. */
+    providers: z.record(z.string().trim().min(1), ProviderSettings).default(() => ({})),
+    /** Claude and Codex are always here; add any other agent by id, with a type and a provider. */
     agents: z
-      .object({
-        claude: AgentSettings.default(() => AgentSettings.parse({})),
-        codex: AgentSettings.default(() => AgentSettings.parse({})),
-      })
-      .strict()
-      .default(() => ({ claude: AgentSettings.parse({}), codex: AgentSettings.parse({}) })),
+      .record(AgentName, AgentSettings)
+      .default(() => ({}))
+      .transform((a) => ({ ...a, claude: a.claude ?? AgentSettings.parse({}), codex: a.codex ?? AgentSettings.parse({}) }) as Agents),
     brain: BrainSettings.default(() => BrainSettings.parse({})),
     usage: UsageSettings.default(() => UsageSettings.parse({})),
     chat: ChatSettings.default(() => ChatSettings.parse({})),
@@ -259,19 +297,24 @@ export const Recipe = z
     tickets: TicketSettings.default(() => TicketSettings.parse({})),
     /**
      * Use one AI only, for someone with just one plan: "claude" runs every step and review with
-     * Claude, so Codex needn't be installed. null uses both, as the steps and team say.
+     * Claude, so Codex needn't be installed. A provider id, like deepseek, keeps the whole office on
+     * that provider's agents. null uses everyone, as the steps and team say.
      */
     only: AgentName.nullable().default(null),
   })
-  .strict()
+  .strict();
+
+export const Recipe = RecipeBase
   .superRefine((r, ctx) => {
+    checkAgents(r, ctx);
     if (r.only && r.team) {
+      const onlyLabel = onlyLabelOf(r);
       r.team.members.forEach((m, i) => {
-        if (m.cli !== r.only) {
+        if (!usesOnly(r, m.cli)) {
           ctx.addIssue({
             code: "custom",
             path: ["team", "members", i, "cli"],
-            message: `${m.name} runs on ${AGENT_LABEL[m.cli]}, but this project uses only ${AGENT_LABEL[r.only!]}. Move ${m.name} to ${AGENT_LABEL[r.only!]} (ai-connectors agents only ${r.only} does it for the whole team), or use both again with ai-connectors agents only both.`,
+            message: `${m.name} runs on ${AGENT_LABEL[m.cli]}, but this project uses only ${onlyLabel}. Move ${m.name} to ${onlyLabel} (ai-connectors agents only ${r.only} does it for the whole team), or use both again with ai-connectors agents only both.`,
           });
         }
       });
@@ -307,8 +350,105 @@ export const Recipe = z
       }
     });
   })
-  .transform((r) => solo(r));
+  .transform((r) => {
+    registerAgents(r.agents, r.providers);
+    return solo(r);
+  });
 export type Recipe = z.infer<typeof Recipe>;
+
+/** The agents map: Claude and Codex always, and any agent the person added. */
+export type Agents = { claude: AgentSettings; codex: AgentSettings } & Record<string, AgentSettings>;
+
+type RecipeShape = {
+  agents: Record<string, AgentSettings>;
+  providers: Record<string, ProviderSettings>;
+  only: string | null;
+};
+
+/** True when the recipe's only names this agent, or the provider it runs on. */
+export function usesOnly(r: RecipeShape, agent: AgentName): boolean {
+  if (!r.only) return true;
+  if (agent === r.only) return true;
+  return !r.agents[r.only] && r.agents[agent]?.provider === r.only;
+}
+
+/** The agent that runs everything with only set: the agent it names, or the first agent on the provider it names. */
+export function onlyAgent(r: RecipeShape): AgentName | null {
+  if (!r.only) return null;
+  if (r.agents[r.only]) return r.only;
+  return Object.keys(r.agents).find((id) => r.agents[id]!.provider === r.only) ?? r.only;
+}
+
+/** What only names, in words: an agent's label or a provider's. */
+export function onlyLabelOf(r: RecipeShape): string {
+  if (!r.only) return "";
+  if (r.agents[r.only]) return AGENT_LABEL[r.only] ?? r.only;
+  return resolveProvider(r.only, r.providers)?.label ?? r.only;
+}
+
+/** Settings for an agent id, or the defaults when the recipe has no entry for it. */
+export function agentSettings(recipe: { agents: Record<string, AgentSettings> }, agent: AgentName): AgentSettings {
+  return recipe.agents[agent] ?? AgentSettings.parse({});
+}
+
+/** Every agent id is set up, every provider is usable, and each job goes to an agent that can do it. */
+function checkAgents(r: z.infer<typeof RecipeBase>, ctx: z.RefinementCtx): void {
+  for (const [id, p] of Object.entries(r.providers)) {
+    for (const message of providerProblems(id, p)) ctx.addIssue({ code: "custom", path: ["providers", id], message });
+  }
+  const types = new Map<string, AdapterType>();
+  for (const [id, a] of Object.entries(r.agents)) {
+    const path = ["agents", id];
+    const type = agentType(id, a, r.providers);
+    if (!type) {
+      ctx.addIssue({ code: "custom", path, message: `say what runs ${id}: type claude, codex or custom-api, and a provider` });
+      continue;
+    }
+    types.set(id, type);
+    const provider = a.provider ? resolveProvider(a.provider, r.providers) : null;
+    if (a.provider && !provider) {
+      ctx.addIssue({ code: "custom", path: [...path, "provider"], message: `there's no provider called "${a.provider}"; add it under providers, or use a preset (deepseek, kimi, mimo, openrouter, ollama)` });
+      continue;
+    }
+    if (type === "custom-api" && !provider) ctx.addIssue({ code: "custom", path: [...path, "provider"], message: `${id} talks to a provider's API, so say which: provider: deepseek, or one under providers` });
+    if (type === "codex" && provider) ctx.addIssue({ code: "custom", path: [...path, "provider"], message: `Codex can't run on another provider yet; use type: claude to run ${provider.label} through Claude Code` });
+    if (type === "claude" && provider && !provider.anthropicUrl) {
+      ctx.addIssue({
+        code: "custom",
+        path: [...path, "type"],
+        message: `${provider.label} has no Anthropic-style address, so Claude Code can't run it; use type: custom-api (it can plan, review and answer, but not build), or set anthropicUrl on the provider`,
+      });
+    }
+  }
+  const known = (id: string) => types.has(id);
+  const unknown = (id: string) => `there's no agent called "${id}"; add it under agents, or use claude or codex`;
+  const textOnly = (id: string) => types.get(id) === "custom-api";
+  const noBuild = (id: string, what: string) =>
+    `${AGENT_LABEL[id] ?? id} only talks to its provider's API, so it can't ${what}. Give it the plan, review or answer role, or run it through Claude Code with type: claude`;
+  r.phases.forEach((p, i) => {
+    for (const key of ["author", "reviewer"] as const) {
+      const id = p[key];
+      if (id && !known(id)) ctx.addIssue({ code: "custom", path: ["phases", i, key], message: unknown(id) });
+    }
+    if (p.kind === "build" && p.author && textOnly(p.author)) ctx.addIssue({ code: "custom", path: ["phases", i, "author"], message: noBuild(p.author, "build") });
+  });
+  r.team?.members.forEach((m, i) => {
+    if (!known(m.cli)) ctx.addIssue({ code: "custom", path: ["team", "members", i, "agent"], message: unknown(m.cli) });
+    else if (m.roles.includes("code") && textOnly(m.cli)) ctx.addIssue({ code: "custom", path: ["team", "members", i, "roles"], message: `${m.name}: ${noBuild(m.cli, "write code")}` });
+  });
+  for (const key of ["answer", "change"] as const) {
+    const id = r.chat[key];
+    if (id === "auto") continue;
+    if (!known(id)) ctx.addIssue({ code: "custom", path: ["chat", key], message: unknown(id) });
+    else if (key === "change" && textOnly(id)) ctx.addIssue({ code: "custom", path: ["chat", key], message: noBuild(id, "make changes") });
+  }
+  r.usage.fallback?.forEach((id, i) => {
+    if (!known(id)) ctx.addIssue({ code: "custom", path: ["usage", "fallback", i], message: unknown(id) });
+  });
+  if (r.only && !known(r.only) && !Object.values(r.agents).some((a) => a.provider === r.only)) {
+    ctx.addIssue({ code: "custom", path: ["only"], message: `"${r.only}" is neither an agent nor a provider an agent uses` });
+  }
+}
 
 export const RECIPE_FILE = "ai-connectors.yaml";
 
@@ -380,12 +520,13 @@ export function recipeToYaml(recipe: Recipe): string {
       }
     : recipe;
   // Token saving left at its defaults stays out of the file.
-  const { saving, only, qa, deploy, tickets, ...restOf } = tidy;
+  const { saving, only, qa, deploy, tickets, providers, ...restOf } = tidy;
   const qaDefault = QaSettings.parse({});
   const out = {
     ...restOf,
     ...(saving && (saving.on || saving.runTokens !== null) ? { saving } : {}),
     ...(only ? { only } : {}),
+    ...(providers && Object.keys(providers).length ? { providers } : {}),
     ...(qa && JSON.stringify(qa) !== JSON.stringify(qaDefault) ? { qa } : {}),
     ...(deploy && deploy.command ? { deploy } : {}),
     ...(tickets && tickets.autoShip ? { tickets } : {}),

@@ -1,7 +1,7 @@
 // The first-run check: are Claude Code, Codex and git on this computer, and how to get them if not.
 import { homedir } from "node:os";
 import type { Exec } from "../adapters/process.js";
-import type { AgentAdapter } from "../adapters/types.js";
+import type { Adapters, AgentAdapter } from "../adapters/types.js";
 import type { AgentName } from "./schemas.js";
 
 export interface ToolStatus {
@@ -26,7 +26,7 @@ export interface ToolStatus {
 }
 
 export interface FindToolsOptions {
-  adapters: Record<AgentName, AgentAdapter>;
+  adapters: Adapters;
   exec: Exec;
   platform?: NodeJS.Platform;
 }
@@ -77,7 +77,7 @@ export function installSteps(name: ToolStatus["name"], platform: NodeJS.Platform
 /** Checks each tool by asking it for its version. Nothing is sent to Claude or Codex. */
 export async function findTools(opts: FindToolsOptions): Promise<ToolStatus[]> {
   const platform = opts.platform ?? process.platform;
-  const agent = async (name: AgentName): Promise<ToolStatus> => {
+  const agent = async (name: "claude" | "codex"): Promise<ToolStatus> => {
     const c = await opts.adapters[name].check();
     return { name, ...STEPS[name](platform), ok: c.ok, version: c.ok ? (c.version ?? null) : null, problem: c.ok ? null : (c.message ?? "not found") };
   };

@@ -1,7 +1,8 @@
 import type { ChatSettings, Recipe, Team, TeamMember, TeamRole } from "./recipe.js";
 import { BACKUP_WORDS, backupFor, membersFor, pickMember, ROLE_WORDS, teamDesks, withoutTeam, type TeamDesk } from "./team.js";
 import { bestFit, focusScore, focusWords } from "./presets.js";
-import { AGENTS, type AgentName, otherAgent } from "./schemas.js";
+import { AGENTS, type AgentName } from "./schemas.js";
+import { AGENT_LABEL, canEdit, toolName } from "./agents.js";
 import { liveWindows, type LimitReading } from "./usage.js";
 
 /** question: answer without touching files. change: one agent edits, the other checks. big: the full plan, build and review. */
@@ -22,7 +23,33 @@ export interface Route {
   reviewerName?: string | null;
 }
 
-const NAME: Record<AgentName, string> = { claude: "Claude", codex: "Codex" };
+const NAME = AGENT_LABEL;
+
+type RouteRecipe = Pick<Recipe, "chat" | "usage"> &
+  Partial<Pick<Recipe, "team" | "swapOnLimit" | "only">> & { agents?: Record<string, { provider?: string | undefined }> };
+
+/** The agent ids this recipe sets up: Claude and Codex first, then any the person added. */
+function agentIds(recipe: RouteRecipe): AgentName[] {
+  const added = Object.keys(recipe.agents ?? {}).filter((id) => !AGENTS.includes(id));
+  return [...AGENTS, ...added];
+}
+
+/** The agent that runs everything with only set: the agent it names, or the first agent on the provider it names. */
+function onlyOf(recipe: RouteRecipe): AgentName | null {
+  const only = recipe.only ?? null;
+  if (!only || !recipe.agents || recipe.agents[only]) return only;
+  return Object.keys(recipe.agents).find((id) => recipe.agents![id]!.provider === only) ?? only;
+}
+
+/**
+ * Who takes a message over from this agent, in order: usage.fallback, or every other agent set up.
+ * A change needs an agent that can edit files. With only Claude and Codex, that's the other one.
+ */
+function nextAgent(recipe: RouteRecipe, agent: AgentName, needsEdit: boolean, ok: (a: AgentName) => boolean = () => true): AgentName | null {
+  const ids = agentIds(recipe);
+  const list = recipe.usage.fallback ?? ids;
+  return list.find((a) => a !== agent && ids.includes(a) && (!needsEdit || canEdit(a)) && ok(a)) ?? null;
+}
 
 const QUESTION_START =
   /^(what|why|how|where|when|which|who|whose|is|are|was|were|does|do|did|has|have|should|would|will|explain|describe|tell me|show me|summari[sz]e|list|compare|walk me through|help me understand|any idea|what's|whats|how's)\b/i;
@@ -66,7 +93,7 @@ export interface RouteOptions {
  */
 export function route(
   message: string,
-  recipe: Pick<Recipe, "chat" | "usage"> & Partial<Pick<Recipe, "team" | "swapOnLimit" | "only">>,
+  recipe: RouteRecipe,
   opts: RouteOptions = {},
 ): Route {
   const now = opts.now ?? new Date();
@@ -86,9 +113,10 @@ export function route(
       pinnedMember = member;
       text = text.slice(member.name.length + 1).replace(/^[,:]?\s*/, "");
     } else {
-      const at = /^@(claude|codex)\b[,:]?\s*/i.exec(text);
-      if (at) {
-        pinned = at[1]!.toLowerCase() as AgentName;
+      const at = /^@([a-z][a-z0-9_-]{0,39})\b[,:]?\s*/i.exec(text);
+      const id = at ? agentIds(recipe).find((a) => a.toLowerCase() === at[1]!.toLowerCase()) : undefined;
+      if (at && id) {
+        pinned = id;
         text = text.slice(at[0].length);
       }
     }
@@ -105,11 +133,11 @@ export function route(
   if (kind === "big" && chat.bigTasks === "change") kind = "change";
   const why: string[] = [forced ? `you asked for ${forced === "question" ? "an answer" : forced === "change" ? "a change" : "the full plan, build and review"}` : guessed.reason];
 
-  const used = Object.fromEntries(AGENTS.map((a) => [a, usedPercent(opts.limits?.[a], now)])) as Record<AgentName, number | null>;
+  const used = Object.fromEntries(agentIds(recipe).map((a) => [a, usedPercent(opts.limits?.[a], now)])) as Record<AgentName, number | null>;
   const over = (a: AgentName) => recipe.usage.swapAt !== null && (used[a] ?? 0) >= recipe.usage.swapAt;
   const pct = (a: AgentName) => `${Math.round(used[a] ?? 0)}%`;
 
-  const only = recipe.only ?? null;
+  const only = onlyOf(recipe);
   if (only && pinned && pinned !== only) {
     why.push(`this project uses only ${NAME[only]}, so ${NAME[only]} takes it instead of ${NAME[pinned]}`);
     pinned = null;
@@ -123,6 +151,14 @@ export function route(
   } else if (pinned) {
     agent = pinned;
     why.push(`you asked for ${NAME[pinned]}`);
+    if (kind !== "question" && !canEdit(pinned)) {
+      // A provider's plain API can't edit files, so the change goes to an agent that can.
+      const by = (chat.change !== "auto" && canEdit(chat.change) ? chat.change : null) ?? nextAgent(recipe, pinned, true);
+      if (by) {
+        why.push(`${NAME[pinned]} can only answer, not edit files, so ${NAME[by]} makes the change`);
+        agent = by;
+      }
+    }
   } else {
     const setting = kind === "question" ? chat.answer : chat.change;
     if (setting === "auto") {
@@ -132,14 +168,15 @@ export function route(
       agent = setting;
     }
     if (kind === "big") why.push("it starts with a plan");
-    if (!only && over(agent) && !over(otherAgent(agent))) {
-      why.push(`${NAME[agent]} is at ${pct(agent)} of its limit, so ${NAME[otherAgent(agent)]} takes it`);
-      agent = otherAgent(agent);
+    const next = !only && over(agent) ? nextAgent(recipe, agent, kind !== "question", (a) => !over(a)) : null;
+    if (next) {
+      why.push(`${NAME[agent]} is at ${pct(agent)} of its limit, so ${NAME[next]} takes it`);
+      agent = next;
     }
   }
 
   // With one AI only, that AI checks the change too, in a fresh session.
-  let reviewer: AgentName | null = kind === "change" && chat.review ? (only ?? otherAgent(agent)) : null;
+  let reviewer: AgentName | null = kind === "change" && chat.review ? (only ?? nextAgent(recipe, agent, false) ?? agent) : null;
   if (reviewer && over(reviewer)) {
     why.push(`${NAME[reviewer]} is nearly out of usage, so there's no second check this time`);
     reviewer = null;
@@ -182,7 +219,7 @@ function teamRoute(team: Team, t: TeamRouteInput): Route {
     const side = teamDesks(team).filter((d) => d.agent === t.pinned);
     desk = side.find((d) => d.roles.includes(role)) ?? side[0] ?? null;
     if (desk) why.push(`you asked for ${NAME[t.pinned]}, so ${desk.name} takes it`);
-    else why.push(`nobody in the team uses ${t.pinned === "claude" ? "Claude Code" : "Codex"}`);
+    else why.push(`nobody in the team uses ${toolName(t.pinned)}`);
   }
   if (!desk) {
     // Job titles: frontend work goes to the frontend developer, if more than one member has the role.

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ClaudeAdapter } from "../adapters/claude.js";
 import { CodexAdapter } from "../adapters/codex.js";
-import type { AgentAdapter } from "../adapters/types.js";
+import type { Adapters, AgentAdapter } from "../adapters/types.js";
 import { renderFinding } from "../core/baton.js";
 import { syncAgentFiles } from "../core/agentfiles.js";
 import { Brain, CONVENTIONS_FILE, LESSONS_FILE } from "../core/brain.js";
@@ -15,11 +15,12 @@ import { gitRoot, hasCommits } from "../core/git.js";
 import { installSteps } from "../core/tools.js";
 import { findSkills, skillDirs } from "../core/skills.js";
 import { pushBranch, pushStatus } from "../core/gitops.js";
-import { presetFor, softwareTeam, softwareTeamLean } from "../core/presets.js";
+import { presetFor, providerOffice, softwareTeam, softwareTeamLean } from "../core/presets.js";
+import { PROVIDER_PRESETS, resolveProvider } from "../core/providers.js";
 import { describeEstimate, estimateRun, fitOrder, formatTokens, lean, LEAN, parseTokens, quickByDefault, tokensPerStep } from "../core/saving.js";
 import { AGENT_LABEL, agentsUsed, looksSoloDefault, moveMember, soloNote } from "../core/solo.js";
 import { parseOnly, setOnly } from "../core/useonly.js";
-import { checkModels, defaultRecipe, loadRecipe, parseRecipe, RECIPE_FILE, RecipeError, recipeToYaml, type Recipe, type Team, type TeamMember, type TeamRole } from "../core/recipe.js";
+import { agentSettings, checkModels, onlyAgent, onlyLabelOf, defaultRecipe, loadRecipe, parseRecipe, RECIPE_FILE, RecipeError, recipeToYaml, type Recipe, type Team, type TeamMember, type TeamRole } from "../core/recipe.js";
 import { BACKUP_WORDS, describeTeam, deskName, membersFor, phasesForTeam, teamDesks, teamFromAgents, teamNotes, withoutTeam } from "../core/team.js";
 import { deskModel, isKnownModel, modelLabel } from "../core/models.js";
 import { chatTurn } from "../core/chat.js";
@@ -27,20 +28,20 @@ import { usedPercent } from "../core/router.js";
 import { ConversationStore } from "../core/conversation.js";
 import { Runner } from "../core/runner.js";
 import { agentLabel } from "../core/prompts.js";
+import { toolName } from "../core/agents.js";
+import { makeAdapters as buildAdapters } from "../adapters/registry.js";
 import { AGENTS, type AgentName } from "../core/schemas.js";
 import { RunStore, STATE_DIR, type RunEvent, type RunState } from "../core/store.js";
 import { computeUsage, describeUsage, usageBar, usageForRun, usageSettings, UsageStore } from "../core/usage.js";
 
 export type Print = (line: string) => void;
 
-export function makeAdapters(recipe: Recipe): Record<AgentName, AgentAdapter> {
-  return {
-    claude: new ClaudeAdapter({ settings: recipe.agents.claude }),
-    codex: new CodexAdapter({ settings: recipe.agents.codex }),
-  };
+/** One adapter for every agent in the recipe: Claude, Codex and any the person added. */
+export function makeAdapters(recipe: Recipe): Adapters {
+  return buildAdapters(recipe);
 }
 
-const NAME: Record<AgentName, string> = { claude: "Claude", codex: "Codex" };
+const NAME = AGENT_LABEL;
 
 export function describeEvent(e: RunEvent): string | null {
   switch (e.type) {
@@ -169,11 +170,11 @@ export interface InitOptions {
   vault?: string;
   force?: boolean;
   /** Ask each CLI for its version, so a computer with only one of them gets a recipe for that one. */
-  check?: Record<AgentName, AgentAdapter>;
+  check?: Adapters;
 }
 
 /** Which AI is on this computer by itself, if only one is. Asks each CLI for its version; nothing is sent to it. */
-export async function onlyInstalled(check: Record<AgentName, AgentAdapter>): Promise<AgentName | null> {
+export async function onlyInstalled(check: Adapters): Promise<AgentName | null> {
   const [claude, codex] = await Promise.all([check.claude.check(), check.codex.check()]);
   if (claude.ok && !codex.ok) return "claude";
   if (codex.ok && !claude.ok) return "codex";
@@ -235,7 +236,7 @@ export function deskList(recipe: Recipe): Array<{ agent: AgentName; worker: numb
   const out: Array<{ agent: AgentName; worker: number; label: string; model: string | null }> = [];
   if (recipe.team) return teamDesks(recipe.team).map((d) => ({ agent: d.agent, worker: d.worker, label: d.name, model: d.model }));
   for (const agent of agentsUsed(recipe)) {
-    const a = recipe.agents[agent];
+    const a = agentSettings(recipe, agent);
     for (let w = 1; w <= 1 + a.helpers; w++) out.push({ agent, worker: w, label: agentLabel(agent, w), model: deskModel(a, w) });
   }
   return out;
@@ -293,7 +294,7 @@ export function applyQuick(recipe: Recipe, opts: QuickOptions, task?: string): v
   const by = (opts.by ?? firstCoder ?? recipe.phases.find((p) => p.kind === "build")?.author ?? used[used.length - 1] ?? "claude").toLowerCase();
   if (by !== "claude" && by !== "codex") throw new RecipeError(`--by: "${opts.by}" isn't an agent; use claude or codex.`);
   if (recipe.only && by !== recipe.only) {
-    throw new RecipeError(`--by ${by}: this project uses only ${AGENT_LABEL[recipe.only]}. Leave --by out, or use both again with ai-connectors agents only both.`);
+    throw new RecipeError(`--by ${by}: this project uses only ${onlyLabelOf(recipe)}. Leave --by out, or use both again with ai-connectors agents only both.`);
   }
   const build = recipe.phases.find((p) => p.kind === "build");
   // Who checks it: the other AI when the project uses both, else the same AI in a fresh session.
@@ -328,7 +329,7 @@ export interface RunCommandOptions extends AgentFlags, QuickOptions {
   full?: boolean;
   maxRounds?: number;
   swap?: boolean;
-  adapters?: Record<AgentName, AgentAdapter>;
+  adapters?: Adapters;
   /** Ctrl+C: the run pauses where it is. */
   signal?: AbortSignal;
 }
@@ -349,7 +350,7 @@ export async function runCommand(cwd: string, task: string, opts: RunCommandOpti
   applyAgentFlags(recipe, opts);
   for (const d of deskList(recipe)) {
     if (d.model && !isKnownModel(d.agent, d.model)) {
-      print(`Note: ${d.label}'s model "${d.model}" isn't one ai-connectors knows; ${d.agent === "claude" ? "Claude Code" : "Codex"} will say if it can't use it.`);
+      print(`Note: ${d.label}'s model "${d.model}" isn't one ai-connectors knows; ${toolName(d.agent)} will say if it can't use it.`);
     }
   }
   if (!(await gitRoot(repoDir)) || !(await hasCommits(repoDir))) {
@@ -377,12 +378,12 @@ export interface ChatCommandOptions {
   /** Continue this conversation. */
   conversation?: string;
   recipe?: string;
-  adapters?: Record<AgentName, AgentAdapter>;
+  adapters?: Adapters;
   /** Ctrl+C: the work pauses, and "go on" picks it up. */
   signal?: AbortSignal;
 }
 
-const AGENT_NAME: Record<AgentName, string> = { claude: "Claude", codex: "Codex" };
+const AGENT_NAME = AGENT_LABEL;
 const PROGRESS = new Set(["step.started", "swap", "handoff", "retry", "usage.warning", "budget", "helper.dropped", "plans.merged", "plans.ready", "split", "parts.merged", "qa.started", "qa.finished"]);
 
 /** Send one message to the one-AI chat and print the reply. Returns the conversation id. */
@@ -417,7 +418,7 @@ export async function chatCommand(cwd: string, message: string, opts: ChatComman
 export async function resumeCommand(
   cwd: string,
   id: string | undefined,
-  opts: { extraRounds?: number; pick?: number; change?: string; budget?: number | null; adapters?: Record<AgentName, AgentAdapter>; signal?: AbortSignal },
+  opts: { extraRounds?: number; pick?: number; change?: string; budget?: number | null; adapters?: Adapters; signal?: AbortSignal },
   print: Print,
 ): Promise<RunState | null> {
   const repoDir = await repoDirFor(cwd);
@@ -490,7 +491,7 @@ export interface DoctorOptions {
 export async function doctorCommand(
   cwd: string,
   print: Print,
-  adapters?: Record<AgentName, AgentAdapter>,
+  adapters?: Adapters,
   opts: DoctorOptions = {},
 ): Promise<boolean> {
   const repoDir = await repoDirFor(cwd);
@@ -512,7 +513,7 @@ export async function doctorCommand(
   }
   for (const d of deskList(recipe)) {
     if (d.model && !isKnownModel(d.agent, d.model)) {
-      print(`note ${d.label}'s model "${d.model}" isn't one ai-connectors knows; ${d.agent === "claude" ? "Claude Code" : "Codex"} will say on the first step if it can't use it.`);
+      print(`note ${d.label}'s model "${d.model}" isn't one ai-connectors knows; ${toolName(d.agent)} will say on the first step if it can't use it.`);
     }
   }
   const checks = adapters ?? makeAdapters(recipe);
@@ -523,7 +524,7 @@ export async function doctorCommand(
     if (c.ok) print(`ok   ${name} ${c.version ?? ""}`.trimEnd());
     else if (!used.includes(name)) {
       missing.add(name);
-      print(`skip ${name}: not installed, and this project doesn't use it${recipe.only ? ` (it uses only ${AGENT_LABEL[recipe.only]})` : ""}.`);
+      print(`skip ${name}: not installed, and this project doesn't use it${recipe.only ? ` (it uses only ${onlyLabelOf(recipe)})` : ""}.`);
     } else {
       ok = false;
       missing.add(name);
@@ -533,6 +534,17 @@ export async function doctorCommand(
       print(`       install it with: ${steps.install[0]}`);
       print(`       then: ${steps.after}`);
       print(`       full steps: ${steps.link}`);
+    }
+  }
+  // Agents the person added: Claude Code on a provider checks the CLI and the key; a provider's API lists its models.
+  for (const name of Object.keys(checks).filter((id) => !AGENTS.includes(id))) {
+    const c = await checks[name]!.check();
+    const label = `${name} (${toolName(name)})`;
+    if (c.ok) print(`ok   ${label} ${c.version ?? ""}`.trimEnd());
+    else if (!used.includes(name)) print(`skip ${label}: ${c.message ?? "not ready"}, and no step uses it.`);
+    else {
+      ok = false;
+      print(`FAIL ${label}: ${c.message ?? "not ready"}`);
     }
   }
   for (const name of AGENTS) {
@@ -553,7 +565,8 @@ export async function doctorCommand(
         if (used.includes(name)) print(`skip ${name} live: install it first (see above).`);
         continue;
       }
-      if (!(await liveCheck(name, checks[name], print))) ok = false;
+      const check = checks[name];
+      if (check && !(await liveCheck(name, check, print))) ok = false;
     }
   } else {
     print("tip  run `ai-connectors doctor --live` to try a real step with each agent.");
@@ -611,10 +624,10 @@ async function liveCheck(name: AgentName, adapter: AgentAdapter, print: Print): 
 }
 
 
-const SIDE: Record<string, AgentName> = { claude: "claude", codex: "codex" };
+const SIDE: Record<string, "claude" | "codex"> = { claude: "claude", codex: "codex" };
 
 /** Reads "claude", "Claude 2", "codex#3" or "codex-2" as a desk. */
-export function parseDesk(text: string): { agent: AgentName; worker: number } | null {
+export function parseDesk(text: string): { agent: "claude" | "codex"; worker: number } | null {
   const m = /^\s*(claude|codex)\s*[#-]?\s*([123])?\s*$/i.exec(text);
   if (!m) return null;
   return { agent: SIDE[m[1]!.toLowerCase()]!, worker: m[2] ? Number(m[2]) : 1 };
@@ -640,7 +653,7 @@ export async function agentsCommand(
   const list = (r: Recipe) => {
     const desks = deskList(r);
     const width = Math.max(9, ...desks.map((d) => d.label.length));
-    for (const d of desks) print(`  ${d.label.padEnd(width)} ${modelLabel(d.agent, d.model)}${r.team ? `  (${d.agent === "claude" ? "Claude Code" : "Codex"})` : d.worker > 1 ? "  (helper)" : ""}`);
+    for (const d of desks) print(`  ${d.label.padEnd(width)} ${modelLabel(d.agent, d.model)}${r.team ? `  (${toolName(d.agent)})` : d.worker > 1 ? "  (helper)" : ""}`);
   };
   if (!action || action === "list") {
     const r = await loadRecipe(repoDir);
@@ -649,9 +662,11 @@ export async function agentsCommand(
     return;
   }
   if (action === "only") {
-    const pick = parseOnly(args.join(" "));
-    if (pick === undefined) throw new RecipeError("Say which AI to use: ai-connectors agents only claude (or codex, or both).");
-    const { recipe, moved } = setOnly(await loadRecipe(repoDir), pick);
+    const current = await loadRecipe(repoDir);
+    const known = [...Object.keys(current.agents), ...Object.values(current.agents).flatMap((a) => (a.provider ? [a.provider] : []))];
+    const pick = parseOnly(args.join(" "), known);
+    if (pick === undefined) throw new RecipeError("Say which AI to use: ai-connectors agents only claude (or codex, an agent or provider set up in ai-connectors.yaml, or both).");
+    const { recipe, moved } = setOnly(current, pick);
     await writeFile(join(repoDir, RECIPE_FILE), recipeToYaml(recipe));
     if (!pick) {
       print("This project uses both Claude and Codex again, as its steps and team say.");
@@ -659,7 +674,7 @@ export async function agentsCommand(
     }
     print(soloNote(pick));
     if (moved.length) {
-      print(`Moved ${moved.length === 1 ? "one team member" : `${moved.length} team members`} to ${AGENT_LABEL[pick]}:`);
+      print(`Moved ${moved.length === 1 ? "one team member" : `${moved.length} team members`} to ${AGENT_LABEL[onlyAgent({ ...recipe, only: pick }) ?? pick]}:`);
       for (const line of moved) print(`  ${line}`);
     }
     return;
@@ -900,8 +915,29 @@ export async function teamCommand(
       });
     case "preset": {
       const which = (args[0] ?? "").toLowerCase();
+      if (!which) {
+        throw new RecipeError(
+          `Say which preset: software, software-lean, or a provider for the whole office (${Object.keys(PROVIDER_PRESETS).join(", ")}). For example: ai-connectors team preset deepseek`,
+        );
+      }
       if (which !== "software" && which !== "software-lean") {
-        throw new RecipeError("The presets are software and software-lean: ai-connectors team preset software-lean");
+        return done((r) => {
+          const office = providerOffice(which, findSkills(repoDir), r.providers);
+          for (const [id, a] of Object.entries(office.agents)) r.agents[id] = { ...agentSettings(r, id), ...a };
+          r.team = office.team;
+          r.phases = phasesForTeam(r.phases);
+          r.only = which;
+          r.usage.fallback = office.fallback;
+          r.saving.on = true;
+          const [pro, flash] = office.fallback;
+          const env = resolveProvider(which, r.providers)?.apiKeyEnv;
+          return [
+            `Saved the software team on ${AGENT_LABEL[pro!]} and ${AGENT_LABEL[flash!]} only, through Claude Code, with token saving on.`,
+            `PM, Frontend and Backend use ${pro} (${office.agents[pro!]!.model}); Designer, QA and DevOps use ${flash} (${office.agents[flash!]!.model}).`,
+            env ? `Claude Code reads the key from ${env}. Set it before a run; ai-connectors never writes it to a file.` : "This provider needs no key.",
+            "Check it with: ai-connectors doctor",
+          ].join("\n");
+        });
       }
       const leanTeam = which === "software-lean";
       return done((r) => {
@@ -923,7 +959,7 @@ export async function teamCommand(
                 ? "Every member uses Claude: Opus only plans, Sonnet builds at medium effort, and Haiku reviews and tests at low effort."
                 : "Opus only plans; Sonnet and Codex build at medium effort; Haiku and Codex Luna review at low effort.",
             ]
-          : [`Saved the software team: a project manager, frontend and backend developers, a UI/UX designer, QA and DevOps${r.only ? `, all on ${AGENT_LABEL[r.only]}` : ""}.`];
+          : [`Saved the software team: a project manager, frontend and backend developers, a UI/UX designer, QA and DevOps${r.only ? `, all on ${onlyLabelOf(r)}` : ""}.`];
         return [...head, "Skills each one uses (change them with: ai-connectors team skills <member> <names>):", ...lines].join("\n");
       });
     }

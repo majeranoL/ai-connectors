@@ -18,7 +18,8 @@ import {
   type MemoryLine,
   type SearchHit,
 } from "./memory.js";
-import type { BrainSettings, Recipe } from "./recipe.js";
+import { agentSettings, type BrainSettings, type Recipe } from "./recipe.js";
+import { labelOf, toolName } from "./agents.js";
 import { agentsUsed } from "./solo.js";
 import type { ReviewReport, Role, WorkReport } from "./schemas.js";
 import { STATE_DIR, type RunState } from "./store.js";
@@ -380,13 +381,13 @@ export class Brain {
     const rows: string[] = [];
     if (recipe.team) {
       for (const m of recipe.team.members) {
-        rows.push(`| ${cell(m.title ? `${m.name} (${m.title})` : m.name)} | ${m.cli === "claude" ? "Claude Code" : "Codex"} | ${cell(m.model ?? "default")} | ${[...m.roles, ...(m.git ? ["handles git"] : [])].join(", ") || "none"} | ${cell(m.skills.join(", ") || "none")} | ${cell(m.about ?? "")} |`);
+        rows.push(`| ${cell(m.title ? `${m.name} (${m.title})` : m.name)} | ${toolName(m.cli)} | ${cell(m.model ?? "default")} | ${[...m.roles, ...(m.git ? ["handles git"] : [])].join(", ") || "none"} | ${cell(m.skills.join(", ") || "none")} | ${cell(m.about ?? "")} |`);
       }
     } else {
       for (const agent of agentsUsed(recipe)) {
-        const a = recipe.agents[agent];
+        const a = agentSettings(recipe, agent);
         const does = recipe.phases.filter((p) => p.author === agent || p.reviewer === agent).map((p) => `${p.author === agent ? "does" : "reviews"} ${p.name}`);
-        rows.push(`| ${agent === "claude" ? "Claude" : "Codex"} | ${agent === "claude" ? "Claude Code" : "Codex"} | ${cell(a.model ?? "default")} | ${[...does, ...(a.git ? ["handles git"] : [])].join(", ") || "none"} | ${cell(a.skills.join(", ") || "none")} | ${cell(a.about ?? "")} |`);
+        rows.push(`| ${labelOf(agent)} | ${toolName(agent)} | ${cell(a.model ?? "default")} | ${[...does, ...(a.git ? ["handles git"] : [])].join(", ") || "none"} | ${cell(a.skills.join(", ") || "none")} | ${cell(a.about ?? "")} |`);
       }
     }
     const body = [

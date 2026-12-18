@@ -1,4 +1,5 @@
-import type { AgentName } from "../core/schemas.js";
+import type { AdapterType } from "../core/agents.js";
+import type { AgentName, PerAgent } from "../core/schemas.js";
 import type { LimitReading } from "../core/usage.js";
 
 export type Access = "read" | "write";
@@ -11,7 +12,7 @@ export interface StepRequest {
   schema: Record<string, unknown>;
   /** Session to continue, from an earlier step of the same agent. */
   sessionId?: string | undefined;
-  /** Shell commands a write step may run without asking (Claude only). */
+  /** Shell commands a write step may run without asking (agents that run commands).*/
   allowedCommands?: string[];
   /** Model for this desk; falls back to the agent's settings. */
   model?: string | null | undefined;
@@ -43,11 +44,57 @@ export interface AgentCheck {
   message?: string;
 }
 
+/**
+ * What an agent can do, so the runner and the recipe check don't need to know which program it is.
+ * Claude Code (on Claude's account or a provider's) and Codex can do everything; a provider's plain
+ * API reads nothing itself and edits nothing, so the runner puts what it needs in the prompt.
+ */
+export interface Capabilities {
+  /** Opens files itself. false: the runner puts the diff in the prompt. */
+  readRepo: boolean;
+  /** May take build and fix steps. */
+  editFiles: boolean;
+  /** May run the test command itself. */
+  runCommands: boolean;
+  /** native: the CLI or API enforces the JSON schema. prompted: the schema goes in the prompt, then the runner's check and one retry. */
+  schema: "native" | "prompted";
+  /** Can continue a session by id. */
+  sessions: "by-id" | "none";
+  subagents: boolean;
+  /** plan: plan limits (Claude, Codex). metered: pay per token. free: on this computer. */
+  billing: "plan" | "metered" | "free";
+}
+
+/** Claude Code and Codex on their own accounts: everything, with plan limits. */
+export const FULL_AGENT: Capabilities = {
+  readRepo: true,
+  editFiles: true,
+  runCommands: true,
+  schema: "native",
+  sessions: "by-id",
+  subagents: true,
+  billing: "plan",
+};
+
 export interface AgentAdapter {
+  /** The agent's id: claude, codex, or one the person added, like ds-pro. */
   readonly name: AgentName;
+  /** What runs it. Left out by stand-ins, which count as Claude Code. */
+  readonly type?: AdapterType;
+  /** Shown in prompts, the app and the office, like "DeepSeek". */
+  readonly label?: string;
+  readonly capabilities?: Capabilities;
   run(req: StepRequest): Promise<StepOutcome>;
   check(): Promise<AgentCheck>;
 }
+
+/** An adapter's capabilities, or a full agent's for stand-ins that don't say. */
+export function capabilitiesOf(adapter: AgentAdapter | undefined): Capabilities {
+  return adapter?.capabilities ?? FULL_AGENT;
+}
+
+/** One adapter per agent id: Claude and Codex always, and any agent the recipe adds. */
+export type Adapters = PerAgent<AgentAdapter>;
 
 const LIMIT_PATTERNS = [
   /usage limit/i,
@@ -59,7 +106,7 @@ const LIMIT_PATTERNS = [
   /hit your limit/i,
 ];
 
-/** Best-effort check for a usage-limit message from either CLI. */
+/** Best-effort check for a usage-limit message from a CLI or a provider. */
 export function looksLikeLimit(text: string | undefined | null): boolean {
   if (!text) return false;
   return LIMIT_PATTERNS.some((p) => p.test(text));

@@ -1,4 +1,7 @@
 import type { AgentSettings } from "../core/recipe.js";
+import type { AgentName } from "../core/schemas.js";
+import { providerKey, type Provider } from "../core/providers.js";
+import { costFromPrice } from "./custom-api.js";
 import { epochToIso, type LimitReading, type LimitWindow } from "../core/usage.js";
 import { execFileCapture, type Exec } from "./process.js";
 import { resolveEffort, resolveModel } from "../core/models.js";
@@ -7,6 +10,8 @@ import {
   looksLikeLimit,
   type AgentAdapter,
   type AgentCheck,
+  type Capabilities,
+  FULL_AGENT,
   type StepOutcome,
   type StepRequest,
 } from "./types.js";
@@ -21,6 +26,33 @@ export interface ClaudeAdapterOptions {
   command?: string;
   settings?: Partial<AgentSettings>;
   exec?: Exec;
+  /** The agent's id. claude unless this is Claude Code on a provider, like ds-pro. */
+  id?: AgentName;
+  label?: string;
+  /** Run Claude Code on this provider's Anthropic-style address and models instead of Claude's own. */
+  provider?: Provider | null;
+  env?: NodeJS.ProcessEnv;
+}
+
+/**
+ * The environment that points Claude Code at a provider: its address, its key, and its model for every
+ * tier, so Claude Code's own background calls and subagents use the provider too. ANTHROPIC_API_KEY is
+ * cleared, so a key for Anthropic is never sent to the provider.
+ */
+export function providerEnv(provider: Provider, model: string | null, base: NodeJS.ProcessEnv, contextWindow?: number): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...base };
+  delete env.ANTHROPIC_API_KEY;
+  env.ANTHROPIC_BASE_URL = provider.anthropicUrl ?? "";
+  const key = providerKey(provider, base);
+  // Ollama takes any token; it only has to be set.
+  env.ANTHROPIC_AUTH_TOKEN = key ?? (provider.local ? "ollama" : "");
+  if (model) {
+    env.ANTHROPIC_MODEL = model;
+    for (const tier of ["OPUS", "SONNET", "HAIKU", "FABLE"]) env[`ANTHROPIC_DEFAULT_${tier}_MODEL`] = model;
+    env.CLAUDE_CODE_SUBAGENT_MODEL = model;
+  }
+  if (contextWindow) env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = String(contextWindow);
+  return env;
 }
 
 /**
@@ -32,15 +64,30 @@ export interface ClaudeAdapterOptions {
  * It never reads or stores login tokens; the CLI signs in the way it normally does.
  */
 export class ClaudeAdapter implements AgentAdapter {
-  readonly name = "claude" as const;
+  readonly name: AgentName;
+  readonly type = "claude" as const;
+  readonly label: string;
+  readonly capabilities: Capabilities;
   private readonly command: string;
   private readonly exec: Exec;
   private readonly settings: Partial<AgentSettings>;
+  private readonly provider: Provider | null;
+  private readonly env: NodeJS.ProcessEnv;
 
   constructor(opts: ClaudeAdapterOptions = {}) {
     this.command = opts.command ?? process.env.AI_CONNECTORS_CLAUDE_BIN ?? "claude";
     this.exec = opts.exec ?? execFileCapture;
     this.settings = opts.settings ?? {};
+    this.provider = opts.provider ?? null;
+    this.env = opts.env ?? process.env;
+    this.name = opts.id ?? "claude";
+    this.label = opts.label ?? (this.provider ? this.provider.label : "Claude");
+    this.capabilities = this.provider ? { ...FULL_AGENT, billing: this.provider.local ? "free" : "metered" } : FULL_AGENT;
+  }
+
+  /** The model Claude Code runs: as written for a provider, which names its own models. */
+  private model(req: StepRequest): string | null {
+    return resolveModel(this.name, req.model ?? this.settings.model) ?? this.provider?.models[0] ?? null;
   }
 
   buildArgs(req: StepRequest): string[] {
@@ -59,18 +106,23 @@ export class ClaudeAdapter implements AgentAdapter {
       args.push("--permission-mode", "acceptEdits", "--allowedTools", ...READ_TOOLS, ...EDIT_TOOLS, ...commands, ...allowSub);
       if (denySub.length) args.push("--disallowedTools", ...denySub);
     }
-    const model = resolveModel("claude", req.model ?? this.settings.model);
+    const model = this.model(req);
     if (model) args.push("--model", model);
-    const effort = resolveEffort(req.model ?? this.settings.model);
+    const effort = this.provider ? null : resolveEffort(req.model ?? this.settings.model);
     if (effort) args.push("--effort", effort);
     args.push(...(this.settings.extraArgs ?? []));
     return args;
   }
 
   async run(req: StepRequest): Promise<StepOutcome> {
+    const p = this.provider;
+    if (p && p.apiKeyEnv && !providerKey(p, this.env)) {
+      return { kind: "error", message: `${this.label} needs its key in the ${p.apiKeyEnv} environment variable. Set it, then start ai-connectors again.` };
+    }
     const res = await this.exec(this.command, this.buildArgs(req), {
       cwd: req.cwd,
       input: req.prompt,
+      ...(p ? { env: providerEnv(p, this.model(req), this.env, this.settings.contextWindow) } : {}),
       timeoutMs: (this.settings.timeoutMinutes ?? 30) * 60_000,
       ...(req.signal ? { signal: req.signal } : {}),
     });
@@ -79,7 +131,8 @@ export class ClaudeAdapter implements AgentAdapter {
     }
     if (res.aborted) return { kind: "error", message: "Stopped." };
     if (res.timedOut) return { kind: "error", message: "Claude Code took too long and was stopped." };
-    return parseClaudeOutput(res.stdout, res.stderr, res.code);
+    const out = parseClaudeOutput(res.stdout, res.stderr, res.code, p ? { price: this.settings.price, local: p.local, label: this.label } : undefined);
+    return out;
   }
 
   async check(): Promise<AgentCheck> {
@@ -87,7 +140,11 @@ export class ClaudeAdapter implements AgentAdapter {
     if (res.spawnError || res.code !== 0) {
       return { ok: false, message: res.spawnError ?? (res.stderr.trim() || `exited with ${res.code}`) };
     }
-    return { ok: true, version: res.stdout.trim() };
+    const p = this.provider;
+    if (p?.apiKeyEnv && !providerKey(p, this.env)) {
+      return { ok: false, version: res.stdout.trim(), message: `Claude Code is installed, but ${this.label} needs its key in ${p.apiKeyEnv}.` };
+    }
+    return { ok: true, version: p ? `${res.stdout.trim()} on ${p.label}` : res.stdout.trim() };
   }
 }
 
@@ -164,7 +221,14 @@ function tokensOf(r: ClaudeResult): number | undefined {
   return total || undefined;
 }
 
-export function parseClaudeOutput(stdout: string, stderr: string, code: number | null): StepOutcome {
+/** For Claude Code on a provider: its price, and its name for error messages. */
+export interface ProviderParse {
+  price?: { inputPerM: number; outputPerM: number; cachedInputPerM?: number | undefined } | undefined;
+  local?: boolean;
+  label?: string;
+}
+
+export function parseClaudeOutput(stdout: string, stderr: string, code: number | null, provider?: ProviderParse): StepOutcome {
   const text = stdout.trim();
   const messages: ClaudeMessage[] = [];
   for (const line of text.split("\n")) {
@@ -185,7 +249,8 @@ export function parseClaudeOutput(stdout: string, stderr: string, code: number |
       parsed = messages[messages.length - 1];
     }
   }
-  const limits = readClaudeLimits(messages);
+  // Plan limits are Claude's own; on a provider, cost and budgets do that job.
+  const limits = provider ? undefined : readClaudeLimits(messages);
   const rejected = limits?.windows.some((w) => w.usedPercent >= 100) ?? false;
 
   if (!parsed) {
@@ -195,7 +260,8 @@ export function parseClaudeOutput(stdout: string, stderr: string, code: number |
 
   const sessionId = parsed.session_id;
   if (parsed.is_error || (parsed.subtype && parsed.subtype !== "success")) {
-    const message = withSignInHint(parsed.result || parsed.subtype || stderr.trim() || "Claude Code reported an error");
+    const raw = parsed.result || parsed.subtype || stderr.trim() || "Claude Code reported an error";
+    const message = provider ? withProviderHint(raw, provider.label ?? "the provider") : withSignInHint(raw);
     return looksLikeLimit(message) || looksLikeLimit(stderr) || rejected
       ? { kind: "limit", message, sessionId, limits }
       : { kind: "error", message, sessionId, limits };
@@ -210,11 +276,27 @@ export function parseClaudeOutput(stdout: string, stderr: string, code: number |
     kind: "ok",
     output,
     sessionId,
-    costUsd: parsed.total_cost_usd,
+    // Claude Code prices tokens at Anthropic's rates; a provider charges its own.
+    costUsd: provider ? providerCost(parsed, provider) : parsed.total_cost_usd,
     tokens: tokensOf(parsed),
     limits,
     ...(subagents ? { subagents } : {}),
   };
+}
+
+function providerCost(r: ClaudeResult, p: ProviderParse): number | undefined {
+  if (p.local) return 0;
+  const u = r.usage;
+  if (!u) return undefined;
+  const cached = u.cache_read_input_tokens ?? 0;
+  const input = (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + cached;
+  return costFromPrice(p.price, input, u.output_tokens ?? 0, cached);
+}
+
+/** A 401 from a provider means its key, not a Claude sign-in. */
+export function withProviderHint(message: string, label: string): string {
+  if (!/\b401\b|unauthori[sz]ed|invalid (?:api )?key|authentication/i.test(message)) return message;
+  return `${message}. ${label} turned the key down: check the key in its environment variable.`;
 }
 
 /**

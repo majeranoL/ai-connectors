@@ -2,7 +2,6 @@ import type { Phase, Recipe, Team, TeamRole } from "./recipe.js";
 import { classify } from "./router.js";
 import { focusScore, focusWords } from "./presets.js";
 import { isReviewed, membersFor } from "./team.js";
-import { AGENTS } from "./schemas.js";
 import type { RunState } from "./store.js";
 
 /**
@@ -26,9 +25,9 @@ export function lean(recipe: Recipe): Recipe {
   r.brain.memoryBudget = Math.min(r.brain.memoryBudget, LEAN.memory);
   r.chat.history = Math.min(r.chat.history, LEAN.history);
   for (const p of r.phases) p.maxRounds = Math.min(p.maxRounds, LEAN.maxRounds);
-  for (const a of AGENTS) {
-    r.agents[a].helpers = 0;
-    r.agents[a].subagents = false;
+  for (const a of Object.values(r.agents)) {
+    a.helpers = 0;
+    a.subagents = false;
   }
   if (r.team) r.team.maxAtOnce = 1;
   return r;
@@ -58,9 +57,9 @@ export function tokensPerStep(runs: ReadonlyArray<Pick<RunState, "cost">>): numb
   let tokens = 0;
   let steps = 0;
   for (const r of runs.slice(0, 20)) {
-    for (const a of AGENTS) {
-      tokens += r.cost[a]?.tokens ?? 0;
-      steps += r.cost[a]?.tokens ? r.cost[a].steps : 0;
+    for (const c of Object.values(r.cost)) {
+      tokens += c?.tokens ?? 0;
+      steps += c?.tokens ? c.steps : 0;
     }
   }
   return steps ? Math.round(tokens / steps) : null;
@@ -89,7 +88,7 @@ function stepsFor(recipe: Recipe, phase: Phase): { authors: number; reviewers: n
     return { authors, reviewers };
   }
   const reviewer = phase.reviewer;
-  return { authors: 1, reviewers: reviewer ? 1 + (recipe.agents[reviewer].helpers ?? 0) : 0 };
+  return { authors: 1, reviewers: reviewer ? 1 + (recipe.agents[reviewer]?.helpers ?? 0) : 0 };
 }
 
 /** About how many tokens a run of this recipe will use, from this project's own average step when there is one. */
@@ -120,13 +119,13 @@ export function describeEstimate(e: Estimate, budget: number | null): string {
   return `This run will likely use ${range} (${steps}, at ${basis}).${cap}`;
 }
 
-/** Tokens the run has used so far, and steps finished, across both agents. */
+/** Tokens the run has used so far, and steps finished, across every agent. */
 export function spentSoFar(state: Pick<RunState, "cost">): { tokens: number; steps: number } {
   let tokens = 0;
   let steps = 0;
-  for (const a of AGENTS) {
-    tokens += state.cost[a]?.tokens ?? 0;
-    steps += state.cost[a]?.steps ?? 0;
+  for (const c of Object.values(state.cost)) {
+    tokens += c?.tokens ?? 0;
+    steps += c?.steps ?? 0;
   }
   return { tokens, steps };
 }

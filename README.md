@@ -416,6 +416,28 @@ ai-connectors agents only claude    # or: Settings > Which AI does the work > On
 - **When it's done:** the changes are on their own branch, and the Keep card lists every file with who changed it, like `src/api/orders.ts changed +40 -2 by Backend`.
 - **After Keep:** they're merged into the branch you're on, so you see them in your editor and in git.
 
+## Bring your own AI: DeepSeek, Kimi, MiMo and more
+
+Claude and Codex aren't the only agents. Add your own under `agents`, on a provider you have a key for. Every agent gets the same jobs: plan, build, review and answer.
+
+```yaml
+agents:
+  ds-pro:   { provider: deepseek, model: deepseek-v4-pro,  price: { inputPerM: 0.5, outputPerM: 2 } }
+  ds-flash: { provider: deepseek, model: deepseek-flash }
+  kimi-rev: { provider: kimi, type: custom-api, model: kimi-k3.1-pro }
+usage:
+  fallback: [ds-pro, ds-flash]   # who takes over near a limit, in order
+```
+
+- **Two ways to run.** A provider with an Anthropic-style address (DeepSeek, Kimi, MiMo, OpenRouter, Ollama) runs through Claude Code, so its models read files, edit, run your tests and use subagents like Claude does. `type: custom-api` uses the provider's plain OpenAI-style API instead: it plans, reviews and answers, but can't edit files, so ai-connectors puts the build's changes in its prompt. A provider with only an OpenAI-style API is always text-only, and the recipe check won't give it build or code jobs.
+- **Keys stay in environment variables.** Each provider reads its key from one, like `DEEPSEEK_API_KEY`, `MOONSHOT_API_KEY`, `MIMO_API_KEY` or `OPENROUTER_API_KEY`. Nothing writes a key to `ai-connectors.yaml`, the brain or the logs, and addresses must be `https://` unless they're on this computer (Ollama).
+- **Any other service.** Add it under `providers` with `baseUrl` (and `anthropicUrl` if it has one), `apiKeyEnv`, and `json: schema`, `object` or `prompt` for how it returns JSON.
+- **Cost.** Plan limits are Claude's and Codex's own. For a provider, set `price` and `budgetUsd`, and the usage tracker counts cost from the tokens each step used.
+- **Chat.** `@ds-pro` asks a particular agent. A change asked of a text-only agent goes to one that can edit files.
+- **The whole office on one provider.** `ai-connectors team preset deepseek` saves the software team on DeepSeek only: the project manager and developers on `deepseek-v4-pro`, the designer, QA and DevOps reviewers on `deepseek-flash`, with token saving on. `kimi` and `mimo` work the same way.
+
+`ai-connectors doctor` checks each added agent: Claude Code and the key for one that runs through Claude Code, or the provider's model list for a plain API, which costs nothing.
+
 ## Tests, QA and deploy
 
 After every build and every fix, ai-connectors runs your tests itself on the run's own branch, before anyone reviews the work. It doesn't ask an agent to do it, so it uses no tokens.

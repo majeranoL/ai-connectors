@@ -301,8 +301,8 @@ ${OFFICE_SCENE}
   function setTeam(team) {
     teamDesks = {};
     if (!team) return;
-    var n = { claude: 0, codex: 0 };
-    team.members.forEach(function (m) { n[m.cli]++; teamDesks[n[m.cli] > 1 ? m.cli + "#" + n[m.cli] : m.cli] = m; });
+    var n = {};
+    team.members.forEach(function (m) { n[m.cli] = (n[m.cli] || 0) + 1; teamDesks[n[m.cli] > 1 ? m.cli + "#" + n[m.cli] : m.cli] = m; });
   }
   var ROLE_WORD = { plan: "plans", code: "codes", review: "reviews", answer: "answers" };
   var BACKUP_WORD = { plan: "planning", code: "coding", review: "reviews", answer: "answers" };
@@ -315,8 +315,37 @@ ${OFFICE_SCENE}
   }
   function label(a, worker) {
     var m = teamDesks[worker > 1 ? a + "#" + worker : a];
-    return m ? m.name : (a === "claude" ? "Claude" : "Codex") + (worker > 1 ? " " + worker : "");
+    return m ? m.name : (a === "claude" ? "Claude" : a === "codex" ? "Codex" : LABELS[a] || a) + (worker > 1 ? " " + worker : "");
   }
+  // Agents the person added (like ds-pro on DeepSeek) sit on a side of the room: ones that run through
+  // Claude Code with Claude, the rest with Codex, at the desks Claude and Codex leave free. alias maps an
+  // added agent's desk ("ds-pro#2") to the seat the room draws ("claude#2").
+  var alias = {}, LABELS = {};
+  function sideOf(a, r) {
+    if (a === "claude" || a === "codex") return a;
+    var c = (r.agents || {})[a] || {};
+    return c.type === "codex" || c.type === "custom-api" ? "codex" : "claude";
+  }
+  function desksOf(a, r) {
+    if (r.team) return r.team.members.filter(function (m) { return m.cli === a; }).length;
+    return 1 + Math.min(2, (r.agents[a] && r.agents[a].helpers) || 0);
+  }
+  function buildAlias(r) {
+    alias = {}; LABELS = {};
+    var used = usedAgents(r), next = { claude: 1, codex: 1 };
+    ["claude", "codex"].forEach(function (a) { if (used.indexOf(a) >= 0) next[a] += Math.max(1, desksOf(a, r)); });
+    used.forEach(function (a) {
+      if (a === "claude" || a === "codex") return;
+      var side = sideOf(a, r), c = (r.agents || {})[a] || {};
+      LABELS[a] = c.label || a;
+      for (var w = 1; w <= Math.max(1, desksOf(a, r)); w++) {
+        var n = next[side]++;
+        if (n > 6) break;
+        alias[w > 1 ? a + "#" + w : a] = n > 1 ? side + "#" + n : side;
+      }
+    });
+  }
+  function seatFor(id) { return alias[id] || id; }
   // "claude-opus-5-5:high" reads as "Opus 5.5 · high"; names it doesn't know stay as written.
   var MODELS = ${JSON.stringify(MODEL_CATALOG)};
   var EFFORT_WORD = { low: "low", medium: "medium", high: "high", xhigh: "extra high", max: "max" };
@@ -329,7 +358,7 @@ ${OFFICE_SCENE}
     });
     return m[2] ? base + " · " + EFFORT_WORD[m[2].toLowerCase()] : base;
   }
-  function seatOf(e) { return e.worker > 1 ? e.agent + "#" + e.worker : e.agent; }
+  function seatOf(e) { return seatFor(e.worker > 1 ? e.agent + "#" + e.worker : e.agent); }
   function roleWord(role, kind) {
     if (role === "review") return kind === "plan" ? "reviewing the plan" : "reviewing the code";
     if (role === "fix") return kind === "plan" ? "revising the plan" : "fixing review findings";
@@ -539,6 +568,7 @@ ${OFFICE_SCENE}
       return '<span class="chip ' + cls + '">' + esc(p.name) + " · " + esc(label(p.author)) + (p.reviewer ? " → " + esc(label(p.reviewer)) : "") + "</span>";
     }).join("");
 
+    buildAlias(s.recipe);
     // Who is working right now: steps that started and have not finished, one per desk.
     var open = {}, lead = null;
     events.forEach(function (e) {
@@ -559,14 +589,14 @@ ${OFFICE_SCENE}
 
     var agents = {}, kind = phase ? phase.kind : "build";
     function seatState(a, id) {
-      var o = open[id], state = "waiting", doing = id === a ? "Waiting for the baton" : "Waiting to help";
+      var o = open[seatFor(id)], state = "waiting", doing = id === a ? "Waiting for the baton" : "Waiting to help";
       if (s.exhausted.indexOf(a) >= 0) { state = "out"; doing = "Out of usage for now"; }
       else if (o && s.status === "running") { state = "working"; doing = o.merge ? "Merging the plans" : o.part ? "Building " + o.part : "Busy " + roleWord(o.role, kind); }
       else if (s.recipe.team && !teamDesks[id]) { doing = "Not in the team"; }
       else if (s.status === "done") { state = "done"; doing = "Done for this task"; }
       var say = doing;
       if (state === "waiting" && id === a && holder === a && heard[a] && heard[a].until > Date.now()) say = heard[a].text;
-      else if (state === "waiting" && lastFinished && seatOf(lastFinished) === id) say = clip(lastFinished.summary, id === a ? 110 : 60);
+      else if (state === "waiting" && lastFinished && seatOf(lastFinished) === seatFor(id)) say = clip(lastFinished.summary, id === a ? 110 : 60);
       // Helpers draw on the same plan limits as their lead, so they show the side's percentage.
       var u = (data.usage || []).filter(function (v) { return v.agent === a; })[0];
       var cfg = s.recipe.agents[a] || {}, w = id === a ? 1 : Number(id.split("#")[1]);
@@ -590,10 +620,18 @@ ${OFFICE_SCENE}
         : Math.min(2, (s.recipe.agents[a] && s.recipe.agents[a].helpers) || 0);
       for (var w = 2; w <= n + 1; w++) agents[a + "#" + w] = seatState(a, a + "#" + w);
     });
+    used.forEach(function (a) {
+      if (a === "claude" || a === "codex") return;
+      for (var w = 1; w <= Math.max(1, desksOf(a, s.recipe)); w++) {
+        var id = w > 1 ? a + "#" + w : a;
+        if (alias[id]) agents[alias[id]] = seatState(a, id);
+      }
+    });
     askId = askSeat(data.waiting, s, events, holder);
-    if (askId && !agents[askId]) askId = holder;
+    if (askId) askId = seatFor(askId);
+    if (askId && !agents[askId]) askId = seatFor(holder);
     scene.update({
-      run: s.id, status: s.status, holder: holder, agents: agents, beats: beats, lastBy: lastFinished ? seatOf(lastFinished) : null,
+      run: s.id, status: s.status, holder: seatFor(holder), agents: agents, beats: beats, lastBy: lastFinished ? seatOf(lastFinished) : null,
       trips: trips, tripBy: tripBy, waiting: askId ? { seat: askId, kind: data.waiting.kind } : null,
       phaseTitle: phase ? phase.name.charAt(0).toUpperCase() + phase.name.slice(1) + (s.round ? " · review round " + s.round : "") : "All phases done",
       phases: s.recipe.phases.map(function (p, i) { return { name: p.name, state: i < s.phaseIndex ? "past" : i === s.phaseIndex ? "now" : "next" }; })
@@ -622,7 +660,13 @@ ${OFFICE_SCENE}
 
   // The AIs a project uses: the only one, the team's CLIs, or both.
   function usedAgents(r) {
-    if (r.only) return [r.only];
+    if (r.only && r.agents[r.only]) return [r.only];
+    if (r.only) {
+      // only names a provider: every agent on it.
+      var on = Object.keys(r.agents).filter(function (id) { return r.agents[id].provider === r.only; });
+      if (!r.team) return on.length ? on : [r.only];
+      return on.filter(function (id) { return r.team.members.some(function (m) { return m.cli === id; }); });
+    }
     if (r.team) {
       var out = [];
       r.team.members.forEach(function (m) { if (out.indexOf(m.cli) < 0) out.push(m.cli); });

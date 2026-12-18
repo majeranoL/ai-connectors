@@ -9,6 +9,7 @@ import { resolveEffort, resolveModel } from "../core/models.js";
 import {
   extractJson,
   looksLikeLimit,
+  FULL_AGENT,
   type AgentAdapter,
   type AgentCheck,
   type StepOutcome,
@@ -38,6 +39,9 @@ export function defaultCodexSessionsDir(): string {
  */
 export class CodexAdapter implements AgentAdapter {
   readonly name = "codex" as const;
+  readonly type = "codex" as const;
+  readonly label = "Codex";
+  readonly capabilities = FULL_AGENT;
   private readonly command: string;
   private readonly exec: Exec;
   private readonly settings: Partial<AgentSettings>;

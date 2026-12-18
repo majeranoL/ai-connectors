@@ -1,10 +1,19 @@
 import { z } from "zod";
 
-export const AgentName = z.enum(["claude", "codex"]);
+/**
+ * An agent's id, as named under agents in ai-connectors.yaml: "claude" and "codex" are built in,
+ * and any other id ("ds-pro", "kimi-review", "local-qa") names an entry the person added.
+ */
+export const AgentName = z
+  .string()
+  .trim()
+  .regex(/^[a-z][a-z0-9_-]{0,39}$/i, "an agent id is a short name of letters, digits, - or _, like ds-pro");
 export type AgentName = z.infer<typeof AgentName>;
 
+/** The two agents every recipe has, whether or not it uses them. */
 export const AGENTS: readonly AgentName[] = ["claude", "codex"] as const;
 
+/** The other built-in agent. With more agents, use fallbackOrder() in solo.ts, which reads the recipe. */
 export function otherAgent(agent: AgentName): AgentName {
   return agent === "claude" ? "codex" : "claude";
 }
@@ -114,3 +123,6 @@ function stripDefaults(node: unknown): unknown {
   }
   return node;
 }
+
+/** One value per agent: Claude and Codex always, and any agent the person added. */
+export type PerAgent<T> = { claude: T; codex: T } & Record<AgentName, T>;

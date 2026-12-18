@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, join as join_ } from "node:path";
-import type { AgentAdapter } from "../adapters/types.js";
+import type { Adapters, AgentAdapter } from "../adapters/types.js";
+import { capabilitiesOf } from "../adapters/types.js";
 import { applyReview, applyWork, blockingFindings, emptyBaton, type StepInfo } from "./baton.js";
 import { syncAgentFiles } from "./agentfiles.js";
 import { Brain } from "./brain.js";
@@ -17,14 +18,14 @@ import {
 import { checkPage, detectTestCommand, formatMs, linkDependencies, qaFinding, runCommand, type QaResult } from "./qa.js";
 import { agentLabel, buildPrompt, type Profile, type PromptContext } from "./prompts.js";
 import { findSkills, skillsForPrompt, type Skill } from "./skills.js";
-import type { Phase, Recipe, TeamRole } from "./recipe.js";
+import { agentSettings, type Phase, type Recipe, type TeamRole } from "./recipe.js";
 import { assignParts } from "./presets.js";
 import { describeEstimate, estimateRun, fitOrder, formatTokens, lean, LEAN, overBudget, spentSoFar, tokensPerStep } from "./saving.js";
-import { AGENT_LABEL, agentsUsed, canSwapTo, solo } from "./solo.js";
+import { AGENT_LABEL, agentsUsed, fallbackOrder, solo } from "./solo.js";
 import { BACKUP_WORDS, deskModelFor, deskName, findDesk, isReviewed, membersFor, pickMember, ROLE_WORDS, roleFor, type TeamDesk } from "./team.js";
 import {
+  AGENTS,
   jsonSchemaFor,
-  otherAgent,
   ReviewReport,
   WorkReport,
   type AgentName,
@@ -44,7 +45,7 @@ import { computeUsage, usageSettings, UsageStore, type LimitReading, type UsageV
 
 export interface RunnerOptions {
   repoDir: string;
-  adapters: Record<AgentName, AgentAdapter>;
+  adapters: Adapters;
   onEvent?: (event: RunEvent) => void;
   now?: () => Date;
   /** Stop the run: the agents' programs end and the run pauses where it was, ready to resume. */
@@ -74,6 +75,8 @@ export const PLAN_READY_REASON = "the plan is ready. Approve it to start changin
 
 const WORK_SCHEMA = jsonSchemaFor(WorkReport);
 const REVIEW_SCHEMA = jsonSchemaFor(ReviewReport);
+/** The most diff text a text-only reviewer gets in its prompt. */
+const MAX_CONTEXT_DIFF = 60_000;
 
 /** What each reviewer looks at hardest when a side reviews with helpers: lead, helper 2, helper 3. */
 const BUILD_FOCUS = ["correctness: does it do what the plan says", "tests and edge cases", "safety, security and error handling"];
@@ -446,21 +449,37 @@ export class Runner {
     return view.percent !== null && view.percent >= swapAt ? view : null;
   }
 
-  /** Pick who does a step, honouring usage limits and the swap setting. */
-  private pickAgent(state: RunState, assigned: AgentName): { agent: AgentName; reason?: string; early?: boolean } | null {
-    const other = otherAgent(assigned);
-    const swap = canSwapTo(state.recipe, other);
+  /** Who an agent works with on a step, when either is an agent the person added; Claude and Codex keep their usual wording. */
+  private partnerOf(phase: Phase, isReview: boolean, agent: AgentName): AgentName | null {
+    const other = (isReview ? phase.author : phase.reviewer) as AgentName | null | undefined;
+    if (!other || other === agent) return null;
+    return AGENTS.includes(agent) && AGENTS.includes(other) ? null : other;
+  }
+
+    /** True when this agent may take build and fix steps: Claude Code (on any provider) and Codex, not a provider's plain API. */
+  private canEditFiles(agent: AgentName): boolean {
+    return capabilitiesOf(this.opts.adapters[agent]).editFiles;
+  }
+
+  /**
+   * Pick who does a step, honouring usage limits and the swap setting. Work moves to the first agent in
+   * the fallback order (usage.fallback, or every other agent the recipe uses) that can do the step and
+   * has room; with only Claude and Codex, that's the other one, as before.
+   */
+  private pickAgent(state: RunState, assigned: AgentName, needsEdit = false): { agent: AgentName; reason?: string; early?: boolean } | null {
+    const others = state.recipe.swapOnLimit
+      ? fallbackOrder(state.recipe, assigned).filter((a) => !state.exhausted.includes(a) && (!needsEdit || this.canEditFiles(a)))
+      : [];
     if (state.exhausted.includes(assigned)) {
-      if (swap && !state.exhausted.includes(other)) {
-        return { agent: other, reason: `${assigned} is out of usage` };
-      }
-      return null;
+      const next = others.find((a) => !this.nearLimit(state, a)) ?? others[0];
+      return next ? { agent: next, reason: `${assigned} is out of usage` } : null;
     }
-    // Swap before the limit hits, if the other agent has room to spare.
-    const near = swap ? this.nearLimit(state, assigned) : null;
-    if (near && !state.exhausted.includes(other) && !this.nearLimit(state, other)) {
+    // Swap before the limit hits, if another agent has room to spare.
+    const near = others.length ? this.nearLimit(state, assigned) : null;
+    const roomy = near ? others.find((a) => !this.nearLimit(state, a)) : undefined;
+    if (near && roomy) {
       return {
-        agent: other,
+        agent: roomy,
         early: true,
         reason: `${assigned} is at ${near.percent}% of ${near.basis === "plan" ? `its ${near.label}` : near.label}`,
       };
@@ -506,7 +525,7 @@ export class Runner {
 
   /** Helpers that can work next to this agent's lead right now: none once it is near or at its limit. */
   private helperCount(state: RunState, agent: AgentName): number {
-    const n = state.recipe.agents[agent].helpers ?? 0;
+    const n = agentSettings(state.recipe, agent).helpers ?? 0;
     if (n < 1 || state.exhausted.includes(agent) || this.nearLimit(state, agent)) return 0;
     return n;
   }
@@ -531,7 +550,7 @@ export class Runner {
       const n = this.crew(state, "code", true)?.desks.length ?? 0;
       return n > 1 ? n : null;
     }
-    const n = state.recipe.agents[build.author ?? "codex"].helpers ?? 0;
+    const n = agentSettings(state.recipe, build.author ?? "codex").helpers ?? 0;
     return n > 0 ? n + 1 : null;
   }
 
@@ -587,7 +606,7 @@ export class Runner {
   /** What the person said this member or agent does, and the text of the skills they picked for it. */
   private profileFor(state: RunState, agent: AgentName, name: string | undefined): Profile | null {
     const member = name ? state.recipe.team?.members.find((m) => m.name === name) : undefined;
-    const own = member ?? state.recipe.agents[agent];
+    const own = member ?? agentSettings(state.recipe, agent);
     const picked = own.skills ?? [];
     const about = own.about ?? null;
     const title = member?.title ?? null;
@@ -622,6 +641,11 @@ export class Runner {
     let schemaRetried = false;
     // The test command, set or found: the prompt names it, and Claude may run it in a build.
     const testCmd = this.testCommand(state);
+    const adapter = this.opts.adapters[agent];
+    if (!adapter) return { kind: "error", message: `No agent called "${agent}" is set up. Add it under agents in ai-connectors.yaml.` };
+    const can = capabilitiesOf(adapter);
+    // An agent that can't open files itself (a provider's plain API) gets the changes to review in its prompt.
+    const context = !can.readRepo ? await this.contextFor(state, desk.cwd, isReview) : "";
     for (;;) {
       if (this.stopped) return { kind: "error", message: STOPPED_REASON };
       const prompt = buildPrompt({
@@ -631,6 +655,7 @@ export class Runner {
         role,
         round,
         agent,
+        partner: this.partnerOf(phase, isReview, agent),
         baton: state.baton,
         batonPath: shared.batonPath,
         memory: shared.memory,
@@ -639,21 +664,21 @@ export class Runner {
         reviewBase: state.worktree?.base ?? null,
         schemaError,
         worker: desk.worker,
-        subagents: state.recipe.agents[agent].subagents === true,
+        subagents: agentSettings(state.recipe, agent).subagents === true,
         splitInto: phase.kind === "plan" && !isReview ? this.splitInto(state) : null,
         ...(phase.kind === "plan" && !isReview && state.recipe.team ? { splitCoders: this.splitCoders(state) } : {}),
         profile: this.profileFor(state, agent, desk.name),
         ...(state.recipe.saving?.on ? { lean: true } : {}),
         ...desk.extra,
       });
-      const outcome = await this.opts.adapters[agent].run({
-        prompt,
+      const outcome = await adapter.run({
+        prompt: context ? `${prompt}\n\n${context}` : prompt,
         cwd: desk.cwd,
         access,
         schema: isReview ? REVIEW_SCHEMA : WORK_SCHEMA,
         // Helpers start fresh each step: the baton tells them what they need.
         sessionId: lead ? state.sessions[key] : undefined,
-        allowedCommands: testCmd ? [testCmd] : [],
+        allowedCommands: testCmd && can.runCommands ? [testCmd] : [],
         model: deskModelFor(state.recipe, agent, desk.worker),
         ...(this.opts.signal ? { signal: this.opts.signal } : {}),
       });
@@ -662,7 +687,7 @@ export class Runner {
       await this.recordLimits(state, agent, outcome.limits);
       if (outcome.kind === "limit" || outcome.kind === "error") return { kind: outcome.kind, message: outcome.message };
 
-      for (const bucket of [state.cost[agent], this.workerBucket(state, agent, desk.worker)]) {
+      for (const bucket of [this.costOf(state, agent), this.workerBucket(state, agent, desk.worker)]) {
         bucket.steps += 1;
         bucket.usd += outcome.costUsd ?? 0;
         bucket.tokens += outcome.tokens ?? 0;
@@ -684,6 +709,25 @@ export class Runner {
     }
   }
 
+  /**
+   * What an agent that can't open files needs in its prompt: for a review of a build, the changes since
+   * the run's base commit, cut to a size the prompt can carry.
+   */
+  private async contextFor(state: RunState, cwd: string, isReview: boolean): Promise<string> {
+    const lines = ["<repo-access>You can't open files or run commands in this step. Work from the baton, the memory and the changes shown here, and say in your summary what you couldn't check.</repo-access>"];
+    const base = state.worktree?.base;
+    if (isReview && base) {
+      const diff = await diffSince(cwd, base).catch(() => "");
+      if (diff.trim()) {
+        const cut = diff.length > MAX_CONTEXT_DIFF ? `${diff.slice(0, MAX_CONTEXT_DIFF)}\n[... the rest of the diff was cut to fit]` : diff;
+        lines.push(`<changes base="${base}">`, cut, "</changes>");
+      } else {
+        lines.push("<changes>No file changes on this branch yet.</changes>");
+      }
+    }
+    return lines.join("\n");
+  }
+
   /** True when this desk also does the step's work, so its review needs a session of its own. */
   private wroteThis(state: RunState, phase: Phase, agent: AgentName, worker: number): boolean {
     if (!state.recipe.team) return phase.author === agent;
@@ -702,6 +746,11 @@ export class Runner {
     return seat.name ?? deskName(state.recipe, seat.agent, seat.worker);
   }
 
+  /** The run's cost for one agent, started at nothing the first time an added agent works. */
+  private costOf(state: RunState, agent: AgentName): { usd: number; tokens: number; steps: number } {
+    return (state.cost[agent] ??= { usd: 0, tokens: 0, steps: 0 });
+  }
+
   private workerBucket(state: RunState, agent: AgentName, worker: number): { usd: number; tokens: number; steps: number } {
     state.workerCost ??= {};
     return (state.workerCost[workerKey(agent, worker)] ??= { usd: 0, tokens: 0, steps: 0 });
@@ -717,7 +766,7 @@ export class Runner {
   ): Promise<WorkReport | ReviewReport | null> {
     if (state.recipe.team) return this.teamStep(state, phase, role, round, brain, extra);
     const assigned = (role === "review" ? phase.reviewer : phase.author) as AgentName;
-    const pick = this.pickAgent(state, assigned);
+    const pick = this.pickAgent(state, assigned, role !== "review" && phase.kind === "build");
     if (!pick) {
       await this.pauseForLimits(state);
       return null;
@@ -1247,7 +1296,10 @@ export class Runner {
 
   private async pauseForLimits(state: RunState): Promise<void> {
     const used = agentsUsed(state.recipe);
-    const who = used.length === 1 ? `${AGENT_LABEL[used[0]!]} has hit a usage limit` : `Both agents have hit a usage limit${state.recipe.swapOnLimit ? "" : " (swapping is off)"}`;
+    const who =
+      used.length === 1
+        ? `${AGENT_LABEL[used[0]!]} has hit a usage limit`
+        : `${used.length === 2 ? "Both agents have" : "Every agent has"} hit a usage limit${state.recipe.swapOnLimit ? "" : " (swapping is off)"}`;
     await this.finish(state, "paused", `${who}. Run \`ai-connectors resume ${state.id}\` once a limit resets.`);
   }
 
