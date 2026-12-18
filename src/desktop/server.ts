@@ -143,6 +143,8 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
             return send(200, await engine.settings(id));
           case "PUT settings":
             return send(200, await engine.saveSettings(id, (await readJson(req)).recipe));
+          case "POST only":
+            return send(200, await engine.only(id, (await readJson(req)).only ?? null));
           case "POST setup":
             return send(200, { lines: await engine.setUp(id) });
           case "GET memory":

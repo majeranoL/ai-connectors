@@ -13,8 +13,10 @@ import { gitRoot, hasCommits } from "../core/git.js";
 import { installSteps } from "../core/tools.js";
 import { findSkills, skillDirs } from "../core/skills.js";
 import { pushBranch, pushStatus } from "../core/gitops.js";
-import { softwareTeam, softwareTeamLean } from "../core/presets.js";
+import { presetFor, softwareTeam, softwareTeamLean } from "../core/presets.js";
 import { describeEstimate, estimateRun, fitOrder, formatTokens, lean, LEAN, parseTokens, quickByDefault, tokensPerStep } from "../core/saving.js";
+import { AGENT_LABEL, agentsUsed, looksSoloDefault, moveMember, soloNote } from "../core/solo.js";
+import { parseOnly, setOnly } from "../core/useonly.js";
 import { checkModels, defaultRecipe, loadRecipe, parseRecipe, RECIPE_FILE, RecipeError, recipeToYaml, type Recipe, type Team, type TeamMember, type TeamRole } from "../core/recipe.js";
 import { BACKUP_WORDS, describeTeam, deskName, membersFor, phasesForTeam, teamDesks, teamFromAgents, teamNotes, withoutTeam } from "../core/team.js";
 import { deskModel, isKnownModel, modelLabel } from "../core/models.js";
@@ -157,7 +159,22 @@ Keep project instructions here so the two never drift apart.
 - (fill in)
 `;
 
-export async function initCommand(cwd: string, opts: { vault?: string; force?: boolean }, print: Print): Promise<void> {
+export interface InitOptions {
+  vault?: string;
+  force?: boolean;
+  /** Ask each CLI for its version, so a computer with only one of them gets a recipe for that one. */
+  check?: Record<AgentName, AgentAdapter>;
+}
+
+/** Which AI is on this computer by itself, if only one is. Asks each CLI for its version; nothing is sent to it. */
+export async function onlyInstalled(check: Record<AgentName, AgentAdapter>): Promise<AgentName | null> {
+  const [claude, codex] = await Promise.all([check.claude.check(), check.codex.check()]);
+  if (claude.ok && !codex.ok) return "claude";
+  if (codex.ok && !claude.ok) return "codex";
+  return null;
+}
+
+export async function initCommand(cwd: string, opts: InitOptions, print: Print): Promise<void> {
   const repoDir = await repoDirFor(cwd);
   const recipePath = join(repoDir, RECIPE_FILE);
   let recipe: Recipe;
@@ -167,8 +184,15 @@ export async function initCommand(cwd: string, opts: { vault?: string; force?: b
   } else {
     recipe = defaultRecipe();
     if (opts.vault) recipe.brain.vault = opts.vault;
+    const only = opts.check ? await onlyInstalled(opts.check) : null;
+    if (only) recipe = setOnly(recipe, only).recipe;
     await writeFile(recipePath, recipeToYaml(recipe));
-    print(`Wrote ${RECIPE_FILE}: Claude plans, Codex reviews the plan, Codex builds, Claude reviews the code.`);
+    if (only) {
+      print(`Wrote ${RECIPE_FILE} for ${AGENT_LABEL[only]} only, since ${only === "claude" ? "Codex" : "Claude Code"} isn't on this computer: ${AGENT_LABEL[only]} plans, builds and reviews, each review in a fresh session.`);
+      print(`If you install ${only === "claude" ? "Codex" : "Claude Code"} later, run ai-connectors agents only both to use the two together.`);
+    } else {
+      print(`Wrote ${RECIPE_FILE}: Claude plans, Codex reviews the plan, Codex builds, Claude reviews the code.`);
+    }
   }
 
   const agentsPath = join(repoDir, "AGENTS.md");
@@ -204,7 +228,7 @@ export async function initCommand(cwd: string, opts: { vault?: string; force?: b
 export function deskList(recipe: Recipe): Array<{ agent: AgentName; worker: number; label: string; model: string | null }> {
   const out: Array<{ agent: AgentName; worker: number; label: string; model: string | null }> = [];
   if (recipe.team) return teamDesks(recipe.team).map((d) => ({ agent: d.agent, worker: d.worker, label: d.name, model: d.model }));
-  for (const agent of ["claude", "codex"] as const) {
+  for (const agent of agentsUsed(recipe)) {
     const a = recipe.agents[agent];
     for (let w = 1; w <= 1 + a.helpers; w++) out.push({ agent, worker: w, label: agentLabel(agent, w), model: deskModel(a, w) });
   }
@@ -259,13 +283,21 @@ export function applyQuick(recipe: Recipe, opts: QuickOptions, task?: string): v
   // With token saving the coder whose job fits the task does it; otherwise the first coder.
   const coders = recipe.team ? membersFor(recipe.saving?.on && task ? fitOrder(recipe.team, "code", task) : recipe.team, "code") : [];
   const firstCoder = coders[0]?.agent;
-  const by = (opts.by ?? firstCoder ?? recipe.phases.find((p) => p.kind === "build")?.author ?? "codex").toLowerCase();
+  const used = agentsUsed(recipe);
+  const by = (opts.by ?? firstCoder ?? recipe.phases.find((p) => p.kind === "build")?.author ?? used[used.length - 1] ?? "claude").toLowerCase();
   if (by !== "claude" && by !== "codex") throw new RecipeError(`--by: "${opts.by}" isn't an agent; use claude or codex.`);
+  if (recipe.only && by !== recipe.only) {
+    throw new RecipeError(`--by ${by}: this project uses only ${AGENT_LABEL[recipe.only]}. Leave --by out, or use both again with ai-connectors agents only both.`);
+  }
   const build = recipe.phases.find((p) => p.kind === "build");
+  // Who checks it: the other AI when the project uses both, else the same AI in a fresh session.
+  const other: AgentName = by === "claude" ? "codex" : "claude";
+  const teamChecker = recipe.team ? membersFor(recipe.team, "review").find((d) => d.agent !== by)?.agent ?? membersFor(recipe.team, "review")[0]?.agent : undefined;
+  const checker: AgentName = recipe.only ?? teamChecker ?? (used.includes(other) ? other : by);
   if (recipe.team) {
     // A quick ask is one agent and at most one check: the team member with that role lends its model.
     const picks: Array<[AgentName, TeamRole]> = [[by, "code"]];
-    if (opts.review !== false) picks.push([by === "claude" ? "codex" : "claude", "review"]);
+    if (opts.review !== false) picks.push([checker, "review"]);
     Object.assign(recipe, withoutTeam(recipe, picks));
   }
   recipe.phases = [
@@ -273,7 +305,7 @@ export function applyQuick(recipe: Recipe, opts: QuickOptions, task?: string): v
       name: "quick",
       kind: "build",
       author: by,
-      reviewer: opts.review === false ? null : by === "claude" ? "codex" : "claude",
+      reviewer: opts.review === false ? null : checker,
       maxRounds: 1,
       worktree: opts.here ? false : build?.worktree ?? true,
     },
@@ -430,7 +462,7 @@ export async function usageCommand(cwd: string, print: Print): Promise<void> {
   const recipe = await loadRecipe(repoDir).catch(() => defaultRecipe());
   const readings = await new UsageStore(join(repoDir, STATE_DIR)).load();
   const settings = usageSettings(recipe);
-  for (const agent of ["claude", "codex"] as const) {
+  for (const agent of agentsUsed(recipe)) {
     const reading = readings[agent];
     const view = computeUsage(agent, reading, undefined, undefined, settings);
     if (view.percent === null) {
@@ -479,10 +511,14 @@ export async function doctorCommand(
   }
   const checks = adapters ?? makeAdapters(recipe);
   const missing = new Set<AgentName>();
+  const used = agentsUsed(recipe);
   for (const name of ["claude", "codex"] as const) {
     const c = await checks[name].check();
     if (c.ok) print(`ok   ${name} ${c.version ?? ""}`.trimEnd());
-    else {
+    else if (!used.includes(name)) {
+      missing.add(name);
+      print(`skip ${name}: not installed, and this project doesn't use it${recipe.only ? ` (it uses only ${AGENT_LABEL[recipe.only]})` : ""}.`);
+    } else {
       ok = false;
       missing.add(name);
       const steps = installSteps(name, opts.platform);
@@ -491,6 +527,12 @@ export async function doctorCommand(
       print(`       install it with: ${steps.install[0]}`);
       print(`       then: ${steps.after}`);
       print(`       full steps: ${steps.link}`);
+    }
+  }
+  for (const name of AGENTS) {
+    const other: AgentName = name === "claude" ? "codex" : "claude";
+    if (!recipe.only && missing.has(other) && used.includes(other) && !missing.has(name)) {
+      print(`tip  only have ${AGENT_LABEL[name]}? Run \`ai-connectors agents only ${name}\` and every step and review uses ${AGENT_LABEL[name]}.`);
     }
   }
   const root = await gitRoot(repoDir);
@@ -502,7 +544,7 @@ export async function doctorCommand(
     print("Trying each agent for real. This uses a little of each plan.");
     for (const name of AGENTS) {
       if (missing.has(name)) {
-        print(`skip ${name} live: install it first (see above).`);
+        if (used.includes(name)) print(`skip ${name} live: install it first (see above).`);
         continue;
       }
       if (!(await liveCheck(name, checks[name], print))) ok = false;
@@ -600,6 +642,22 @@ export async function agentsCommand(
     if (r.team) print("These are your team's members. Change them with `ai-connectors team`.");
     return;
   }
+  if (action === "only") {
+    const pick = parseOnly(args.join(" "));
+    if (pick === undefined) throw new RecipeError("Say which AI to use: ai-connectors agents only claude (or codex, or both).");
+    const { recipe, moved } = setOnly(await loadRecipe(repoDir), pick);
+    await writeFile(join(repoDir, RECIPE_FILE), recipeToYaml(recipe));
+    if (!pick) {
+      print("This project uses both Claude and Codex again, as its steps and team say.");
+      return;
+    }
+    print(soloNote(pick));
+    if (moved.length) {
+      print(`Moved ${moved.length === 1 ? "one team member" : `${moved.length} team members`} to ${AGENT_LABEL[pick]}:`);
+      for (const line of moved) print(`  ${line}`);
+    }
+    return;
+  }
   if ((await loadRecipe(repoDir)).team) {
     throw new RecipeError("This project has a team, so add, remove or change members with `ai-connectors team` instead.");
   }
@@ -669,7 +727,7 @@ export async function agentsCommand(
     );
     return;
   }
-  throw new RecipeError(`Unknown agents action "${action}". Use list, add, remove, model or git.`);
+  throw new RecipeError(`Unknown agents action "${action}". Use list, add, remove, model, git or only.`);
 }
 
 const ROLE_NAMES: Record<string, TeamRole> = { plan: "plan", planning: "plan", code: "code", coding: "code", build: "code", review: "review", reviewing: "review", answer: "answer", answers: "answer", questions: "answer" };
@@ -841,7 +899,7 @@ export async function teamCommand(
       }
       const leanTeam = which === "software-lean";
       return done((r) => {
-        const preset = leanTeam ? softwareTeamLean(findSkills(repoDir)) : softwareTeam(findSkills(repoDir));
+        const preset = presetFor(leanTeam ? softwareTeamLean(findSkills(repoDir)) : softwareTeam(findSkills(repoDir)), r.only);
         r.team = preset.team;
         r.phases = phasesForTeam(r.phases);
         if (leanTeam) r.saving.on = true;
@@ -851,12 +909,15 @@ export async function teamCommand(
           const missing = s.filter((x) => !x.installed).map((x) => x.name);
           return `  ${m.name} (${m.title}): ${on.length ? on.join(", ") : "no skills found on this computer"}${missing.length ? `; not on this computer: ${missing.join(", ")}` : ""}`;
         });
+        const claudeOnly = r.only === "claude";
         const head = leanTeam
           ? [
               "Saved the low-usage software team, and turned token saving on: one member works on each step, picked by job.",
-              "Opus only plans; Sonnet and Codex build at medium effort; Haiku and Codex Luna review at low effort.",
+              claudeOnly
+                ? "Every member uses Claude: Opus only plans, Sonnet builds at medium effort, and Haiku reviews and tests at low effort."
+                : "Opus only plans; Sonnet and Codex build at medium effort; Haiku and Codex Luna review at low effort.",
             ]
-          : ["Saved the software team: a project manager, frontend and backend developers, a UI/UX designer, QA and DevOps."];
+          : [`Saved the software team: a project manager, frontend and backend developers, a UI/UX designer, QA and DevOps${r.only ? `, all on ${AGENT_LABEL[r.only]}` : ""}.`];
         return [...head, "Skills each one uses (change them with: ai-connectors team skills <member> <names>):", ...lines].join("\n");
       });
     }

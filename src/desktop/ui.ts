@@ -196,7 +196,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   .review textarea { width: 100%; min-height: 56px; margin-top: 8px; box-sizing: border-box; }
   .review ul.files { list-style: none; margin: 6px 0; padding: 0; font-size: 13px; }
   .review ul.files li { padding: 2px 0; }
-  .review .add { color: var(--ok); } .review .del { color: var(--bad); }
+  .review .add { color: var(--ok); } .review .del { color: var(--bad); } .review .by { color: var(--muted); }
   .diff { white-space: pre; overflow: auto; max-height: 40vh; font: 12px/1.4 ui-monospace, Consolas, monospace; background: #0b151b; border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
 </style>
 </head>
@@ -377,6 +377,19 @@ export const APP_PAGE = String.raw`<!doctype html>
 
   <section id="view-settings" class="view">
     <div class="card">
+      <h2>Which AI does the work</h2>
+      <p class="help" id="onlyhelp">Use both Claude and Codex, or only one of them if that's the plan you have. With one AI, it plans, builds and checks its own work, each check in a fresh session.</p>
+      <div class="row">
+        <select id="onlyPick" aria-label="Which AI does the work">
+          <option value="both">Claude and Codex together</option>
+          <option value="claude">Only Claude (no Codex needed)</option>
+          <option value="codex">Only Codex (no Claude Code needed)</option>
+        </select>
+        <button id="onlysave" type="button">Use this</button>
+      </div>
+      <div id="onlymsg" class="msg"></div>
+    </div>
+    <div class="card">
       <h2>Steps of a full run</h2>
       <p class="help">Each step has one agent do the work and the other review it, until nothing blocking is left or the round limit is reached.</p>
       <table><thead id="phasehead"></thead><tbody id="phases"></tbody></table>
@@ -533,7 +546,8 @@ export const APP_PAGE = String.raw`<!doctype html>
   function paintStart(r) {
     var missing = r.tools.filter(function (t) { return !t.ok && t.required; }).map(function (t) { return t.label; });
     $("st-tools").classList.toggle("done", r.ok);
-    $("st-toolsmsg").textContent = r.ok ? "Both are on this computer." : "Not found yet: " + missing.join(" and ") + ".";
+    $("st-toolsmsg").textContent = !r.ok ? "Not found yet: " + missing.join(" and ") + "." :
+      r.alone ? (r.alone === "claude" ? "Claude Code is here. ai-connectors will use only Claude." : "Codex is here. ai-connectors will use only Codex.") : "Both are on this computer.";
     $("st-toolsbtn").hidden = r.ok;
   }
 
@@ -620,12 +634,14 @@ export const APP_PAGE = String.raw`<!doctype html>
       var shell = r.platform === "win32" ? "PowerShell" : "a terminal";
       var missing = r.tools.filter(function (t) { return !t.ok && t.required; }).map(function (t) { return t.label; });
       $("toolsum").className = "msg " + (r.ok ? "good" : "bad");
-      $("toolsum").textContent = r.ok ? "Claude Code and Codex are both here." : "Not found yet: " + missing.join(" and ") + ". Install " + (missing.length > 1 ? "them" : "it") + ", then press Check again.";
+      $("toolsum").textContent = !r.ok ? "Not found yet: " + missing.join(" and ") + ". Install " + (missing.length > 1 ? "them" : "it") + ", then press Check again." :
+        r.alone ? (r.alone === "claude" ? "Claude Code is here, and that's enough. New projects use only Claude: it plans, builds and checks its own work." : "Codex is here, and that's enough. New projects use only Codex.") :
+        "Claude Code and Codex are both here.";
       $("tools").innerHTML = r.tools.map(function (t) {
         var cls = t.ok ? "ok" : t.required ? "" : "optional";
-        var state = t.ok ? "Found" + (t.version ? ", " + t.version : "") : t.required ? "Not found" : "Not found (recommended)";
+        var state = t.ok ? "Found" + (t.version ? ", " + t.version : "") : t.required ? "Not found" : t.optional ? "Not found (optional)" : "Not found (recommended)";
         var body = t.ok ? '<div class="help">' + esc(t.why) + "</div>" :
-          '<div class="help">' + esc(t.why) + "</div><div>Install it in " + shell + (t.install.length > 1 ? " with either command" : "") + ":</div>" +
+          '<div class="help">' + esc(t.optional || t.why) + "</div><div>" + (t.optional ? "To use it too, install it in " : "Install it in ") + shell + (t.install.length > 1 ? " with either command" : "") + ":</div>" +
           t.install.map(function (c) { return '<div class="cmd"><code>' + esc(c) + '</code><button type="button" data-copy="' + esc(c) + '">Copy</button></div>'; }).join("") +
           '<div class="help">' + esc(t.after) + ' <a href="' + esc(t.link) + '" target="_blank" rel="noreferrer">Full steps</a></div>' +
           (t.problem && !/not found|ENOENT/i.test(t.problem) ? '<div class="help">It answered: ' + esc(t.problem) + "</div>" : "");
@@ -843,7 +859,9 @@ export const APP_PAGE = String.raw`<!doctype html>
       if (c.target) $("keepchanges").textContent = "Keep the changes (merge into " + c.target + ")";
       $("changefiles").innerHTML = c.files.length ? c.files.map(function (f) {
         var word = f.status === "added" ? "new" : f.status === "deleted" ? "deleted" : "changed";
-        return "<li><code>" + esc(f.path) + "</code> " + word + ' <span class="add">+' + f.added + '</span> <span class="del">-' + f.removed + "</span></li>";
+        var who = c.by && c.by[f.path] ? c.by[f.path] : null;
+        return "<li><code>" + esc(f.path) + "</code> " + word + ' <span class="add">+' + f.added + '</span> <span class="del">-' + f.removed + "</span>" +
+          (who ? ' <span class="by">by ' + esc(who.join(" and ")) + "</span>" : "") + "</li>";
       }).join("") : "<li>No files changed.</li>";
       $("changediff").textContent = c.diff + (c.truncated ? "\n… (cut short; the rest is on the branch)" : "");
     }).catch(function (e) { if (shownReview === key) say("reviewmsg", e.message); });
@@ -1128,10 +1146,23 @@ export const APP_PAGE = String.raw`<!doctype html>
     $("warnAt").value = r.usage.warnAt; $("swapAt").value = r.usage.swapAt == null ? "" : r.usage.swapAt;
     $("swapOnLimit").checked = r.swapOnLimit; $("testcmd").value = r.test || "";
     $("approvePlan").checked = r.approvePlan !== false;
+    $("onlyPick").value = r.only || "both";
     var sv = r.saving || { on: false, runTokens: null };
     $("savingOn").checked = !!sv.on; $("runTokens").value = sv.runTokens ? String(sv.runTokens) : "";
     $("vault").value = r.brain.vault || ""; $("folder").value = r.brain.folder; $("budget").value = r.brain.memoryBudget; $("agentFiles").checked = r.brain.agentFiles;
   }
+  $("onlysave").addEventListener("click", function () {
+    if (!settings) return;
+    var pick = $("onlyPick").value;
+    say("onlymsg", "");
+    api("POST", "/api/projects/" + current + "/only", { only: pick === "both" ? null : pick }).then(function (s) {
+      settings = s; renderAgents(); renderSettings(); renderTeam();
+      var text = s.onlyNote || "This project uses Claude and Codex together again.";
+      if (s.moved && s.moved.length) text += " Moved to " + NAMES[pick] + ": " + s.moved.join("; ") + ".";
+      say("onlymsg", text, true);
+      return loadProjects();
+    }).catch(function (err) { say("onlymsg", err.message); });
+  });
   $("addphase").addEventListener("click", function () {
     $("phases").insertAdjacentHTML("beforeend", phaseRow({ name: "review", kind: "build", author: "claude", reviewer: "codex", maxRounds: 2, worktree: true }));
   });

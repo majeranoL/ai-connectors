@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { Command, InvalidArgumentError } from "commander";
 import { startOffice } from "../office/server.js";
-import { RecipeError } from "../core/recipe.js";
+import { defaultRecipe, RecipeError } from "../core/recipe.js";
 import { parseTokens } from "../core/saving.js";
 import { createInterface } from "node:readline/promises";
 import {
@@ -13,6 +13,7 @@ import {
   chatCommand,
   doctorCommand,
   initCommand,
+  makeAdapters,
   memoryCommand,
   repoDirFor,
   resumeCommand,
@@ -77,7 +78,7 @@ program
   .option("--vault <path>", "Obsidian vault to use as the shared brain")
   .option("--force", "Overwrite an existing ai-connectors.yaml")
   .action(async (opts: { vault?: string; force?: boolean }) => {
-    await initCommand(process.cwd(), opts, print);
+    await initCommand(process.cwd(), { ...opts, check: makeAdapters(defaultRecipe()) }, print);
   });
 
 const RUN_STOP = "Stopping. The run pauses where it is; pick it up with `ai-connectors resume`. Press Ctrl+C again to quit now.";
@@ -209,13 +210,13 @@ program
 
 program
   .command("agents")
-  .description("List each desk and its model, add or remove a helper, or set a desk's model")
-  .argument("[action]", "list, add, remove, model or git")
-  .argument("[args...]", 'add/remove: claude or codex; model: a desk like "claude 2", then a model name or default')
+  .description("List each desk and its model, add or remove a helper, set a desk's model, or use only one AI")
+  .argument("[action]", "list, add, remove, model, git or only")
+  .argument("[args...]", 'add/remove: claude or codex; model: a desk like "claude 2", then a model name or default; only: claude, codex or both')
   .option("--model <name>", "With add: the new agent's model, e.g. haiku or luna")
   .addHelpText(
     "after",
-    '\nExamples:\n  ai-connectors agents\n  ai-connectors agents add claude --model haiku\n  ai-connectors agents add codex --model luna\n  ai-connectors agents model codex sol\n  ai-connectors agents remove claude\n  ai-connectors agents git claude      (Claude writes commit messages)',
+    '\nExamples:\n  ai-connectors agents\n  ai-connectors agents add claude --model haiku\n  ai-connectors agents add codex --model luna\n  ai-connectors agents model codex sol\n  ai-connectors agents remove claude\n  ai-connectors agents git claude      (Claude writes commit messages)\n  ai-connectors agents only claude     (no Codex: Claude does every step and review)\n  ai-connectors agents only both       (use Claude and Codex together again)',
   )
   .action(async (action: string | undefined, args: string[], opts: { model?: string }) => {
     await agentsCommand(process.cwd(), action, args, opts, print);

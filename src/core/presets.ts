@@ -1,5 +1,6 @@
 import type { Team, TeamMember, TeamRole } from "./recipe.js";
 import type { AgentName } from "./schemas.js";
+import { moveMember } from "./solo.js";
 
 /**
  * Job titles that steer work: a member's title and its "works on" words decide who takes
@@ -299,6 +300,12 @@ export const SOFTWARE_TEAM_LEAN: PresetMember[] = SOFTWARE_TEAM.map((m) => {
 /** The low-usage software team, with token saving to turn on alongside it. */
 export function softwareTeamLean(installed: ReadonlyArray<{ name: string; description: string }>): PresetTeam {
   return presetTeam(SOFTWARE_TEAM_LEAN, installed, { maxAtOnce: 1, maxMatched: 0 });
+}
+
+/** A preset moved onto one AI: members on the other CLI get the closest model on this one, same effort. */
+export function presetFor(preset: PresetTeam, only: AgentName | null | undefined): PresetTeam {
+  if (!only) return preset;
+  return { ...preset, team: { ...preset.team, members: preset.team.members.map((m) => moveMember(m, only)) } };
 }
 
 function presetTeam(

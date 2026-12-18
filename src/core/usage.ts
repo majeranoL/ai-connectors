@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { UsageSettings, type AgentSettings, type Recipe } from "./recipe.js";
 import type { AgentName } from "./schemas.js";
+import { agentsUsed } from "./solo.js";
 
 /**
  * One rolling limit window, as the agent's own CLI reports it.
@@ -197,7 +198,7 @@ export function usageForRun(
   now = new Date(),
 ): UsageView[] {
   const settings = usageSettings(state.recipe);
-  return (["claude", "codex"] as const).map((agent) =>
+  return agentsUsed(state.recipe).map((agent) =>
     computeUsage(agent, state.limits?.[agent], state.cost[agent], state.recipe.agents[agent], settings, now),
   );
 }

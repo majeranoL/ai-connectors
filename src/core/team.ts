@@ -112,7 +112,11 @@ export function withoutTeam(recipe: Recipe, picks: Array<[AgentName, TeamRole]>)
   const team = copy.team;
   if (!team) return copy;
   copy.team = null;
+  const seen = new Set<AgentName>();
   for (const [agent, role] of picks) {
+    // One AI doing both: it keeps the model of the role it plays first.
+    if (seen.has(agent)) continue;
+    seen.add(agent);
     const desks = teamDesks(team).filter((d) => d.agent === agent);
     const desk = desks.find((d) => d.roles.includes(role)) ?? desks[0];
     if (desk) copy.agents[agent] = { ...copy.agents[agent], model: desk.model, helpers: 0, helperModels: [] };

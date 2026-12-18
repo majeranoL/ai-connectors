@@ -10,7 +10,9 @@ import { Brain, stripFrontmatter } from "../core/brain.js";
 import { CLAUDE_ALIASES, CODEX_SHORT_NAMES, EFFORTS, MODEL_CATALOG } from "../core/models.js";
 import { teamFromAgents, teamNotes } from "../core/team.js";
 import { findSkills } from "../core/skills.js";
-import { softwareTeam, softwareTeamLean } from "../core/presets.js";
+import { presetFor, softwareTeam, softwareTeamLean } from "../core/presets.js";
+import { agentsUsed, soloNote } from "../core/solo.js";
+import { setOnly } from "../core/useonly.js";
 import { quickByDefault } from "../core/saving.js";
 import { describeDisagreement } from "../core/memory.js";
 import { FolderError, folderPlaces, listFolder, searchFolders, type FolderEntry, type FolderListing, type FolderPlace } from "../core/folders.js";
@@ -19,7 +21,7 @@ import { checkModels, defaultRecipe, loadRecipe, Recipe, RECIPE_FILE, RecipeErro
 import { chatTurn, rememberRequest } from "../core/chat.js";
 import { ConversationStore } from "../core/conversation.js";
 import { Runner } from "../core/runner.js";
-import type { AgentName } from "../core/schemas.js";
+import { AGENTS, type AgentName } from "../core/schemas.js";
 import { RunStore, type RunEvent, type RunState } from "../core/store.js";
 import { discardChanges, KeepError, keepChanges, runChanges, type RunChanges } from "../core/git.js";
 import { gitHelperFor, pushBranch, PushError, pushStatus, recentSubjects, writeCommitMessage, type PushStatus } from "../core/gitops.js";
@@ -242,9 +244,20 @@ export class AppEngine {
       // Skills on this computer that the agents and members can be given.
       skills,
       // Ready-made teams, with the skills found here ticked. Nothing is saved until you press Save.
-      presets: { software: softwareTeam(skills), softwareLean: softwareTeamLean(skills) },
+      presets: { software: presetFor(softwareTeam(skills), recipe.only), softwareLean: presetFor(softwareTeamLean(skills), recipe.only) },
       models: { claude: [...CLAUDE_ALIASES], codex: Object.keys(CODEX_SHORT_NAMES), catalog: MODEL_CATALOG, efforts: EFFORTS },
     };
+  }
+
+  /** Use one AI only ("claude" or "codex"), or both again (null). Team members move with the closest model. */
+  async only(id: string, raw: unknown) {
+    const p = await this.project(id);
+    const pick = raw === "claude" || raw === "codex" ? raw : raw === null ? null : undefined;
+    if (pick === undefined) throw new AppError("Pick claude, codex, or null for both.");
+    const { recipe, moved } = setOnly(await loadRecipe(p.path), pick);
+    await writeFile(join(p.path, RECIPE_FILE), recipeToYaml(recipe));
+    await new Brain(p.path, recipe.brain).writeTeam(recipe).catch(() => undefined);
+    return { ...(await this.settings(id)), moved, onlyNote: pick ? soloNote(pick) : null };
   }
 
   /** Check a whole recipe from the settings screens and write it to ai-connectors.yaml. */
@@ -268,7 +281,7 @@ export class AppEngine {
   async setUp(id: string): Promise<string[]> {
     const p = await this.project(id);
     const lines: string[] = [];
-    await initCommand(p.path, {}, (l) => lines.push(l));
+    await initCommand(p.path, { check: this.adaptersFor(defaultRecipe()) }, (l) => lines.push(l));
     return lines;
   }
 
@@ -371,7 +384,10 @@ export class AppEngine {
    * The first-run check: Claude Code, Codex and git, each with how to install it if missing.
    * Asking again on Windows first picks up tools installed since the app opened.
    */
-  async tools(again = false): Promise<{ ok: boolean; platform: NodeJS.Platform; tools: ToolStatus[] }> {
+  /** The tools the last check found, so a run that needs a missing one can say so before it starts. */
+  private toolsSeen: Set<string> | null = null;
+
+  async tools(again = false): Promise<{ ok: boolean; platform: NodeJS.Platform; tools: ToolStatus[]; alone: AgentName | null }> {
     const exec = this.opts.exec ?? execFileCapture;
     const platform = this.opts.platform ?? process.platform;
     if (again && platform === "win32") {
@@ -379,7 +395,31 @@ export class AppEngine {
       if (path) process.env.PATH = path;
     }
     const tools = await findTools({ adapters: this.adaptersFor(defaultRecipe()), exec, platform });
-    return { ok: tools.every((t) => t.ok || !t.required), platform, tools };
+    // One AI is enough: with only Claude Code (or only Codex), the other one becomes optional.
+    const claude = tools.find((t) => t.name === "claude")!;
+    const codex = tools.find((t) => t.name === "codex")!;
+    const alone: AgentName | null = claude.ok && !codex.ok ? "claude" : codex.ok && !claude.ok ? "codex" : null;
+    if (alone) {
+      const other = alone === "claude" ? codex : claude;
+      other.required = false;
+      other.optional = `Optional. Without it, ai-connectors uses only ${alone === "claude" ? "Claude" : "Codex"}: it plans, builds and checks its own work.`;
+    }
+    this.toolsSeen = new Set(tools.filter((t) => t.ok).map((t) => t.name));
+    return { ok: claude.ok || codex.ok, platform, tools, alone };
+  }
+
+  /** Stop before a run that needs an AI the last check didn't find, and say how to go on. */
+  private needTools(recipe: Recipe): void {
+    if (!this.toolsSeen) return;
+    const missing = agentsUsed(recipe).filter((a) => !this.toolsSeen!.has(a));
+    if (!missing.length) return;
+    const names = missing.map((a) => (a === "claude" ? "Claude Code" : "Codex"));
+    const have = AGENTS.find((a) => this.toolsSeen!.has(a));
+    throw new AppError(
+      `This project uses ${names.join(" and ")}, which isn't on this computer.` +
+        (have && missing.length === 1 ? ` In Settings, under Which AI does the work, pick Only ${have === "claude" ? "Claude" : "Codex"}, or install ${names[0]} and press Check again.` : " Install it, then press Check again."),
+      409,
+    );
   }
 
   private adaptersFor(recipe: Recipe): Record<AgentName, AgentAdapter> {
@@ -403,6 +443,7 @@ export class AppEngine {
     } catch (err) {
       throw new AppError((err as Error).message);
     }
+    this.needTools(recipe);
     return this.launch(id, (onEvent, signal) => new Runner({ repoDir: p.path, home: this.opts.home, adapters: this.adaptersFor(recipe), onEvent, signal }).start(task, recipe));
   }
 
@@ -444,12 +485,12 @@ export class AppEngine {
   }
 
   /** What a finished run changed, file by file, with the diff. */
-  async changes(id: string, run: string): Promise<RunChanges & { branch: string | null; kept: RunState["changes"] }> {
+  async changes(id: string, run: string): Promise<RunChanges & { branch: string | null; kept: RunState["changes"]; by: Record<string, string[]> }> {
     const p = await this.project(id);
     const saved = await this.loadRun(p, run);
-    if (!saved.worktree) return { files: [], diff: "", truncated: false, target: null, branch: null, kept: saved.changes ?? null };
+    if (!saved.worktree) return { files: [], diff: "", truncated: false, target: null, branch: null, kept: saved.changes ?? null, by: {} };
     try {
-      return { ...(await runChanges(saved.worktree, p.path)), branch: saved.worktree.branch, kept: saved.changes ?? null };
+      return { ...(await runChanges(saved.worktree, p.path)), branch: saved.worktree.branch, kept: saved.changes ?? null, by: await whoChanged(new RunStore(p.path), run, saved) };
     } catch (err) {
       throw new AppError(`I couldn't read the changes: ${(err as Error).message}`, 500);
     }
@@ -638,6 +679,7 @@ export class AppEngine {
         this.busy.delete(id);
       }
     }
+    this.needTools(recipe);
     let convId = conversation ?? "";
     const result = await this.launch(id, (onEvent, signal) =>
       chatTurn(text, {
@@ -790,4 +832,23 @@ export function cleanOfficeDesign(raw: unknown): OfficeDesign {
     if (x !== null && dz !== null) out.desks[id] = [x, dz];
   }
   return out;
+}
+
+/**
+ * Who changed each file in a run: the members (or agents) whose build steps said they changed it.
+ * Reviews and plans don't change files, so only build work counts.
+ */
+export async function whoChanged(store: RunStore, run: string, state: RunState): Promise<Record<string, string[]>> {
+  const events = await store.events(run).catch(() => [] as RunEvent[]);
+  const kinds = new Map(state.recipe.phases.map((ph) => [ph.name, ph.kind]));
+  const by: Record<string, string[]> = {};
+  for (const e of events) {
+    if (e.type !== "step.finished" || e.role === "review" || kinds.get(e.phase) !== "build" || !e.files?.length) continue;
+    const who = e.name ?? (e.agent === "claude" ? "Claude" : "Codex") + (e.worker && e.worker > 1 ? ` ${e.worker}` : "");
+    for (const f of e.files) {
+      const list = (by[f.replace(/\\/g, "/")] ??= []);
+      if (!list.includes(who)) list.push(who);
+    }
+  }
+  return by;
 }

@@ -19,7 +19,8 @@ import { findSkills, skillsForPrompt, type Skill } from "./skills.js";
 import type { Phase, Recipe, TeamRole } from "./recipe.js";
 import { assignParts } from "./presets.js";
 import { describeEstimate, estimateRun, fitOrder, formatTokens, lean, LEAN, overBudget, spentSoFar, tokensPerStep } from "./saving.js";
-import { BACKUP_WORDS, deskModelFor, deskName, isReviewed, membersFor, pickMember, ROLE_WORDS, roleFor, type TeamDesk } from "./team.js";
+import { AGENT_LABEL, agentsUsed, canSwapTo, solo } from "./solo.js";
+import { BACKUP_WORDS, deskModelFor, deskName, findDesk, isReviewed, membersFor, pickMember, ROLE_WORDS, roleFor, type TeamDesk } from "./team.js";
 import {
   jsonSchemaFor,
   otherAgent,
@@ -138,7 +139,7 @@ export class Runner {
   }
 
   async start(task: string, given: Recipe, extra: { conversation?: string | null } = {}): Promise<RunState> {
-    const recipe = lean(given);
+    const recipe = solo(lean(given));
     const at = this.now();
     const id = makeRunId(task, at);
     await this.store.init(id);
@@ -360,14 +361,15 @@ export class Runner {
   /** Pick who does a step, honouring usage limits and the swap setting. */
   private pickAgent(state: RunState, assigned: AgentName): { agent: AgentName; reason?: string; early?: boolean } | null {
     const other = otherAgent(assigned);
+    const swap = canSwapTo(state.recipe, other);
     if (state.exhausted.includes(assigned)) {
-      if (state.recipe.swapOnLimit && !state.exhausted.includes(other)) {
+      if (swap && !state.exhausted.includes(other)) {
         return { agent: other, reason: `${assigned} is out of usage` };
       }
       return null;
     }
     // Swap before the limit hits, if the other agent has room to spare.
-    const near = state.recipe.swapOnLimit ? this.nearLimit(state, assigned) : null;
+    const near = swap ? this.nearLimit(state, assigned) : null;
     if (near && !state.exhausted.includes(other) && !this.nearLimit(state, other)) {
       return {
         agent: other,
@@ -526,7 +528,8 @@ export class Runner {
     const isReview = role === "review";
     const access = isReview || phase.kind !== "build" ? "read" : "write";
     const lead = desk.lead ?? desk.worker === 1;
-    const key = sessionKey(agent, desk.worker);
+    // A review by the same agent that wrote the work starts its own session, so it checks with fresh eyes.
+    const key = isReview && this.wroteThis(state, phase, agent, desk.worker) ? `${sessionKey(agent, desk.worker)}:review` : sessionKey(agent, desk.worker);
     let schemaError: string | undefined;
     let schemaRetried = false;
     for (;;) {
@@ -588,6 +591,13 @@ export class Runner {
       }
       return { kind: "ok", report: parsed.data, ...(outcome.subagents ? { subagents: outcome.subagents } : {}) };
     }
+  }
+
+  /** True when this desk also does the step's work, so its review needs a session of its own. */
+  private wroteThis(state: RunState, phase: Phase, agent: AgentName, worker: number): boolean {
+    if (!state.recipe.team) return phase.author === agent;
+    const desk = findDesk(state.recipe, agent, worker);
+    return !!desk && desk.roles.includes(roleFor(phase.kind, "author"));
   }
 
   /** The desk's model for its step.started event, when one is set. */
@@ -1145,12 +1155,9 @@ export class Runner {
   }
 
   private async pauseForLimits(state: RunState): Promise<void> {
-    await this.finish(
-      state,
-      "paused",
-      `Both agents have hit a usage limit${state.recipe.swapOnLimit ? "" : " (swapping is off)"}. ` +
-        `Run \`ai-connectors resume ${state.id}\` once a limit resets.`,
-    );
+    const used = agentsUsed(state.recipe);
+    const who = used.length === 1 ? `${AGENT_LABEL[used[0]!]} has hit a usage limit` : `Both agents have hit a usage limit${state.recipe.swapOnLimit ? "" : " (swapping is off)"}`;
+    await this.finish(state, "paused", `${who}. Run \`ai-connectors resume ${state.id}\` once a limit resets.`);
   }
 
   private async handoff(state: RunState, to: AgentName, phase: string, note: string): Promise<void> {

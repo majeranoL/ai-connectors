@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { modelProblem } from "./models.js";
+import { AGENT_LABEL, solo } from "./solo.js";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { z } from "zod";
 import { AgentName } from "./schemas.js";
@@ -210,9 +211,25 @@ export const Recipe = z
     usage: UsageSettings.default(() => UsageSettings.parse({})),
     chat: ChatSettings.default(() => ChatSettings.parse({})),
     saving: SavingSettings.default(() => SavingSettings.parse({})),
+    /**
+     * Use one AI only, for someone with just one plan: "claude" runs every step and review with
+     * Claude, so Codex needn't be installed. null uses both, as the steps and team say.
+     */
+    only: AgentName.nullable().default(null),
   })
   .strict()
   .superRefine((r, ctx) => {
+    if (r.only && r.team) {
+      r.team.members.forEach((m, i) => {
+        if (m.cli !== r.only) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["team", "members", i, "cli"],
+            message: `${m.name} runs on ${AGENT_LABEL[m.cli]}, but this project uses only ${AGENT_LABEL[r.only!]}. Move ${m.name} to ${AGENT_LABEL[r.only!]} (ai-connectors agents only ${r.only} does it for the whole team), or use both again with ai-connectors agents only both.`,
+          });
+        }
+      });
+    }
     if (!r.team) {
       r.phases.forEach((p, i) => {
         if (!p.author) ctx.addIssue({ code: "custom", path: ["phases", i, "author"], message: "say who does this step (claude or codex), or set up a team" });
@@ -243,7 +260,8 @@ export const Recipe = z
         ctx.addIssue({ code: "custom", path: ["phases", i], message: `the ${p.name} step needs someone with the ${role} role in the team` });
       }
     });
-  });
+  })
+  .transform((r) => solo(r));
 export type Recipe = z.infer<typeof Recipe>;
 
 export const RECIPE_FILE = "ai-connectors.yaml";
@@ -316,7 +334,11 @@ export function recipeToYaml(recipe: Recipe): string {
       }
     : recipe;
   // Token saving left at its defaults stays out of the file.
-  const { saving, ...restOf } = tidy;
-  const out = saving && (saving.on || saving.runTokens !== null) ? tidy : restOf;
+  const { saving, only, ...restOf } = tidy;
+  const out = {
+    ...restOf,
+    ...(saving && (saving.on || saving.runTokens !== null) ? { saving } : {}),
+    ...(only ? { only } : {}),
+  };
   return header + stringifyYaml(out);
 }

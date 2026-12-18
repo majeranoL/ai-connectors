@@ -30,7 +30,7 @@ Tools like Orca and Emdash run many agents side by side. Making two different ag
 ## Requirements
 
 - Node.js 20 or newer
-- The official [Claude Code](https://code.claude.com/docs) CLI (`claude`) and [Codex](https://developers.openai.com/codex) CLI (`codex`), installed and signed in
+- The official [Claude Code](https://code.claude.com/docs) CLI (`claude`), the [Codex](https://developers.openai.com/codex) CLI (`codex`), or both, installed and signed in. With only one, see [Using only Claude](#using-only-claude).
 - git (optional, but needed for the separate worktree)
 
 Windows is the main platform, and every change is tested on Windows as well as Linux. Claude Code and Codex installed with npm work as they are: ai-connectors reads npm's `claude.cmd` and `codex.cmd` wrappers and runs the program behind them directly, so no shell ever sees your prompt. Native installs (`claude.exe`) work too. If yours lives somewhere unusual, set `AI_CONNECTORS_CLAUDE_BIN` or `AI_CONNECTORS_CODEX_BIN` to the program's path. Prompts go to the agents on standard input, so long ones fit Windows' command-line limit.
@@ -120,7 +120,7 @@ ai-connectors app        # or open the same screens in your browser
 | `ai-connectors skills` | Lists the skills on this computer that agents and team members can be given, and where each one comes from. |
 | `ai-connectors run "<task>"` | Runs the recipe. `--max-rounds <n>` caps review rounds, `--no-swap` pauses instead of swapping on limits, `--office` opens the office view. `--claude-model`/`--codex-model` and the helper flags pick models and helpers for this run. `--lean` saves tokens for this run, `--budget 300k` stops it before it passes 300,000 tokens, and `--full` runs the whole plan even when token saving would make it a quick ask. |
 | `ai-connectors saving [on\|off\|budget <tokens>]` | Token saving for small plans like Claude Pro, and a token budget per run. With no action it shows what it does and what a full run and a quick ask will likely use. See Saving tokens. |
-| `ai-connectors agents [list\|add\|remove\|model\|git]` | Lists each desk and its model, adds or removes a helper (`add claude --model haiku`), sets a desk's model (`model "codex 2" luna`), or picks who writes commit messages (`git claude`, or `none`). |
+| `ai-connectors agents [list\|add\|remove\|model\|git\|only]` | Lists each desk and its model, adds or removes a helper (`add claude --model haiku`), sets a desk's model (`model "codex 2" luna`), picks who writes commit messages (`git claude`, or `none`), or uses one AI only (`only claude`, `only codex`, or `only both`). |
 | `ai-connectors status [run]` | Lists runs, or shows one: phase, round, steps, cost per desk or team member, usage, open findings, branch. |
 | `ai-connectors resume [run]` | Continues a paused, failed or stopped run. `--extra-rounds <n>` gives a stopped run more review rounds; `--pick <n>` chooses one of the plans a team wrote; `--budget <tokens>` (or `none`) gives a run that stopped on its budget a new one. |
 | `ai-connectors usage` | Shows how much of Claude's and Codex's plan limits are used, as a percentage, with when each window resets. |
@@ -387,6 +387,27 @@ Lessons are cleaned to one line each, duplicates are skipped, and a step can sav
 
 Not every change needs a plan. `ai-connectors ask "Fix the typo on the signup page"` has one agent do it and the other review it once, still on its own branch unless you add `--here`. The memory works the same way as in a full run.
 
+## Using only Claude
+
+You don't need both subscriptions. With only a Claude plan, ai-connectors runs every step, review and chat message with Claude, and Codex doesn't have to be installed:
+
+```sh
+ai-connectors agents only claude    # or: Settings > Which AI does the work > Only Claude
+```
+
+- **Reviews still happen.** The checker is Claude too, but each review starts its own session, so it hasn't seen the work being written.
+- **Teams move over.** Members on Codex move to the closest Claude model at the same effort (Astra and Terra become Sonnet, Sol becomes Opus, Luna becomes Haiku), and the software team presets follow the setting. The low-usage team on Claude is Opus for planning, Sonnet for building and Haiku for reviews and tests.
+- **Limits.** When Claude hits a usage limit, the run pauses until the limit resets, since there's no Codex to hand the work to.
+- **Setup notices.** `ai-connectors init` and the app write a Claude-only recipe when Claude Code is the only one on the computer, the first-run check calls Codex optional, and `ai-connectors doctor` skips it. A run that needs a missing Codex stops before it starts and says how to switch.
+
+`ai-connectors agents only both` uses the two together again. Only Codex works the same way.
+
+### Where the changes show up
+
+- **While it runs:** click a desk in the office. Its panel lists the files that member changed.
+- **When it's done:** the changes are on their own branch, and the Keep card lists every file with who changed it, like `src/api/orders.ts changed +40 -2 by Backend`.
+- **After Keep:** they're merged into the branch you're on, so you see them in your editor and in git.
+
 ## Saving tokens
 
 More agents use more tokens, but only the members that work on a step spend any. On a small plan like Claude Pro, turn token saving on with `ai-connectors saving on`, the Save tokens box in the app's settings, or the low-usage team preset.
@@ -459,7 +480,7 @@ Drag to turn the room, scroll or use the buttons to zoom, and press Reset view t
 
 This is version 0.1. What is solid:
 
-- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, helper agents and split builds, the brain and the office, shared memory and quick asks, the app's local server, the one-AI chat, and starting the agents on Windows, team roles, backups and chat by role, Stop, memory search, history and undo, the first-run check and the npm package, plan approval and keeping or throwing away a run's changes, skills and what each member does, job titles and the software team preset, token saving and run budgets, commit messages and pushing to GitHub, the office's clickable desks, notices, walks to the brain and replay, covered by 258 tests that run on Windows and Linux, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
+- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, helper agents and split builds, the brain and the office, shared memory and quick asks, the app's local server, the one-AI chat, and starting the agents on Windows, team roles, backups and chat by role, Stop, memory search, history and undo, the first-run check and the npm package, plan approval and keeping or throwing away a run's changes, skills and what each member does, job titles and the software team preset, token saving and run budgets, using only Claude or only Codex, commit messages and pushing to GitHub, the office's clickable desks, notices, walks to the brain and replay, covered by 271 tests that run on Windows and Linux, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
 
 What to know:
 

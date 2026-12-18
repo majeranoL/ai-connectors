@@ -242,7 +242,7 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
         <div class="stats">
           <div class="stat"><b id="steps">0</b><span>steps</span></div>
           <div class="stat"><b id="cost-claude">$0.00</b><span>Claude cost</span></div>
-          <div class="stat"><b id="tok-codex">0</b><span>Codex tokens</span></div>
+          <div class="stat" id="tok-codex-box"><b id="tok-codex">0</b><span>Codex tokens</span></div>
         </div>
       </div>
       <div class="card">
@@ -545,9 +545,15 @@ ${OFFICE_SCENE}
       return { name: label(a, w), state: state, doing: doing, say: say, model: prettyModel(a, model), role: role, title: title,
         skills: own && own.skills ? own.skills : [], about: own && own.about ? own.about : null, git: !!(own && own.git), percent: u && u.percent != null ? u.percent : null, level: u ? u.level : "unknown" };
     }
-    // One desk per team member (or per helper without a team).
+    // One desk per team member (or per helper without a team). An AI the project doesn't use keeps an empty desk.
+    var used = usedAgents(s.recipe);
     ["claude", "codex"].forEach(function (a) {
       agents[a] = seatState(a, a);
+      if (used.indexOf(a) < 0) {
+        agents[a].doing = agents[a].say = "Not used in this project";
+        agents[a].state = "waiting";
+        return;
+      }
       var n = s.recipe.team
         ? Math.max(0, s.recipe.team.members.filter(function (m) { return m.cli === a; }).length - 1)
         : Math.min(2, (s.recipe.agents[a] && s.recipe.agents[a].helpers) || 0);
@@ -571,6 +577,7 @@ ${OFFICE_SCENE}
     $("steps").textContent = s.step;
     $("cost-claude").textContent = "$" + (s.cost.claude.usd || 0).toFixed(2);
     $("tok-codex").textContent = (s.cost.codex.tokens || 0).toLocaleString();
+    $("tok-codex-box").style.display = usedAgents(s.recipe).indexOf("codex") < 0 ? "none" : "";
 
     renderUsage(data.usage || []);
     $("feed").innerHTML = events.slice().reverse().map(feedItem).filter(Boolean).join("");
@@ -580,6 +587,17 @@ ${OFFICE_SCENE}
     renderDesks();
     renderDesk();
     $("replayOpen").hidden = rp.on || s.status === "running" || events.length < 2;
+  }
+
+  // The AIs a project uses: the only one, the team's CLIs, or both.
+  function usedAgents(r) {
+    if (r.only) return [r.only];
+    if (r.team) {
+      var out = [];
+      r.team.members.forEach(function (m) { if (out.indexOf(m.cli) < 0) out.push(m.cli); });
+      return out;
+    }
+    return ["claude", "codex"];
   }
 
   // ---- something waits on you ----

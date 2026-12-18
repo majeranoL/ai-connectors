@@ -21,6 +21,8 @@ export interface ToolStatus {
   after: string;
   /** The official page with the full steps. */
   link: string;
+  /** Why it isn't needed after all, when the other AI is here by itself. */
+  optional?: string;
 }
 
 export interface FindToolsOptions {

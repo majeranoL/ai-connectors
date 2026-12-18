@@ -49,7 +49,7 @@ describe("first-run check", () => {
       process.env.PATH = saved;
     });
 
-    it("says what's missing, and re-reads PATH on Windows when asked to check again", async () => {
+    it("takes Claude Code alone as enough, and re-reads PATH on Windows when asked to check again", async () => {
       const calls: string[] = [];
       const exec: Exec = async (command, args) => {
         calls.push(command);
@@ -64,7 +64,12 @@ describe("first-run check", () => {
       });
       process.env.PATH = "C:\\app";
       const first = await engine.tools();
-      expect(first.ok).toBe(false);
+      // Only Claude Code is here: that's enough, and Codex becomes optional.
+      expect(first.ok).toBe(true);
+      expect(first.alone).toBe("claude");
+      const codex = first.tools.find((t) => t.name === "codex")!;
+      expect(codex.required).toBe(false);
+      expect(codex.optional).toMatch(/uses only Claude/);
       expect(first.platform).toBe("win32");
       expect(calls).toEqual(["git"]);
       await engine.tools(true);

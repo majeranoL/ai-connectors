@@ -66,7 +66,7 @@ export interface RouteOptions {
  */
 export function route(
   message: string,
-  recipe: Pick<Recipe, "chat" | "usage"> & Partial<Pick<Recipe, "team" | "swapOnLimit">>,
+  recipe: Pick<Recipe, "chat" | "usage"> & Partial<Pick<Recipe, "team" | "swapOnLimit" | "only">>,
   opts: RouteOptions = {},
 ): Route {
   const now = opts.now ?? new Date();
@@ -109,10 +109,18 @@ export function route(
   const over = (a: AgentName) => recipe.usage.swapAt !== null && (used[a] ?? 0) >= recipe.usage.swapAt;
   const pct = (a: AgentName) => `${Math.round(used[a] ?? 0)}%`;
 
+  const only = recipe.only ?? null;
+  if (only && pinned && pinned !== only) {
+    why.push(`this project uses only ${NAME[only]}, so ${NAME[only]} takes it instead of ${NAME[pinned]}`);
+    pinned = null;
+  }
   if (team) return teamRoute(team, { kind, text, why, pinned, pinnedMember, chat, over, pct, used, swap: recipe.swapOnLimit ?? true });
 
   let agent: AgentName;
-  if (pinned) {
+  if (only && !pinned) {
+    agent = only;
+    if (kind === "big") why.push("it starts with a plan");
+  } else if (pinned) {
     agent = pinned;
     why.push(`you asked for ${NAME[pinned]}`);
   } else {
@@ -124,13 +132,14 @@ export function route(
       agent = setting;
     }
     if (kind === "big") why.push("it starts with a plan");
-    if (over(agent) && !over(otherAgent(agent))) {
+    if (!only && over(agent) && !over(otherAgent(agent))) {
       why.push(`${NAME[agent]} is at ${pct(agent)} of its limit, so ${NAME[otherAgent(agent)]} takes it`);
       agent = otherAgent(agent);
     }
   }
 
-  let reviewer: AgentName | null = kind === "change" && chat.review ? otherAgent(agent) : null;
+  // With one AI only, that AI checks the change too, in a fresh session.
+  let reviewer: AgentName | null = kind === "change" && chat.review ? (only ?? otherAgent(agent)) : null;
   if (reviewer && over(reviewer)) {
     why.push(`${NAME[reviewer]} is nearly out of usage, so there's no second check this time`);
     reviewer = null;
