@@ -1,8 +1,9 @@
+import { AGENT_LABEL } from "./agents.js";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { UsageSettings, type AgentSettings, type Recipe } from "./recipe.js";
-import type { AgentName } from "./schemas.js";
+import type { AgentName, PerAgent } from "./schemas.js";
 import { agentsUsed } from "./solo.js";
 
 /**
@@ -59,7 +60,7 @@ export interface AgentCost {
   steps: number;
 }
 
-const NAME: Record<AgentName, string> = { claude: "Claude", codex: "Codex" };
+const NAME = AGENT_LABEL;
 
 const WINDOW_NAMES: Record<string, string> = {
   five_hour: "5-hour limit",
@@ -192,7 +193,7 @@ export function computeUsage(
 export function usageForRun(
   state: {
     recipe: Recipe;
-    cost: Record<AgentName, AgentCost>;
+    cost: PerAgent<AgentCost>;
     limits?: Partial<Record<AgentName, LimitReading>>;
   },
   now = new Date(),

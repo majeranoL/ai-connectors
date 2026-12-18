@@ -1,6 +1,7 @@
+import { toolName } from "./agents.js";
 import { deskModel, modelLabel } from "./models.js";
 import { agentLabel } from "./prompts.js";
-import type { Phase, Recipe, Team, TeamRole } from "./recipe.js";
+import { agentSettings, type Phase, type Recipe, type Team, type TeamRole } from "./recipe.js";
 import type { AgentName, Role } from "./schemas.js";
 
 /** One team member at its desk. worker counts per CLI: the first Claude member is claude#1, the next claude#2. */
@@ -23,10 +24,10 @@ export const BACKUP_WORDS: Record<TeamRole, string> = { plan: "planning", code: 
 const KIND_ROLE: Record<Phase["kind"], TeamRole> = { plan: "plan", build: "code", answer: "answer" };
 
 export function teamDesks(team: Team): TeamDesk[] {
-  const count: Record<AgentName, number> = { claude: 0, codex: 0 };
+  const count: Record<AgentName, number> = {};
   return team.members.map((m) => ({
     agent: m.cli,
-    worker: ++count[m.cli],
+    worker: (count[m.cli] = (count[m.cli] ?? 0) + 1),
     name: m.name,
     model: m.model,
     roles: [...m.roles],
@@ -60,7 +61,7 @@ export function deskName(recipe: Recipe, agent: AgentName, worker = 1): string {
 /** The model a desk runs. null means the CLI's own default. */
 export function deskModelFor(recipe: Recipe, agent: AgentName, worker = 1): string | null {
   if (recipe.team) return findDesk(recipe, agent, worker)?.model ?? null;
-  return deskModel(recipe.agents[agent], worker);
+  return deskModel(agentSettings(recipe, agent), worker);
 }
 
 /** Whether a phase gets reviewed. With a team: unless review is false, and only if someone reviews. */
@@ -119,7 +120,7 @@ export function withoutTeam(recipe: Recipe, picks: Array<[AgentName, TeamRole]>)
     seen.add(agent);
     const desks = teamDesks(team).filter((d) => d.agent === agent);
     const desk = desks.find((d) => d.roles.includes(role)) ?? desks[0];
-    if (desk) copy.agents[agent] = { ...copy.agents[agent], model: desk.model, helpers: 0, helperModels: [] };
+    if (desk) copy.agents[agent] = { ...agentSettings(copy, agent), model: desk.model, helpers: 0, helperModels: [] };
   }
   for (const p of copy.phases) p.author ??= "claude";
   return copy;
@@ -171,7 +172,7 @@ export function pickMember(team: Team, role: TeamRole, check: UsageCheck): { des
 export function describeTeam(team: Team): string[] {
   const lead = membersFor(team, "plan")[0]?.name ?? null;
   return teamDesks(team).map((d) => {
-    const cli = d.agent === "claude" ? "Claude Code" : "Codex";
+    const cli = toolName(d.agent);
     const tags = [d.name === lead && d.roles.includes("plan") && membersFor(team, "plan").length > 1 ? "lead planner" : ""];
     for (const role of ["plan", "code", "review", "answer"] as const) {
       if (backupFor(team, role)?.name === d.name) tags.push(`backup for ${BACKUP_WORDS[role]}`);
@@ -196,14 +197,14 @@ export function teamNotes(recipe: Recipe): string[] {
     const holders = membersFor(team, role);
     if (holders.length && holders.every((d) => d.agent === backup.agent)) {
       notes.push(
-        `${backup.name} is the backup for ${BACKUP_WORDS[role]}, but it uses ${backup.agent === "claude" ? "Claude Code" : "Codex"} like everyone it backs up, so it runs low at the same time. A backup on the other CLI helps more.`,
+        `${backup.name} is the backup for ${BACKUP_WORDS[role]}, but it uses ${toolName(backup.agent)} like everyone it backs up, so it runs low at the same time. A backup on the other CLI helps more.`,
       );
     }
   }
   const clis = new Set(team.members.map((m) => m.cli));
   for (const cli of clis) {
     const n = team.members.filter((m) => m.cli === cli).length;
-    if (n > 3) notes.push(`${n} members use ${cli === "claude" ? "Claude Code" : "Codex"}; the office shows the first 3 at desks for now. They all share that account's usage.`);
+    if (n > 3) notes.push(`${n} members use ${toolName(cli)}; the office shows the first 3 at desks for now. They all share that account's usage.`);
   }
   return notes;
 }

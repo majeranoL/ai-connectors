@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { renderBatonMarkdown } from "./baton.js";
 import type { Recipe } from "./recipe.js";
-import type { AgentName, Baton, Finding, Part, Role, WorkReport } from "./schemas.js";
+import type { AgentName, Baton, Finding, Part, PerAgent, Role, WorkReport } from "./schemas.js";
 import type { LimitReading, UsageLevel } from "./usage.js";
 
 export interface JoinInfo {
@@ -34,7 +34,7 @@ export interface RunState {
   sessions: Partial<Record<string, string>>;
   /** Agents that reported a usage limit during this run. */
   exhausted: AgentName[];
-  cost: Record<AgentName, { usd: number; tokens: number; steps: number }>;
+  cost: PerAgent<{ usd: number; tokens: number; steps: number }>;
   /** Newest plan-limit reading per agent (from this run, or carried over from earlier runs). */
   limits?: Partial<Record<AgentName, LimitReading>>;
   /** Highest usage warning already shown per agent, so each shows once. */

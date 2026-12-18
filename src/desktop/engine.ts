@@ -3,7 +3,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { execFileCapture, type Exec } from "../adapters/process.js";
-import type { AgentAdapter } from "../adapters/types.js";
+import type { Adapters, AgentAdapter } from "../adapters/types.js";
 import { applyQuick, describeEvent, deskList, doctorCommand, initCommand, makeAdapters, memoryCommand, repoDirFor } from "../cli/commands.js";
 import { syncAgentFiles } from "../core/agentfiles.js";
 import { Brain, stripFrontmatter } from "../core/brain.js";
@@ -131,7 +131,7 @@ export interface EngineOptions {
   /** Where the app keeps its list of projects. */
   configDir: string;
   /** Stand-in CLIs for tests. */
-  adapters?: (recipe: Recipe) => Record<AgentName, AgentAdapter>;
+  adapters?: (recipe: Recipe) => Adapters;
   /** Runs git and PowerShell for the first-run check; a stand-in for tests. */
   exec?: Exec;
   platform?: NodeJS.Platform;
@@ -466,7 +466,7 @@ export class AppEngine {
     );
   }
 
-  private adaptersFor(recipe: Recipe): Record<AgentName, AgentAdapter> {
+  private adaptersFor(recipe: Recipe): Adapters {
     return this.opts.adapters ? this.opts.adapters(recipe) : makeAdapters(recipe);
   }
 
@@ -560,8 +560,9 @@ export class AppEngine {
         try {
           const changes = await runChanges(saved.worktree, p.path);
           if (changes.files.length) {
+            const adapters = this.adaptersFor(saved.recipe);
             const written = await writeCommitMessage(
-              this.adaptersFor(saved.recipe)[helper.agent],
+              adapters[helper.agent] ?? adapters.claude,
               helper,
               saved.worktree.path,
               { task: saved.task, plan: saved.baton.plan ?? null, files: changes.files, diff: changes.diff, recent: await recentSubjects(p.path), about: helper.about },

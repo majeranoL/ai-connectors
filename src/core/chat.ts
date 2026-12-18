@@ -1,5 +1,6 @@
+import { AGENT_LABEL } from "./agents.js";
 import { join } from "node:path";
-import type { AgentAdapter } from "../adapters/types.js";
+import type { Adapters, AgentAdapter } from "../adapters/types.js";
 import { syncAgentFiles } from "./agentfiles.js";
 import { Brain } from "./brain.js";
 import { stripSource } from "./memory.js";
@@ -15,7 +16,7 @@ import { UsageStore } from "./usage.js";
 export interface ChatOptions {
   repoDir: string;
   recipe: Recipe;
-  adapters: Record<AgentName, AgentAdapter>;
+  adapters: Adapters;
   /** Continue this conversation; leave out to start a new one. */
   conversation?: string | null;
   onEvent?: (event: RunEvent) => void;
@@ -76,7 +77,7 @@ function tidy(text: string): string {
 
 const CONTINUE = /^(?:ok(?:ay)?,?\s+)?(?:go on|continue|keep going|resume|try again|carry on|pick it up)\b[.!]*$/i;
 
-const NAME: Record<AgentName, string> = { claude: "Claude", codex: "Codex" };
+const NAME = AGENT_LABEL;
 
 /** What the person reads back: the work's own answer, plus the check from the other agent when there was one. */
 function replyText(r: Route, state: RunState, events: RunEvent[]): string {

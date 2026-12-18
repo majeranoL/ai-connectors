@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ClaudeAdapter } from "../adapters/claude.js";
 import { CodexAdapter } from "../adapters/codex.js";
-import type { AgentAdapter } from "../adapters/types.js";
+import type { Adapters, AgentAdapter } from "../adapters/types.js";
 import { renderFinding } from "../core/baton.js";
 import { syncAgentFiles } from "../core/agentfiles.js";
 import { Brain, CONVENTIONS_FILE, LESSONS_FILE } from "../core/brain.js";
@@ -19,7 +19,7 @@ import { presetFor, softwareTeam, softwareTeamLean } from "../core/presets.js";
 import { describeEstimate, estimateRun, fitOrder, formatTokens, lean, LEAN, parseTokens, quickByDefault, tokensPerStep } from "../core/saving.js";
 import { AGENT_LABEL, agentsUsed, looksSoloDefault, moveMember, soloNote } from "../core/solo.js";
 import { parseOnly, setOnly } from "../core/useonly.js";
-import { checkModels, defaultRecipe, loadRecipe, parseRecipe, RECIPE_FILE, RecipeError, recipeToYaml, type Recipe, type Team, type TeamMember, type TeamRole } from "../core/recipe.js";
+import { agentSettings, checkModels, onlyAgent, defaultRecipe, loadRecipe, parseRecipe, RECIPE_FILE, RecipeError, recipeToYaml, type Recipe, type Team, type TeamMember, type TeamRole } from "../core/recipe.js";
 import { BACKUP_WORDS, describeTeam, deskName, membersFor, phasesForTeam, teamDesks, teamFromAgents, teamNotes, withoutTeam } from "../core/team.js";
 import { deskModel, isKnownModel, modelLabel } from "../core/models.js";
 import { chatTurn } from "../core/chat.js";
@@ -27,20 +27,21 @@ import { usedPercent } from "../core/router.js";
 import { ConversationStore } from "../core/conversation.js";
 import { Runner } from "../core/runner.js";
 import { agentLabel } from "../core/prompts.js";
+import { toolName } from "../core/agents.js";
 import { AGENTS, type AgentName } from "../core/schemas.js";
 import { RunStore, STATE_DIR, type RunEvent, type RunState } from "../core/store.js";
 import { computeUsage, describeUsage, usageBar, usageForRun, usageSettings, UsageStore } from "../core/usage.js";
 
 export type Print = (line: string) => void;
 
-export function makeAdapters(recipe: Recipe): Record<AgentName, AgentAdapter> {
+export function makeAdapters(recipe: Recipe): Adapters {
   return {
     claude: new ClaudeAdapter({ settings: recipe.agents.claude }),
     codex: new CodexAdapter({ settings: recipe.agents.codex }),
   };
 }
 
-const NAME: Record<AgentName, string> = { claude: "Claude", codex: "Codex" };
+const NAME = AGENT_LABEL;
 
 export function describeEvent(e: RunEvent): string | null {
   switch (e.type) {
@@ -169,11 +170,11 @@ export interface InitOptions {
   vault?: string;
   force?: boolean;
   /** Ask each CLI for its version, so a computer with only one of them gets a recipe for that one. */
-  check?: Record<AgentName, AgentAdapter>;
+  check?: Adapters;
 }
 
 /** Which AI is on this computer by itself, if only one is. Asks each CLI for its version; nothing is sent to it. */
-export async function onlyInstalled(check: Record<AgentName, AgentAdapter>): Promise<AgentName | null> {
+export async function onlyInstalled(check: Adapters): Promise<AgentName | null> {
   const [claude, codex] = await Promise.all([check.claude.check(), check.codex.check()]);
   if (claude.ok && !codex.ok) return "claude";
   if (codex.ok && !claude.ok) return "codex";
@@ -235,7 +236,7 @@ export function deskList(recipe: Recipe): Array<{ agent: AgentName; worker: numb
   const out: Array<{ agent: AgentName; worker: number; label: string; model: string | null }> = [];
   if (recipe.team) return teamDesks(recipe.team).map((d) => ({ agent: d.agent, worker: d.worker, label: d.name, model: d.model }));
   for (const agent of agentsUsed(recipe)) {
-    const a = recipe.agents[agent];
+    const a = agentSettings(recipe, agent);
     for (let w = 1; w <= 1 + a.helpers; w++) out.push({ agent, worker: w, label: agentLabel(agent, w), model: deskModel(a, w) });
   }
   return out;
@@ -328,7 +329,7 @@ export interface RunCommandOptions extends AgentFlags, QuickOptions {
   full?: boolean;
   maxRounds?: number;
   swap?: boolean;
-  adapters?: Record<AgentName, AgentAdapter>;
+  adapters?: Adapters;
   /** Ctrl+C: the run pauses where it is. */
   signal?: AbortSignal;
 }
@@ -349,7 +350,7 @@ export async function runCommand(cwd: string, task: string, opts: RunCommandOpti
   applyAgentFlags(recipe, opts);
   for (const d of deskList(recipe)) {
     if (d.model && !isKnownModel(d.agent, d.model)) {
-      print(`Note: ${d.label}'s model "${d.model}" isn't one ai-connectors knows; ${d.agent === "claude" ? "Claude Code" : "Codex"} will say if it can't use it.`);
+      print(`Note: ${d.label}'s model "${d.model}" isn't one ai-connectors knows; ${toolName(d.agent)} will say if it can't use it.`);
     }
   }
   if (!(await gitRoot(repoDir)) || !(await hasCommits(repoDir))) {
@@ -377,12 +378,12 @@ export interface ChatCommandOptions {
   /** Continue this conversation. */
   conversation?: string;
   recipe?: string;
-  adapters?: Record<AgentName, AgentAdapter>;
+  adapters?: Adapters;
   /** Ctrl+C: the work pauses, and "go on" picks it up. */
   signal?: AbortSignal;
 }
 
-const AGENT_NAME: Record<AgentName, string> = { claude: "Claude", codex: "Codex" };
+const AGENT_NAME = AGENT_LABEL;
 const PROGRESS = new Set(["step.started", "swap", "handoff", "retry", "usage.warning", "budget", "helper.dropped", "plans.merged", "plans.ready", "split", "parts.merged", "qa.started", "qa.finished"]);
 
 /** Send one message to the one-AI chat and print the reply. Returns the conversation id. */
@@ -417,7 +418,7 @@ export async function chatCommand(cwd: string, message: string, opts: ChatComman
 export async function resumeCommand(
   cwd: string,
   id: string | undefined,
-  opts: { extraRounds?: number; pick?: number; change?: string; budget?: number | null; adapters?: Record<AgentName, AgentAdapter>; signal?: AbortSignal },
+  opts: { extraRounds?: number; pick?: number; change?: string; budget?: number | null; adapters?: Adapters; signal?: AbortSignal },
   print: Print,
 ): Promise<RunState | null> {
   const repoDir = await repoDirFor(cwd);
@@ -490,7 +491,7 @@ export interface DoctorOptions {
 export async function doctorCommand(
   cwd: string,
   print: Print,
-  adapters?: Record<AgentName, AgentAdapter>,
+  adapters?: Adapters,
   opts: DoctorOptions = {},
 ): Promise<boolean> {
   const repoDir = await repoDirFor(cwd);
@@ -512,7 +513,7 @@ export async function doctorCommand(
   }
   for (const d of deskList(recipe)) {
     if (d.model && !isKnownModel(d.agent, d.model)) {
-      print(`note ${d.label}'s model "${d.model}" isn't one ai-connectors knows; ${d.agent === "claude" ? "Claude Code" : "Codex"} will say on the first step if it can't use it.`);
+      print(`note ${d.label}'s model "${d.model}" isn't one ai-connectors knows; ${toolName(d.agent)} will say on the first step if it can't use it.`);
     }
   }
   const checks = adapters ?? makeAdapters(recipe);
@@ -553,7 +554,8 @@ export async function doctorCommand(
         if (used.includes(name)) print(`skip ${name} live: install it first (see above).`);
         continue;
       }
-      if (!(await liveCheck(name, checks[name], print))) ok = false;
+      const check = checks[name];
+      if (check && !(await liveCheck(name, check, print))) ok = false;
     }
   } else {
     print("tip  run `ai-connectors doctor --live` to try a real step with each agent.");
@@ -611,10 +613,10 @@ async function liveCheck(name: AgentName, adapter: AgentAdapter, print: Print): 
 }
 
 
-const SIDE: Record<string, AgentName> = { claude: "claude", codex: "codex" };
+const SIDE: Record<string, "claude" | "codex"> = { claude: "claude", codex: "codex" };
 
 /** Reads "claude", "Claude 2", "codex#3" or "codex-2" as a desk. */
-export function parseDesk(text: string): { agent: AgentName; worker: number } | null {
+export function parseDesk(text: string): { agent: "claude" | "codex"; worker: number } | null {
   const m = /^\s*(claude|codex)\s*[#-]?\s*([123])?\s*$/i.exec(text);
   if (!m) return null;
   return { agent: SIDE[m[1]!.toLowerCase()]!, worker: m[2] ? Number(m[2]) : 1 };
@@ -640,7 +642,7 @@ export async function agentsCommand(
   const list = (r: Recipe) => {
     const desks = deskList(r);
     const width = Math.max(9, ...desks.map((d) => d.label.length));
-    for (const d of desks) print(`  ${d.label.padEnd(width)} ${modelLabel(d.agent, d.model)}${r.team ? `  (${d.agent === "claude" ? "Claude Code" : "Codex"})` : d.worker > 1 ? "  (helper)" : ""}`);
+    for (const d of desks) print(`  ${d.label.padEnd(width)} ${modelLabel(d.agent, d.model)}${r.team ? `  (${toolName(d.agent)})` : d.worker > 1 ? "  (helper)" : ""}`);
   };
   if (!action || action === "list") {
     const r = await loadRecipe(repoDir);
@@ -649,9 +651,11 @@ export async function agentsCommand(
     return;
   }
   if (action === "only") {
-    const pick = parseOnly(args.join(" "));
-    if (pick === undefined) throw new RecipeError("Say which AI to use: ai-connectors agents only claude (or codex, or both).");
-    const { recipe, moved } = setOnly(await loadRecipe(repoDir), pick);
+    const current = await loadRecipe(repoDir);
+    const known = [...Object.keys(current.agents), ...Object.values(current.agents).flatMap((a) => (a.provider ? [a.provider] : []))];
+    const pick = parseOnly(args.join(" "), known);
+    if (pick === undefined) throw new RecipeError("Say which AI to use: ai-connectors agents only claude (or codex, an agent or provider set up in ai-connectors.yaml, or both).");
+    const { recipe, moved } = setOnly(current, pick);
     await writeFile(join(repoDir, RECIPE_FILE), recipeToYaml(recipe));
     if (!pick) {
       print("This project uses both Claude and Codex again, as its steps and team say.");
@@ -659,7 +663,7 @@ export async function agentsCommand(
     }
     print(soloNote(pick));
     if (moved.length) {
-      print(`Moved ${moved.length === 1 ? "one team member" : `${moved.length} team members`} to ${AGENT_LABEL[pick]}:`);
+      print(`Moved ${moved.length === 1 ? "one team member" : `${moved.length} team members`} to ${AGENT_LABEL[onlyAgent({ ...recipe, only: pick }) ?? pick]}:`);
       for (const line of moved) print(`  ${line}`);
     }
     return;
