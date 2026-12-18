@@ -13,7 +13,8 @@ import { gitRoot, hasCommits } from "../core/git.js";
 import { installSteps } from "../core/tools.js";
 import { findSkills, skillDirs } from "../core/skills.js";
 import { pushBranch, pushStatus } from "../core/gitops.js";
-import { softwareTeam } from "../core/presets.js";
+import { softwareTeam, softwareTeamLean } from "../core/presets.js";
+import { describeEstimate, estimateRun, fitOrder, formatTokens, lean, LEAN, parseTokens, quickByDefault, tokensPerStep } from "../core/saving.js";
 import { checkModels, defaultRecipe, loadRecipe, parseRecipe, RECIPE_FILE, RecipeError, recipeToYaml, type Recipe, type Team, type TeamMember, type TeamRole } from "../core/recipe.js";
 import { BACKUP_WORDS, describeTeam, deskName, membersFor, phasesForTeam, teamDesks, teamFromAgents, teamNotes, withoutTeam } from "../core/team.js";
 import { deskModel, isKnownModel, modelLabel } from "../core/models.js";
@@ -63,6 +64,8 @@ export function describeEvent(e: RunEvent): string | null {
       return e.early
         ? `! ${NAME[e.from]} is close to its limit, so ${NAME[e.to]} takes this step. (${e.reason})`
         : `! ${NAME[e.from]} hit a usage limit; ${NAME[e.to]} takes over. (${e.reason})`;
+    case "budget":
+      return `$ ${e.note}`;
     case "usage.warning":
       return `! ${NAME[e.agent]} has used ${e.percent}% of ${e.label.startsWith("your ") ? e.label : `its ${e.label}`}.`;
     case "retry":
@@ -248,12 +251,14 @@ export interface QuickOptions {
   here?: boolean;
 }
 
-export function applyQuick(recipe: Recipe, opts: QuickOptions): void {
+export function applyQuick(recipe: Recipe, opts: QuickOptions, task?: string): void {
   if (!opts.quick) {
     if (opts.by || opts.here || opts.review === false) throw new RecipeError("--by, --here and --no-review only work with --quick (or ai-connectors ask).");
     return;
   }
-  const firstCoder = recipe.team ? membersFor(recipe.team, "code")[0]?.agent : undefined;
+  // With token saving the coder whose job fits the task does it; otherwise the first coder.
+  const coders = recipe.team ? membersFor(recipe.saving?.on && task ? fitOrder(recipe.team, "code", task) : recipe.team, "code") : [];
+  const firstCoder = coders[0]?.agent;
   const by = (opts.by ?? firstCoder ?? recipe.phases.find((p) => p.kind === "build")?.author ?? "codex").toLowerCase();
   if (by !== "claude" && by !== "codex") throw new RecipeError(`--by: "${opts.by}" isn't an agent; use claude or codex.`);
   const build = recipe.phases.find((p) => p.kind === "build");
@@ -277,6 +282,12 @@ export function applyQuick(recipe: Recipe, opts: QuickOptions): void {
 
 export interface RunCommandOptions extends AgentFlags, QuickOptions {
   recipe?: string;
+  /** Token saving for this run, whatever the recipe says. */
+  lean?: boolean;
+  /** Stop the run before it passes this many tokens. */
+  budget?: number;
+  /** With token saving: run the whole plan, build and review even for a small task. */
+  full?: boolean;
   maxRounds?: number;
   swap?: boolean;
   adapters?: Record<AgentName, AgentAdapter>;
@@ -289,7 +300,14 @@ export async function runCommand(cwd: string, task: string, opts: RunCommandOpti
   const recipe = await loadRecipe(repoDir, opts.recipe);
   if (opts.maxRounds) for (const p of recipe.phases) p.maxRounds = opts.maxRounds;
   if (opts.swap === false) recipe.swapOnLimit = false;
-  applyQuick(recipe, opts);
+  if (opts.lean) recipe.saving.on = true;
+  if (opts.budget) recipe.saving.runTokens = opts.budget;
+  if (opts.full && opts.quick) throw new RecipeError("--full and --quick ask for opposite things; pick one.");
+  if (!opts.quick && !opts.full && quickByDefault(task, recipe)) {
+    opts = { ...opts, quick: true };
+    print("Token saving: this looks like a small task, so one member does it and one checks it. Add --full for the whole plan, build and review.");
+  }
+  applyQuick(recipe, opts, task);
   applyAgentFlags(recipe, opts);
   for (const d of deskList(recipe)) {
     if (d.model && !isKnownModel(d.agent, d.model)) {
@@ -327,7 +345,7 @@ export interface ChatCommandOptions {
 }
 
 const AGENT_NAME: Record<AgentName, string> = { claude: "Claude", codex: "Codex" };
-const PROGRESS = new Set(["step.started", "swap", "handoff", "retry", "usage.warning", "helper.dropped", "plans.merged", "plans.ready", "split", "parts.merged"]);
+const PROGRESS = new Set(["step.started", "swap", "handoff", "retry", "usage.warning", "budget", "helper.dropped", "plans.merged", "plans.ready", "split", "parts.merged"]);
 
 /** Send one message to the one-AI chat and print the reply. Returns the conversation id. */
 export async function chatCommand(cwd: string, message: string, opts: ChatCommandOptions, print: Print): Promise<{ conversation: string; ok: boolean }> {
@@ -361,7 +379,7 @@ export async function chatCommand(cwd: string, message: string, opts: ChatComman
 export async function resumeCommand(
   cwd: string,
   id: string | undefined,
-  opts: { extraRounds?: number; pick?: number; change?: string; adapters?: Record<AgentName, AgentAdapter>; signal?: AbortSignal },
+  opts: { extraRounds?: number; pick?: number; change?: string; budget?: number | null; adapters?: Record<AgentName, AgentAdapter>; signal?: AbortSignal },
   print: Print,
 ): Promise<RunState | null> {
   const repoDir = await repoDirFor(cwd);
@@ -381,7 +399,12 @@ export async function resumeCommand(
       if (line) print(line);
     },
   });
-  const state = await runner.resume(runId, { extraRounds: opts.extraRounds, pick: opts.pick, ...(opts.change ? { feedback: opts.change } : {}) });
+  const state = await runner.resume(runId, {
+    extraRounds: opts.extraRounds,
+    pick: opts.pick,
+    ...(opts.change ? { feedback: opts.change } : {}),
+    ...(opts.budget !== undefined ? { budget: opts.budget } : {}),
+  });
   print("");
   print(describeRun(state));
   return state;
@@ -813,18 +836,28 @@ export async function teamCommand(
       });
     case "preset": {
       const which = (args[0] ?? "").toLowerCase();
-      if (which !== "software") throw new RecipeError("The preset is called software: ai-connectors team preset software");
+      if (which !== "software" && which !== "software-lean") {
+        throw new RecipeError("The presets are software and software-lean: ai-connectors team preset software-lean");
+      }
+      const leanTeam = which === "software-lean";
       return done((r) => {
-        const preset = softwareTeam(findSkills(repoDir));
+        const preset = leanTeam ? softwareTeamLean(findSkills(repoDir)) : softwareTeam(findSkills(repoDir));
         r.team = preset.team;
         r.phases = phasesForTeam(r.phases);
+        if (leanTeam) r.saving.on = true;
         const lines = preset.team.members.map((m) => {
           const s = preset.suggestions[m.name] ?? [];
           const on = s.filter((x) => x.ticked).map((x) => x.name);
           const missing = s.filter((x) => !x.installed).map((x) => x.name);
           return `  ${m.name} (${m.title}): ${on.length ? on.join(", ") : "no skills found on this computer"}${missing.length ? `; not on this computer: ${missing.join(", ")}` : ""}`;
         });
-        return ["Saved the software team: a project manager, frontend and backend developers, a UI/UX designer, QA and DevOps.", "Skills each one uses (change them with: ai-connectors team skills <member> <names>):", ...lines].join("\n");
+        const head = leanTeam
+          ? [
+              "Saved the low-usage software team, and turned token saving on: one member works on each step, picked by job.",
+              "Opus only plans; Sonnet and Codex build at medium effort; Haiku and Codex Luna review at low effort.",
+            ]
+          : ["Saved the software team: a project manager, frontend and backend developers, a UI/UX designer, QA and DevOps."];
+        return [...head, "Skills each one uses (change them with: ai-connectors team skills <member> <names>):", ...lines].join("\n");
       });
     }
     case "about":
@@ -1054,4 +1087,54 @@ export async function pushCommand(cwd: string, opts: { yes?: boolean }, print: P
   const recipe = await loadRecipe(repoDir).catch(() => null);
   if (recipe) await new Brain(repoDir, recipe.brain).logNote(`Pushed ${res.pushed} commit${res.pushed === 1 ? "" : "s"} to ${res.to}`).catch(() => undefined);
   return true;
+}
+
+/** `ai-connectors saving`: token saving for small plans, and a token budget per run. */
+export async function savingCommand(cwd: string, action: string | undefined, args: string[], print: Print): Promise<void> {
+  const repoDir = await repoDirFor(cwd);
+  const show = async () => {
+    const r = await loadRecipe(repoDir);
+    const perStep = tokensPerStep(await new RunStore(repoDir).list());
+    print(`Token saving: ${r.saving.on ? "on" : "off"}. Budget per run: ${r.saving.runTokens ? `${formatTokens(r.saving.runTokens)} tokens` : "none"}.`);
+    if (r.saving.on) {
+      print(
+        `  One member works on each step, picked by job; no helpers or subagents; memory cut to ${LEAN.memory.toLocaleString("en-US")} characters of notes that fit the task;` +
+          ` the newest chat messages only; shorter skills and baton; small tasks run as quick asks (add --full to run the whole plan).`,
+      );
+    }
+    const full = estimateRun(lean(r), perStep);
+    print(`  A full run: ${describeEstimate(full, null).replace(/^This run will likely use /, "")}`);
+    const quick = structuredClone(r);
+    applyQuick(quick, { quick: true });
+    print(`  A quick ask: ${describeEstimate(estimateRun(lean(quick), perStep), null).replace(/^This run will likely use /, "")}`);
+  };
+  const edit = async (change: (r: Recipe) => string) => {
+    print(await editTeam(repoDir, change));
+    await show();
+  };
+  switch ((action ?? "show").toLowerCase()) {
+    case "show":
+    case "list":
+      return show();
+    case "on":
+      return edit((r) => {
+        r.saving.on = true;
+        return "Token saving is on.";
+      });
+    case "off":
+      return edit((r) => {
+        r.saving.on = false;
+        return "Token saving is off.";
+      });
+    case "budget": {
+      const n = parseTokens(args.join(" "));
+      if (n === undefined) throw new RecipeError("Give a number of tokens, like 300k or 1.5m, or none: ai-connectors saving budget 300k");
+      return edit((r) => {
+        r.saving.runTokens = n;
+        return n ? `Each run now stops before it passes ${formatTokens(n)} tokens.` : "Runs have no token budget now.";
+      });
+    }
+    default:
+      throw new RecipeError(`"${action}" isn't a saving action; use on, off, budget or show.`);
+  }
 }

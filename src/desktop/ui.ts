@@ -314,6 +314,7 @@ export const APP_PAGE = String.raw`<!doctype html>
         <button id="addmember" type="button">Add a member</button>
         <button id="fromagents" type="button">Start from my current agents</button>
         <button id="presetsoftware" type="button">Use the software team preset</button>
+        <button id="presetlean" type="button">Use the low-usage preset (Claude Pro)</button>
       </div>
     </div>
     <div class="card">
@@ -389,6 +390,14 @@ export const APP_PAGE = String.raw`<!doctype html>
         <label for="swapAt">Hand over at (% of the limit)</label><input id="swapAt" type="number" min="1" max="100" placeholder="off">
         <label for="swapOnLimit">Hand over when one runs out</label><input id="swapOnLimit" type="checkbox">
         <label for="testcmd">Test command</label><input id="testcmd" placeholder="npm test">
+      </div>
+    </div>
+    <div class="card">
+      <h2>Token saving</h2>
+      <p class="help">For small plans like Claude Pro. One member works on each step, picked by job; helpers and subagents stay off; each prompt carries only the memory notes that fit the task, a shorter baton and shorter skills; and small tasks run as quick asks. A budget stops a run before it passes that many tokens; picking it up gives it the same again.</p>
+      <div class="grid">
+        <label for="savingOn">Save tokens</label><input id="savingOn" type="checkbox">
+        <label for="runTokens">Token budget per run</label><input id="runTokens" placeholder="none, or like 300k">
       </div>
     </div>
     <div class="card">
@@ -1119,6 +1128,8 @@ export const APP_PAGE = String.raw`<!doctype html>
     $("warnAt").value = r.usage.warnAt; $("swapAt").value = r.usage.swapAt == null ? "" : r.usage.swapAt;
     $("swapOnLimit").checked = r.swapOnLimit; $("testcmd").value = r.test || "";
     $("approvePlan").checked = r.approvePlan !== false;
+    var sv = r.saving || { on: false, runTokens: null };
+    $("savingOn").checked = !!sv.on; $("runTokens").value = sv.runTokens ? String(sv.runTokens) : "";
     $("vault").value = r.brain.vault || ""; $("folder").value = r.brain.folder; $("budget").value = r.brain.memoryBudget; $("agentFiles").checked = r.brain.agentFiles;
   }
   $("addphase").addEventListener("click", function () {
@@ -1148,6 +1159,9 @@ export const APP_PAGE = String.raw`<!doctype html>
     r.brain.vault = blank($("vault").value); r.brain.folder = $("folder").value.trim() || "AI Office";
     r.brain.memoryBudget = Number($("budget").value); r.brain.agentFiles = $("agentFiles").checked;
     r.approvePlan = $("approvePlan").checked;
+    var budget = readTokens($("runTokens").value);
+    if (budget === undefined) return say("settingsmsg", "Give the token budget as a number, like 300000 or 300k, or leave it empty.");
+    r.saving = { on: $("savingOn").checked, runTokens: budget };
     save(r, "settingsmsg");
   });
 
@@ -1236,8 +1250,18 @@ export const APP_PAGE = String.raw`<!doctype html>
   // The software team preset: fills the rows, ticks the skills found on this computer, and shows what it
   // suggests for each member so you can untick anything before you save.
   var presetShown = null;
+  var presetIsLean = false;
+  /** A token count as people write it: 300000, 300k, 1.5m. null when empty; undefined when it can't be read. */
+  function readTokens(text) {
+    var t = String(text || "").trim().toLowerCase().replace(/[,_\s]/g, "");
+    if (!t || t === "none" || t === "off") return null;
+    var m = /^(\d+(?:\.\d+)?)([km]?)$/.exec(t);
+    if (!m) return undefined;
+    var n = Math.round(Number(m[1]) * (m[2] === "m" ? 1000000 : m[2] === "k" ? 1000 : 1));
+    return n > 0 ? n : undefined;
+  }
   var WHY = { named: "suggested", optional: "offered, not ticked", matched: "matched by its description" };
-  function presetHtml(p) {
+  function presetHtml(p, isLean) {
     var rows = p.team.members.map(function (m) {
       var sg = (p.suggestions[m.name] || []).map(function (k) {
         var cls = !k.installed ? "no" : k.ticked ? "on" : "off";
@@ -1246,19 +1270,29 @@ export const APP_PAGE = String.raw`<!doctype html>
       }).join("");
       return "<li><b>" + esc(m.name) + '</b><span class="job">' + esc(m.title || "") + "</span>" + (sg || '<span class="sg off">no skills suggested</span>') + "</li>";
     }).join("");
-    return "<h3>Software team preset, not saved yet</h3>" +
-      '<div class="help">Six members with job titles, so frontend work goes to the frontend developer, backend work to the backend developer, and so on. Ticked skills were found on this computer. Look over each member below, untick any skill you don\'t want, then press Save team.</div>' +
+    var intro = isLean
+      ? "The same six jobs on cheaper models: Opus only plans, Sonnet and Codex build at medium effort, Haiku and Codex Luna review at low effort. One member works on each step, picked by job, and each has one skill plus caveman for short answers. Saving the team turns token saving on."
+      : "Six members with job titles, so frontend work goes to the frontend developer, backend work to the backend developer, and so on.";
+    return "<h3>" + (isLean ? "Low-usage software team" : "Software team preset") + ", not saved yet</h3>" +
+      '<div class="help">' + intro + ' Ticked skills were found on this computer. Look over each member below, untick any skill you don\'t want, then press Save team.</div>' +
       "<ul>" + rows + "</ul>" +
       '<button type="button" id="presetundo">Put my team back</button>';
   }
+  function showPreset(p, isLean) {
+    presetShown = p.team;
+    presetIsLean = isLean;
+    renderTeam(p.team);
+    $("presetinfo").innerHTML = presetHtml(p, isLean);
+    $("presetinfo").hidden = false;
+    say("teammsg", isLean ? "Filled in the low-usage team. Saving it also turns token saving on." : "Filled in the software team. Check the skills, then save.", true);
+  }
   $("presetsoftware").addEventListener("click", function () {
     if (!settings || !settings.presets) return;
-    var p = settings.presets.software;
-    presetShown = p.team;
-    renderTeam(p.team);
-    $("presetinfo").innerHTML = presetHtml(p);
-    $("presetinfo").hidden = false;
-    say("teammsg", "Filled in the software team. Check the skills, then save.", true);
+    showPreset(settings.presets.software, false);
+  });
+  $("presetlean").addEventListener("click", function () {
+    if (!settings || !settings.presets || !settings.presets.softwareLean) return;
+    showPreset(settings.presets.softwareLean, true);
   });
   $("presetinfo").addEventListener("click", function (e) {
     if (e.target.id !== "presetundo") return;
@@ -1279,6 +1313,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     var had = !!r.team;
     r.team = { members: members, leadPlanner: $("leadplanner").value || null, mergePlans: $("mergeplans").value, maxAtOnce: Number($("maxatonce").value) || 4, backups: readBackups() };
     if (!had) r.phases = r.phases.map(function (p) { var q = clone(p); if (q.reviewer === null && q.review === undefined) q.review = false; return q; });
+    if (presetShown && presetIsLean) r.saving = { on: true, runTokens: (r.saving && r.saving.runTokens) || null };
     save(r, "teammsg");
   });
   $("teamoff").addEventListener("click", function () {

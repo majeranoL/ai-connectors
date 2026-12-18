@@ -92,10 +92,14 @@ function readMeta(text: string): { name: string; description: string } {
 }
 
 /** The picked skills' instructions for a prompt, within the budget. Skills that aren't found are named as missing. */
-export function skillsForPrompt(picked: string[], all: Skill[]): { skills: Array<{ name: string; description: string; body: string }>; missing: string[] } {
+export function skillsForPrompt(
+  picked: string[],
+  all: Skill[],
+  caps: { each: number; total: number } = { each: SKILL_BUDGET, total: SKILLS_BUDGET },
+): { skills: Array<{ name: string; description: string; body: string }>; missing: string[] } {
   const out: Array<{ name: string; description: string; body: string }> = [];
   const missing: string[] = [];
-  let left = SKILLS_BUDGET;
+  let left = caps.total;
   for (const name of picked) {
     const skill = all.find((s) => s.name === name);
     if (!skill || !existsSync(skill.path)) {
@@ -103,7 +107,7 @@ export function skillsForPrompt(picked: string[], all: Skill[]): { skills: Array
       continue;
     }
     let body = readFileSync(skill.path, "utf8").replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "").trim();
-    const cap = Math.min(SKILL_BUDGET, left);
+    const cap = Math.min(caps.each, left);
     if (cap <= 200) body = `(Too long to include here. Read it at ${skill.path}.)`;
     else if (body.length > cap) body = `${body.slice(0, cap)}\n…(the rest is in ${skill.path})`;
     left -= body.length;

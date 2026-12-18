@@ -771,6 +771,7 @@ ${OFFICE_SCENE}
       '<span class="who ' + esc(e.to) + '">' + esc(e._toName || label(e.to)) + "</span>: " + esc(e.note) + "</li>";
     if (e.type === "swap" && e.toName) return "<li>" + t + esc(e.reason) + "</li>";
     if (e.type === "swap") return "<li>" + t + esc(label(e.from)) + (e.early ? " is close to its limit (" + esc(e.reason) + "), so " : " is out of usage, so ") + esc(label(e.to)) + " takes over</li>";
+    if (e.type === "budget") return "<li>" + t + esc(e.note) + "</li>";
     if (e.type === "usage.warning") return "<li>" + t + '<span class="who ' + esc(e.agent) + '">' + esc(label(e.agent)) + "</span> has used <b>" + esc(e.percent) + "%</b> of " + (/^your /.test(e.label) ? "" : "the ") + esc(e.label) + "</li>";
     if (e.type === "retry") return "<li>" + t + esc(label(e.agent, e.worker)) + "'s answer was malformed; asked again</li>";
     if (e.type === "split") return "<li>" + t + '<span class="who ' + esc(e.agent) + '">' + esc(label(e.agent)) + "</span> split " + esc(e.phase) + " into " + e.parts.length + " parts: " +

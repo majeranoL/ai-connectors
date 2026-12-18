@@ -54,6 +54,10 @@ export interface RunState {
   changes?: { kept: boolean; target: string | null; commit: string | null; at: string } | null;
   /** What each desk spent, keyed like "claude#1" (the lead) or "codex#2" (a helper). */
   workerCost?: Record<string, { usd: number; tokens: number; steps: number }>;
+  /** Set while the run is paused on its token budget, so picking it up gives it more. */
+  overBudget?: boolean;
+  /** The budget the run started with: picking it up after a budget stop adds this much again. */
+  budgetStep?: number | null;
 }
 
 /** Where a desk keeps its CLI session between steps. */
@@ -118,6 +122,7 @@ export type RunEvent = { at: string; run: string } & (
   | { type: "usage.warning"; agent: AgentName; percent: number; label: string; level: "warn" | "high" }
   | { type: "memory.saved"; agent: AgentName; lessons: string[]; decisions?: string[]; worker?: number; name?: string }
   | { type: "memory.synced"; files: string[] }
+  | { type: "budget"; note: string; tokens: number; limit: number | null }
   | { type: "run.finished"; status: RunStatus; reason: string | null }
 );
 

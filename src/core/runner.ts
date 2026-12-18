@@ -18,6 +18,7 @@ import { agentLabel, buildPrompt, type Profile, type PromptContext } from "./pro
 import { findSkills, skillsForPrompt, type Skill } from "./skills.js";
 import type { Phase, Recipe, TeamRole } from "./recipe.js";
 import { assignParts } from "./presets.js";
+import { describeEstimate, estimateRun, fitOrder, formatTokens, lean, LEAN, overBudget, spentSoFar, tokensPerStep } from "./saving.js";
 import { BACKUP_WORDS, deskModelFor, deskName, isReviewed, membersFor, pickMember, ROLE_WORDS, roleFor, type TeamDesk } from "./team.js";
 import {
   jsonSchemaFor,
@@ -62,6 +63,8 @@ export interface ResumeOptions {
   approve?: boolean;
   /** For a run waiting on you to approve its plan: what to change. The planner redoes the plan with it. */
   feedback?: string;
+  /** A new token budget for the whole run; null takes the budget off. Left out after a budget stop, the run gets its first budget again. */
+  budget?: number | null;
 }
 
 /** Why a run paused with a plan to approve. */
@@ -123,7 +126,19 @@ export class Runner {
     this.now = opts.now ?? (() => new Date());
   }
 
-  async start(task: string, recipe: Recipe, extra: { conversation?: string | null } = {}): Promise<RunState> {
+  /** This project's average tokens per step in earlier runs, for the estimate and the budget. */
+  private perStep: number | null = null;
+
+  private async loadPerStep(): Promise<void> {
+    try {
+      this.perStep = tokensPerStep(await this.store.list());
+    } catch {
+      this.perStep = null;
+    }
+  }
+
+  async start(task: string, given: Recipe, extra: { conversation?: string | null } = {}): Promise<RunState> {
+    const recipe = lean(given);
     const at = this.now();
     const id = makeRunId(task, at);
     await this.store.init(id);
@@ -151,8 +166,14 @@ export class Runner {
       worktree: null,
       baton: emptyBaton(id, task, at.toISOString()),
       conversation: extra.conversation ?? null,
+      budgetStep: recipe.saving?.runTokens ?? null,
     };
     await this.emit(state, { type: "run.started", task });
+    if (recipe.saving?.on || recipe.saving?.runTokens) {
+      await this.loadPerStep();
+      const limit = recipe.saving.runTokens ?? null;
+      await this.emit(state, { type: "budget", note: describeEstimate(estimateRun(recipe, this.perStep), limit), tokens: 0, limit });
+    }
     await this.persist(state);
     return this.advance(state);
   }
@@ -169,6 +190,16 @@ export class Runner {
         state.stage = "fix";
       }
     }
+    if (options.budget !== undefined || state.overBudget) {
+      state.recipe.saving ??= { on: false, runTokens: null };
+      const spent = spentSoFar(state).tokens;
+      const limit = options.budget !== undefined ? options.budget : spent + (state.budgetStep ?? state.recipe.saving.runTokens ?? 0);
+      state.recipe.saving.runTokens = limit || null;
+      state.overBudget = false;
+      const note = limit ? `The budget for this run is now ${formatTokens(limit)} tokens; it has used ${formatTokens(spent)}.` : "This run has no token budget now.";
+      await this.emit(state, { type: "budget", note, tokens: spent, limit: limit || null });
+    }
+    if (state.recipe.saving?.runTokens) await this.loadPerStep();
     // Limits may have reset since the run paused; try both agents again.
     state.exhausted = [];
     state.limits = await this.newestLimits(state.limits);
@@ -198,6 +229,13 @@ export class Runner {
       const phase = state.recipe.phases[state.phaseIndex];
       if (!phase) {
         await this.finish(state, "done", null);
+        break;
+      }
+      const over = overBudget(state, this.perStep);
+      if (over) {
+        state.overBudget = true;
+        await this.emit(state, { type: "budget", note: `Stopped before the next step: ${over}`, tokens: spentSoFar(state).tokens, limit: state.recipe.saving?.runTokens ?? null });
+        await this.finish(state, "paused", over);
         break;
       }
 
@@ -413,8 +451,10 @@ export class Runner {
    * team with usage left takes over, if swapping is on.
    */
   private crew(state: RunState, role: TeamRole, parallel: boolean): Crew | null {
-    const team = state.recipe.team;
-    if (!team) return null;
+    const own = state.recipe.team;
+    if (!own) return null;
+    // With token saving one member works on each step, so it should be the one whose job it is.
+    const team = state.recipe.saving?.on ? fitOrder(own, role, this.workText(state)) : own;
     const all = membersFor(team, role);
     const out = (a: AgentName) => state.exhausted.includes(a);
     const near = (a: AgentName) => !!(state.recipe.swapOnLimit && this.nearLimit(state, a));
@@ -442,6 +482,16 @@ export class Runner {
     return { desks: [lead, ...others], ...(swap ? { swap } : {}) };
   }
 
+  /** What the run is about right now, for matching jobs and memory: the task, the plan and the files touched. */
+  private workText(state: RunState): string {
+    return [state.task, state.baton.plan ?? "", ...state.baton.filesChanged].join("\n");
+  }
+
+  /** Shared memory for a step: with token saving, only the notes that bear on the work. */
+  private readMemory(state: RunState, brain: Brain): Promise<string> {
+    return brain.readMemory(state.recipe.saving?.on ? { focus: this.workText(state) } : {});
+  }
+
   private skillCache: Skill[] | null = null;
 
   /** What the person said this member or agent does, and the text of the skills they picked for it. */
@@ -459,7 +509,7 @@ export class Runner {
         this.skillCache = [];
       }
     }
-    const { skills, missing } = picked.length ? skillsForPrompt(picked, this.skillCache ?? []) : { skills: [], missing: [] };
+    const { skills, missing } = picked.length ? skillsForPrompt(picked, this.skillCache ?? [], state.recipe.saving?.on ? { each: LEAN.skillEach, total: LEAN.skillsTotal } : undefined) : { skills: [], missing: [] };
     return { title, about, skills, missing };
   }
 
@@ -499,6 +549,7 @@ export class Runner {
         splitInto: phase.kind === "plan" && !isReview ? this.splitInto(state) : null,
         ...(phase.kind === "plan" && !isReview && state.recipe.team ? { splitCoders: this.splitCoders(state) } : {}),
         profile: this.profileFor(state, agent, desk.name),
+        ...(state.recipe.saving?.on ? { lean: true } : {}),
         ...desk.extra,
       });
       const outcome = await this.opts.adapters[agent].run({
@@ -583,7 +634,7 @@ export class Runner {
 
     const isReview = role === "review";
     const cwd = state.worktree?.path ?? this.opts.repoDir;
-    const shared = { memory: await brain.readMemory(), batonPath: join(this.store.dir(state.id), "baton.md") };
+    const shared = { memory: await this.readMemory(state, brain), batonPath: join(this.store.dir(state.id), "baton.md") };
     const stepNo = state.step + 1;
 
     // A review with helpers: every reviewer on this side looks at the same work at once, each with its own focus.
@@ -656,7 +707,7 @@ export class Runner {
     if (crew.swap) await this.emit(state, { type: "swap", ...crew.swap });
 
     const cwd = state.worktree?.path ?? this.opts.repoDir;
-    const shared = { memory: await brain.readMemory(), batonPath: join(this.store.dir(state.id), "baton.md") };
+    const shared = { memory: await this.readMemory(state, brain), batonPath: join(this.store.dir(state.id), "baton.md") };
     const stepNo = state.step + 1;
     const focus = phase.kind === "plan" ? PLAN_FOCUS : BUILD_FOCUS;
     let [lead, ...others] = crew.desks as [TeamDesk, ...TeamDesk[]];
@@ -806,7 +857,7 @@ export class Runner {
       }
       seat = crew.desks[0]!;
       const cwd = state.worktree?.path ?? this.opts.repoDir;
-      const shared = { memory: await brain.readMemory(), batonPath: join(this.store.dir(state.id), "baton.md") };
+      const shared = { memory: await this.readMemory(state, brain), batonPath: join(this.store.dir(state.id), "baton.md") };
       const m = await this.mergePlans(state, phase, seat, plans.map((p) => ({ seat: p, report: p.report })), cwd, shared, stepNo);
       report = m.report;
       merged = m.merged;
@@ -993,7 +1044,7 @@ export class Runner {
       parts: shares.map((s) => ({ title: s.part.title, worker: s.seat.worker, ...(team ? { agent: s.seat.agent, name: this.label(state, s.seat) } : {}) })),
     });
 
-    const shared = { memory: await brain.readMemory(), batonPath: join(this.store.dir(state.id), "baton.md") };
+    const shared = { memory: await this.readMemory(state, brain), batonPath: join(this.store.dir(state.id), "baton.md") };
     const stepNo = state.step + 1;
     const desks: Array<{ n: number; seat: Seat; part: Part; cwd: string; branch: string | null }> = [];
     for (const share of shares) {

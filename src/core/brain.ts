@@ -89,23 +89,30 @@ export class Brain {
     }
   }
 
-  /** Shared memory for prompts: your Memory notes, then the newest agent decisions. */
-  async readMemory(): Promise<string> {
+  /**
+   * Shared memory for prompts: your Memory notes, then the newest agent decisions.
+   * With focus (token saving), rules stay whole but other notes keep only the lines that share
+   * words with the focus text, and fewer decisions come along.
+   */
+  async readMemory(opts: { focus?: string } = {}): Promise<string> {
     const budget = this.settings.memoryBudget;
     if (budget <= 0) return "";
     const parts: string[] = [];
     const memDir = join(this.baseDir, "Memory");
+    const focus = opts.focus ? focusTerms(opts.focus) : null;
     if (existsSync(memDir)) {
       const files = (await readdir(memDir)).filter((f) => f.endsWith(".md")).sort();
       for (const f of files) {
-        const body = stripFrontmatter(await readFile(join(memDir, f), "utf8")).trim();
+        let body = stripFrontmatter(await readFile(join(memDir, f), "utf8")).trim();
+        if (focus && f !== CONVENTIONS_FILE) body = relevantLines(body, focus);
         if (body) parts.push(`### ${f.replace(/\.md$/, "")}\n${body}`);
       }
     }
     const decisionsPath = join(this.baseDir, "Decisions.md");
     if (existsSync(decisionsPath)) {
       const lines = (await readFile(decisionsPath, "utf8")).split("\n").filter((l) => l.startsWith("- "));
-      if (lines.length) parts.push(`### Recent decisions\n${lines.slice(-30).join("\n")}`);
+      const recent = lines.slice(focus ? -10 : -30);
+      if (recent.length) parts.push(`### Recent decisions\n${recent.join("\n")}`);
     }
     const clash = await this.disagreements();
     if (clash.length) {
@@ -419,6 +426,27 @@ export class Brain {
 }
 
 export const LESSONS_FILE = "Lessons.md";
+
+const STOP_WORDS = new Set(["the", "and", "for", "with", "that", "this", "from", "into", "when", "then", "than", "them", "they", "your", "you", "are", "was", "were", "but", "not", "all", "any", "can", "use", "make", "add", "fix", "have", "has", "its", "our", "out", "should", "would", "could", "will", "what", "which", "about", "also", "just", "only", "each", "every"]);
+
+/** The words in a task worth matching memory against: three letters or more, without the common ones. */
+export function focusTerms(text: string): Set<string> {
+  const out = new Set<string>();
+  for (const w of text.toLowerCase().split(/[^a-z0-9]+/)) if (w.length >= 3 && !STOP_WORDS.has(w)) out.add(w);
+  return out;
+}
+
+/** A note's list lines that share a word with the focus, plus its headings; other text stays out. */
+export function relevantLines(body: string, focus: Set<string>): string {
+  const kept: string[] = [];
+  for (const line of body.split("\n")) {
+    if (/^\s*[-*]\s+\S/.test(line)) {
+      const words = line.toLowerCase().split(/[^a-z0-9]+/);
+      if (words.some((w) => focus.has(w))) kept.push(line);
+    }
+  }
+  return kept.join("\n");
+}
 export const CONVENTIONS_FILE = "Conventions.md";
 const MAX_LESSONS_PER_STEP = 5;
 const MAX_HISTORY = 200;

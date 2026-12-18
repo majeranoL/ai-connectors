@@ -40,6 +40,8 @@ export interface PromptContext {
   mergePlans?: Array<{ who: string; summary: string; plan: string }>;
   /** What the person said this agent does, and the skills they picked for it. */
   profile?: Profile | null;
+  /** Token saving: a shorter baton (newest history and decisions only) and a request for short reports. */
+  lean?: boolean;
 }
 
 export interface Profile {
@@ -83,9 +85,14 @@ function clip(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max)}\n…(cut for length)` : text;
 }
 
-function inlineBaton(b: Baton, path: string): string {
-  const md = renderBatonMarkdown(b);
-  const body = md.length > MAX_INLINE_BATON ? md.slice(0, MAX_INLINE_BATON) + `\n…(cut; read the rest in ${path})` : md;
+/** With token saving, the baton keeps its newest history and decisions, and a smaller cap. */
+export const LEAN_BATON = { chars: 12_000, history: 5, decisions: 10 };
+
+function inlineBaton(b: Baton, path: string, lean = false): string {
+  const short = lean ? { ...b, history: b.history.slice(-LEAN_BATON.history), decisions: b.decisions.slice(-LEAN_BATON.decisions) } : b;
+  const max = lean ? LEAN_BATON.chars : MAX_INLINE_BATON;
+  const md = renderBatonMarkdown(short);
+  const body = md.length > max ? md.slice(0, max) + `\n…(cut; read the rest in ${path})` : md;
   return `<baton path="${path}">\n${body}\n</baton>`;
 }
 
@@ -98,7 +105,7 @@ function teamHeader(ctx: PromptContext): string[] {
     "",
     `Task: ${ctx.task}`,
     "",
-    inlineBaton(ctx.baton, ctx.batonPath),
+    inlineBaton(ctx.baton, ctx.batonPath, ctx.lean),
   ];
   lines.push(...togetherLines(ctx));
   return lines;
@@ -126,7 +133,7 @@ function header(ctx: PromptContext): string {
     "",
     `Task: ${ctx.task}`,
     "",
-    inlineBaton(ctx.baton, ctx.batonPath),
+    inlineBaton(ctx.baton, ctx.batonPath, ctx.lean),
   ];
   if (!ctx.name && (ctx.worker ?? 1) > 1) {
     lines.push("", `You are a helper: other ${ctx.agent === "claude" ? "Claude" : "Codex"} sessions work on this step at the same time. Stay within your own share of the work.`);
@@ -156,7 +163,7 @@ function chatHeader(ctx: PromptContext, me: string, partner: string): string {
     "",
     `The person's new message: ${ctx.task}`,
     "",
-    inlineBaton(ctx.baton, ctx.batonPath),
+    inlineBaton(ctx.baton, ctx.batonPath, ctx.lean),
   ];
   lines.push(...togetherLines(ctx));
   if (ctx.subagents) {
@@ -326,8 +333,14 @@ export function buildPrompt(ctx: PromptContext): string {
     );
   }
 
+  if (ctx.lean) parts.push("", LEAN_NOTE);
   if (ctx.schemaError) {
     parts.push("", `Your previous answer could not be read (${ctx.schemaError}). Answer again with JSON only, matching the schema exactly.`);
   }
   return parts.join("\n");
 }
+
+/** Token saving: read only what the step needs and keep the report short. */
+export const LEAN_NOTE =
+  "The person is saving tokens. Open only the files this step needs, don't explore the repository beyond them, " +
+  "and keep your report short: a summary of one or two sentences, and a plan with no more detail than the build needs.";

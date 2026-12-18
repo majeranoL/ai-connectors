@@ -162,6 +162,21 @@ describe("desktop app server", () => {
     expect(json(await call(`/api/projects/${id}/settings`)).recipe.team.leadPlanner).toBe("PM");
   });
 
+  it("offers the low-usage preset and saves token saving with it", async () => {
+    await open();
+    const { dir, id } = await addRepo();
+    const s = json(await call(`/api/projects/${id}/settings`));
+    const preset = s.presets.softwareLean;
+    expect(preset.team.maxAtOnce).toBe(1);
+    expect(preset.team.members.find((m: { name: string }) => m.name === "PM").model).toBe("opus:medium");
+    s.recipe.team = preset.team;
+    s.recipe.saving = { on: true, runTokens: 300000 };
+    expect((await call(`/api/projects/${id}/settings`, { method: "PUT", body: { recipe: s.recipe } })).status).toBe(200);
+    const yaml = readFileSync(join(dir, "ai-connectors.yaml"), "utf8");
+    expect(yaml).toContain("runTokens: 300000");
+    expect(json(await call(`/api/projects/${id}/settings`)).recipe.saving).toEqual({ on: true, runTokens: 300000 });
+  });
+
   it("keeps each project's office design with the app, not in the project folder", async () => {
     await open();
     const { dir, id } = await addRepo();

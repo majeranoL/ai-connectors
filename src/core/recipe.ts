@@ -96,6 +96,19 @@ export const UsageSettings = z
   .strict();
 export type UsageSettings = z.infer<typeof UsageSettings>;
 
+/**
+ * Token saving, for small plans like Claude Pro. on keeps every run lean: one member per step, picked
+ * by job; no helpers or subagents; shorter memory, baton, skills and chat history; small tasks as quick asks.
+ * runTokens stops a run before it would pass that many tokens, across both agents.
+ */
+export const SavingSettings = z
+  .object({
+    on: z.boolean().default(false),
+    runTokens: z.number().int().positive().nullable().default(null),
+  })
+  .strict();
+export type SavingSettings = z.infer<typeof SavingSettings>;
+
 /** How the one-AI chat decides who handles each message. */
 export const ChatSettings = z
   .object({
@@ -196,6 +209,7 @@ export const Recipe = z
     brain: BrainSettings.default(() => BrainSettings.parse({})),
     usage: UsageSettings.default(() => UsageSettings.parse({})),
     chat: ChatSettings.default(() => ChatSettings.parse({})),
+    saving: SavingSettings.default(() => SavingSettings.parse({})),
   })
   .strict()
   .superRefine((r, ctx) => {
@@ -301,5 +315,8 @@ export function recipeToYaml(recipe: Recipe): string {
         },
       }
     : recipe;
-  return header + stringifyYaml(tidy);
+  // Token saving left at its defaults stays out of the file.
+  const { saving, ...restOf } = tidy;
+  const out = saving && (saving.on || saving.runTokens !== null) ? tidy : restOf;
+  return header + stringifyYaml(out);
 }

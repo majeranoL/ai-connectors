@@ -226,7 +226,7 @@ export interface SuggestedSkill {
 const MAX_MATCHED = 3;
 
 /** The skills to suggest for one preset member, from the skills found on this computer. */
-export function suggestSkills(member: PresetMember, installed: ReadonlyArray<{ name: string; description: string }>): SuggestedSkill[] {
+export function suggestSkills(member: PresetMember, installed: ReadonlyArray<{ name: string; description: string }>, maxMatched = MAX_MATCHED): SuggestedSkill[] {
   const have = new Map(installed.map((s) => [s.name.toLowerCase(), s]));
   const out: SuggestedSkill[] = [];
   const seen = new Set<string>();
@@ -243,7 +243,7 @@ export function suggestSkills(member: PresetMember, installed: ReadonlyArray<{ n
   const short = member.optional?.some((s) => s.toLowerCase() === "caveman") || member.skills.some((s) => s.toLowerCase() === "caveman");
   let matched = 0;
   for (const s of installed) {
-    if (matched >= MAX_MATCHED || seen.has(s.name.toLowerCase())) continue;
+    if (matched >= maxMatched || seen.has(s.name.toLowerCase())) continue;
     const text = `${s.name.replace(/[-_]/g, " ")} ${s.description}`;
     const fitsJob = focusScore(member.fits, text) > 0;
     const fitsShort = short && focusScore(SHORT_WORDS, text) > 0;
@@ -262,9 +262,53 @@ export interface PresetTeam {
 
 /** The software team preset as a team you can save, with the skills on this computer ticked. Nothing is saved until you press Save. */
 export function softwareTeam(installed: ReadonlyArray<{ name: string; description: string }>): PresetTeam {
+  return presetTeam(SOFTWARE_TEAM, installed, { maxAtOnce: 4, maxMatched: MAX_MATCHED });
+}
+
+/**
+ * The same six jobs for a small plan like Claude Pro: Opus only plans, Sonnet and Codex build at medium
+ * effort, Haiku and Codex Luna review at low effort, and every member gets one skill plus caveman for short
+ * answers. One member works on each step, picked by job, and token saving comes on with it.
+ */
+const LEAN: Record<string, { model: string; roles?: TeamRole[]; skill: string; about?: string }> = {
+  PM: { model: "opus:medium", roles: ["plan"], skill: "writing-plans" },
+  Frontend: { model: "sonnet:medium", skill: "test-driven-development" },
+  Backend: { model: "astra:medium", skill: "test-driven-development" },
+  Designer: {
+    model: "haiku:low",
+    roles: ["review"],
+    skill: "frontend-design",
+    about: "Reviews changes to screens for layout, wording and accessibility. Does not write code.",
+  },
+  QA: { model: "luna:low", skill: "verification-before-completion" },
+  DevOps: { model: "luna:low", skill: "finishing-a-development-branch" },
+};
+
+export const SOFTWARE_TEAM_LEAN: PresetMember[] = SOFTWARE_TEAM.map((m) => {
+  const l = LEAN[m.name]!;
+  return {
+    ...m,
+    model: l.model,
+    roles: l.roles ?? [...m.roles],
+    about: l.about ?? m.about,
+    skills: [l.skill, "caveman"],
+    optional: [],
+  };
+});
+
+/** The low-usage software team, with token saving to turn on alongside it. */
+export function softwareTeamLean(installed: ReadonlyArray<{ name: string; description: string }>): PresetTeam {
+  return presetTeam(SOFTWARE_TEAM_LEAN, installed, { maxAtOnce: 1, maxMatched: 0 });
+}
+
+function presetTeam(
+  defs: PresetMember[],
+  installed: ReadonlyArray<{ name: string; description: string }>,
+  opts: { maxAtOnce: number; maxMatched: number },
+): PresetTeam {
   const suggestions: Record<string, SuggestedSkill[]> = {};
-  const members: TeamMember[] = SOFTWARE_TEAM.map((m) => {
-    const skills = suggestSkills(m, installed);
+  const members: TeamMember[] = defs.map((m) => {
+    const skills = suggestSkills(m, installed, opts.maxMatched);
     suggestions[m.name] = skills;
     return {
       name: m.name,
@@ -279,7 +323,7 @@ export function softwareTeam(installed: ReadonlyArray<{ name: string; descriptio
     };
   });
   return {
-    team: { members, leadPlanner: "PM", mergePlans: "auto", maxAtOnce: 4, backups: { plan: "Backend" } },
+    team: { members, leadPlanner: "PM", mergePlans: "auto", maxAtOnce: opts.maxAtOnce, backups: { plan: "Backend" } },
     suggestions,
   };
 }

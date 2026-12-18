@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { Command, InvalidArgumentError } from "commander";
 import { startOffice } from "../office/server.js";
 import { RecipeError } from "../core/recipe.js";
+import { parseTokens } from "../core/saving.js";
 import { createInterface } from "node:readline/promises";
 import {
   agentsCommand,
@@ -18,6 +19,7 @@ import {
   skillsCommand,
   pushCommand,
   runCommand,
+  savingCommand,
   statusCommand,
   usageCommand,
   type AgentFlags,
@@ -50,7 +52,19 @@ async function withOffice<T>(enabled: boolean | undefined, port: number | undefi
   }
 }
 
-type RunFlags = { recipe?: string; maxRounds?: number; swap?: boolean; office?: boolean; port?: number } & AgentFlags & QuickOptions;
+type RunFlags = { recipe?: string; maxRounds?: number; swap?: boolean; office?: boolean; port?: number; lean?: boolean; budget?: number; full?: boolean } & AgentFlags & QuickOptions;
+
+function tokens(value: string): number {
+  const n = parseTokens(value);
+  if (!n) throw new InvalidArgumentError("give a number of tokens, like 300000, 300k or 1.5m");
+  return n;
+}
+
+function tokensOrNone(value: string): number | null {
+  const n = parseTokens(value);
+  if (n === undefined) throw new InvalidArgumentError("give a number of tokens, like 300k, or none");
+  return n;
+}
 
 const program = new Command()
   .name("ai-connectors")
@@ -104,6 +118,9 @@ program
   .option("--by <agent>", "With --quick: who does the work, claude or codex")
   .option("--no-review", "With --quick: skip the other agent's review")
   .option("--here", "With --quick: work in this checkout instead of a separate branch")
+  .option("--lean", "Token saving for this run: one member per step, shorter prompts")
+  .option("--budget <tokens>", "Stop the run before it passes this many tokens, like 300k", tokens)
+  .option("--full", "With token saving: the whole plan, build and review, even for a small task")
   .action(async (task: string, opts: RunFlags) => {
     const state = await withOffice(opts.office, opts.port, () => withStop((signal) => runCommand(process.cwd(), task, { ...opts, signal }, print)));
     if (!opts.office) process.exitCode = state.status === "done" ? 0 : 1;
@@ -223,6 +240,7 @@ program
       '  ai-connectors team set "Opus coder:claude:opus:code" "Opus planner:claude:opus:plan,review" "Astra:codex:astra:plan,review"',
       '  ai-connectors team add "Luna reviewer" --cli codex --model luna --roles review',
       '  ai-connectors team preset software   (a project manager, frontend, backend, designer, QA and DevOps)',
+      '  ai-connectors team preset software-lean   (the same jobs on cheaper models, one member per step)',
       '  ai-connectors team title "Frontend" "Frontend developer"   (frontend work goes to Frontend first)',
       '  ai-connectors team lead "Opus planner"',
       '  ai-connectors team skills "Opus planner" db-migrations,review-checklist   (see: ai-connectors skills)',
@@ -267,9 +285,31 @@ program
   .option("--extra-rounds <n>", "Review rounds to add when a run stopped at its cap", positiveInt)
   .option("--pick <n>", "When several plans wait for you: the number of the one to use (leave out to have them merged)", positiveInt)
   .option("--change <text>", "When a plan waits for your approval: what to change in it (leave out to approve it)")
-  .action(async (run: string | undefined, opts: { extraRounds?: number; pick?: number; change?: string }) => {
+  .option("--budget <tokens>", "A new token budget for the whole run, like 600k, or none (after a budget stop it gets its first budget again)", tokensOrNone)
+  .action(async (run: string | undefined, opts: { extraRounds?: number; pick?: number; change?: string; budget?: number | null }) => {
     const state = await withStop((signal) => resumeCommand(process.cwd(), run, { ...opts, signal }, print));
     if (state) process.exitCode = state.status === "done" ? 0 : 1;
+  });
+
+program
+  .command("saving")
+  .description("Token saving for small plans like Claude Pro, and a token budget per run")
+  .argument("[action]", "show, on, off or budget")
+  .argument("[args...]", "For budget: tokens per run, like 300k, or none")
+  .addHelpText(
+    "after",
+    [
+      "",
+      "Examples:",
+      "  ai-connectors saving              (what it does, and what a run will likely use)",
+      "  ai-connectors saving on",
+      "  ai-connectors saving budget 300k  (each run stops before it passes 300,000 tokens)",
+      "  ai-connectors saving budget none",
+      "  ai-connectors team preset software-lean   (the software team on cheaper models, with saving on)",
+    ].join("\n"),
+  )
+  .action(async (action: string | undefined, args: string[]) => {
+    await savingCommand(process.cwd(), action, args, print);
   });
 
 program

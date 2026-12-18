@@ -118,10 +118,11 @@ ai-connectors app        # or open the same screens in your browser
 | `ai-connectors team` | Shows or changes your team: who plans, codes, reviews and answers, on which CLI and model, with each member's skills and what it does. See below. |
 | `ai-connectors push [--yes]` | Pushes your branch to the remote it tracks (usually GitHub): lists the commits that would go and asks first, unless you pass `--yes`. Never forces. |
 | `ai-connectors skills` | Lists the skills on this computer that agents and team members can be given, and where each one comes from. |
-| `ai-connectors run "<task>"` | Runs the recipe. `--max-rounds <n>` caps review rounds, `--no-swap` pauses instead of swapping on limits, `--office` opens the office view. `--claude-model`/`--codex-model` and the helper flags pick models and helpers for this run. |
+| `ai-connectors run "<task>"` | Runs the recipe. `--max-rounds <n>` caps review rounds, `--no-swap` pauses instead of swapping on limits, `--office` opens the office view. `--claude-model`/`--codex-model` and the helper flags pick models and helpers for this run. `--lean` saves tokens for this run, `--budget 300k` stops it before it passes 300,000 tokens, and `--full` runs the whole plan even when token saving would make it a quick ask. |
+| `ai-connectors saving [on\|off\|budget <tokens>]` | Token saving for small plans like Claude Pro, and a token budget per run. With no action it shows what it does and what a full run and a quick ask will likely use. See Saving tokens. |
 | `ai-connectors agents [list\|add\|remove\|model\|git]` | Lists each desk and its model, adds or removes a helper (`add claude --model haiku`), sets a desk's model (`model "codex 2" luna`), or picks who writes commit messages (`git claude`, or `none`). |
 | `ai-connectors status [run]` | Lists runs, or shows one: phase, round, steps, cost per desk or team member, usage, open findings, branch. |
-| `ai-connectors resume [run]` | Continues a paused, failed or stopped run. `--extra-rounds <n>` gives a stopped run more review rounds; `--pick <n>` chooses one of the plans a team wrote. |
+| `ai-connectors resume [run]` | Continues a paused, failed or stopped run. `--extra-rounds <n>` gives a stopped run more review rounds; `--pick <n>` chooses one of the plans a team wrote; `--budget <tokens>` (or `none`) gives a run that stopped on its budget a new one. |
 | `ai-connectors usage` | Shows how much of Claude's and Codex's plan limits are used, as a percentage, with when each window resets. |
 | `ai-connectors app [--port <n>]` | Opens the app's screens in your browser (port 4318 by default). |
 | `ai-connectors office [--port <n>]` | Opens the AI Office for this repo. It only reads run files, so it can watch a run started in another terminal. |
@@ -386,6 +387,31 @@ Lessons are cleaned to one line each, duplicates are skipped, and a step can sav
 
 Not every change needs a plan. `ai-connectors ask "Fix the typo on the signup page"` has one agent do it and the other review it once, still on its own branch unless you add `--here`. The memory works the same way as in a full run.
 
+## Saving tokens
+
+More agents use more tokens, but only the members that work on a step spend any. On a small plan like Claude Pro, turn token saving on with `ai-connectors saving on`, the Save tokens box in the app's settings, or the low-usage team preset.
+
+With token saving on, every run:
+
+- **Uses one member per step**, picked by job: frontend changes go to the frontend developer and are reviewed by the reviewer whose job fits, instead of every planner and reviewer working at once. Helpers and the CLIs' own subagents stay off, and reviews stop after two rounds.
+- **Reads less.** Each prompt carries your rules in full but only the lessons that share words with the task, the newest 10 decisions, a shorter baton (its newest 5 history lines), up to 2,500 characters of each skill, and the newest 4 chat messages. Agents are asked to open only the files the step needs and keep reports short.
+- **Runs small tasks as quick asks**: one member does it and one checks it, with no plan step. Big tasks still get a plan. `run --full` runs the whole plan anyway.
+
+**A budget per run.** `ai-connectors saving budget 300k` (or `--budget 300k` on one run) shows what the run will likely use when it starts, from your own earlier runs' average step, and pauses it before a step that would likely pass the budget. Picking it up in the app gives it the same budget again; `resume <run> --budget 600k` sets a new one. Token counts are what the CLIs report, cache reads included, so check one real run before you pick a number.
+
+**The low-usage software team.** `ai-connectors team preset software-lean`, or **Use the low-usage preset** on the Team page, sets up the same six jobs as the software team on cheaper models, and turns token saving on:
+
+| Member | Model | Does |
+| --- | --- | --- |
+| PM | Claude Opus, medium effort | Plans only. Opus stays where it matters most. |
+| Frontend | Claude Sonnet, medium | Codes the interface, answers questions |
+| Backend | Codex Astra, medium | Codes the server side, answers questions. Codex runs on your ChatGPT plan, not Claude's. |
+| Designer | Claude Haiku, low | Reviews screens |
+| QA | Codex Luna, low | Reviews changes and tests |
+| DevOps | Codex Luna, low | Reviews CI and builds, writes commit messages |
+
+Each member gets one skill for its job plus caveman for short answers, when they're installed.
+
 ## Usage tracker
 
 ai-connectors shows how much of each agent's usage is gone, as a percentage, so you can see a limit coming instead of finding out when a step fails.
@@ -433,7 +459,7 @@ Drag to turn the room, scroll or use the buttons to zoom, and press Reset view t
 
 This is version 0.1. What is solid:
 
-- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, helper agents and split builds, the brain and the office, shared memory and quick asks, the app's local server, the one-AI chat, and starting the agents on Windows, team roles, backups and chat by role, Stop, memory search, history and undo, the first-run check and the npm package, plan approval and keeping or throwing away a run's changes, skills and what each member does, job titles and the software team preset, commit messages and pushing to GitHub, the office's clickable desks, notices, walks to the brain and replay, covered by 239 tests that run on Windows and Linux, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
+- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, helper agents and split builds, the brain and the office, shared memory and quick asks, the app's local server, the one-AI chat, and starting the agents on Windows, team roles, backups and chat by role, Stop, memory search, history and undo, the first-run check and the npm package, plan approval and keeping or throwing away a run's changes, skills and what each member does, job titles and the software team preset, token saving and run budgets, commit messages and pushing to GitHub, the office's clickable desks, notices, walks to the brain and replay, covered by 258 tests that run on Windows and Linux, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
 
 What to know:
 

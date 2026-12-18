@@ -10,7 +10,8 @@ import { Brain, stripFrontmatter } from "../core/brain.js";
 import { CLAUDE_ALIASES, CODEX_SHORT_NAMES, EFFORTS, MODEL_CATALOG } from "../core/models.js";
 import { teamFromAgents, teamNotes } from "../core/team.js";
 import { findSkills } from "../core/skills.js";
-import { softwareTeam } from "../core/presets.js";
+import { softwareTeam, softwareTeamLean } from "../core/presets.js";
+import { quickByDefault } from "../core/saving.js";
 import { describeDisagreement } from "../core/memory.js";
 import { FolderError, folderPlaces, listFolder, searchFolders, type FolderEntry, type FolderListing, type FolderPlace } from "../core/folders.js";
 import { findTools, freshWindowsPath, type ToolStatus } from "../core/tools.js";
@@ -57,6 +58,8 @@ export interface StartOptions {
   by?: AgentName;
   review?: boolean;
   here?: boolean;
+  /** With token saving: the whole plan, build and review even for a small task. */
+  full?: boolean;
 }
 
 /** What a project is busy with right now. */
@@ -87,6 +90,7 @@ const LIVE = new Set<RunEvent["type"]>([
   "handoff",
   "retry",
   "usage.warning",
+  "budget",
   "split",
   "helper.dropped",
   "plans.merged",
@@ -101,7 +105,7 @@ export function liveLine(e: RunEvent): string | null {
   if (!LIVE.has(e.type)) return null;
   const text = describeEvent(e);
   if (!text) return null;
-  const first = text.split("\n")[0]!.replace(/^[>!\s]+/, "").trim();
+  const first = text.split("\n")[0]!.replace(/^[>!$\s]+/, "").trim();
   return first.length > 220 ? first.slice(0, 217) + "..." : first;
 }
 
@@ -238,7 +242,7 @@ export class AppEngine {
       // Skills on this computer that the agents and members can be given.
       skills,
       // Ready-made teams, with the skills found here ticked. Nothing is saved until you press Save.
-      presets: { software: softwareTeam(skills) },
+      presets: { software: softwareTeam(skills), softwareLean: softwareTeamLean(skills) },
       models: { claude: [...CLAUDE_ALIASES], codex: Object.keys(CODEX_SHORT_NAMES), catalog: MODEL_CATALOG, efforts: EFFORTS },
     };
   }
@@ -393,7 +397,9 @@ export class AppEngine {
     try {
       recipe = await loadRecipe(p.path);
       recipe.approvePlan ??= true;
-      applyQuick(recipe, { quick: !!opts.quick, by: opts.quick ? opts.by : undefined, review: opts.quick ? opts.review : undefined, here: opts.quick ? opts.here : undefined });
+      // With token saving, a small task runs as a quick ask unless you ask for the full run.
+      const quick = !!opts.quick || (!opts.full && quickByDefault(task, recipe));
+      applyQuick(recipe, { quick, by: quick ? opts.by : undefined, review: quick ? opts.review : undefined, here: quick ? opts.here : undefined }, task);
     } catch (err) {
       throw new AppError((err as Error).message);
     }

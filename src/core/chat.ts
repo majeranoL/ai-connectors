@@ -7,6 +7,7 @@ import { ConversationStore, renderContext, writeConversationNote, type Conversat
 import type { Recipe } from "./recipe.js";
 import { recipeForRoute, route, type Route } from "./router.js";
 import { Runner, STOPPED_REASON, type ResumeOptions } from "./runner.js";
+import { lean } from "./saving.js";
 import type { AgentName, Finding } from "./schemas.js";
 import { RunStore, STATE_DIR, type RunEvent, type RunState } from "./store.js";
 import { UsageStore } from "./usage.js";
@@ -205,7 +206,7 @@ export async function chatTurn(message: string, opts: ChatOptions): Promise<Chat
   if (!r.text) throw new Error("Say what you'd like after the @name or /command.");
 
   // The agent sees the conversation before this message; the message itself is the task.
-  const context = renderContext(conversation, opts.recipe.chat.history);
+  const context = renderContext(conversation, lean(opts.recipe).chat.history);
   conversation.turns.push({ at: now().toISOString(), from: "you", text });
   conversation.updatedAt = now().toISOString();
   await store.save(conversation);
