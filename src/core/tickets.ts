@@ -1,0 +1,250 @@
+import { existsSync } from "node:fs";
+import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { STATE_DIR } from "./store.js";
+
+/**
+ * Tickets: a proper write-up of what you want done, which the project manager (the planner) works
+ * from. Each one walks a set path: planned, built, tested, checked by the PM against its acceptance
+ * criteria, then kept, pushed and deployed. Critical tickets, and every ticket while autopilot
+ * shipping is off, stop for your approval before anything leaves the run.
+ */
+
+export const TICKET_TYPES = ["feature", "bug", "change", "chore"] as const;
+export type TicketType = (typeof TICKET_TYPES)[number];
+
+export const PRIORITIES = ["low", "normal", "high", "critical"] as const;
+export type Priority = (typeof PRIORITIES)[number];
+
+export const TICKET_STATUSES = [
+  "new",
+  "needs-info",
+  "planning",
+  "planned",
+  "in-progress",
+  "in-qa",
+  "pm-review",
+  "needs-approval",
+  "shipped",
+  "deployed",
+  "failed",
+  "closed",
+] as const;
+export type TicketStatus = (typeof TICKET_STATUSES)[number];
+
+/** What each status reads as, in the app and in notices. */
+export const STATUS_LABEL: Record<TicketStatus, string> = {
+  new: "New",
+  "needs-info": "Needs info",
+  planning: "Planning",
+  planned: "Planned",
+  "in-progress": "In progress",
+  "in-qa": "In QA",
+  "pm-review": "PM review",
+  "needs-approval": "Needs your approval",
+  shipped: "Shipped",
+  deployed: "Deployed",
+  failed: "Failed",
+  closed: "Closed",
+};
+
+/** The statuses where the ticket waits on you. */
+export const WAITS_ON_YOU: TicketStatus[] = ["needs-info", "needs-approval"];
+/** The statuses where nothing more happens unless you start it again. */
+export const FINISHED: TicketStatus[] = ["shipped", "deployed", "closed"];
+
+export interface TicketInput {
+  title: string;
+  type: TicketType;
+  description: string;
+  acceptance: string[];
+  area: string;
+  priority: Priority;
+}
+
+export interface TicketEntry {
+  at: string;
+  status: TicketStatus;
+  note: string;
+}
+
+export interface Ticket extends TicketInput {
+  id: string;
+  status: TicketStatus;
+  /** The run working on it now, or the last one that did. */
+  run: string | null;
+  /** What the PM asked before planning, still waiting on your answer. */
+  questions: string[];
+  /** Every question the PM has asked, so an answered one isn't asked again. */
+  asked: string[];
+  /** Answers you gave, in order. They go to the PM with the ticket. */
+  answers: string[];
+  history: TicketEntry[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export const MAX_TITLE = 120;
+export const MAX_DESCRIPTION = 4000;
+export const MAX_CRITERIA = 12;
+/** How many times the PM may come back with questions before it plans with what it has. */
+export const MAX_INFO_ROUNDS = 3;
+
+export class TicketError extends Error {}
+
+/**
+ * Check a ticket you filled in. A ticket the PM can't work from is turned back with what's missing,
+ * so a run never starts from a one-line wish.
+ */
+export function checkTicket(raw: unknown): TicketInput {
+  const r = (raw ?? {}) as Record<string, unknown>;
+  const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+  const title = str(r.title);
+  const description = str(r.description);
+  const area = str(r.area);
+  const type = TICKET_TYPES.includes(r.type as TicketType) ? (r.type as TicketType) : null;
+  const priority = PRIORITIES.includes(r.priority as Priority) ? (r.priority as Priority) : null;
+  const list = Array.isArray(r.acceptance) ? r.acceptance : typeof r.acceptance === "string" ? r.acceptance.split(/\r?\n/) : [];
+  const acceptance = list
+    .map((x) => str(x).replace(/^[-*•]\s*|^\d+[.)]\s*/, "").trim())
+    .filter(Boolean);
+  const problems: string[] = [];
+  if (!title) problems.push("Give the ticket a title.");
+  else if (title.length > MAX_TITLE) problems.push(`Keep the title under ${MAX_TITLE} characters.`);
+  if (!type) problems.push("Pick a type: feature, bug, change or chore.");
+  if (description.split(/\s+/).filter(Boolean).length < 8) problems.push("Describe what you want in a few sentences, so the project manager understands it: what it's for, and what happens now.");
+  else if (description.length > MAX_DESCRIPTION) problems.push(`Keep the description under ${MAX_DESCRIPTION} characters.`);
+  if (!acceptance.length) problems.push("Add at least one acceptance criterion: something you can check to say it's done.");
+  else if (acceptance.length > MAX_CRITERIA) problems.push(`Keep it to ${MAX_CRITERIA} acceptance criteria or fewer.`);
+  if (!priority) problems.push("Pick a priority: low, normal, high or critical.");
+  if (problems.length) throw new TicketError(problems.join("\n"));
+  return { title, type: type!, description, acceptance, area, priority: priority! };
+}
+
+/** The task text a ticket's run works from. The PM plans from it and the reviewers check against it. */
+export function ticketTask(t: Ticket): string {
+  const lines = [
+    `${t.id} · ${t.title}`,
+    "",
+    `Type: ${t.type}. Priority: ${t.priority}.${t.area ? ` Area: ${t.area}.` : ""}`,
+    "",
+    t.description,
+    "",
+    "Acceptance criteria:",
+    ...t.acceptance.map((a, i) => `${i + 1}. ${a}`),
+  ];
+  if (t.answers.length) {
+    lines.push("", "Answers to the project manager's questions:", ...t.answers.map((a) => `- ${a}`));
+  }
+  lines.push(
+    "",
+    "How this ticket is worked: the planner acts as project manager. If something the plan needs is missing from this ticket, " +
+      "list it under openQuestions and keep the plan to what you can say now. Reviewers sign off for the project manager: " +
+      "check every acceptance criterion, and report each one that isn't met as a blocking finding.",
+  );
+  return lines.join("\n");
+}
+
+/** Which ticket goes next: critical first, then high, normal and low, oldest first within each. */
+export function nextUp(tickets: Ticket[]): Ticket | null {
+  const order = (p: Priority) => PRIORITIES.indexOf(p);
+  return (
+    tickets
+      .filter((t) => t.status === "new")
+      .sort((a, b) => order(b.priority) - order(a.priority) || a.createdAt.localeCompare(b.createdAt))[0] ?? null
+  );
+}
+
+function ticketsDir(repoDir: string): string {
+  return join(repoDir, STATE_DIR, "local", "tickets");
+}
+
+export class TicketStore {
+  private dir: string;
+  constructor(private repoDir: string) {
+    this.dir = ticketsDir(repoDir);
+  }
+
+  private async ready(): Promise<void> {
+    await mkdir(this.dir, { recursive: true });
+    // Tickets can quote anything you wrote, so they stay on this computer, like the deploy log.
+    const ignore = join(this.dir, "..", ".gitignore");
+    if (!existsSync(ignore)) await writeFile(ignore, "*\n");
+  }
+
+  async list(): Promise<Ticket[]> {
+    let names: string[] = [];
+    try {
+      names = (await readdir(this.dir)).filter((n) => /^T-\d+\.json$/.test(n));
+    } catch {
+      return [];
+    }
+    const out: Ticket[] = [];
+    for (const n of names) {
+      try {
+        out.push(JSON.parse(await readFile(join(this.dir, n), "utf8")) as Ticket);
+      } catch {
+        // A half-written or hand-edited file is skipped rather than breaking the list.
+      }
+    }
+    return out.sort((a, b) => num(b.id) - num(a.id));
+  }
+
+  async get(id: string): Promise<Ticket | null> {
+    if (!/^T-\d+$/.test(id)) return null;
+    try {
+      return JSON.parse(await readFile(join(this.dir, `${id}.json`), "utf8")) as Ticket;
+    } catch {
+      return null;
+    }
+  }
+
+  async create(input: TicketInput, now = new Date()): Promise<Ticket> {
+    await this.ready();
+    const all = await this.list();
+    const id = `T-${(all.length ? Math.max(...all.map((t) => num(t.id))) : 0) + 1}`;
+    const at = now.toISOString();
+    const t: Ticket = {
+      ...input,
+      id,
+      status: "new",
+      run: null,
+      questions: [],
+      asked: [],
+      answers: [],
+      history: [{ at, status: "new", note: "Ticket submitted." }],
+      createdAt: at,
+      updatedAt: at,
+    };
+    await this.save(t);
+    return t;
+  }
+
+  async save(t: Ticket): Promise<void> {
+    await this.ready();
+    const path = join(this.dir, `${t.id}.json`);
+    const tmp = `${path}.${process.pid}.tmp`;
+    await writeFile(tmp, JSON.stringify(t, null, 2));
+    await rename(tmp, path);
+  }
+
+  /** Move a ticket on, with a line for its history. A repeat of the same status and note is skipped. */
+  async move(id: string, status: TicketStatus, note: string, change: Partial<Ticket> = {}): Promise<Ticket | null> {
+    const t = await this.get(id);
+    if (!t) return null;
+    Object.assign(t, change);
+    const last = t.history[t.history.length - 1];
+    if (!last || last.status !== status || last.note !== note) {
+      t.history.push({ at: new Date().toISOString(), status, note });
+      if (t.history.length > 60) t.history.splice(0, t.history.length - 60);
+    }
+    t.status = status;
+    t.updatedAt = new Date().toISOString();
+    await this.save(t);
+    return t;
+  }
+}
+
+function num(id: string): number {
+  return Number(id.slice(2)) || 0;
+}

@@ -27,6 +27,7 @@ import { discardChanges, KeepError, keepChanges, runChanges, type RunChanges } f
 import { DeployError, deployInfo, deploySummary, runDeploy, type DeployInfo, type DeployRecord } from "../core/deploy.js";
 import { gitHelperFor, isAncestor, pushBranch, PushError, pushStatus, recentSubjects, writeCommitMessage, type PushStatus } from "../core/gitops.js";
 import { waitingOn, type Waiting } from "../office/server.js";
+import { checkTicket, FINISHED, MAX_INFO_ROUNDS, nextUp, STATUS_LABEL, TicketError, TicketStore, ticketTask, WAITS_ON_YOU, type Ticket, type TicketStatus } from "../core/tickets.js";
 
 /** A plain commit subject from a task, for when no agent writes the message. */
 function commitSubject(task: string): string {
@@ -84,6 +85,17 @@ interface Slot {
   /** Ends the work when the person presses Stop. */
   stop: AbortController;
   stopping: boolean;
+  /** The ticket this run works on, if any. */
+  ticket?: string | null;
+  /** The run id, kept after the run ends so the ticket can be moved on. */
+  last?: string | null;
+}
+
+/** What a project's tickets look like at a glance, for the sidebar and notices. */
+export interface TicketGlance {
+  waiting: number;
+  open: number;
+  latest: { id: string; title: string; status: TicketStatus; label: string; note: string; at: string } | null;
 }
 
 /** Events worth a line in the chat while it works. */
@@ -163,13 +175,16 @@ export class AppEngine {
   }
 
   async projects(): Promise<
-    Array<Project & { exists: boolean; setUp: boolean; isApp: boolean; running: string | null; stopping: boolean; error: string | null; waiting: Waiting | null }>
+    Array<
+      Project & { exists: boolean; setUp: boolean; isApp: boolean; running: string | null; stopping: boolean; error: string | null; waiting: Waiting | null; tickets: TicketGlance | null }
+    >
   > {
     return Promise.all(
       (await this.load()).map(async (p) => {
         const exists = existsSync(p.path);
         const setUp = exists && existsSync(join(p.path, RECIPE_FILE));
         const running = this.running.get(p.id)?.run ?? null;
+        const tickets = setUp ? await this.ticketGlance(p.path) : null;
         return {
           ...p,
           exists,
@@ -178,17 +193,20 @@ export class AppEngine {
           running,
           stopping: !!this.running.get(p.id)?.stopping && this.busy.has(p.id),
           error: this.running.get(p.id)?.error ?? null,
-          waiting: setUp && !running && !this.busy.has(p.id) ? await this.waitingFor(p.path) : null,
+          waiting: setUp && !running && !this.busy.has(p.id) && !this.shipping.has(p.id) ? await this.waitingFor(p.path, tickets?.runs) : null,
+          tickets: tickets ? { waiting: tickets.waiting, open: tickets.open, latest: tickets.latest } : null,
         };
       }),
     );
   }
 
   /** What the newest run waits on you for: a plan to approve, plans to pick from or changes to keep. A push you can make any time isn't counted. */
-  private async waitingFor(dir: string): Promise<Waiting | null> {
+  private async waitingFor(dir: string, ticketRuns?: Set<string>): Promise<Waiting | null> {
     try {
       const last = await new RunStore(dir).latest();
       if (!last) return null;
+      // A ticket's run is the ticket's business: it says itself when it waits on you.
+      if (ticketRuns?.has(last.id)) return null;
       const w = await waitingOn(last, dir);
       return w && w.kind !== "push" ? w : null;
     } catch {
@@ -842,8 +860,10 @@ export class AppEngine {
         go((e) => {
           if (e.type === "run.started" || e.type === "run.resumed") {
             slot.run = e.run;
+            slot.last = e.run;
             gotId(e.run);
           }
+          this.ticketEvent(id, slot, e);
         }, slot.stop.signal),
       )
       .then(() => undefined)
@@ -861,14 +881,345 @@ export class AppEngine {
       throw new AppError(slot.error ?? "The run stopped before it started.");
     }
     this.finished.set(id, done);
+    // Once the run ends, move its ticket on (if it has one) and start the next ticket in line.
+    this.flows.set(
+      id,
+      done.then(() => this.afterRun(id, slot)).catch(() => undefined),
+    );
     return { run: first };
   }
 
   private finished = new Map<string, Promise<void>>();
+  private flows = new Map<string, Promise<void>>();
 
-  /** For tests and for quitting: wait until a project's current run ends. */
+  /** For tests and for quitting: wait until a project's current run ends, and any ticket work it set off. */
   async settle(id: string): Promise<void> {
-    await this.finished.get(id);
+    for (;;) {
+      const a = this.finished.get(id);
+      const b = this.flows.get(id);
+      const c = this.ticketWrites;
+      await a;
+      await b;
+      await c;
+      if (this.finished.get(id) === a && this.flows.get(id) === b && this.ticketWrites === c) return;
+    }
+  }
+
+  // ---- Tickets ----------------------------------------------------------------------------------
+
+  /** Ticket writes go one at a time, so a status from an event never lands after a later one. */
+  private ticketWrites: Promise<unknown> = Promise.resolve();
+  /** Projects where a finished ticket is being kept, pushed or deployed on its own. */
+  private shipping = new Set<string>();
+
+  private queueTicket(fn: () => Promise<unknown>): Promise<unknown> {
+    const next = this.ticketWrites.then(fn).catch(() => undefined);
+    this.ticketWrites = next;
+    return next;
+  }
+
+  private async ticketGlance(dir: string): Promise<TicketGlance & { runs: Set<string> }> {
+    const all = await new TicketStore(dir).list().catch(() => [] as Ticket[]);
+    const latest = [...all].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+    const last = latest?.history[latest.history.length - 1];
+    return {
+      waiting: all.filter((t) => WAITS_ON_YOU.includes(t.status)).length,
+      open: all.filter((t) => !FINISHED.includes(t.status)).length,
+      latest: latest ? { id: latest.id, title: latest.title, status: latest.status, label: STATUS_LABEL[latest.status], note: last?.note ?? "", at: latest.updatedAt } : null,
+      runs: new Set(all.map((t) => t.run).filter((r): r is string => !!r)),
+    };
+  }
+
+  /** Your tickets, newest first, and whether finished tickets ship on their own. */
+  async tickets(id: string): Promise<{ tickets: Ticket[]; autoShip: boolean; labels: typeof STATUS_LABEL }> {
+    const p = await this.project(id);
+    const recipe = await loadRecipe(p.path).catch(() => defaultRecipe());
+    return { tickets: await new TicketStore(p.path).list(), autoShip: !!recipe.tickets?.autoShip, labels: STATUS_LABEL };
+  }
+
+  private async ticketOf(p: Project, ticket: string): Promise<{ store: TicketStore; t: Ticket }> {
+    const store = new TicketStore(p.path);
+    const t = typeof ticket === "string" ? await store.get(ticket) : null;
+    if (!t) throw new AppError("That ticket isn't in this project.", 404);
+    return { store, t };
+  }
+
+  /** Submit a ticket. It's checked first, so the PM always gets a proper write-up, then it joins the queue. */
+  async createTicket(id: string, raw: unknown): Promise<Ticket> {
+    const p = await this.project(id);
+    if (!existsSync(join(p.path, RECIPE_FILE))) throw new AppError("Set this project up first, then submit tickets.", 409);
+    let input;
+    try {
+      input = checkTicket(raw);
+    } catch (err) {
+      throw new AppError((err as Error).message, err instanceof TicketError ? 400 : 500);
+    }
+    const t = await new TicketStore(p.path).create(input);
+    await this.pumpTickets(id);
+    return (await new TicketStore(p.path).get(t.id)) ?? t;
+  }
+
+  /** Answer the PM's questions. The PM plans again with your answers. */
+  async answerTicket(id: string, ticket: string, answer: unknown): Promise<Ticket> {
+    const text = typeof answer === "string" ? answer.trim() : "";
+    if (!text) throw new AppError("Write your answer to the project manager's questions.");
+    if (text.length > MAX_TASK) throw new AppError(`Keep it under ${MAX_TASK} characters.`);
+    const p = await this.project(id);
+    const { store, t } = await this.ticketOf(p, ticket);
+    if (t.status !== "needs-info" || !t.run) throw new AppError("That ticket isn't waiting on an answer.", 409);
+    if (this.busy.has(id)) throw new AppError("Another task is running in this project. Answer once it finishes.", 409);
+    const answers = [...t.answers, text];
+    await store.move(t.id, "planning", "You answered; the project manager is planning again.", { answers, questions: [] });
+    const feedback = `Answers from the ticket's author:\n${text}\n\nPlan again with these answers. Ask only what is still missing.`;
+    try {
+      await this.launch(
+        id,
+        (onEvent, signal) => this.runnerFor(p, t.run!, onEvent, signal).then((r) => r.runner.resume(t.run!, { feedback })),
+        { ticket: t.id },
+      );
+    } catch (err) {
+      await store.move(t.id, "needs-info", `I couldn't send your answer: ${(err as Error).message}`, { answers: t.answers, questions: t.questions });
+      throw err;
+    }
+    return (await store.get(t.id))!;
+  }
+
+  /**
+   * Approve a ticket that QA and the PM signed off: keep its changes, push them if you were shown a
+   * remote (never forced), then run the deploy command you were shown, if any. Nothing else runs.
+   */
+  async approveTicket(id: string, ticket: string, confirmed: unknown): Promise<Ticket> {
+    const p = await this.project(id);
+    const { store, t } = await this.ticketOf(p, ticket);
+    if (t.status !== "needs-approval" || !t.run) throw new AppError("That ticket isn't waiting for your approval.", 409);
+    const c = (confirmed ?? {}) as { remote?: unknown; branch?: unknown; head?: unknown; deploy?: unknown };
+    const push = typeof c.remote === "string" && typeof c.branch === "string" && typeof c.head === "string" ? { remote: c.remote, branch: c.branch, head: c.head } : null;
+    const deploy = typeof c.deploy === "string" && c.deploy.trim() ? c.deploy.trim() : null;
+    if (!push) {
+      const st = await pushStatus(p.path);
+      if (st.remote) throw new AppError("This project has a remote now, so look again before approving.", 409);
+    }
+    await this.shipTicket(id, p, store, t, push, deploy, "You approved it.");
+    await this.pumpTickets(id);
+    return (await store.get(t.id))!;
+  }
+
+  /** Close a ticket: its changes, if any, are thrown away. Your own branch is untouched. */
+  async closeTicket(id: string, ticket: string): Promise<Ticket> {
+    const p = await this.project(id);
+    const { store, t } = await this.ticketOf(p, ticket);
+    if (t.status === "closed") return t;
+    if (this.busy.has(id) && this.running.get(id)?.ticket === t.id) throw new AppError("The team is working on this ticket. Press Stop first.", 409);
+    if (t.run && !FINISHED.includes(t.status)) {
+      const saved = await new RunStore(p.path).load(t.run).catch(() => null);
+      if (saved?.worktree && saved.status !== "running" && !saved.changes) await this.discard(id, t.run).catch(() => undefined);
+    }
+    const closed = (await store.move(t.id, "closed", "Closed. Any changes it made were thrown away.", { questions: [] }))!;
+    await this.pumpTickets(id);
+    return closed;
+  }
+
+  /** Put a failed ticket back in line, to start again from a fresh plan. */
+  async retryTicket(id: string, ticket: string): Promise<Ticket> {
+    const p = await this.project(id);
+    const { store, t } = await this.ticketOf(p, ticket);
+    if (t.status !== "failed") throw new AppError("Only a failed ticket can be tried again.", 409);
+    const moved = (await store.move(t.id, "new", "Back in line to try again.", { questions: [], run: null }))!;
+    await this.pumpTickets(id);
+    return (await store.get(t.id)) ?? moved;
+  }
+
+  private async runnerFor(p: Project, run: string, onEvent: (e: RunEvent) => void, signal: AbortSignal) {
+    const saved = await this.loadRun(p, run);
+    return { saved, runner: new Runner({ repoDir: p.path, home: this.opts.home, adapters: this.adaptersFor(saved.recipe), onEvent, signal }) };
+  }
+
+  /**
+   * Start the next ticket in line when the project is free. Critical tickets go first. While a ticket
+   * waits for your approval, its changes aren't kept yet, so the next one waits too, rather than build
+   * on a branch that's about to change.
+   */
+  private async pumpTickets(id: string): Promise<void> {
+    if (this.busy.has(id) || this.shipping.has(id)) return;
+    const p = await this.project(id).catch(() => null);
+    if (!p || !existsSync(join(p.path, RECIPE_FILE))) return;
+    const store = new TicketStore(p.path);
+    const all = await store.list();
+    if (all.some((t) => t.status === "needs-approval")) return;
+    // A run of yours waiting on you (a plan, or changes to keep) goes first too.
+    if (await this.waitingFor(p.path, new Set(all.map((t) => t.run).filter((r): r is string => !!r)))) return;
+    const t = nextUp(all);
+    if (!t) return;
+    let recipe: Recipe;
+    try {
+      recipe = await loadRecipe(p.path);
+      // The PM always plans first, and the run stops after the plan so questions can come back.
+      recipe.approvePlan = true;
+      applyQuick(recipe, { quick: false }, ticketTask(t));
+      this.needTools(recipe);
+    } catch (err) {
+      await store.move(t.id, "failed", `I couldn't start it: ${(err as Error).message}`);
+      return;
+    }
+    await store.move(t.id, "planning", "The project manager picked it up and is planning it.");
+    try {
+      const { run } = await this.launch(
+        id,
+        (onEvent, signal) => new Runner({ repoDir: p.path, home: this.opts.home, adapters: this.adaptersFor(recipe), onEvent, signal }).start(ticketTask(t), recipe),
+        { ticket: t.id },
+      );
+      await this.queueTicket(() => store.move(t.id, "planning", "The project manager picked it up and is planning it.", { run }));
+    } catch (err) {
+      await store.move(t.id, "failed", `I couldn't start it: ${(err as Error).message}`);
+    }
+  }
+
+  /** Turn a run's events into the ticket's status as the work moves along. */
+  private ticketEvent(id: string, slot: Slot, e: RunEvent): void {
+    if (e.type === "run.resumed" && !slot.ticket) {
+      // A ticket's run picked up from somewhere else (the chat's plan card, say) still moves the ticket.
+      const run = e.run;
+      void this.queueTicket(async () => {
+        const p = await this.project(id).catch(() => null);
+        if (!p) return;
+        const t = (await new TicketStore(p.path).list()).find((x) => x.run === run && !FINISHED.includes(x.status));
+        if (t) slot.ticket = t.id;
+      });
+    }
+    let next: { status: TicketStatus; note: string } | null = null;
+    if (e.type === "step.started") {
+      if (e.role === "review") next = { status: "pm-review", note: "The project manager is checking it against the acceptance criteria." };
+      else if (/plan/i.test(e.phase) && e.role === "author") next = { status: "planning", note: "The project manager is planning it." };
+      else next = { status: "in-progress", note: e.role === "fix" ? "The team is fixing what the review found." : "The team is building it." };
+    } else if (e.type === "qa.started") next = { status: "in-qa", note: "QA is running the checks." };
+    else if (e.type === "qa.finished" && e.passed === false) next = { status: "in-progress", note: "QA found a problem; the team is fixing it." };
+    if (!next) return;
+    const n = next;
+    void this.queueTicket(async () => {
+      if (!slot.ticket) return;
+      const p = await this.project(id).catch(() => null);
+      if (!p) return;
+      const store = new TicketStore(p.path);
+      const t = await store.get(slot.ticket);
+      if (!t || FINISHED.includes(t.status) || t.status === "failed") return;
+      // While the plan is still being written, a review of it is the PM checking its own plan.
+      const status = n.status === "pm-review" && (t.status === "planning" || t.status === "new") ? "planning" : n.status;
+      await store.move(t.id, status, status === n.status ? n.note : t.history[t.history.length - 1]!.note);
+    });
+  }
+
+  /** A run ended: move its ticket on, then start the next ticket in line. */
+  private async afterRun(id: string, slot: Slot): Promise<void> {
+    await this.ticketWrites;
+    const run = slot.last;
+    const p = await this.project(id).catch(() => null);
+    if (!p || !run) return;
+    const store = new TicketStore(p.path);
+    const t = slot.ticket ? await store.get(slot.ticket) : (await store.list()).find((x) => x.run === run && !FINISHED.includes(x.status));
+    if (t && !FINISHED.includes(t.status)) {
+      if (t.run !== run) await store.move(t.id, t.status, t.history[t.history.length - 1]!.note, { run });
+      await this.ticketAfterRun(id, p, store, (await store.get(t.id))!, run, slot.error).catch(async (err: Error) => {
+        await store.move(t.id, "failed", `Something went wrong moving it on: ${err.message}`);
+      });
+    }
+    await this.pumpTickets(id);
+  }
+
+  private async ticketAfterRun(id: string, p: Project, store: TicketStore, t: Ticket, run: string, error: string | null): Promise<void> {
+    const saved = await new RunStore(p.path).load(run).catch(() => null);
+    if (!saved) {
+      await store.move(t.id, "failed", error ? `It stopped: ${error}` : "Its run is gone.");
+      return;
+    }
+    if (saved.status === "paused" && saved.approval) {
+      const fresh = unique(saved.baton.openQuestions).filter((q) => !t.asked.includes(q));
+      const rounds = t.history.filter((h) => h.status === "needs-info").length;
+      if (fresh.length && rounds < MAX_INFO_ROUNDS) {
+        await store.move(t.id, "needs-info", `The project manager needs ${fresh.length === 1 ? "one answer" : `${fresh.length} answers`} before the team starts.`, {
+          questions: fresh,
+          asked: [...t.asked, ...fresh],
+        });
+        return;
+      }
+      await store.move(t.id, "planned", "The plan is ready; the team starts building.", { questions: [] });
+      await this.launch(id, (onEvent, signal) => this.runnerFor(p, run, onEvent, signal).then((r) => r.runner.resume(run, { approve: true })), { ticket: t.id });
+      return;
+    }
+    if (saved.status === "paused" && saved.plans?.length) {
+      const first = saved.plans[0]!;
+      await store.move(t.id, "planning", `Plans came back from ${saved.plans.map((x) => x.name).join(" and ")}; the project manager went with ${first.name}'s.`);
+      await this.launch(id, (onEvent, signal) => this.runnerFor(p, run, onEvent, signal).then((r) => r.runner.resume(run, { pick: 1 })), { ticket: t.id });
+      return;
+    }
+    if (saved.status === "done") {
+      const recipe = await loadRecipe(p.path).catch(() => defaultRecipe());
+      if (t.priority === "critical" || !recipe.tickets?.autoShip) {
+        await store.move(
+          t.id,
+          "needs-approval",
+          t.priority === "critical"
+            ? "QA and the project manager signed it off. It's critical, so it waits for your approval before it's kept, pushed and deployed."
+            : "QA and the project manager signed it off. Autopilot shipping is off, so it waits for your approval.",
+        );
+        return;
+      }
+      const st = await pushStatus(p.path);
+      const push = st.remote && st.branch && st.head ? { remote: st.remote.name, branch: st.branch, head: st.head } : null;
+      await this.shipTicket(id, p, store, t, push, recipe.deploy?.command ?? null, "QA and the project manager signed it off, so autopilot shipped it.");
+      return;
+    }
+    const why = saved.reason || error;
+    await store.move(t.id, "failed", saved.status === "paused" ? `It paused: ${why ?? "the team couldn't finish it"}. Try again, or pick the run up in Chat.` : `It stopped: ${why ?? "the run didn't finish"}.`);
+  }
+
+  /** Keep, push and deploy a signed-off ticket. Each step only runs if the one before it went through. */
+  private async shipTicket(
+    id: string,
+    p: Project,
+    store: TicketStore,
+    t: Ticket,
+    push: { remote: string; branch: string; head: string } | null,
+    deployCommand: string | null,
+    why: string,
+  ): Promise<void> {
+    this.shipping.add(id);
+    try {
+      let kept: { target: string; files: number };
+      let pushNote: string;
+      if (push) {
+        const res = await this.keepAndPush(id, t.run!, push);
+        kept = res;
+        if (res.pushError) {
+          await store.move(t.id, "failed", `${why} Kept on ${res.target}, but not pushed: ${res.pushError}`);
+          return;
+        }
+        pushNote = res.pushed ? ` and pushed ${res.pushed} commit${res.pushed === 1 ? "" : "s"} to ${res.to}` : "";
+      } else {
+        kept = await this.keep(id, t.run!);
+        pushNote = ". There's no remote to push to";
+      }
+      const keptNote = `${why} Kept on ${kept.target}${pushNote}.`;
+      const recipe = await loadRecipe(p.path).catch(() => defaultRecipe());
+      if (!deployCommand || !recipe.deploy?.command) {
+        await store.move(t.id, "shipped", `${keptNote}${recipe.deploy?.command ? " You didn't ask for the deploy." : " No deploy command is set."}`);
+        return;
+      }
+      if (deployCommand !== recipe.deploy.command) {
+        await store.move(t.id, "shipped", `${keptNote} The deploy command changed since you looked, so it didn't run.`);
+        return;
+      }
+      const head = (await pushStatus(p.path)).head;
+      try {
+        const res = await this.deploy(id, { command: deployCommand, head });
+        await store.move(t.id, res.ok ? "deployed" : "failed", res.ok ? `${keptNote} ${res.summary}` : `${keptNote} The deploy failed: ${res.summary}`);
+      } catch (err) {
+        await store.move(t.id, "failed", `${keptNote} The deploy didn't run: ${(err as Error).message}`);
+      }
+    } catch (err) {
+      await store.move(t.id, "failed", `${why} It couldn't be kept: ${(err as Error).message}`);
+    } finally {
+      this.shipping.delete(id);
+    }
   }
 }
 
@@ -954,4 +1305,8 @@ export async function whoChanged(store: RunStore, run: string, state: RunState):
     }
   }
   return by;
+}
+
+function unique(xs: string[]): string[] {
+  return [...new Set(xs.map((x) => x.trim()).filter(Boolean))];
 }

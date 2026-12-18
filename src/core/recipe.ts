@@ -131,7 +131,7 @@ export const QaSettings = z
   .strict();
 export type QaSettings = z.infer<typeof QaSettings>;
 
-/** A deploy command you run from the app or the command line. It only ever runs when you press Deploy. */
+/** A deploy command you run from the app or the command line. It runs when you press Deploy, or when autopilot ships a signed-off ticket (tickets.autoShip). */
 export const DeploySettings = z
   .object({
     command: z.string().trim().min(1).nullable().default(null),
@@ -139,6 +139,19 @@ export const DeploySettings = z
   })
   .strict();
 export type DeploySettings = z.infer<typeof DeploySettings>;
+
+/** How tickets go out once the project manager signs them off. */
+export const TicketSettings = z
+  .object({
+    /**
+     * Autopilot shipping: a ticket that isn't critical is kept, pushed (never forced) and deployed (if a
+     * deploy command is set) once QA and the PM sign it off, without waiting on you. Critical tickets
+     * always wait for your approval. Off, every ticket waits.
+     */
+    autoShip: z.boolean().default(false),
+  })
+  .strict();
+export type TicketSettings = z.infer<typeof TicketSettings>;
 
 /** How the one-AI chat decides who handles each message. */
 export const ChatSettings = z
@@ -243,6 +256,7 @@ export const Recipe = z
     saving: SavingSettings.default(() => SavingSettings.parse({})),
     qa: QaSettings.default(() => QaSettings.parse({})),
     deploy: DeploySettings.default(() => DeploySettings.parse({})),
+    tickets: TicketSettings.default(() => TicketSettings.parse({})),
     /**
      * Use one AI only, for someone with just one plan: "claude" runs every step and review with
      * Claude, so Codex needn't be installed. null uses both, as the steps and team say.
@@ -366,7 +380,7 @@ export function recipeToYaml(recipe: Recipe): string {
       }
     : recipe;
   // Token saving left at its defaults stays out of the file.
-  const { saving, only, qa, deploy, ...restOf } = tidy;
+  const { saving, only, qa, deploy, tickets, ...restOf } = tidy;
   const qaDefault = QaSettings.parse({});
   const out = {
     ...restOf,
@@ -374,6 +388,7 @@ export function recipeToYaml(recipe: Recipe): string {
     ...(only ? { only } : {}),
     ...(qa && JSON.stringify(qa) !== JSON.stringify(qaDefault) ? { qa } : {}),
     ...(deploy && deploy.command ? { deploy } : {}),
+    ...(tickets && tickets.autoShip ? { tickets } : {}),
   };
   return header + stringifyYaml(out);
 }

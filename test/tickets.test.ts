@@ -1,0 +1,192 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import type { StepOutcome, StepRequest } from "../src/adapters/types.js";
+import { initCommand } from "../src/cli/commands.js";
+import { loadRecipe, recipeToYaml, RECIPE_FILE } from "../src/core/recipe.js";
+import { checkTicket, nextUp, ticketTask, TicketStore, type Ticket } from "../src/core/tickets.js";
+import { startApp, type AppServer } from "../src/desktop/server.js";
+import { APP_PAGE } from "../src/desktop/ui.js";
+import { FakeAgent, ok, review, tempDir, tempGitRepo, work } from "./helpers.js";
+
+const good = {
+  title: "Add a notes file",
+  type: "feature",
+  description: "We need a notes file at the top of the repo so the team has one place to write things down.",
+  acceptance: "- notes.txt exists at the top\n- it says notes",
+  area: "repo root",
+  priority: "normal",
+};
+
+describe("tickets", () => {
+  it("turns back a ticket the project manager can't work from, saying what's missing", () => {
+    expect(() => checkTicket({ title: "fix", description: "fix it", priority: "urgent" })).toThrow(
+      /Pick a type[\s\S]*Describe what you want[\s\S]*acceptance criterion[\s\S]*Pick a priority/,
+    );
+    const t = checkTicket(good);
+    expect(t.acceptance).toEqual(["notes.txt exists at the top", "it says notes"]);
+    expect(t.type).toBe("feature");
+  });
+
+  it("lines tickets up critical first, then oldest first", () => {
+    const t = (id: string, priority: string, createdAt: string, status = "new") => ({ id, priority, createdAt, status }) as Ticket;
+    const pick = nextUp([t("T-1", "low", "1"), t("T-2", "normal", "2"), t("T-3", "critical", "3"), t("T-4", "critical", "4"), t("T-5", "critical", "0", "shipped")]);
+    expect(pick?.id).toBe("T-3");
+  });
+
+  it("writes the ticket out for the PM, with the criteria the review checks", async () => {
+    const store = new TicketStore(tempDir());
+    const t = await store.create(checkTicket(good));
+    expect(t.id).toBe("T-1");
+    const text = ticketTask({ ...t, answers: ["Plain text is fine"] });
+    expect(text.startsWith("T-1 · Add a notes file")).toBe(true);
+    expect(text).toContain("1. notes.txt exists at the top");
+    expect(text).toContain("- Plain text is fine");
+    expect(text).toMatch(/openQuestions/);
+    expect(text).toMatch(/blocking finding/);
+    expect((await store.create(checkTicket(good))).id).toBe("T-2");
+  });
+});
+
+let app: AppServer | undefined;
+afterEach(async () => {
+  await app?.close();
+  app = undefined;
+});
+
+/**
+ * Stand-ins for both CLIs that answer by what each step asks for: a review, a build (write access)
+ * or a plan. The planner asks one question the first time.
+ */
+function team(opts: { question?: string; reviewFindings?: () => ReturnType<typeof review>["findings"] } = {}) {
+  let plans = 0;
+  const answer = (req: StepRequest): StepOutcome => {
+    const props = (req.schema as { properties?: Record<string, unknown> }).properties ?? {};
+    if ("findings" in props) return ok(review(opts.reviewFindings?.() ?? [], "Meets every criterion."));
+    if (req.access === "write") {
+      writeFileSync(join(req.cwd, "notes.txt"), "notes\n");
+      return ok(work({ summary: "Added notes.txt", filesChanged: ["notes.txt"] }));
+    }
+    plans += 1;
+    return ok(work({ summary: "The plan", plan: "1. Add notes.txt", openQuestions: plans === 1 && opts.question ? [opts.question] : [] }));
+  };
+  const many = (a: FakeAgent) => {
+    for (let i = 0; i < 30; i++) a.then(answer);
+    return a;
+  };
+  return { claude: many(new FakeAgent("claude")), codex: many(new FakeAgent("codex")) };
+}
+
+async function project(adapters: ReturnType<typeof team>, setup: (dir: string) => void = () => {}) {
+  app = await startApp({ configDir: tempDir(), key: "k", adapters: () => adapters });
+  const dir = tempGitRepo();
+  await initCommand(dir, {}, () => {});
+  setup(dir);
+  const g = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], { cwd: dir, stdio: "pipe" }).toString().trim();
+  g("add", "-A");
+  g("commit", "-q", "-m", "Set up ai-connectors");
+  const p = await app.engine.addProject(dir);
+  return { dir, id: p.id, g };
+}
+
+const statuses = (t: Ticket) => t.history.map((h) => h.status);
+
+describe("tickets in the app", () => {
+  it("has the PM ask what's missing, plans again with your answer, then waits for your approval", async () => {
+    const agents = team({ question: "Should it be plain text or Markdown?" });
+    const { dir, id } = await project(agents);
+    const engine = app!.engine;
+
+    await expect(engine.createTicket(id, { ...good, acceptance: [] })).rejects.toThrow(/acceptance criterion/);
+    const t = await engine.createTicket(id, good);
+    await engine.settle(id);
+    let now = (await engine.tickets(id)).tickets.find((x) => x.id === t.id)!;
+    expect(now.status).toBe("needs-info");
+    expect(now.questions).toEqual(["Should it be plain text or Markdown?"]);
+    expect(existsSync(join(dir, "notes.txt"))).toBe(false);
+    // The project list says it waits on you, and the plain plan card doesn't also ask.
+    let listed = (await engine.projects()).find((p) => p.id === id)!;
+    expect(listed.tickets).toMatchObject({ waiting: 1, latest: { id: "T-1", label: "Needs info" } });
+    expect(listed.waiting).toBeNull();
+
+    await engine.answerTicket(id, t.id, "Plain text");
+    await engine.settle(id);
+    now = (await engine.tickets(id)).tickets[0]!;
+    expect(now.status).toBe("needs-approval");
+    expect(statuses(now)).toEqual(expect.arrayContaining(["new", "planning", "needs-info", "planned", "in-progress", "pm-review", "needs-approval"]));
+    // The answer went to the PM, and the reviewers were told to check the criteria.
+    const prompts = [...agents.claude.calls, ...agents.codex.calls].map((c) => c.prompt);
+    expect(prompts.some((p) => p.includes("Plain text"))).toBe(true);
+    expect(prompts.some((p) => p.includes("1. notes.txt exists at the top"))).toBe(true);
+    // Nothing leaves the run until you approve.
+    expect(existsSync(join(dir, "notes.txt"))).toBe(false);
+    listed = (await engine.projects()).find((p) => p.id === id)!;
+    expect(listed.tickets?.waiting).toBe(1);
+
+    const done = await engine.approveTicket(id, t.id, {});
+    expect(done.status).toBe("shipped");
+    expect(done.history.at(-1)!.note).toMatch(/You approved it\. Kept on main\. There's no remote to push to\. No deploy command is set\./);
+    expect(readFileSync(join(dir, "notes.txt"), "utf8").trim()).toBe("notes");
+  });
+
+  it("ships a signed-off ticket on its own with autopilot on, but holds a critical one for you", async () => {
+    const remote = tempDir();
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main"], { cwd: remote, stdio: "pipe" });
+    const { dir, id, g } = await project(team(), (d) => {
+      const r = readFileSync(join(d, RECIPE_FILE), "utf8");
+      writeFileSync(join(d, RECIPE_FILE), r);
+    });
+    const recipe = await loadRecipe(dir);
+    recipe.tickets = { autoShip: true };
+    recipe.deploy = { command: 'node -e "console.log(1)"', timeoutMinutes: 1 };
+    writeFileSync(join(dir, RECIPE_FILE), recipeToYaml(recipe));
+    g("commit", "-q", "-am", "Autopilot on");
+    g("remote", "add", "origin", remote);
+    g("push", "-q", "-u", "origin", "main");
+    const engine = app!.engine;
+
+    const critical = await engine.createTicket(id, { ...good, title: "Critical notes", priority: "critical" });
+    await engine.settle(id);
+    let all = (await engine.tickets(id)).tickets;
+    expect(all.find((x) => x.id === critical.id)!.status).toBe("needs-approval");
+    expect(all.find((x) => x.id === critical.id)!.history.at(-1)!.note).toMatch(/It's critical, so it waits for your approval/);
+
+    // While it waits, the next ticket waits too, so nothing builds on a branch about to change.
+    const normal = await engine.createTicket(id, good);
+    await engine.settle(id);
+    expect((await engine.tickets(id)).tickets.find((x) => x.id === normal.id)!.status).toBe("new");
+
+    // Closing the critical one throws its changes away, and the next one goes all the way out.
+    await engine.closeTicket(id, critical.id);
+    await engine.settle(id);
+    all = (await engine.tickets(id)).tickets;
+    expect(all.find((x) => x.id === critical.id)!.status).toBe("closed");
+    const shipped = all.find((x) => x.id === normal.id)!;
+    expect(shipped.status).toBe("deployed");
+    expect(shipped.history.at(-1)!.note).toMatch(/autopilot shipped it\. Kept on main and pushed \d+ commits? to origin\/main\./);
+    expect(execFileSync("git", ["rev-parse", "main"], { cwd: remote }).toString().trim()).toBe(g("rev-parse", "HEAD"));
+  });
+
+  it("marks a ticket failed with the reason when the team can't finish it, and lets you try again", async () => {
+    const agents = team({ reviewFindings: () => [{ severity: "blocking", file: null, note: "Criterion 2 isn't met." }] });
+    const { id } = await project(agents);
+    const engine = app!.engine;
+    const t = await engine.createTicket(id, good);
+    await engine.settle(id);
+    let now = (await engine.tickets(id)).tickets[0]!;
+    expect(now.status).toBe("failed");
+    expect(now.history.at(-1)!.note).toMatch(/^It (paused|stopped):/);
+    await expect(engine.approveTicket(id, t.id, {})).rejects.toThrow(/isn't waiting for your approval/);
+    now = await engine.retryTicket(id, t.id);
+    expect(["new", "planning"]).toContain(now.status);
+    await engine.settle(id);
+  });
+
+  it("has a Tickets page with the form, the list and the autopilot switch", () => {
+    for (const id of ['id="tickets"', 'id="tkform"', 'id="tktitle"', 'id="tkacceptance"', 'id="tkpriority"', 'id="tklist"', 'id="autoship"']) {
+      expect(APP_PAGE).toContain(id);
+    }
+    expect(APP_PAGE).toContain('"/tickets"');
+  });
+});

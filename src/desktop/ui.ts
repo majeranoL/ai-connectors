@@ -52,6 +52,35 @@ export const APP_PAGE = String.raw`<!doctype html>
   .view { flex: 1; overflow: auto; padding: 18px; display: none; }
   .view.on { display: block; }
   #view-office.on { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px 0; }
+  nav .count { background: var(--warn); color: #1d1405; border-radius: 9px; padding: 0 6px; font-size: 11px; font-weight: 700; margin-left: 2px; }
+  .tkcols { display: grid; grid-template-columns: minmax(300px, 420px) 1fr; gap: 16px; align-items: start; }
+  @media (max-width: 1000px) { .tkcols { grid-template-columns: 1fr; } }
+  .tklabel { display: block; color: var(--muted); margin: 10px 0 4px; }
+  .tkauto { color: var(--muted); font-size: 13px; margin: 0 4px; }
+  .tklist .empty { color: var(--muted); padding: 30px 10px; text-align: center; border: 1px dashed var(--line); border-radius: 12px; }
+  .tk { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; margin-bottom: 10px; }
+  .tk.wait { border-color: var(--warn); }
+  .tk > .head { display: flex; gap: 10px; align-items: center; padding: 10px 14px; cursor: pointer; }
+  .tk .id { color: var(--muted); font: 12px ui-monospace, Menlo, monospace; }
+  .tk .ttl { flex: 1; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tk .tknote { color: var(--muted); font-size: 13px; padding: 0 14px 10px; }
+  .st { font-size: 11.5px; font-weight: 600; border-radius: 9px; padding: 2px 8px; white-space: nowrap; background: var(--panel2); color: var(--ink); }
+  .st.st-go { background: #173a52; color: #9fd0ff; } .st.st-ask { background: var(--warn); color: #1d1405; }
+  .st.st-ok { background: #14432a; color: #8ff0b4; } .st.st-bad { background: #4a1d1d; color: #ffb0b0; } .st.st-off { color: var(--muted); }
+  .pr { font-size: 11px; color: var(--muted); } .pr.critical { color: var(--bad); font-weight: 700; } .pr.high { color: var(--warn); }
+  .tk .body { border-top: 1px solid var(--line); padding: 10px 14px 12px; }
+  .tk .body h4 { margin: 10px 0 4px; font-size: 12.5px; color: var(--muted); font-weight: 600; }
+  .tk .body ol { margin: 0; padding-left: 20px; }
+  .tk .desc { white-space: pre-wrap; }
+  .tk .hist { list-style: none; margin: 0; padding: 0; font-size: 12.5px; }
+  .tk .hist li { display: grid; grid-template-columns: 112px 130px 1fr; gap: 8px; padding: 3px 0; border-bottom: 1px solid var(--line); }
+  .tk .hist time { color: var(--muted); white-space: nowrap; }
+  .tk .tkbox { background: var(--panel2); border-radius: 10px; padding: 10px 12px; margin-bottom: 6px; }
+  .tk .tkbox ul, .tk .tkbox ol { margin: 4px 0 8px; padding-left: 20px; }
+  .tk .tkbox textarea { min-height: 56px; box-sizing: border-box; }
+  .tkcols .grid { grid-template-columns: 110px minmax(0, 1fr); }
+  .tkcols .grid input, .tkcols .grid select, .tkcols textarea { width: 100%; box-sizing: border-box; }
+  .tk .ship pre { font-size: 12px; background: #0b151b; border-radius: 8px; padding: 6px 8px; overflow: auto; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 14px; }
   .card h2 { font-size: 15px; margin: 0 0 10px; }
   .card p.help { color: var(--muted); margin: -4px 0 12px; }
@@ -231,6 +260,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   <nav id="nav" hidden>
     <div class="ptitle"><h1 id="pname"></h1><div id="ppath"></div></div>
     <button data-view="office" class="on">Office</button>
+    <button data-view="tickets" id="tickets">Tickets <span id="tkcount" class="count" hidden></span></button>
     <button data-view="agents">Agents and models</button>
     <button data-view="team">Team</button>
     <button data-view="memory">Memory</button>
@@ -396,6 +426,34 @@ export const APP_PAGE = String.raw`<!doctype html>
     </div>
   </section>
 
+  <section id="view-tickets" class="view">
+    <div class="tkcols">
+      <div>
+        <div class="card">
+          <h2>New ticket</h2>
+          <p class="help">The project manager plans from this ticket, so say what it's for and how you'll know it's done. If something is missing, it asks you before the team starts.</p>
+          <form id="tkform" autocomplete="off">
+            <div class="grid">
+              <label for="tktitle">Title</label><input id="tktitle" maxlength="120" placeholder="Like: Members can reset their password">
+              <label for="tktype">Type</label><select id="tktype"><option value="feature">Feature</option><option value="bug">Bug</option><option value="change">Change</option><option value="chore">Chore</option></select>
+              <label for="tkpriority">Priority</label><select id="tkpriority"><option value="low">Low</option><option value="normal" selected>Normal</option><option value="high">High</option><option value="critical">Critical: waits for my approval</option></select>
+              <label for="tkarea">Affected area</label><input id="tkarea" placeholder="Optional, like the login page or the billing API">
+            </div>
+            <label class="tklabel" for="tkdesc">Description</label>
+            <textarea id="tkdesc" rows="5" placeholder="What should happen, who it's for, and what happens now. For a bug, the steps to see it."></textarea>
+            <label class="tklabel" for="tkacceptance">Acceptance criteria, one per line</label>
+            <textarea id="tkacceptance" rows="4" placeholder="A member gets a reset email within a minute&#10;The old password stops working"></textarea>
+            <div class="row" style="margin-top:10px"><button id="tksubmit" class="primary" type="submit">Submit ticket</button><span id="tkmsg" class="msg"></span></div>
+          </form>
+        </div>
+        <p id="tkauto" class="help tkauto"></p>
+      </div>
+      <div>
+        <div id="tklist" class="tklist"></div>
+      </div>
+    </div>
+  </section>
+
   <section id="view-settings" class="view">
     <div class="card">
       <h2>Which AI does the work</h2>
@@ -427,13 +485,14 @@ export const APP_PAGE = String.raw`<!doctype html>
     </div>
     <div class="card">
       <h2>Tests and deploy</h2>
-      <p class="help">After every build and fix, QA runs your tests on the run's own branch before anyone reviews it. A failure goes straight back to the builder, so no review is spent on broken code. This uses no tokens. Deploy only ever runs when you press it.</p>
+      <p class="help">After every build and fix, QA runs your tests on the run's own branch before anyone reviews it. A failure goes straight back to the builder, so no review is spent on broken code. This uses no tokens. Deploy runs when you press it, or, if you turn on shipping tickets on their own, once QA and the project manager sign a ticket off.</p>
       <div class="grid">
         <label for="qaTests">Run the tests after each build</label><input id="qaTests" type="checkbox">
         <label for="testcmd">Test command</label><input id="testcmd" placeholder="Found by itself, like npm test">
         <label for="qaStart">Start the app with</label><input id="qaStart" placeholder="Optional, like npm run dev">
         <label for="qaUrl">Then check this page answers</label><input id="qaUrl" placeholder="Optional, like http://localhost:3000">
         <label for="deploycmd">Deploy command</label><input id="deploycmd" placeholder="Optional, like npm run deploy">
+        <label for="autoship">Ship finished tickets on their own</label><span class="row"><input id="autoship" type="checkbox"><span class="help" style="margin:0">Once QA and the project manager sign a ticket off, keep it, push it (never forced) and deploy it. Critical tickets still wait for you.</span></span>
       </div>
     </div>
     <div class="card">
@@ -515,24 +574,36 @@ export const APP_PAGE = String.raw`<!doctype html>
   // ---- telling you when something waits: the window title, the sidebar, and a notice when you're away ----
   var WAIT_WORD = { plan: "approve the plan", pick: "pick a plan", keep: "keep the changes" };
   var seenWaits = null;
+  // Ticket news worth a notice: it waits on you, or it went out, or it failed.
+  var TICKET_NEWS = { "needs-info": "needs you", "needs-approval": "needs your approval", shipped: "shipped", deployed: "deployed", failed: "failed" };
   function noticeWaits(list) {
     var keys = {}, n = 0, fresh = [];
     list.forEach(function (p) {
+      var t = p.tickets && p.tickets.latest;
+      if (t && TICKET_NEWS[t.status]) {
+        var tk = p.id + ":" + t.id + ":" + t.status;
+        keys[tk] = true;
+        if (seenWaits && !seenWaits[tk]) fresh.push({ p: p, title: p.name + ": " + t.id + " " + TICKET_NEWS[t.status], body: t.title + ". " + t.note, view: "tickets" });
+      }
+      if (p.tickets && p.tickets.waiting) n += p.tickets.waiting;
       if (!p.waiting || p.running) return;
       n++;
       var k = p.id + ":" + p.waiting.kind + ":" + p.waiting.text;
       keys[k] = true;
-      if (seenWaits && !seenWaits[k]) fresh.push(p);
+      if (seenWaits && !seenWaits[k]) fresh.push({ p: p, title: p.name + " needs you", body: p.waiting.text, view: "office" });
     });
     seenWaits = keys;
     document.title = (n ? "(" + n + ") " : "") + "ai-connectors";
+    var mine = proj();
+    var count = mine && mine.tickets ? mine.tickets.waiting : 0;
+    $("tkcount").hidden = !count; $("tkcount").textContent = count || "";
     if (!fresh.length || (!document.hidden && document.hasFocus())) return;
     if (window.aic && window.aic.attention) window.aic.attention().catch(function () {});
     if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
-    fresh.forEach(function (p) {
+    fresh.forEach(function (f) {
       try {
-        var note = new Notification(p.name + " needs you", { body: p.waiting.text, tag: "aic-" + p.id });
-        note.onclick = function () { window.focus(); if (current !== p.id) select(p.id); show("office"); note.close(); };
+        var note = new Notification(f.title, { body: f.body, tag: "aic-" + f.p.id + "-" + f.view });
+        note.onclick = function () { window.focus(); if (current !== f.p.id) select(f.p.id); show(f.view); note.close(); };
       } catch (e) {}
     });
   }
@@ -546,7 +617,8 @@ export const APP_PAGE = String.raw`<!doctype html>
     $("projects").innerHTML = projects.map(function (p) {
       var tag = p.running ? '<span class="tag">Working on a task</span>' : !p.exists ? '<span class="tag bad">Folder is missing</span>' :
         p.isApp ? '<span class="tag warn">ai-connectors\' own code</span>' : !p.setUp ? '<span class="tag warn">Not set up yet</span>' :
-        p.waiting ? '<span class="tag ask" title="' + esc(p.waiting.text) + '">Needs you: ' + esc(WAIT_WORD[p.waiting.kind] || "a look") + "</span>" : "";
+        p.waiting ? '<span class="tag ask" title="' + esc(p.waiting.text) + '">Needs you: ' + esc(WAIT_WORD[p.waiting.kind] || "a look") + "</span>" :
+        p.tickets && p.tickets.waiting ? '<span class="tag ask">Needs you: ' + p.tickets.waiting + " ticket" + (p.tickets.waiting === 1 ? "" : "s") + "</span>" : "";
       return '<li data-id="' + esc(p.id) + '" class="' + (p.id === current ? "on" : "") + '" title="' + esc(p.path) + '"><span>' + esc(p.name) + '</span><span class="path">' + esc(p.path) + "</span>" + tag + "</li>";
     }).join("");
     var p = proj();
@@ -751,6 +823,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (!current) return;
     if (v === "agents" || v === "settings" || v === "team") loadSettings();
     if (v === "memory") loadMemory();
+    if (v === "tickets") loadTickets();
     if (v === "office") { refreshRuns(); loadChat(conv && conv.id); }
   }
 
@@ -1172,10 +1245,136 @@ export const APP_PAGE = String.raw`<!doctype html>
   $("vaultpick").addEventListener("click", chooseVault);
   $("vaultchoose").addEventListener("click", chooseVault);
 
+  // ---- tickets ----
+  var tkOpen = null, tkSeen = "", tkData = null;
+  var TK_TONE = { "needs-info": "st-ask", "needs-approval": "st-ask", shipped: "st-ok", deployed: "st-ok", failed: "st-bad", closed: "st-off", "new": "", planning: "st-go", planned: "st-go", "in-progress": "st-go", "in-qa": "st-go", "pm-review": "st-go" };
+  function loadTickets() {
+    if (!current) return;
+    var id = current;
+    return api("GET", "/api/projects/" + id + "/tickets").then(function (d) {
+      if (id !== current) return;
+      tkData = d;
+      $("tkauto").innerHTML = d.autoShip
+        ? "Autopilot shipping is on: once QA and the project manager sign a ticket off, it's kept, pushed and deployed on its own. <b>Critical</b> tickets still wait for you."
+        : "Autopilot shipping is off, so every finished ticket waits for your approval before it's kept, pushed or deployed. You can turn it on in Settings, under Tests and deploy.";
+      var sig = JSON.stringify(d.tickets) + tkOpen;
+      if (sig === tkSeen) return;
+      tkSeen = sig;
+      paintTickets();
+    }).catch(function (e) { $("tklist").innerHTML = '<div class="empty">' + esc(e.message) + "</div>"; });
+  }
+  function tkWaits(t) { return t.status === "needs-info" || t.status === "needs-approval"; }
+  function paintTickets() {
+    var list = tkData ? tkData.tickets : [];
+    // Typing in an answer box survives a refresh.
+    var kept = {};
+    document.querySelectorAll("#tklist textarea[data-answer]").forEach(function (a) { kept[a.getAttribute("data-answer")] = a.value; });
+    var shipBox = $("tkship");
+    var shipFor = shipBox ? shipBox.getAttribute("data-for") : null, shipHtml = shipBox ? shipBox.outerHTML : null;
+    if (!list.length) { $("tklist").innerHTML = '<div class="empty">No tickets yet. Fill in a ticket and the project manager takes it from there: plan, build, QA, review, then ship.</div>'; return; }
+    var order = list.slice().sort(function (a, b) { return (tkWaits(b) ? 1 : 0) - (tkWaits(a) ? 1 : 0) || Number(b.id.slice(2)) - Number(a.id.slice(2)); });
+    $("tklist").innerHTML = order.map(function (t) {
+      var last = t.history[t.history.length - 1] || { note: "" };
+      var open = tkOpen === t.id || (tkOpen === null && tkWaits(t));
+      var h = '<div class="tk' + (tkWaits(t) ? " wait" : "") + '" data-tk="' + esc(t.id) + '">' +
+        '<div class="head" data-toggle="' + esc(t.id) + '"><span class="id">' + esc(t.id) + '</span><span class="ttl">' + esc(t.title) + "</span>" +
+        (t.priority !== "normal" ? '<span class="pr ' + esc(t.priority) + '">' + esc(t.priority === "critical" ? "Critical" : t.priority === "high" ? "High" : "Low") + "</span>" : "") +
+        '<span class="st ' + (TK_TONE[t.status] || "") + '">' + esc(tkData.labels[t.status] || t.status) + "</span></div>" +
+        '<div class="tknote">' + esc(last.note) + "</div>";
+      if (open) {
+        h += '<div class="body">';
+        if (t.status === "needs-info") {
+          h += '<div class="tkbox"><b>The project manager asks:</b><ul>' + t.questions.map(function (q) { return "<li>" + esc(q) + "</li>"; }).join("") + "</ul>" +
+            '<textarea data-answer="' + esc(t.id) + '" placeholder="Your answer">' + esc(kept[t.id] || "") + "</textarea>" +
+            '<div class="row" style="margin-top:8px"><button class="primary" data-act="answer" data-id="' + esc(t.id) + '">Send answer</button><span class="msg" data-msg="' + esc(t.id) + '"></span></div></div>';
+        }
+        if (t.status === "needs-approval") {
+          h += shipFor === t.id && shipHtml ? shipHtml :
+            '<div class="tkbox ship"><b>QA and the project manager signed this off.</b> Nothing has left the run yet.' +
+            '<div class="row" style="margin-top:8px"><button class="primary" data-act="preview" data-id="' + esc(t.id) + '">Approve and ship</button><button data-act="close" data-id="' + esc(t.id) + '">Throw it away</button><span class="msg" data-msg="' + esc(t.id) + '"></span></div></div>';
+        }
+        h += "<h4>" + esc(t.type.charAt(0).toUpperCase() + t.type.slice(1)) + (t.area ? " · " + esc(t.area) : "") + '</h4><div class="desc">' + esc(t.description) + "</div>" +
+          "<h4>Acceptance criteria</h4><ol>" + t.acceptance.map(function (a) { return "<li>" + esc(a) + "</li>"; }).join("") + "</ol>" +
+          (t.answers.length ? "<h4>Your answers</h4><ol>" + t.answers.map(function (a) { return "<li>" + esc(a) + "</li>"; }).join("") + "</ol>" : "") +
+          '<h4>History</h4><ul class="hist">' + t.history.slice().reverse().map(function (e) {
+            return "<li><time>" + esc(timeOf(e.at)) + "</time><span>" + esc(tkData.labels[e.status] || e.status) + "</span><span>" + esc(e.note) + "</span></li>";
+          }).join("") + "</ul>" +
+          '<div class="row" style="margin-top:10px">' +
+          (t.status === "failed" ? '<button data-act="retry" data-id="' + esc(t.id) + '">Try again</button>' : "") +
+          (t.status !== "closed" && t.status !== "shipped" && t.status !== "deployed" && t.status !== "needs-approval" ? '<button data-act="close" data-id="' + esc(t.id) + '">Close ticket</button>' : "") +
+          (t.run ? '<button data-act="run" data-id="' + esc(t.id) + '">See the work in the office</button>' : "") +
+          "</div></div>";
+      }
+      return h + "</div>";
+    }).join("");
+  }
+  function tkSay(id, text, good) { var el = document.querySelector('#tklist [data-msg="' + id + '"]'); if (el) { el.textContent = text || ""; el.className = "msg " + (good ? "good" : text ? "bad" : ""); } }
+  function tkPost(id, act, body) {
+    return api("POST", "/api/projects/" + current + "/tickets/" + id + "/" + act, body || {}).then(function () { tkSeen = ""; return Promise.all([loadTickets(), loadProjects()]); });
+  }
+  function tkPreview(id) {
+    tkSay(id, "Looking at what would go out...", true);
+    Promise.all([api("GET", "/api/projects/" + current + "/push"), api("GET", "/api/projects/" + current + "/deploy")]).then(function (r) {
+      var st = r[0], dp = r[1];
+      var canPush = st.remote && st.head && (!st.blocked || st.ahead === 0);
+      if (st.remote && !canPush) return tkSay(id, st.blocked + " Fix that, then approve again.");
+      var lines = "<b>Approving does this, in order:</b><ol>" +
+        "<li>Keeps the changes on <b>" + esc(st.branch || "your branch") + "</b>.</li>" +
+        (st.remote ? "<li>Pushes to <b>" + esc(st.remote.name + "/" + (st.branch || "")) + "</b> (" + esc(st.remote.url) + "), never forced" +
+          (st.ahead ? ", with the " + st.ahead + " commit" + (st.ahead === 1 ? "" : "s") + " already waiting" : "") + ".</li>" : "<li>There's no remote, so nothing is pushed.</li>") +
+        (dp.command ? '<li><label><input type="checkbox" id="tkdeploy" checked> Then deploys with</label><pre>' + esc(dp.command) + "</pre></li>" : "<li>No deploy command is set, so nothing is deployed.</li>") +
+        "</ol>";
+      var box = '<div class="tkbox ship" id="tkship" data-for="' + esc(id) + '" data-remote="' + esc(st.remote ? st.remote.name : "") + '" data-branch="' + esc(st.branch || "") +
+        '" data-head="' + esc(st.head || "") + '" data-command="' + esc(dp.command || "") + '">' + lines +
+        '<div class="row"><button class="primary" data-act="approve" data-id="' + esc(id) + '">Approve and ship</button><button data-act="cancelship" data-id="' + esc(id) + '">Cancel</button><span class="msg" data-msg="' + esc(id) + '"></span></div></div>';
+      var old = document.querySelector('#tklist [data-tk="' + id + '"] .ship');
+      if (old) old.outerHTML = box;
+    }).catch(function (e) { tkSay(id, e.message); });
+  }
+  $("tklist").addEventListener("click", function (e) {
+    var tg = e.target.closest("[data-toggle]");
+    if (tg && !e.target.closest("button")) { var tid = tg.getAttribute("data-toggle"); tkOpen = tkOpen === tid ? "" : tid; tkSeen = ""; paintTickets(); return; }
+    var b = e.target.closest("button[data-act]"); if (!b) return;
+    var id = b.getAttribute("data-id"), act = b.getAttribute("data-act");
+    tkOpen = id;
+    if (act === "preview") return tkPreview(id);
+    if (act === "cancelship") { var sb = $("tkship"); if (sb) sb.removeAttribute("id"); tkSeen = ""; paintTickets(); return; }
+    if (act === "run") { show("office"); return; }
+    var body = {};
+    if (act === "answer") {
+      var a = document.querySelector('#tklist textarea[data-answer="' + id + '"]');
+      body.answer = a ? a.value : "";
+      if (!body.answer.trim()) return tkSay(id, "Write your answer first.");
+    }
+    if (act === "approve") {
+      var box = $("tkship");
+      if (box.getAttribute("data-remote")) { body.remote = box.getAttribute("data-remote"); body.branch = box.getAttribute("data-branch"); body.head = box.getAttribute("data-head"); }
+      if (box.getAttribute("data-command") && $("tkdeploy") && $("tkdeploy").checked) body.deploy = box.getAttribute("data-command");
+    }
+    if (act === "close" && !confirm("Close " + id + "? Any changes it made are thrown away.")) return;
+    b.disabled = true;
+    tkSay(id, act === "approve" ? "Keeping, pushing and deploying..." : "", true);
+    tkPost(id, act, body).then(function () { var sb = $("tkship"); if (sb && act === "approve") sb.removeAttribute("id"); tkSeen = ""; paintTickets(); })
+      .catch(function (err) { b.disabled = false; tkSay(id, err.message); });
+  });
+  $("tkform").addEventListener("submit", function (e) {
+    e.preventDefault();
+    askToNotify();
+    var body = { title: $("tktitle").value, type: $("tktype").value, priority: $("tkpriority").value, area: $("tkarea").value, description: $("tkdesc").value, acceptance: $("tkacceptance").value };
+    $("tksubmit").disabled = true;
+    api("POST", "/api/projects/" + current + "/tickets", body).then(function (t) {
+      ["tktitle", "tkarea", "tkdesc", "tkacceptance"].forEach(function (k) { $(k).value = ""; });
+      $("tkpriority").value = "normal";
+      say("tkmsg", t.id + " is in. " + (t.status === "new" ? "It starts once the work before it is done." : "The project manager is on it."), true);
+      tkOpen = t.id; tkSeen = "";
+      return Promise.all([loadTickets(), loadProjects()]);
+    }).catch(function (err) { say("tkmsg", err.message); }).then(function () { $("tksubmit").disabled = false; });
+  });
+
   // Look every 4 seconds on any page, so the title and the sidebar say when something waits on you.
   setInterval(function () {
     if (!projects.length || firstrun) return;
-    loadProjects().then(function () { if (current && view === "office") refreshRuns(); }).catch(function () {});
+    loadProjects().then(function () { if (current && view === "office") refreshRuns(); if (current && view === "tickets") loadTickets(); }).catch(function () {});
   }, 4000);
 
   // ---- model picker: family, version and effort, or any model name under Other ----
@@ -1343,6 +1542,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     var qa = r.qa || { tests: true, start: null, url: null };
     $("qaTests").checked = qa.tests !== false; $("qaStart").value = qa.start || ""; $("qaUrl").value = qa.url || "";
     $("deploycmd").value = (r.deploy && r.deploy.command) || "";
+    $("autoship").checked = !!(r.tickets && r.tickets.autoShip);
     $("approvePlan").checked = r.approvePlan !== false;
     $("onlyPick").value = r.only || "both";
     var sv = r.saving || { on: false, runTokens: null };
@@ -1388,6 +1588,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     r.qa = r.qa || {}; r.qa.tests = $("qaTests").checked; r.qa.start = blank($("qaStart").value); r.qa.url = blank($("qaUrl").value);
     if (!!r.qa.start !== !!r.qa.url) return say("settingsmsg", "To check the app, give both the start command and the page address, or leave both empty.");
     r.deploy = r.deploy || {}; r.deploy.command = blank($("deploycmd").value);
+    r.tickets = r.tickets || {}; r.tickets.autoShip = $("autoship").checked;
     r.brain.vault = blank($("vault").value); r.brain.folder = $("folder").value.trim() || "AI Office";
     r.brain.memoryBudget = Number($("budget").value); r.brain.agentFiles = $("agentFiles").checked;
     r.approvePlan = $("approvePlan").checked;

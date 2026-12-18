@@ -210,6 +210,19 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
             return send(200, await engine.deploy(id, await readJson(req)));
           case "POST discard":
             return send(200, await engine.discard(id, String((await readJson(req)).run ?? "")));
+          case "GET tickets":
+            return send(200, await engine.tickets(id));
+          case "POST tickets":
+            return send(200, await engine.createTicket(id, await readJson(req)));
+          case "POST tickets/*": {
+            const t = /^(T-\d+)\/(answer|approve|close|retry)$/.exec(extra ?? "");
+            if (!t) return send(404, { error: "not found" });
+            const body = await readJson(req);
+            if (t[2] === "answer") return send(200, await engine.answerTicket(id, t[1]!, body.answer));
+            if (t[2] === "approve") return send(200, await engine.approveTicket(id, t[1]!, body));
+            if (t[2] === "close") return send(200, await engine.closeTicket(id, t[1]!));
+            return send(200, await engine.retryTicket(id, t[1]!));
+          }
           case "POST stop":
             await engine.project(id);
             return send(200, engine.stop(id));

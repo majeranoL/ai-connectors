@@ -427,7 +427,21 @@ After every build and every fix, ai-connectors runs your tests itself on the run
 - **Dependencies:** a run's branch is a fresh copy without `node_modules`, so QA links your project's `node_modules` into it. Nothing is installed, and the link is kept out of git.
 - **Turning it off:** untick it in Settings or run `ai-connectors qa off`. Reviewers still read the code.
 
-**Deploy** runs a command you set, like `npm run deploy` or `vercel --prod`, in your project folder. It only ever runs when you press Deploy in the app (next to Push to GitHub) or say yes to `ai-connectors deploy`. The card shows the command, the branch and the commit first, and warns about files that aren't committed and finished runs you haven't kept yet, because those aren't in the deploy. If the commit or the command changed after you looked, nothing runs. What it printed shows on the card, and the last 20 deploys are kept in `.ai-connectors/local/`, which is never committed.
+**Deploy** runs a command you set, like `npm run deploy` or `vercel --prod`, in your project folder. It runs when you press Deploy in the app (next to Push to GitHub), when you say yes to `ai-connectors deploy`, or when you approve a ticket, or autopilot ships one (see Tickets). The card shows the command, the branch and the commit first, and warns about files that aren't committed and finished runs you haven't kept yet, because those aren't in the deploy. If the commit or the command changed after you looked, nothing runs. What it printed shows on the card, and the last 20 deploys are kept in `.ai-connectors/local/`, which is never committed.
+
+## Tickets: the project manager runs the work
+
+Instead of typing a task into the chat, open **Tickets** and fill in a ticket: a title, a type (feature, bug, change or chore), a description, acceptance criteria (one per line), the affected area and a priority. A ticket without a real description or at least one acceptance criterion is turned back with what's missing, so the project manager always gets a proper write-up.
+
+Each ticket then walks the same path, and its status shows on the ticket, in the sidebar and in a notice when you're away:
+
+1. **New:** it waits its turn. Tickets run one at a time, critical first, then high, normal and low, oldest first.
+2. **Planning:** the planner, acting as project manager, plans it. If the ticket leaves out something the plan needs, the PM lists its questions and the ticket goes to **Needs info**. Your answer goes to the PM, who plans again. After three rounds of questions it plans with what it has.
+3. **Planned, In progress, In QA, PM review:** the team builds it on its own branch, QA runs your tests, and the reviewers sign off for the PM by checking every acceptance criterion. An unmet criterion goes back to the builders as a blocking finding. This adds no extra AI steps, so a ticket costs about what the same task costs in the chat.
+4. **Needs your approval:** with autopilot shipping off (the default), every signed-off ticket stops here. Approve and ship shows what happens first: it keeps the changes, pushes them (never forced) and runs your deploy command if you leave it ticked. Throw it away discards the changes.
+5. **Shipped or Deployed:** kept and pushed, and deployed if a deploy command is set. **Failed** says why, with Try again.
+
+**Autopilot shipping** is a switch in Settings, under Tests and deploy (`tickets: { autoShip: true }` in the recipe). With it on, a ticket that isn't critical is kept, pushed and deployed on its own once QA and the PM sign it off. **Critical tickets always wait for you.** While a ticket waits for your approval, the next one waits too, so nothing is built on a branch that's about to change. Tickets are kept in `.ai-connectors/local/tickets/`, which is never committed.
 
 ## Saving tokens
 
@@ -501,7 +515,7 @@ Drag to turn the room, scroll or use the buttons to zoom, and choose Reset view 
 
 This is version 0.1. What is solid:
 
-- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, helper agents and split builds, the brain and the office, shared memory and quick asks, the app's local server, the one-AI chat, and starting the agents on Windows, team roles, backups and chat by role, Stop, memory search, history and undo, the first-run check and the npm package, plan approval and keeping or throwing away a run's changes, skills and what each member does, job titles and the software team preset, token saving and run budgets, using only Claude or only Codex, QA running the tests and the app check after each build, deploy on your press, commit messages and pushing to GitHub, the office's clickable desks, notices, walks to the brain and replay, the bar of things that wait on you, notices when you're away, and keep and push in one press, covered by 285 tests that run on Windows and Linux, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
+- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, helper agents and split builds, the brain and the office, shared memory and quick asks, the app's local server, the one-AI chat, and starting the agents on Windows, team roles, backups and chat by role, Stop, memory search, history and undo, the first-run check and the npm package, plan approval and keeping or throwing away a run's changes, skills and what each member does, job titles and the software team preset, token saving and run budgets, using only Claude or only Codex, QA running the tests and the app check after each build, deploy on your press, commit messages and pushing to GitHub, the office's clickable desks, notices, walks to the brain and replay, the bar of things that wait on you, notices when you're away, keep and push in one press, and tickets run by the project manager with autopilot shipping, covered by 292 tests that run on Windows and Linux, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
 
 What to know:
 
