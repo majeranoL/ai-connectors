@@ -131,10 +131,17 @@ describe("tickets in the app", () => {
     const office = await officeApi(new RunStore(dir), `api/runs/${now.run}`);
     expect((office.body as { ticket: unknown }).ticket).toMatchObject({ id: "T-1", status: "needs-approval", label: "Needs your approval" });
     expect(OFFICE_PAGE).toContain('id="ticket"');
+    // Its notice points to the Tickets page, not to Keep in the chat.
+    expect((office.body as { waiting: unknown }).waiting).toMatchObject({ kind: "ticket", ticket: "approval" });
+    expect(OFFICE_PAGE).toContain("on the Tickets page");
+    const runs = (await officeApi(new RunStore(dir), "api/runs")).body as Array<{ id: string; ticket: string | null }>;
+    expect(runs.find((r) => r.id === now.run)!.ticket).toBe("T-1");
+    expect(APP_PAGE).toContain("!(last && last.ticket)");
     const done = await engine.approveTicket(id, t.id, {});
     expect(done.status).toBe("shipped");
     expect(done.history.at(-1)!.note).toMatch(/You approved it\. Kept on main\. There's no remote to push to\. No deploy command is set\./);
     expect(readFileSync(join(dir, "notes.txt"), "utf8").trim()).toBe("notes");
+    expect(((await officeApi(new RunStore(dir), `api/runs/${now.run}`)).body as { waiting: unknown }).waiting).toBeNull();
   });
 
   it("ships a signed-off ticket on its own with autopilot on, but holds a critical one for you", async () => {

@@ -927,11 +927,12 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (!current) return;
     api("GET", "/p/" + current + "/office/api/runs").then(function (runs) {
       var p = proj(), last = runs[0];
-      var idle = !(p && p.running);
+      // A ticket's run is answered on the Tickets page, not with the chat's plan or Keep card.
+      var idle = !(p && p.running) && !(last && last.ticket);
       var waiting = last && last.status === "paused" && last.plans && last.plans.length && idle ? last : null;
       var approving = last && last.status === "paused" && last.approval && idle ? last : null;
       var ready = last && last.status === "done" && last.branch && !last.changes && idle ? last : null;
-      $("resume").hidden = !!waiting || !!approving || !last || last.status === "done" || last.status === "running" || !idle;
+      $("resume").hidden = !!waiting || !!approving || !last || last.status === "done" || last.status === "running" || !idle || !!last.ticket;
       renderPlans(waiting);
       renderReview(approving, ready);
       ["fl-1", "fl-2", "fl-3", "fl-4"].forEach(function (k, i) { $(k).classList.toggle("on", i === (approving ? 1 : ready ? 2 : !$("pushcard").hidden ? 3 : 0)); });

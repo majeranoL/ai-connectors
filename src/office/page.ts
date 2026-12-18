@@ -644,7 +644,7 @@ ${OFFICE_SCENE}
       else ["claude", "codex"].forEach(function (a) { if (!git && s.recipe.agents[a] && s.recipe.agents[a].git) git = a; });
       return git || holder || "claude";
     }
-    var want = w.kind === "keep" ? "build" : "plan";
+    var want = w.kind === "keep" || (w.kind === "ticket" && w.ticket === "approval") ? "build" : "plan";
     for (var i = events.length - 1; i >= 0; i--) {
       var e = events[i];
       if (e.type === "step.finished" && e.role !== "review" && e.lead !== false && kindOf(s, e.phase) === want) return seatOf(e);
@@ -662,7 +662,9 @@ ${OFFICE_SCENE}
     document.title = (w ? "(1) " : "") + baseTitle;
     if (!w) return;
     $("askText").textContent = w.text;
-    $("askWhere").textContent = (inApp ? WHERE_APP : WHERE_CLI)[w.kind] || "";
+    $("askWhere").textContent = w.kind === "ticket"
+      ? (w.ticket === "info" ? "Answer the questions" : "Approve it or throw it away") + (inApp ? " on the Tickets page, next to Office above." : " on the Tickets page in the ai-connectors app.")
+      : (inApp ? WHERE_APP : WHERE_CLI)[w.kind] || "";
     $("askShow").hidden = !askId;
   }
 

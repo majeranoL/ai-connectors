@@ -36,10 +36,22 @@ async function ticketFor(repoDir: string, run: string): Promise<{ id: string; ti
   return { id: t.id, title: t.title, status: t.status, label: STATUS_LABEL[t.status], note: t.history[t.history.length - 1]?.note ?? "" };
 }
 
+/**
+ * A ticket's run waits on you only where the ticket does. Its plan is approved and its changes are
+ * kept by the ticket's own flow, so the office points you to the Tickets page, not to Keep in the chat.
+ */
+function ticketWaiting(t: { id: string; status: string }): Waiting | null {
+  if (t.status === "needs-info") return { kind: "ticket", ticket: "info", text: `${t.id} needs info: the project manager has questions before the team starts.` };
+  if (t.status === "needs-approval") return { kind: "ticket", ticket: "approval", text: `${t.id} needs your approval: QA and the project manager signed it off. Nothing has left the run yet.` };
+  return null;
+}
+
 /** What a run waits on you for, if anything. Only ever read: answering happens in the app or the CLI. */
 export interface Waiting {
-  kind: "plan" | "pick" | "keep" | "push";
+  kind: "plan" | "pick" | "keep" | "push" | "ticket";
   text: string;
+  /** For a ticket's run: whether the PM waits on your answers or the work on your approval. */
+  ticket?: "info" | "approval";
 }
 
 const PUSH_TTL = 15_000;
@@ -74,14 +86,20 @@ export async function waitingOn(r: RunState, repoDir: string): Promise<Waiting |
  * Shared by the standalone office and the desktop app.
  */
 export async function officeApi(store: RunStore, path: string): Promise<{ code: number; body: unknown }> {
-  if (path === "api/runs") return { code: 200, body: (await store.list()).map(summary) };
+  if (path === "api/runs") {
+    // A ticket's run is answered on the Tickets page, so the app's chat doesn't offer its plan or Keep card.
+    const tickets = await new TicketStore(store.repoDir).list().catch(() => []);
+    const owner = new Map(tickets.filter((t) => t.run).map((t) => [t.run!, t.id]));
+    return { code: 200, body: (await store.list()).map((r) => ({ ...summary(r), ticket: owner.get(r.id) ?? null })) };
+  }
   const m = /^api\/runs\/([^/]+)$/.exec(path);
   if (m?.[1]) {
     const id = decodeURIComponent(m[1]);
     if (!RUN_ID.test(id)) return { code: 400, body: { error: "bad run id" } };
     const state = await store.load(id);
     const events = await store.events(id);
-    return { code: 200, body: { state, events: events.slice(-400), usage: usageForRun(state), waiting: await waitingOn(state, store.repoDir), ticket: await ticketFor(store.repoDir, id) } };
+    const ticket = await ticketFor(store.repoDir, id);
+    return { code: 200, body: { state, events: events.slice(-400), usage: usageForRun(state), waiting: ticket ? ticketWaiting(ticket) : await waitingOn(state, store.repoDir), ticket } };
   }
   return { code: 404, body: { error: "not found" } };
 }
