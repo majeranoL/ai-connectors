@@ -7,6 +7,9 @@ import { initCommand } from "../src/cli/commands.js";
 import { loadRecipe, recipeToYaml, RECIPE_FILE } from "../src/core/recipe.js";
 import { checkTicket, nextUp, ticketTask, TicketStore, type Ticket } from "../src/core/tickets.js";
 import { startApp, type AppServer } from "../src/desktop/server.js";
+import { officeApi } from "../src/office/server.js";
+import { OFFICE_PAGE } from "../src/office/page.js";
+import { RunStore } from "../src/core/store.js";
 import { APP_PAGE } from "../src/desktop/ui.js";
 import { FakeAgent, ok, review, tempDir, tempGitRepo, work } from "./helpers.js";
 
@@ -124,6 +127,10 @@ describe("tickets in the app", () => {
     listed = (await engine.projects()).find((p) => p.id === id)!;
     expect(listed.tickets?.waiting).toBe(1);
 
+    // The office shows the ticket and where it stands next to its run.
+    const office = await officeApi(new RunStore(dir), `api/runs/${now.run}`);
+    expect((office.body as { ticket: unknown }).ticket).toMatchObject({ id: "T-1", status: "needs-approval", label: "Needs your approval" });
+    expect(OFFICE_PAGE).toContain('id="ticket"');
     const done = await engine.approveTicket(id, t.id, {});
     expect(done.status).toBe("shipped");
     expect(done.history.at(-1)!.note).toMatch(/You approved it\. Kept on main\. There's no remote to push to\. No deploy command is set\./);

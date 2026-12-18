@@ -3,6 +3,7 @@ import { RunStore, type RunState } from "../core/store.js";
 import { usageForRun } from "../core/usage.js";
 import { pushStatus } from "../core/gitops.js";
 import { OFFICE_PAGE } from "./page.js";
+import { STATUS_LABEL, TicketStore } from "../core/tickets.js";
 
 const RUN_ID = /^[A-Za-z0-9._-]+$/;
 
@@ -26,6 +27,13 @@ function summary(r: RunState) {
     changes: r.changes ?? null,
     plans: r.plans ? r.plans.map((p) => ({ name: p.name, summary: p.report.summary, plan: p.report.plan ?? "" })) : null,
   };
+}
+
+/** The ticket a run works on, if it has one, with where it stands now. */
+async function ticketFor(repoDir: string, run: string): Promise<{ id: string; title: string; status: string; label: string; note: string } | null> {
+  const t = (await new TicketStore(repoDir).list().catch(() => [])).find((x) => x.run === run);
+  if (!t) return null;
+  return { id: t.id, title: t.title, status: t.status, label: STATUS_LABEL[t.status], note: t.history[t.history.length - 1]?.note ?? "" };
 }
 
 /** What a run waits on you for, if anything. Only ever read: answering happens in the app or the CLI. */
@@ -73,7 +81,7 @@ export async function officeApi(store: RunStore, path: string): Promise<{ code: 
     if (!RUN_ID.test(id)) return { code: 400, body: { error: "bad run id" } };
     const state = await store.load(id);
     const events = await store.events(id);
-    return { code: 200, body: { state, events: events.slice(-400), usage: usageForRun(state), waiting: await waitingOn(state, store.repoDir) } };
+    return { code: 200, body: { state, events: events.slice(-400), usage: usageForRun(state), waiting: await waitingOn(state, store.repoDir), ticket: await ticketFor(store.repoDir, id) } };
   }
   return { code: 404, body: { error: "not found" } };
 }

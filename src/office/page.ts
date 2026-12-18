@@ -25,6 +25,8 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   header .task { color: var(--muted); flex: 1; min-width: 200px; }
   select { font: inherit; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); max-width: 340px; }
   .pill { padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .4px; border: 1px solid currentColor; }
+  .tkpill { padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: #173a52; color: #9fd0ff; white-space: nowrap; }
+  .tkpill.ask { background: var(--warn); color: #1d1405; } .tkpill.ok { background: #14432a; color: #8ff0b4; } .tkpill.bad { background: #4a1d1d; color: #ffb0b0; } .tkpill.off { background: transparent; color: var(--muted); border: 1px solid var(--line); }
   .pill.running { color: var(--codex); } .pill.done { color: var(--ok); } .pill.stopped, .pill.paused { color: var(--warn); } .pill.failed { color: var(--bad); }
   main { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 16px; padding: 16px 20px; }
   @media (max-width: 980px) { main { grid-template-columns: 1fr; } }
@@ -192,6 +194,7 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   <h1>AI Office</h1>
   <span class="task" id="task">Waiting for a run…</span>
   <span class="pill" id="status" hidden></span>
+  <span class="tkpill" id="ticket" hidden></span>
   <select id="runs" aria-label="Run"></select>
 </header>
 <div id="app" class="empty">No runs yet. Start one with <code>ai-connectors run "your task"</code>.</div>
@@ -511,7 +514,14 @@ ${OFFICE_SCENE}
     mount();
     setTeam(s.recipe.team);
     annotate(events);
-    $("task").textContent = s.task;
+    // A ticket's task holds the whole write-up; its first line is the ticket's number and title.
+    $("task").textContent = String(s.task).split("\n")[0]; $("task").title = s.task;
+    var tk = $("ticket"), t = data.ticket;
+    tk.hidden = !t;
+    if (t) {
+      var tone = { "needs-info": "ask", "needs-approval": "ask", shipped: "ok", deployed: "ok", failed: "bad", closed: "off" }[t.status] || "";
+      tk.className = "tkpill " + tone; tk.textContent = t.id + " · " + t.label; tk.title = t.note;
+    }
     var pill = $("status");
     pill.hidden = false; pill.className = "pill " + s.status; pill.textContent = s.status;
 
@@ -843,7 +853,7 @@ ${OFFICE_SCENE}
       var sel = $("runs");
       var current = selected || (runs[0] && runs[0].id);
       sel.innerHTML = runs.map(function (r) {
-        return '<option value="' + esc(r.id) + '"' + (r.id === current ? " selected" : "") + ">" + esc(r.task) + " (" + esc(r.status) + ")</option>";
+        return '<option value="' + esc(r.id) + '"' + (r.id === current ? " selected" : "") + ">" + esc(String(r.task).split("\n")[0]) + " (" + esc(r.status) + ")</option>";
       }).join("");
       return current;
     });
@@ -854,7 +864,7 @@ ${OFFICE_SCENE}
     if (mounted) return;
     mount();
     scene.update({ agents: { claude: { state: "waiting", say: "Waiting for a task" }, codex: { state: "waiting", say: "Waiting for a task" } }, phases: [] });
-    $("task").textContent = "No runs yet";
+    $("task").textContent = "No runs yet"; $("ticket").hidden = true;
     $("phaseTitle").textContent = "Nothing running";
     $("next").innerHTML = inApp ? "Ask in the chat to start a task. You can design the office while you wait." :
       "Start a run with <code>ai-connectors run \"your task\"</code>. You can design the office while you wait.";
