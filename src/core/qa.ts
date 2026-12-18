@@ -90,8 +90,13 @@ export function runCommand(command: string, cwd: string, timeoutMs: number, env:
       done = true;
       clearTimeout(timer);
       if (error) out += `\n${error.message}`;
-      // 127 is "command not found" in a POSIX shell, 9009 the same in cmd.exe.
-      const missing = !!error || code === 127 || code === 9009;
+      // 127 is "command not found" in a POSIX shell. cmd.exe gives 9009 in some
+      // cases and plain 1 in others, so its message is checked too.
+      const missing =
+        !!error ||
+        code === 127 ||
+        code === 9009 ||
+        (process.platform === "win32" && code === 1 && /is not recognized as an internal or external command/i.test(out));
       resolve({
         command,
         code,
