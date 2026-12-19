@@ -116,14 +116,18 @@ export function describeEvent(e: RunEvent): string | null {
 
 export function describeRun(s: RunState): string {
   const phase = s.recipe.phases[s.phaseIndex];
+  const views = usageForRun(s);
+  const billing = new Map(views.map((v) => [v.agent, v.billing]));
   const lines = [
     `${s.id}`,
     `  task:    ${s.task}`,
     `  status:  ${s.status}${s.reason ? ` (${s.reason})` : ""}`,
     `  phase:   ${phase ? `${phase.name}, ${s.stage}${s.round ? `, round ${s.round}/${phase.maxRounds}` : ""}` : "all done"}`,
-    `  steps:   ${s.step} (Claude ${s.cost.claude.steps}, Codex ${s.cost.codex.steps})`,
-    `  cost:    Claude $${s.cost.claude.usd.toFixed(2)}, Codex ${s.cost.codex.tokens.toLocaleString("en-US")} tokens`,
+    `  steps:   ${s.step} (${views.map((v) => `${v.name} ${v.steps}`).join(", ")})`,
   ];
+  // Cost is only shown for members on a paid API key. On a Claude or ChatGPT plan, usage is a share of the plan.
+  const paid = views.filter((v) => v.billing === "api");
+  if (paid.length) lines.push(`  cost:    ${paid.map((v) => `${v.name} $${v.usd.toFixed(2)}`).join(", ")} (paid API key${paid.length === 1 ? "" : "s"})`);
   lines.push(`  models:  ${deskList(s.recipe).map((d) => `${d.label} ${modelLabel(d.agent, d.model)}`).join("; ")}`);
   const desks = Object.entries(s.workerCost ?? {}).filter(([k]) => !k.endsWith("#1"));
   if (desks.length || (s.recipe.team && Object.keys(s.workerCost ?? {}).length)) {
@@ -131,12 +135,12 @@ export function describeRun(s: RunState): string {
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([k, c]) => {
         const [agent, w] = k.split("#") as [AgentName, string];
-        const spent = agent === "claude" ? `$${c.usd.toFixed(2)}` : `${c.tokens.toLocaleString("en-US")} tokens`;
+        const spent = billing.get(agent) === "api" ? `$${c.usd.toFixed(2)}` : `${c.tokens.toLocaleString("en-US")} tokens`;
         return `${deskName(s.recipe, agent, Number(w))} ${c.steps} step${c.steps === 1 ? "" : "s"}, ${spent}`;
       });
     lines.push(`  desks:   ${share.join("; ")}`);
   }
-  for (const v of usageForRun(s)) {
+  for (const v of views) {
     lines.push(`  usage:   ${v.percent !== null ? `${usageBar(v.percent)} ` : ""}${describeUsage(v)}`);
   }
   if (s.worktree) lines.push(`  branch:  ${s.worktree.branch} (${s.worktree.path})`);
@@ -487,7 +491,11 @@ export async function usageCommand(cwd: string, print: Print): Promise<void> {
   const settings = usageSettings(recipe);
   for (const agent of agentsUsed(recipe)) {
     const reading = readings[agent];
-    const view = computeUsage(agent, reading, undefined, undefined, settings);
+    const view = computeUsage(agent, reading, undefined, recipe.agents[agent], settings, new Date(), recipe.providers);
+    if (view.billing !== "plan") {
+      print(`${NAME[agent]}: ${view.billing === "api" ? "runs on a paid API key, so it has no plan limit; ai-connectors status shows what a run cost" : "runs on this computer, so there's nothing to pay"}.`);
+      continue;
+    }
     if (view.percent === null) {
       print(`${NAME[agent]}: no plan limits reported yet.${reading ? " The last reading has expired, so its windows have reset." : ""}`);
       continue;

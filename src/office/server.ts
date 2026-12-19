@@ -1,6 +1,8 @@
 import { createServer, type Server } from "node:http";
-import { RunStore, type RunState } from "../core/store.js";
-import { usageForRun } from "../core/usage.js";
+import { join } from "node:path";
+import { defaultRecipe, loadRecipe } from "../core/recipe.js";
+import { RunStore, STATE_DIR, type RunState } from "../core/store.js";
+import { usageForRun, UsageStore, type UsageView } from "../core/usage.js";
 import { pushStatus } from "../core/gitops.js";
 import { OFFICE_PAGE } from "./page.js";
 import { STATUS_LABEL, TicketStore } from "../core/tickets.js";
@@ -82,7 +84,18 @@ export async function waitingOn(r: RunState, repoDir: string): Promise<Waiting |
 }
 
 /**
- * Answers the office's read-only API (api/runs and api/runs/<id>) for one repo.
+ * Plan usage for the project's members before any run: what each CLI last reported about its plan,
+ * kept in .ai-connectors/usage.json, since plan limits belong to the account, not to one run.
+ * Members on a paid API key show here too, with nothing spent yet.
+ */
+export async function accountUsage(repoDir: string, now = new Date()): Promise<UsageView[]> {
+  const recipe = await loadRecipe(repoDir).catch(() => defaultRecipe());
+  const limits = await new UsageStore(join(repoDir, STATE_DIR)).load();
+  return usageForRun({ recipe, cost: {} as RunState["cost"], limits }, now);
+}
+
+/**
+ * Answers the office's read-only API (api/runs, api/runs/<id> and api/usage) for one repo.
  * Shared by the standalone office and the desktop app.
  */
 export async function officeApi(store: RunStore, path: string): Promise<{ code: number; body: unknown }> {
@@ -92,6 +105,7 @@ export async function officeApi(store: RunStore, path: string): Promise<{ code: 
     const owner = new Map(tickets.filter((t) => t.run).map((t) => [t.run!, t.id]));
     return { code: 200, body: (await store.list()).map((r) => ({ ...summary(r), ticket: owner.get(r.id) ?? null })) };
   }
+  if (path === "api/usage") return { code: 200, body: await accountUsage(store.repoDir) };
   const m = /^api\/runs\/([^/]+)$/.exec(path);
   if (m?.[1]) {
     const id = decodeURIComponent(m[1]);

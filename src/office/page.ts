@@ -159,6 +159,7 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   .meter.warn .fill { background: var(--warn); } .meter.high .fill { background: var(--bad); }
   .meter.warn .pct { color: var(--warn); } .meter.high .pct { color: var(--bad); }
   .meter .what, .meter .note { font-size: 12px; color: var(--muted); }
+  .meter .pct.usd { color: var(--ink); }
   .basis { font-size: 11px; padding: 0 6px; border-radius: 5px; border: 1px solid var(--line); color: var(--muted); }
   code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
   /* A bigger office: the room takes the whole window. */
@@ -261,8 +262,8 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
         <div class="reason" id="reason" hidden></div>
         <div class="stats">
           <div class="stat"><b id="steps">0</b><span>steps</span></div>
-          <div class="stat"><b id="cost-claude">$0.00</b><span>Claude cost</span></div>
-          <div class="stat" id="tok-codex-box"><b id="tok-codex">0</b><span>Codex tokens</span></div>
+          <div class="stat" id="plan-box"><b id="plan-used">&ndash;</b><span id="plan-what">of your plan used</span></div>
+          <div class="stat" id="cost-box" hidden><b id="api-cost">$0.00</b><span id="cost-what">API cost</span></div>
         </div>
       </div>
       <div class="card">
@@ -604,7 +605,8 @@ ${OFFICE_SCENE}
       var role = null, title = null, own = w === 1 ? cfg : null;
       if (s.recipe.team) { model = teamDesks[id] ? teamDesks[id].model : null; role = rolesOf(teamDesks[id], s.recipe.team); own = teamDesks[id] || null; title = own && own.title ? own.title : null; }
       return { name: label(a, w), state: state, doing: doing, say: say, model: prettyModel(a, model), role: role, title: title,
-        skills: own && own.skills ? own.skills : [], about: own && own.about ? own.about : null, git: !!(own && own.git), percent: u && u.percent != null ? u.percent : null, level: u ? u.level : "unknown" };
+        skills: own && own.skills ? own.skills : [], about: own && own.about ? own.about : null, git: !!(own && own.git), percent: u && u.percent != null ? u.percent : null, level: u ? u.level : "unknown",
+        tool: u && u.tool ? u.tool : toolOf(a, s.recipe), billing: u && u.billing ? u.billing : (a === "claude" || a === "codex" ? "plan" : "api"), usd: u ? u.usd || 0 : 0 };
     }
     // One desk per team member (or per helper without a team). An AI the project doesn't use keeps an empty desk.
     var used = usedAgents(s.recipe);
@@ -644,10 +646,8 @@ ${OFFICE_SCENE}
     var reason = $("reason");
     reason.hidden = !s.reason; reason.textContent = s.reason || "";
     $("steps").textContent = s.step;
-    $("cost-claude").textContent = "$" + (s.cost.claude.usd || 0).toFixed(2);
-    $("tok-codex").textContent = (s.cost.codex.tokens || 0).toLocaleString();
-    $("tok-codex-box").style.display = usedAgents(s.recipe).indexOf("codex") < 0 ? "none" : "";
 
+    renderStats(data.usage || [], true);
     renderUsage(data.usage || []);
     $("feed").innerHTML = events.slice().reverse().map(feedItem).filter(Boolean).join("");
     syncCompact();
@@ -717,7 +717,7 @@ ${OFFICE_SCENE}
   function deskIds() { return view ? Object.keys(view.agents) : []; }
   function renderDesks() {
     $("desks").innerHTML = deskIds().map(function (id) {
-      var st = view.agents[id], pct = st.percent == null ? "" : " · " + Math.round(st.percent) + "%";
+      var st = view.agents[id], pct = st.percent != null ? " · " + Math.round(st.percent) + "%" : st.billing === "api" && st.usd ? " · $" + st.usd.toFixed(2) : "";
       return '<li tabindex="0" role="button" data-id="' + esc(id) + '"' + (id === deskId ? ' aria-current="true"' : "") + ">" +
         '<span class="dot ' + esc(id === askId ? "ask" : st.state) + '"></span>' +
         '<span class="nm who ' + esc(id.split("#")[0]) + '">' + esc(st.name) + (st.title && st.title.toLowerCase() !== st.name.toLowerCase() ? '<span class="tt"> · ' + esc(st.title) + "</span>" : "") + "</span>" +
@@ -747,7 +747,7 @@ ${OFFICE_SCENE}
     if (o && s.status === "running") now = "Step " + o.step + ": " + (o.part ? "building " + o.part : roleWord(o.role, kindOf(s, o.phase) || "build")) + " in " + o.phase + (o.round ? ", review round " + o.round : "") + " · since " + timeOf(o.at);
     var html = '<h3><span class="who ' + esc(a) + '">' + esc(st.name) + "</span>" +
       '<button type="button" class="btn x" data-act="close" aria-label="Close">&times;</button></h3>' +
-      '<div class="sub">' + esc([a === "claude" ? "Claude Code" : "Codex", st.model, st.percent == null ? null : Math.round(st.percent) + "% of usage"].filter(Boolean).join(" · ")) + "</div>" +
+      '<div class="sub">' + esc([st.tool, st.model, usageWords(st)].filter(Boolean).join(" · ")) + "</div>" +
       (deskId === askId && d.waiting ? '<div class="ask">' + esc(d.waiting.text) + "</div>" : "") +
       "<h4>Now</h4><div class=\"now\">" + esc(now) + "</div>";
     if (st.title || st.role || st.git) html += "<h4>Job</h4><div class=\"now\">" + esc([st.title, st.role, st.git ? "handles git (writes the commit message when you keep changes)" : null].filter(Boolean).join("; ")) + "</div>";
@@ -838,21 +838,72 @@ ${OFFICE_SCENE}
     if (w.name === "seven_day" || w.windowMinutes === 10080) return "weekly limit";
     return String(w.name).replace(/_/g, " ") + " limit";
   }
-  var BASIS = { plan: "plan limit", budget: "your budget", none: "no limit data" };
-  function renderUsage(views) {
+  // What runs an agent, when the server didn't say: "Claude Code", "Codex", or the provider's name.
+  function toolOf(a, r) {
+    if (a === "claude") return "Claude Code";
+    if (a === "codex") return "Codex";
+    var c = ((r && r.agents) || {})[a] || {};
+    return c.provider ? String(c.provider).charAt(0).toUpperCase() + String(c.provider).slice(1) : a;
+  }
+  // A desk's usage in a few words: its share of the plan, or what a paid API key cost.
+  function usageWords(st) {
+    if (st.percent != null) return Math.round(st.percent) + "% of " + (st.billing === "plan" ? "plan" : "budget") + " used";
+    if (st.billing === "api") return "$" + (st.usd || 0).toFixed(2) + " this run";
+    if (st.billing === "local") return "runs on this computer";
+    return null;
+  }
+  function nameOf(v) { return v.name || label(v.agent); }
+  function isPlan(v) { return (v.billing || (v.agent === "claude" || v.agent === "codex" ? "plan" : "api")) === "plan"; }
+  // Members on a Claude or ChatGPT plan show how much of the plan is used; cost is only for members on a paid API key.
+  function renderStats(views, inRun) {
+    var plan = views.filter(isPlan), paid = views.filter(function (v) { return v.billing === "api"; });
+    var known = plan.filter(function (v) { return v.percent != null; }).sort(function (a, b) { return b.percent - a.percent; });
+    $("plan-box").hidden = !plan.length;
+    if (known[0]) {
+      var top = known[0];
+      $("plan-used").textContent = Math.round(top.percent) + "%";
+      $("plan-what").textContent = nameOf(top) + " · " + (top.basis === "plan" ? top.label : "your budget") + " used";
+    } else {
+      $("plan-used").textContent = "\u2013";
+      $("plan-what").textContent = "plan use not reported yet";
+    }
+    $("cost-box").hidden = !(inRun && paid.length);
+    var usd = paid.reduce(function (n, v) { return n + (v.usd || 0); }, 0);
+    $("api-cost").textContent = "$" + usd.toFixed(2);
+    $("cost-what").textContent = "API cost · " + paid.map(nameOf).join(", ");
+  }
+  var BASIS = { plan: "plan limit", budget: "your budget", cost: "paid API key", none: "no limit data" };
+  function renderUsage(views, empty) {
+    if (!views.length) { $("usage").innerHTML = '<div class="note">' + esc(empty || "") + "</div>"; return; }
     $("usage").innerHTML = views.map(function (v) {
       var pct = v.percent == null ? null : Math.round(v.percent * 10) / 10;
-      var what;
-      if (pct == null) what = "No percentage yet";
-      else if (v.basis === "plan") what = "of the " + v.label + " used" + (v.resetsAt ? " · resets " + timeOf(v.resetsAt) : "");
-      else what = "of " + v.label + " used";
-      var others = (v.windows || []).slice(1).map(function (w) { return Math.round(w.usedPercent) + "% of the " + windowName(w); }).join(" · ");
-      var spent = (v.tokens || 0).toLocaleString() + " tokens this run" + (v.agent === "claude" ? " · $" + (v.usd || 0).toFixed(2) : "");
-      return '<div class="meter ' + esc(v.level) + '">' +
-        '<div class="top"><span class="who ' + esc(v.agent) + '"><b>' + esc(label(v.agent)) + '</b> <span class="basis">' + esc(BASIS[v.basis] || v.basis) + "</span></span>" +
-        '<span class="pct">' + (pct == null ? "–" : esc(pct) + "%") + "</span></div>" +
-        '<div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + (pct == null ? 0 : esc(pct)) + '"><div class="fill" style="width:' + (pct == null ? 0 : Math.min(100, pct)) + '%"></div></div>' +
-        '<div class="what">' + esc(what) + (others ? " · " + esc(others) : "") + " · " + esc(spent) + "</div>" +
+      var tokens = (v.tokens || 0).toLocaleString() + " tokens";
+      var badge, big, what;
+      if (v.billing === "api" && v.basis !== "budget") {
+        badge = "paid API key";
+        big = "$" + (v.usd || 0).toFixed(2);
+        what = v.steps ? "this run · " + tokens : "Shows what this member costs once it works in a run.";
+      } else if (v.billing === "local") {
+        badge = "on this computer";
+        big = null;
+        what = "Nothing to pay" + (v.steps ? " · " + tokens + " this run" : "");
+      } else {
+        badge = v.basis === "plan" ? (v.plan || "plan") : BASIS[v.basis] || v.basis;
+        big = pct == null ? null : pct + "%";
+        if (pct == null) what = "No percentage yet";
+        else if (v.basis === "plan") what = "of the " + v.label + " used" + (v.resetsAt ? " · resets " + timeOf(v.resetsAt) : "");
+        else what = "of " + v.label + " used" + (v.billing === "api" ? " · $" + (v.usd || 0).toFixed(2) + " this run" : "");
+        var others = (v.windows || []).slice(1).map(function (w) { return Math.round(w.usedPercent) + "% of the " + windowName(w); }).join(" · ");
+        if (others) what += " · " + others;
+      }
+      // A bar only means something against a limit: the plan's, or a budget you set.
+      var byCost = v.billing === "api" && v.basis !== "budget";
+      var bar = !byCost && v.billing !== "local";
+      return '<div class="meter ' + esc(byCost ? "ok" : v.level) + '">' +
+        '<div class="top"><span class="who ' + esc(v.agent) + '"><b>' + esc(nameOf(v)) + '</b> <span class="basis">' + esc(badge) + "</span></span>" +
+        '<span class="pct' + (byCost ? " usd" : "") + '">' + (big == null ? "\u2013" : esc(big)) + "</span></div>" +
+        (bar ? '<div class="bar" role="progressbar" aria-label="' + esc(nameOf(v) + " usage") + '" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + (pct == null ? 0 : esc(pct)) + '"><div class="fill" style="width:' + (pct == null ? 0 : Math.min(100, pct)) + '%"></div></div>' : "") +
+        '<div class="what">' + esc(what) + "</div>" +
         (v.note ? '<div class="note">' + esc(v.note) + "</div>" : "") +
         "</div>";
     }).join("");
@@ -914,6 +965,15 @@ ${OFFICE_SCENE}
     $("phaseTitle").textContent = "Nothing running";
     $("next").innerHTML = inApp ? "Ask in the chat to start a task. You can design the office while you wait." :
       "Start a run with <code>ai-connectors run \"your task\"</code>. You can design the office while you wait.";
+    refreshAccountUsage();
+  }
+  // Plan limits belong to the account, so the panel shows the last reading even before this project's first run.
+  function refreshAccountUsage() {
+    fetch("api/usage").then(function (r) { return r.ok ? r.json() : null; }).then(function (views) {
+      if (!views || latest) return;
+      renderStats(views, false);
+      renderUsage(views, "Usage shows here once the team has worked.");
+    }).catch(function () {});
   }
   function tick() {
     refreshList().then(function (id) {
