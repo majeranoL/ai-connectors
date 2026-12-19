@@ -20,7 +20,7 @@ import { PROVIDER_PRESETS, resolveProvider } from "../core/providers.js";
 import { describeEstimate, estimateRun, fitOrder, formatTokens, lean, LEAN, parseTokens, quickByDefault, tokensPerStep } from "../core/saving.js";
 import { AGENT_LABEL, agentsUsed, looksSoloDefault, moveMember, soloNote } from "../core/solo.js";
 import { parseOnly, setOnly } from "../core/useonly.js";
-import { agentSettings, checkModels, onlyAgent, onlyLabelOf, defaultRecipe, loadRecipe, parseRecipe, RECIPE_FILE, RecipeError, recipeToYaml, type Recipe, type Team, type TeamMember, type TeamRole } from "../core/recipe.js";
+import { agentSettings, checkModels, onlyAgent, onlyLabelOf, usesOnly, defaultRecipe, loadRecipe, parseRecipe, RECIPE_FILE, RecipeError, recipeToYaml, type Recipe, type Team, type TeamMember, type TeamRole } from "../core/recipe.js";
 import { BACKUP_WORDS, describeTeam, deskName, membersFor, phasesForTeam, teamDesks, teamFromAgents, teamNotes, withoutTeam } from "../core/team.js";
 import { deskModel, isKnownModel, modelLabel } from "../core/models.js";
 import { chatTurn } from "../core/chat.js";
@@ -28,7 +28,7 @@ import { usedPercent } from "../core/router.js";
 import { ConversationStore } from "../core/conversation.js";
 import { Runner } from "../core/runner.js";
 import { agentLabel } from "../core/prompts.js";
-import { toolName } from "../core/agents.js";
+import { canEdit, toolName } from "../core/agents.js";
 import { makeAdapters as buildAdapters } from "../adapters/registry.js";
 import { AGENTS, type AgentName } from "../core/schemas.js";
 import { RunStore, STATE_DIR, type RunEvent, type RunState } from "../core/store.js";
@@ -252,7 +252,17 @@ export interface AgentFlags {
   codexHelperModel?: string;
 }
 
-export function applyAgentFlags(recipe: Recipe, flags: AgentFlags): void {
+const AGENT_FLAG_KEYS = ["claudeModel", "codexModel", "claudeHelpers", "codexHelpers", "claudeHelperModel", "codexHelperModel"] as const;
+
+/** Just the model and helper flags out of a run's options, so the signal, budget and the rest don't count as flags. */
+export function agentFlagsOf(opts: AgentFlags): AgentFlags {
+  const flags: AgentFlags = {};
+  for (const key of AGENT_FLAG_KEYS) if (opts[key] !== undefined) (flags as Record<string, unknown>)[key] = opts[key];
+  return flags;
+}
+
+export function applyAgentFlags(recipe: Recipe, opts: AgentFlags): void {
+  const flags = agentFlagsOf(opts);
   if (recipe.team && Object.values(flags).some((v) => v !== undefined)) {
     throw new RecipeError("This project has a team, so models and helpers come from it. Change them with `ai-connectors team`, or turn the team off with `ai-connectors team off`.");
   }
@@ -291,16 +301,22 @@ export function applyQuick(recipe: Recipe, opts: QuickOptions, task?: string): v
   const coders = recipe.team ? membersFor(recipe.saving?.on && task ? fitOrder(recipe.team, "code", task) : recipe.team, "code") : [];
   const firstCoder = coders[0]?.agent;
   const used = agentsUsed(recipe);
-  const by = (opts.by ?? firstCoder ?? recipe.phases.find((p) => p.kind === "build")?.author ?? used[used.length - 1] ?? "claude").toLowerCase();
-  if (by !== "claude" && by !== "codex") throw new RecipeError(`--by: "${opts.by}" isn't an agent; use claude or codex.`);
-  if (recipe.only && by !== recipe.only) {
+  const asked = (opts.by ?? firstCoder ?? recipe.phases.find((p) => p.kind === "build")?.author ?? used[used.length - 1] ?? "claude").toLowerCase();
+  // Claude, Codex, or any agent the recipe adds (like ds-pro from the DeepSeek office).
+  const ids = Object.keys(recipe.agents);
+  const by: AgentName | undefined = ids.find((id) => id.toLowerCase() === asked);
+  if (!by) throw new RecipeError(`--by: "${opts.by ?? asked}" isn't an agent; use one of ${ids.join(", ")}.`);
+  if (!canEdit(by)) throw new RecipeError(`--by ${by}: ${toolName(by)} can't edit files, so it can't do a quick ask. Pick an agent that runs through Claude Code or Codex.`);
+  if (recipe.only && !usesOnly(recipe, by)) {
     throw new RecipeError(`--by ${by}: this project uses only ${onlyLabelOf(recipe)}. Leave --by out, or use both again with ai-connectors agents only both.`);
   }
   const build = recipe.phases.find((p) => p.kind === "build");
-  // Who checks it: the other AI when the project uses both, else the same AI in a fresh session.
-  const other: AgentName = by === "claude" ? "codex" : "claude";
-  const teamChecker = recipe.team ? membersFor(recipe.team, "review").find((d) => d.agent !== by)?.agent ?? membersFor(recipe.team, "review")[0]?.agent : undefined;
-  const checker: AgentName = recipe.only ?? teamChecker ?? (used.includes(other) ? other : by);
+  // Who checks it: a team member who reviews (another one if there is), else the only agent,
+  // else the other built-in AI when the project uses both, else the same AI in a fresh session.
+  const other: AgentName | null = by === "claude" ? "codex" : by === "codex" ? "claude" : null;
+  const reviewers = recipe.team ? membersFor(recipe.team, "review") : [];
+  const teamChecker = (reviewers.find((d) => d.agent !== by) ?? reviewers[0])?.agent;
+  const checker: AgentName = teamChecker ?? (recipe.only ? onlyAgent(recipe) ?? by : other && used.includes(other) ? other : by);
   if (recipe.team) {
     // A quick ask is one agent and at most one check: the team member with that role lends its model.
     const picks: Array<[AgentName, TeamRole]> = [[by, "code"]];
@@ -941,7 +957,7 @@ export async function teamCommand(
       }
       const leanTeam = which === "software-lean";
       return done((r) => {
-        const preset = presetFor(leanTeam ? softwareTeamLean(findSkills(repoDir)) : softwareTeam(findSkills(repoDir)), r.only);
+        const preset = presetFor(leanTeam ? softwareTeamLean(findSkills(repoDir)) : softwareTeam(findSkills(repoDir)), onlyAgent(r));
         r.team = preset.team;
         r.phases = phasesForTeam(r.phases);
         if (leanTeam) r.saving.on = true;

@@ -1,3 +1,5 @@
+import { agentInfo, labelOf, toolName } from "../core/agents.js";
+import { resolveProvider } from "../core/providers.js";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
@@ -17,7 +19,7 @@ import { quickByDefault } from "../core/saving.js";
 import { describeDisagreement } from "../core/memory.js";
 import { FolderError, folderPlaces, listFolder, searchFolders, type FolderEntry, type FolderListing, type FolderPlace } from "../core/folders.js";
 import { findTools, freshWindowsPath, type ToolStatus } from "../core/tools.js";
-import { checkModels, defaultRecipe, loadRecipe, Recipe, RECIPE_FILE, RecipeError, recipeToYaml } from "../core/recipe.js";
+import { checkModels, defaultRecipe, loadRecipe, onlyAgent, Recipe, RECIPE_FILE, RecipeError, recipeToYaml } from "../core/recipe.js";
 import { chatTurn, rememberRequest } from "../core/chat.js";
 import { ConversationStore } from "../core/conversation.js";
 import { Runner } from "../core/runner.js";
@@ -148,6 +150,64 @@ const MAX_NOTE = 200_000;
  * Each method takes a project id from the app's own list, never a raw path,
  * so the window can only touch folders the person added.
  */
+/**
+ * The programs a project's agents run through: Claude Code for Claude and any agent on a provider's
+ * Anthropic-style address (like DeepSeek's), Codex for Codex. An agent on an OpenAI-style API needs neither.
+ */
+export function toolsNeeded(recipe: Recipe): Array<"claude" | "codex"> {
+  const needs = new Set<"claude" | "codex">();
+  for (const a of agentsUsed(recipe)) {
+    const type = agentInfo(a).type;
+    if (type === "claude" || type === "codex") needs.add(type);
+  }
+  return (["claude", "codex"] as const).filter((t) => needs.has(t));
+}
+
+/** One agent as the settings screens show it. */
+export interface AgentChoice {
+  id: AgentName;
+  label: string;
+  /** What runs it: "Claude Code", "Codex", "Claude Code on DeepSeek" or "the Kimi API". */
+  tool: string;
+  type: "claude" | "codex" | "custom-api";
+  provider: string | null;
+}
+
+export function agentChoices(recipe: Recipe): AgentChoice[] {
+  return Object.keys(recipe.agents).map((id) => {
+    const a = agentInfo(id);
+    return { id, label: labelOf(id), tool: toolName(id), type: a.type, provider: a.provider };
+  });
+}
+
+export function providerChoices(recipe: Recipe): Array<{ id: string; label: string; tool: string }> {
+  const out: Array<{ id: string; label: string; tool: string }> = [];
+  for (const a of agentChoices(recipe)) {
+    if (!a.provider || out.some((p) => p.id === a.provider)) continue;
+    const p = resolveProvider(a.provider, recipe.providers);
+    out.push({ id: a.provider, label: p?.label ?? a.provider, tool: p?.anthropicUrl ? "Claude Code" : `the ${p?.label ?? a.provider} API` });
+  }
+  return out;
+}
+
+/**
+ * The model menus: the built-in catalogs, and for each added agent its provider's models (and its own),
+ * so a DeepSeek member picks a DeepSeek model instead of typing one.
+ */
+export function modelMenus(recipe: Recipe) {
+  const catalog: Record<string, Array<{ name: string; latest: string; versions: Array<{ id: string; label: string }> }>> = { ...MODEL_CATALOG };
+  const efforts: Record<string, string[]> = { ...EFFORTS };
+  for (const a of agentChoices(recipe)) {
+    if (a.id === "claude" || a.id === "codex") continue;
+    const p = a.provider ? resolveProvider(a.provider, recipe.providers) : null;
+    const own = recipe.agents[a.id]?.model;
+    const names = [...new Set([...(own ? [own.split(":")[0]!] : []), ...(p?.models ?? [])].filter(Boolean))];
+    catalog[a.id] = names.map((n) => ({ name: n, latest: n, versions: [] }));
+    efforts[a.id] = a.type === "custom-api" ? [] : a.type === "codex" ? [...EFFORTS.codex] : [...EFFORTS.claude];
+  }
+  return { claude: [...CLAUDE_ALIASES], codex: Object.keys(CODEX_SHORT_NAMES), catalog, efforts };
+}
+
 export class AppEngine {
   private running = new Map<string, Slot>();
   /** Projects with a run starting or going. Checked and set in one step, so two clicks can't start two runs. */
@@ -288,17 +348,31 @@ export class AppEngine {
       // Skills on this computer that the agents and members can be given.
       skills,
       // Ready-made teams, with the skills found here ticked. Nothing is saved until you press Save.
-      presets: { software: presetFor(softwareTeam(skills), recipe.only), softwareLean: presetFor(softwareTeamLean(skills), recipe.only) },
-      models: { claude: [...CLAUDE_ALIASES], codex: Object.keys(CODEX_SHORT_NAMES), catalog: MODEL_CATALOG, efforts: EFFORTS },
+      presets: { software: presetFor(softwareTeam(skills), onlyAgent(recipe)), softwareLean: presetFor(softwareTeamLean(skills), onlyAgent(recipe)) },
+      models: modelMenus(recipe),
+      // Every agent a member or step can run on: Claude, Codex and any the project adds (like ds-pro).
+      agentList: agentChoices(recipe),
+      // Providers the added agents run on, for "Only DeepSeek" under Which AI does the work.
+      providers: providerChoices(recipe),
+      onlyAgent: onlyAgent(recipe),
     };
   }
 
   /** Use one AI only ("claude" or "codex"), or both again (null). Team members move with the closest model. */
   async only(id: string, raw: unknown) {
     const p = await this.project(id);
-    const pick = raw === "claude" || raw === "codex" ? raw : raw === null ? null : undefined;
-    if (pick === undefined) throw new AppError("Pick claude, codex, or null for both.");
-    const { recipe, moved } = setOnly(await loadRecipe(p.path), pick);
+    const current = await loadRecipe(p.path);
+    // claude, codex, null for both, or a provider or agent the project adds, like deepseek.
+    const extra = [...providerChoices(current).map((c) => c.id), ...Object.keys(current.agents)];
+    const pick = raw === null ? null : typeof raw === "string" ? (["claude", "codex", ...extra].find((k) => k === raw) ?? undefined) : undefined;
+    if (pick === undefined) throw new AppError(`Pick claude, codex${extra.length ? `, ${[...new Set(extra)].filter((k) => k !== "claude" && k !== "codex").join(", ")}` : ""}, or null for both.`);
+    let change: ReturnType<typeof setOnly>;
+    try {
+      change = setOnly(current, pick);
+    } catch (err) {
+      throw new AppError((err as Error).message);
+    }
+    const { recipe, moved } = change;
     await writeFile(join(p.path, RECIPE_FILE), recipeToYaml(recipe));
     await new Brain(p.path, recipe.brain).writeTeam(recipe).catch(() => undefined);
     return { ...(await this.settings(id)), moved, onlyNote: pick ? soloNote(pick) : null };
@@ -455,13 +529,15 @@ export class AppEngine {
   /** Stop before a run that needs an AI the last check didn't find, and say how to go on. */
   private needTools(recipe: Recipe): void {
     if (!this.toolsSeen) return;
-    const missing = agentsUsed(recipe).filter((a) => !this.toolsSeen!.has(a));
+    const missing = toolsNeeded(recipe).filter((t) => !this.toolsSeen!.has(t));
     if (!missing.length) return;
-    const names = missing.map((a) => (a === "claude" ? "Claude Code" : "Codex"));
+    const names = missing.map((t) => (t === "claude" ? "Claude Code" : "Codex"));
     const have = AGENTS.find((a) => this.toolsSeen!.has(a));
+    // Switching to only Claude or only Codex helps a project on the two built-in AIs, not one on a provider.
+    const onProvider = agentsUsed(recipe).some((a) => agentInfo(a).provider);
     throw new AppError(
-      `This project uses ${names.join(" and ")}, which isn't on this computer.` +
-        (have && missing.length === 1 ? ` In Settings, under Which AI does the work, pick Only ${have === "claude" ? "Claude" : "Codex"}, or install ${names[0]} and press Check again.` : " Install it, then press Check again."),
+      `This project uses ${names.join(" and ")}, which ${missing.length > 1 ? "aren't" : "isn't"} on this computer.` +
+        (have && missing.length === 1 && !onProvider ? ` In Settings, under Which AI does the work, pick Only ${have === "claude" ? "Claude" : "Codex"}, or install ${names[0]} and press Check again.` : " Install it, then press Check again."),
       409,
     );
   }
