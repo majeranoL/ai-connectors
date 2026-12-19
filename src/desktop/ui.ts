@@ -84,6 +84,8 @@ export const APP_PAGE = String.raw`<!doctype html>
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 14px; }
   .card h2 { font-size: 15px; margin: 0 0 10px; }
   .card p.help { color: var(--muted); margin: -4px 0 12px; }
+  .q { display: inline-block; position: relative; width: 16px; height: 16px; line-height: 16px; margin-left: 6px; border-radius: 50%; border: 1px solid var(--line); color: var(--muted); font-size: 11px; font-weight: 600; text-align: center; cursor: help; vertical-align: middle; }
+  .q:hover::after, .q:focus::after { content: attr(data-tip); position: absolute; left: 0; top: 22px; z-index: 20; width: 280px; max-width: 70vw; padding: 8px 10px; border-radius: 8px; background: #0b151b; border: 1px solid var(--line); color: var(--fg, #e6edf3); font-size: 12px; font-weight: 400; line-height: 1.4; text-align: left; white-space: normal; box-shadow: 0 6px 18px rgba(0,0,0,.4); }
   .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
   .grid { display: grid; grid-template-columns: 190px 1fr; gap: 8px 14px; align-items: center; }
   .mpick { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; min-width: 0; }
@@ -290,13 +292,13 @@ export const APP_PAGE = String.raw`<!doctype html>
   </nav>
   <section id="firstrun" hidden>
     <h2>Before you start</h2>
-    <p class="help">ai-connectors works through the Claude Code and Codex programs on this computer, each signed in to your own plan. It only asks them for their version here; nothing is sent to Claude or Codex.</p>
+    <p class="help">Uses the Claude Code and Codex programs on this computer, signed in to your own plan.</p>
     <div id="toolsum" class="msg"></div>
     <div id="tools"></div>
     <h3 style="margin:18px 0 4px;font-size:15px">Then</h3>
     <ol class="help" style="margin-top:4px">
-      <li>Press <b>Add a project folder</b> on the left and pick a code project.</li>
-      <li>On its <b>Checks</b> tab, press <b>Try the real agents</b> once. It sends each agent two tiny prompts to prove that signing in worked, and uses a little of each plan.</li>
+      <li>Press <b>Add a project folder</b> on the left.</li>
+      <li>On <b>Checks</b>, press <b>Try the real agents</b>. It uses a little of each plan.</li>
     </ol>
     <div class="row" style="margin-top:14px">
       <button id="toolsagain" type="button">Check again</button>
@@ -305,27 +307,27 @@ export const APP_PAGE = String.raw`<!doctype html>
   </section>
   <div id="none" class="start">
     <h2>Start here</h2>
-    <p>Your own team of AI agents works in one of your code projects and shares one memory, the brain. A new project starts with only the brain: you add each agent, name it and give it a job. Four steps get you going.</p>
+    <p>A team of AI agents works in your code project and shares one memory, the brain. Four steps:</p>
     <ol>
       <li id="st-tools"><span class="num">1</span><div><b>Claude Code and Codex</b><div id="st-toolsmsg" class="help">Checking this computer...</div></div><button id="st-toolsbtn" type="button" hidden>How to install</button></li>
-      <li><span class="num">2</span><div><b>Pick your project folder</b><div class="help">Search for it by name or browse to it. Pick your own project, not the folder ai-connectors itself is in.</div></div><button id="st-pick" class="primary" type="button">Choose a folder</button></li>
-      <li><span class="num">3</span><div><b>Add your AI agents</b><div class="help">On the Team page, press Add an AI agent, give it a name and pick a job like project manager or front-end developer. The app fills in its skills and how it works, and you can change any of it.</div></div></li>
-      <li><span class="num">4</span><div><b>Say what to build</b><div class="help">Type a question or a task in the chat. The office beside it shows who is working on what.</div></div></li>
+      <li><span class="num">2</span><div><b>Pick your project folder</b><div class="help">Search by name or browse. Pick your own project, not ai-connectors itself.</div></div><button id="st-pick" class="primary" type="button">Choose a folder</button></li>
+      <li><span class="num">3</span><div><b>Add your AI agents</b><div class="help">On the Team page, press Add an AI agent, name it and pick a job.</div></div></li>
+      <li><span class="num">4</span><div><b>Say what to build</b><div class="help">Type a task in the chat. The office shows who is working.</div></div></li>
     </ol>
   </div>
 
   <section id="view-office" class="view">
     <div id="isapp" class="banner bad" hidden>
-      <div style="flex:1"><b>This folder is ai-connectors' own code.</b> Its package.json is named ai-connectors, so tasks here would change ai-connectors itself. To work on your own project, add its folder instead.</div>
+      <div style="flex:1"><b>This folder is ai-connectors' own code.</b> Its package.json is named ai-connectors, so tasks here would change it. Add your own project's folder instead.</div>
       <button id="isapp-pick" type="button">Choose another folder</button>
       <button id="isapp-remove" type="button">Remove from the list</button>
     </div>
     <div id="noagents" class="banner" hidden>
-      <div style="flex:1"><b>Your office has only the brain so far.</b> Add an AI agent, give it a name and a job, and it can start on your tasks. The shared memory already works: say "remember that ..." in the chat.</div>
+      <div style="flex:1"><b>Your office has only the brain so far.</b> Add an AI agent to start on tasks. Memory already works: say "remember that ..." in the chat.</div>
       <button id="noagents-add" class="primary" type="button">Add an AI agent</button>
     </div>
     <div id="setup" class="banner" hidden>
-      <div style="flex:1">This project isn't set up yet. Setting it up adds <code>ai-connectors.yaml</code>, the shared memory (the brain), and <code>AGENTS.md</code> and <code>CLAUDE.md</code> if they're missing. It starts with no AI agents: you add them on the Team page.</div>
+      <div style="flex:1">This project isn't set up yet. Setup adds <code>ai-connectors.yaml</code>, the memory, <code>AGENTS.md</code> and <code>CLAUDE.md</code>.</div>
       <button id="dosetup" class="primary">Set it up</button>
     </div>
     <div class="flow">
@@ -381,11 +383,10 @@ export const APP_PAGE = String.raw`<!doctype html>
 
   <section id="view-team" class="view">
     <div class="card">
-      <h2>Your team</h2>
-      <p class="help">One row per AI agent: its name, the AI that runs it, a model and its roles. Open <b>Job, skills and what it may do</b> under an agent to change its job title, skills and how it works.</p>
-      <details class="more"><summary>How members share the work</summary><p class="help" style="margin:4px 0 8px">Everyone with a role works on that role's steps at the same time: planners each write a plan, then the lead planner merges them; reviewers each check the work; coders share a build that splits into parts. A job title steers the work: frontend work goes to the frontend developer, backend work to the backend developer. What a member may do and its skills go into its instructions and into the vault.</p></details>
-      <div id="noteam" class="help" hidden>No team yet, so Claude and Codex share the work the classic way. Add your own AI agents one by one, or start from a team preset or your current agents.</div>
-      <div id="emptyteam" class="emptyteam" hidden><b>No AI agents yet, only the brain.</b><span class="help">Add your first agent: name it, pick a job and the AI that runs it. A project manager, a developer and a reviewer are enough to run a task. Or start from a whole team preset below.</span></div>
+      <h2>Your team<span class="q" tabindex="0" role="img" aria-label="Help" data-tip="One row per AI agent: its name, the AI that runs it, a model and its roles. Open Job, skills and what it may do under an agent to change its job title, skills and how it works.">?</span></h2>
+      <details class="more"><summary>How members share the work</summary><p class="help" style="margin:4px 0 8px">Members with a role work on its steps together. A job title steers the work to the right person.<span class="q" tabindex="0" role="img" aria-label="Help" data-tip="Planners each write a plan, then the lead planner merges them; reviewers each check the work; coders share a build that splits into parts. Frontend work goes to the frontend developer, backend work to the backend developer.">?</span></p></details>
+      <div id="noteam" class="help" hidden>No team yet: Claude and Codex share the work the classic way.</div>
+      <div id="emptyteam" class="emptyteam" hidden><b>No AI agents yet, only the brain.</b><span class="help">Add your first agent, or start from a preset below.</span></div>
       <div id="rolepick" class="rolepick" hidden></div>
       <div id="presetinfo" class="preset" hidden></div>
       <table><thead><tr><th>Name</th><th>AI that runs it</th><th>Model</th><th>Plans</th><th>Codes</th><th>Reviews</th><th>Answers</th><th></th></tr></thead><tbody id="members"></tbody></table>
@@ -405,7 +406,7 @@ export const APP_PAGE = String.raw`<!doctype html>
         <label for="maxatonce">Most members on one step at once</label><input id="maxatonce" type="number" min="1" max="12">
       </div>
       <h3 style="margin:16px 0 4px;font-size:14px">Backups when usage runs low</h3>
-      <div class="help">When everyone with a role is near their limit or out of usage, the backup takes over. Pick someone on the other CLI, since members on one CLI share that account's usage.</div>
+      <div class="help">The backup takes over when a role runs low. Pick one on the other CLI.</div>
       <div class="grid" id="backups">
         <label for="backup-plan">Plans</label><select id="backup-plan" data-backup="plan"></select>
         <label for="backup-code">Writes code</label><select id="backup-code" data-backup="code"></select>
@@ -424,7 +425,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   <section id="view-memory" class="view">
     <div class="card">
       <h2>Add to the shared memory</h2>
-      <p class="help">Claude Code and Codex both read this before every step, and in every session you open yourself.</p>
+      <p class="help">Claude Code and Codex read this before every step.</p>
       <form id="remember" class="row">
         <input id="line" placeholder="For example: Use pnpm, not npm" style="flex:1;min-width:240px" aria-label="Line to remember">
         <select id="kind" aria-label="Kind"><option value="rule">Project rule</option><option value="lesson">Lesson</option></select>
@@ -434,7 +435,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     </div>
     <div class="card">
       <h2>Search the memory</h2>
-      <p class="help">Looks through the memory notes first, then decisions, past runs and conversations.</p>
+      <p class="help">Searches notes, decisions, past runs and chats.</p>
       <form id="memsearch" class="row">
         <input id="memq" placeholder="For example: auth tests" style="flex:1;min-width:240px" aria-label="Words to look for">
         <button type="submit">Search</button>
@@ -449,7 +450,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     </div>
     <div class="card">
       <h2>Who changed what</h2>
-      <p class="help">Every lesson, rule and edit, newest first. Undo takes back one change and keeps everything added since.</p>
+      <p class="help">Newest first. Undo takes back one change.</p>
       <ul id="changes" class="changes"></ul>
       <div id="undomsg" class="msg"></div>
     </div>
@@ -460,7 +461,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       <div>
         <div class="card">
           <h2>New ticket</h2>
-          <p class="help">The project manager plans from this ticket, so say what it's for and how you'll know it's done. If something is missing, it asks you before the team starts.</p>
+          <p class="help">Say what it's for and how you'll know it's done.</p>
           <form id="tkform" autocomplete="off">
             <div class="grid">
               <label for="tktitle">Title</label><input id="tktitle" maxlength="120" placeholder="Like: Members can reset their password">
@@ -486,13 +487,13 @@ export const APP_PAGE = String.raw`<!doctype html>
   <section id="view-settings" class="view">
     <div class="card" id="keyscard">
       <h2>AI providers and keys</h2>
-      <p class="help">Bring your own AI, like DeepSeek. Paste a provider's API key and press Save key. It's kept on this computer only, in your home folder, for every project. It never goes into the project, ai-connectors.yaml, the shared memory or git, and the app doesn't show it again. If the provider's environment variable is set, that one is used instead.</p>
+      <p class="help">Paste a provider's API key. It's kept on this computer only, never in the project or git.<span class="q" tabindex="0" role="img" aria-label="Help" data-tip="Keys are kept on this computer only, in your home folder, for every project. They never go into the project, ai-connectors.yaml, the shared memory or git, and the app doesn't show them again. If the provider's environment variable is set, that one is used instead.">?</span></p>
       <div id="keyrows"></div>
       <div id="keysmsg" class="msg"></div>
     </div>
     <div class="card">
       <h2>Which AI does the work</h2>
-      <p class="help" id="onlyhelp">Use both Claude and Codex, or only one of them if that's the plan you have. With one AI, it plans, builds and checks its own work, each check in a fresh session.</p>
+      <p class="help" id="onlyhelp">Use both, or only one if that's your plan.</p>
       <div class="row">
         <select id="onlyPick" aria-label="Which AI does the work">
           <option value="both">Claude and Codex together</option>
@@ -505,7 +506,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     </div>
     <div class="card">
       <h2>Steps of a full run</h2>
-      <p class="help">Each step has one agent do the work and the other review it, until nothing blocking is left or the round limit is reached.</p>
+      <p class="help">One agent does each step and the other reviews it.</p>
       <table><thead id="phasehead"></thead><tbody id="phases"></tbody></table>
       <div class="row" style="margin-top:10px"><button id="addphase" type="button">Add a step</button></div>
       <label style="display:flex;gap:8px;align-items:center;margin-top:12px"><input id="approvePlan" type="checkbox"> Ask me to approve the plan before any file changes</label>
@@ -520,19 +521,19 @@ export const APP_PAGE = String.raw`<!doctype html>
     </div>
     <div class="card">
       <h2>Tests and deploy</h2>
-      <p class="help">After every build and fix, QA runs your tests on the run's own branch before anyone reviews it. A failure goes straight back to the builder, so no review is spent on broken code. This uses no tokens. Deploy runs when you press it, or, if you turn on shipping tickets on their own, once QA and the project manager sign a ticket off.</p>
+      <p class="help">QA runs your tests after every build, before review. Deploy runs when you press it.<span class="q" tabindex="0" role="img" aria-label="Help" data-tip="A failure goes straight back to the builder, so no review is spent on broken code. Running tests uses no tokens. With Ship finished tickets on their own on, deploy runs once QA and the project manager sign a ticket off.">?</span></p>
       <div class="grid">
         <label for="qaTests">Run the tests after each build</label><input id="qaTests" type="checkbox">
         <label for="testcmd">Test command</label><input id="testcmd" placeholder="Found by itself, like npm test">
         <label for="qaStart">Start the app with</label><input id="qaStart" placeholder="Optional, like npm run dev">
         <label for="qaUrl">Then check this page answers</label><input id="qaUrl" placeholder="Optional, like http://localhost:3000">
         <label for="deploycmd">Deploy command</label><input id="deploycmd" placeholder="Optional, like npm run deploy">
-        <label for="autoship">Ship finished tickets on their own</label><span class="row"><input id="autoship" type="checkbox"><span class="help" style="margin:0">Once QA and the project manager sign a ticket off, keep it, push it (never forced) and deploy it. Critical tickets still wait for you.</span></span>
+        <label for="autoship">Ship finished tickets on their own</label><span class="row"><input id="autoship" type="checkbox"><span class="help" style="margin:0">Keeps, pushes (never forced) and deploys signed-off tickets. Critical ones wait.</span></span>
       </div>
     </div>
     <div class="card">
       <h2>Token saving</h2>
-      <p class="help">For small plans like Claude Pro. One member works on each step, picked by job; helpers and subagents stay off; each prompt carries only the memory notes that fit the task, a shorter baton and shorter skills; and small tasks run as quick asks. A budget stops a run before it passes that many tokens; picking it up gives it the same again.</p>
+      <p class="help">For small plans like Claude Pro: fewer members, shorter prompts.<span class="q" tabindex="0" role="img" aria-label="Help" data-tip="One member works on each step, picked by job; helpers and subagents stay off; each prompt carries only the memory notes that fit the task; small tasks run as quick asks. A budget stops a run before it passes that many tokens; picking it up gives it the same again.">?</span></p>
       <div class="grid">
         <label for="savingOn">Save tokens</label><input id="savingOn" type="checkbox">
         <label for="runTokens">Token budget per run</label><input id="runTokens" placeholder="none, or like 300k">
@@ -551,7 +552,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     <div class="card" style="margin-top:18px">
       <h2>This project</h2>
       <p class="help">Folder: <code id="setpath"></code></p>
-      <p class="help">Removing it only takes it off this list. Its files, memory and history stay in the folder, and you can add it again any time.</p>
+      <p class="help">Removing it only takes it off this list. Its files and memory stay.</p>
       <button id="removeproj" class="stop" type="button">Remove from the list</button>
     </div>
     <div id="settingsmsg" class="msg"></div>
@@ -560,10 +561,10 @@ export const APP_PAGE = String.raw`<!doctype html>
   <section id="view-checks" class="view">
     <div class="card">
       <h2>Is everything ready?</h2>
-      <p class="help">Checks that Claude Code, Codex and git are installed, and that the settings are valid.</p>
+      <p class="help">Checks that Claude Code, Codex and git are installed.</p>
       <button id="runchecks" class="primary">Run the checks</button>
       <button id="livechecks">Try the real agents</button>
-      <p class="help">Try the real agents sends Claude Code and Codex two tiny prompts each, in an empty folder, to prove a real step works. It uses a little of each plan.</p>
+      <p class="help">Try the real agents sends two tiny prompts each. It uses a little of each plan.</p>
       <div id="checklines" class="lines" style="margin-top:12px"></div>
     </div>
   </section>
@@ -1200,7 +1201,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       }
       var n = st.ahead, word = n === 1 ? "commit" : "commits";
       box.innerHTML = "<h3>Push " + n + " " + word + " to GitHub?</h3>" +
-        '<p class="help">From your branch <code>' + esc(st.branch) + "</code> to <code>" + esc(st.upstream) + "</code> on " + where + ". It goes out under your own git name, and Git signs in the way it usually does. Nothing is forced.</p>" +
+        '<p class="help">From your branch <code>' + esc(st.branch) + "</code> to <code>" + esc(st.upstream) + "</code> on " + where + ". It goes out under your own git name. Nothing is forced.</p>" +
         '<ul class="files">' + st.commits.map(function (c) { return "<li><code>" + esc(c.sha.slice(0, 7)) + "</code> " + esc(c.subject) + "</li>"; }).join("") +
         (n > st.commits.length ? "<li>and " + (n - st.commits.length) + " more</li>" : "") + "</ul>" +
         '<div class="row"><button id="pushgo" class="primary" type="button">Push ' + n + " " + word + " to " + esc(st.upstream) + "</button>" +
@@ -1233,7 +1234,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     api("GET", "/api/projects/" + current + "/deploy").then(function (d) {
       deployShown = d;
       if (!d.command) {
-        box.innerHTML = "<h3>Deploy</h3><p class=\"help\">This project has no deploy command yet. Add the command you deploy with in Settings, under Tests and deploy. It only ever runs when you press Deploy here.</p>" +
+        box.innerHTML = "<h3>Deploy</h3><p class=\"help\">No deploy command yet. Add one in Settings, under Tests and deploy.</p>" +
           '<div class="row"><button id="deploycancel" type="button">Close</button></div>';
         return;
       }
@@ -1818,7 +1819,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     var members = readMembers(), next = nextRoleId(members), list = roles();
     var sugg = roleById(next);
     $("rolepick").innerHTML = "<h3>What should the new agent do?</h3>" +
-      '<div class="help">Pick a job and the app fills in its roles, skills and how it works, plus a name you can change. Nothing is saved until you press Save team.</div>' +
+      '<div class="help">Pick a job; its roles and skills are filled in. Nothing is saved until you press Save team.</div>' +
       '<div class="rolegrid">' + (sugg ? roleCard(sugg, true) : "") + list.filter(function (r) { return r.id !== next; }).map(function (r) { return roleCard(r, false); }).join("") + "</div>" +
       '<div class="row"><button type="button" data-role-id="">Start blank</button><button type="button" id="rolecancel">Cancel</button></div>';
     $("rolepick").hidden = false;
