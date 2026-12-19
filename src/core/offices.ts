@@ -1,4 +1,4 @@
-import type { Office, Recipe, TeamMember } from "./recipe.js";
+import { Phase, RecipeError, type Office, type Recipe, type TeamMember } from "./recipe.js";
 
 /** The id of the main office, which a recipe without offices implies. */
 export const MAIN_OFFICE_ID = "dev";
@@ -24,4 +24,58 @@ export function findOffice(recipe: Recipe, id: string): Office | null {
 /** The id of the office a member works in: its own, or the main office. */
 export function officeOfMember(recipe: Recipe, m: TeamMember): string {
   return m.office ?? mainOffice(recipe).id;
+}
+
+/** Office copies remember which office they are for, so the checks can name it. Not part of the saved recipe. */
+const copyOf = new WeakMap<object, Office>();
+
+/** The office a copy from recipeForOffice was made for, or null for any other recipe. */
+export function officeOfCopy(recipe: object): Office | null {
+  return copyOf.get(recipe) ?? null;
+}
+
+/**
+ * The recipe as one office sees it: only its members, its lead planner, backups and limit, and for a
+ * simple office the simple steps with QA and deploy off. Always a fresh copy; the input is untouched.
+ * null or no id means the main office.
+ */
+export function recipeForOffice(recipe: Recipe, officeId?: string | null): Recipe {
+  const office = officeId ? findOffice(recipe, officeId) : mainOffice(recipe);
+  if (!office) {
+    throw new RecipeError(`No office called ${officeId}. Offices: ${listOffices(recipe).map((o) => o.id).join(", ")}.`);
+  }
+  const copy = JSON.parse(JSON.stringify(recipe)) as Recipe;
+  if (!recipe.offices.length && !recipe.team) return copy;
+  const main = office.id === mainOffice(recipe).id;
+  const team = copy.team;
+  if (team) {
+    team.members = team.members.filter((m) => officeOfMember(recipe, m) === office.id);
+    const hasBackups = Object.keys(office.backups ?? {}).length > 0;
+    team.leadPlanner = office.leadPlanner ?? (main ? team.leadPlanner : null);
+    team.backups = hasBackups || !main ? { ...office.backups } : team.backups;
+    team.maxAtOnce = office.maxAtOnce ?? team.maxAtOnce;
+  }
+  if (office.flow === "simple") {
+    const planner = !!team?.members.some((m) => m.roles.includes("plan"));
+    copy.phases = [
+      ...(planner ? [Phase.parse({ name: "plan", kind: "plan", maxRounds: 2, worktree: false })] : []),
+      Phase.parse({ name: "work", kind: "build", maxRounds: 2, worktree: false }),
+    ];
+    copy.qa = { ...copy.qa, tests: false, start: null, url: null };
+    copy.deploy = { ...copy.deploy, command: null };
+  }
+  copyOf.set(copy, office);
+  return copy;
+}
+
+/** Things worth saying about offices: ones with nobody to do the work. */
+export function officeNotes(recipe: Recipe): string[] {
+  const notes: string[] = [];
+  const members = recipe.team?.members ?? [];
+  for (const o of listOffices(recipe)) {
+    const mine = members.filter((m) => officeOfMember(recipe, m) === o.id);
+    if (!mine.length) notes.push(`${o.name} has nobody yet.`);
+    else if (!mine.some((m) => m.roles.includes("code"))) notes.push(`Nobody in ${o.name} does the work yet. Give someone the Writes code role.`);
+  }
+  return notes;
 }

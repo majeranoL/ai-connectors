@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { defaultRecipe, parseRecipe, recipeToYaml } from "../src/core/recipe.js";
-import { findOffice, listOffices, mainOffice, MAIN_OFFICE_ID, officeOfMember } from "../src/core/offices.js";
+import { findOffice, listOffices, mainOffice, MAIN_OFFICE_ID, officeNotes, officeOfMember, recipeForOffice } from "../src/core/offices.js";
+import { readyToRun, teamNotes } from "../src/core/team.js";
 import { stringify } from "yaml";
 
 const dev = { id: "dev", name: "Development", flow: "development" };
@@ -53,5 +54,82 @@ describe("offices in the recipe", () => {
     expect(text).not.toMatch(/offices:/);
     expect(text).not.toMatch(/office:/);
     expect(recipeToYaml(parse({ offices: [dev, social] }))).toMatch(/offices:/);
+  });
+});
+
+describe("recipeForOffice", () => {
+  const two = (socialMembers: Record<string, unknown>[] = [member("Mia", { roles: ["code"] }), member("Rex", { roles: ["review"] })], extra: Record<string, unknown> = {}) =>
+    parse({
+      offices: [dev, { ...social, leadPlanner: "Mia", maxAtOnce: 2 }],
+      team: { leadPlanner: "PM", maxAtOnce: 5, members: [member("PM", { roles: ["plan"] }), member("Frontend"), ...socialMembers.map((m) => ({ office: "social", ...m }))] },
+      ...extra,
+    });
+
+  it("keeps only the office's members, in order", () => {
+    const r = two();
+    expect(recipeForOffice(r, "social").team!.members.map((m) => m.name)).toEqual(["Mia", "Rex"]);
+    expect(recipeForOffice(r).team!.members.map((m) => m.name)).toEqual(["PM", "Frontend"]);
+  });
+
+  it("gives a simple office simple steps, with QA and deploy off", () => {
+    const r = two();
+    r.qa.tests = true;
+    r.qa.start = "npm run dev";
+    r.qa.url = "http://localhost:3000";
+    r.deploy.command = "ship it";
+    r.tickets.autoShip = true;
+    const s = recipeForOffice(r, "social");
+    expect(s.phases).toEqual([expect.objectContaining({ name: "work", kind: "build", maxRounds: 2, worktree: false })]);
+    expect(s.phases).toHaveLength(1);
+    expect(s.qa).toMatchObject({ tests: false, start: null, url: null });
+    expect(s.deploy.command).toBeNull();
+    expect(s.tickets.autoShip).toBe(true);
+    expect(r.deploy.command).toBe("ship it");
+  });
+
+  it("adds a plan step when someone in the office plans", () => {
+    const r = two([member("Mia"), member("Pia", { roles: ["plan"] })]);
+    expect(recipeForOffice(r, "social").phases.map((p) => p.name)).toEqual(["plan", "work"]);
+  });
+
+  it("keeps the development office's steps and uses each office's own settings", () => {
+    const r = two();
+    expect(recipeForOffice(r).phases).toEqual(r.phases);
+    const d = recipeForOffice(r, "dev").team!;
+    expect([d.leadPlanner, d.maxAtOnce]).toEqual(["PM", 5]);
+    const s = recipeForOffice(r, "social").team!;
+    expect([s.leadPlanner, s.maxAtOnce]).toEqual(["Mia", 2]);
+    const plain = two(undefined, {});
+    plain.offices[1] = { ...plain.offices[1]!, leadPlanner: null, maxAtOnce: undefined, backups: {} };
+    const p = recipeForOffice(plain, "social").team!;
+    expect([p.leadPlanner, p.maxAtOnce, p.backups]).toEqual([null, 5, {}]);
+  });
+
+  it("throws for an unknown office, listing the ids", () => {
+    expect(() => recipeForOffice(two(), "nope")).toThrow("No office called nope. Offices: dev, social.");
+  });
+
+  it("returns a copy and leaves a classic recipe alone", () => {
+    const r = two();
+    const before = JSON.stringify(r);
+    recipeForOffice(r, "social");
+    expect(JSON.stringify(r)).toBe(before);
+    const d = defaultRecipe();
+    expect(recipeForOffice(d)).toEqual(d);
+    expect(recipeForOffice(d, "dev")).toEqual(d);
+  });
+
+  it("notes an office with nobody who does the work, or nobody at all", () => {
+    const r = two([member("Mia", { roles: ["review"] })]);
+    expect(teamNotes(r).join(" ")).toMatch(/Nobody in Social media does the work yet\. Give someone the Writes code role\./);
+    const empty = two([]);
+    expect(officeNotes(empty)).toEqual(["Social media has nobody yet."]);
+    expect(teamNotes(parse({ team: { members: [member("A")] } })).join(" ")).not.toMatch(/Nobody in Development/);
+  });
+
+  it("refuses to run a simple office with no doer, naming it", () => {
+    const r = two([member("Rex", { roles: ["review"] })]);
+    expect(() => readyToRun(recipeForOffice(r, "social"))).toThrow("Nobody in Social media does the work yet.");
+    expect(() => readyToRun(recipeForOffice(two(), "social"))).not.toThrow();
   });
 });

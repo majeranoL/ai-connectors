@@ -1,5 +1,6 @@
 import { toolName } from "./agents.js";
 import { deskModel, modelLabel } from "./models.js";
+import { officeNotes, officeOfCopy } from "./offices.js";
 import { agentLabel } from "./prompts.js";
 import { agentSettings, hasNoAgents, RecipeError, type Phase, type Recipe, type Team, type TeamRole } from "./recipe.js";
 import type { AgentName, Role } from "./schemas.js";
@@ -212,6 +213,10 @@ export function teamGaps(recipe: Pick<Recipe, "team" | "phases">): string[] {
 
 /** Before a run: there are agents, and someone for every step. */
 export function readyToRun(recipe: Pick<Recipe, "team" | "phases">): void {
+  const office = officeOfCopy(recipe);
+  if (office?.flow === "simple" && !recipe.team?.members.some((m) => m.roles.includes("code"))) {
+    throw new RecipeError(`Nobody in ${office.name} does the work yet.`);
+  }
   needAgents(recipe);
   const gaps = teamGaps(recipe);
   if (gaps.length) throw new RecipeError(gaps.join("\n"));
@@ -243,5 +248,6 @@ export function teamNotes(recipe: Recipe): string[] {
     const n = team.members.filter((m) => m.cli === cli).length;
     if (n > 3) notes.push(`${n} members use ${toolName(cli)}; the office shows the first 3 at desks for now. They all share that account's usage.`);
   }
+  if (recipe.offices.length) notes.push(...officeNotes(recipe));
   return notes;
 }
