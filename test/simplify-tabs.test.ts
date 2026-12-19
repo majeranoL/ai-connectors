@@ -46,6 +46,15 @@ describe("simpler app tabs", () => {
     expect(script).toMatch(/\{\s*agents:\s*"team",\s*checks:\s*"settings"\s*\}/);
   });
 
+  it("shows only the basics in Settings", () => {
+    const view = block("view-settings");
+    const adv = view.indexOf('id="settings-advanced"');
+    const advBlock = block("settings-advanced");
+    for (const id of ["onlyPick", "approvePlan"]) expect(view.indexOf(`id="${id}"`)).toBeGreaterThan(-1), expect(view.indexOf(`id="${id}"`)).toBeLessThan(adv);
+    for (const id of ["keyscard", "phases", "warnAt", "qaTests", "savingOn", "vault", "runchecks"]) expect(advBlock).toContain(`id="${id}"`);
+    for (const id of ["savesettings", "removeproj"]) { expect(advBlock).not.toContain(`id="${id}"`); expect(view).toContain(`id="${id}"`); }
+  });
+
   it("serves a page whose script parses", () => {
     expect(() => new Function(script)).not.toThrow();
   });

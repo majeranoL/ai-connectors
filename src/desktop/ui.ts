@@ -489,12 +489,6 @@ export const APP_PAGE = String.raw`<!doctype html>
   </section>
 
   <section id="view-settings" class="view">
-    <div class="card" id="keyscard">
-      <h2>AI providers and keys</h2>
-      <p class="help">Paste a provider's API key. It's kept on this computer only, never in the project or git.<span class="q" tabindex="0" role="img" aria-label="Help: Keys are kept on this computer only, in your home folder, for every project. They never go into the project, ai-connectors.yaml, the shared memory or git, and the app doesn't show them again. If the provider's environment variable is set, that one is used instead." data-tip="Keys are kept on this computer only, in your home folder, for every project. They never go into the project, ai-connectors.yaml, the shared memory or git, and the app doesn't show them again. If the provider's environment variable is set, that one is used instead.">?</span></p>
-      <div id="keyrows"></div>
-      <div id="keysmsg" class="msg"></div>
-    </div>
     <div class="card">
       <h2>Which AI does the work</h2>
       <p class="help" id="onlyhelp">Use both, or only one if that's your plan.</p>
@@ -507,13 +501,21 @@ export const APP_PAGE = String.raw`<!doctype html>
         <button id="onlysave" type="button">Use this</button>
       </div>
       <div id="onlymsg" class="msg"></div>
+      <label style="display:flex;gap:8px;align-items:center;margin-top:12px"><input id="approvePlan" type="checkbox"> Ask me to approve the plan before any file changes</label>
+    </div>
+    <details id="settings-advanced" class="advanced">
+      <summary>Advanced</summary>
+    <div class="card" id="keyscard">
+      <h2>AI providers and keys</h2>
+      <p class="help">Paste a provider's API key. It's kept on this computer only, never in the project or git.<span class="q" tabindex="0" role="img" aria-label="Help: Keys are kept on this computer only, in your home folder, for every project. They never go into the project, ai-connectors.yaml, the shared memory or git, and the app doesn't show them again. If the provider's environment variable is set, that one is used instead." data-tip="Keys are kept on this computer only, in your home folder, for every project. They never go into the project, ai-connectors.yaml, the shared memory or git, and the app doesn't show them again. If the provider's environment variable is set, that one is used instead.">?</span></p>
+      <div id="keyrows"></div>
+      <div id="keysmsg" class="msg"></div>
     </div>
     <div class="card">
       <h2>Steps of a full run</h2>
       <p class="help">One agent does each step and the other reviews it.</p>
       <table><thead id="phasehead"></thead><tbody id="phases"></tbody></table>
       <div class="row" style="margin-top:10px"><button id="addphase" type="button">Add a step</button></div>
-      <label style="display:flex;gap:8px;align-items:center;margin-top:12px"><input id="approvePlan" type="checkbox"> Ask me to approve the plan before any file changes</label>
     </div>
     <div class="card">
       <h2>Usage and hand-over</h2>
@@ -552,8 +554,6 @@ export const APP_PAGE = String.raw`<!doctype html>
         <label for="agentFiles">Copy it into AGENTS.md and CLAUDE.md</label><input id="agentFiles" type="checkbox">
       </div>
     </div>
-    <details id="settings-advanced" class="advanced">
-      <summary>Advanced</summary>
       <div class="card">
         <h2>Is everything ready?</h2>
         <p class="help">Checks that Claude Code, Codex and git are installed.</p>
