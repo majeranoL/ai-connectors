@@ -1,4 +1,19 @@
 import { describe, expect, it } from "vitest";
+import { OFFICE_PAGE as PAGE_FOR_STATS } from "../src/office/page.js";
+
+describe("office run stats", () => {
+  it("shows run stats as one line", () => {
+    const html = PAGE_FOR_STATS.slice(0, PAGE_FOR_STATS.indexOf("<script"));
+    expect(html).not.toContain('class="stats"');
+    const start = html.indexOf('<p class="statline">');
+    expect(start).toBeGreaterThan(-1);
+    const line = html.slice(start, html.indexOf("</p>", start));
+    for (const id of ["steps", "plan-box", "plan-used", "plan-what", "cost-box", "api-cost", "cost-what"]) {
+      expect(html.split(`id="${id}"`).length - 1).toBe(1);
+      expect(line).toContain(`id="${id}"`);
+    }
+  });
+});
 import { OFFICE_PAGE } from "../src/office/page.js";
 
 function lastScript(): string {

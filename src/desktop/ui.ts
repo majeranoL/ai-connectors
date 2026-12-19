@@ -84,6 +84,9 @@ export const APP_PAGE = String.raw`<!doctype html>
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 14px; }
   .card h2 { font-size: 15px; margin: 0 0 10px; }
   .card p.help { color: var(--muted); margin: -4px 0 12px; }
+  details.advanced { margin: 14px 0; }
+  details.advanced > summary { cursor: pointer; font-weight: 600; padding: 6px 0; color: var(--muted); }
+  details.advanced[open] > summary { margin-bottom: 8px; }
   .q { display: inline-block; position: relative; width: 16px; height: 16px; line-height: 16px; margin-left: 6px; border-radius: 50%; border: 1px solid var(--line); color: var(--muted); font-size: 11px; font-weight: 600; text-align: center; cursor: help; vertical-align: middle; }
   .q:hover::after, .q:focus::after { content: attr(data-tip); position: absolute; left: 0; top: 22px; z-index: 20; width: 280px; max-width: 70vw; padding: 8px 10px; border-radius: 8px; background: #0b151b; border: 1px solid var(--line); color: var(--ink); font-size: 12px; font-weight: 400; line-height: 1.4; text-align: left; white-space: normal; box-shadow: 0 6px 18px rgba(0,0,0,.4); }
   .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
@@ -192,6 +195,9 @@ export const APP_PAGE = String.raw`<!doctype html>
   .note summary { padding: 9px 12px; cursor: pointer; display: flex; justify-content: space-between; }
   .note summary small { color: var(--muted); }
   .note .body { padding: 0 12px 12px; }
+  .note .notelines { margin: 0 0 10px; padding-left: 18px; }
+  .note .notelines li { margin: 3px 0; }
+  .note .edit { margin-top: 10px; }
   .hits, .changes { list-style: none; padding: 0; margin: 10px 0 0; font-size: 13px; }
   .hits li, .changes li { padding: 6px 0; border-top: 1px solid var(--line); display: flex; gap: 10px; align-items: baseline; }
   .hits code, .changes small { color: var(--muted); white-space: nowrap; }
@@ -284,11 +290,9 @@ export const APP_PAGE = String.raw`<!doctype html>
     <div class="ptitle"><h1 id="pname"></h1><div id="ppath"></div></div>
     <button data-view="office" class="on">Office</button>
     <button data-view="tickets" id="tickets">Tickets <span id="tkcount" class="count" hidden></span></button>
-    <button data-view="agents">Agents and models</button>
     <button data-view="team">Team</button>
     <button data-view="memory">Memory</button>
     <button data-view="settings">Settings</button>
-    <button data-view="checks">Checks</button>
   </nav>
   <section id="firstrun" hidden>
     <h2>Before you start</h2>
@@ -298,7 +302,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     <h3 style="margin:18px 0 4px;font-size:15px">Then</h3>
     <ol class="help" style="margin-top:4px">
       <li>Press <b>Add a project folder</b> on the left.</li>
-      <li>On <b>Checks</b>, press <b>Try the real agents</b>. It uses a little of each plan.</li>
+      <li>Then <b>Try the real agents</b> in Settings, under Advanced.</li>
     </ol>
     <div class="row" style="margin-top:14px">
       <button id="toolsagain" type="button">Check again</button>
@@ -374,13 +378,6 @@ export const APP_PAGE = String.raw`<!doctype html>
     </div>
   </section>
 
-  <section id="view-agents" class="view">
-    <div id="teamon" class="banner" hidden><div style="flex:1">This project has a team: set members and models on the Team page. These settings return if it is off.</div></div>
-    <div class="sides" id="sides"></div>
-    <div class="row"><button id="saveagents" class="primary">Save agents and models</button></div>
-    <div id="agentsmsg" class="msg"></div>
-  </section>
-
   <section id="view-team" class="view">
     <div class="card">
       <h2>Your team<span class="q" tabindex="0" role="img" aria-label="Help: One row per AI agent: its name, the AI that runs it, a model and its roles. Open Job, skills and what it may do under an agent to change its job title, skills and how it works." data-tip="One row per AI agent: its name, the AI that runs it, a model and its roles. Open Job, skills and what it may do under an agent to change its job title, skills and how it works.">?</span></h2>
@@ -392,14 +389,28 @@ export const APP_PAGE = String.raw`<!doctype html>
       <table><thead><tr><th>Name</th><th>AI that runs it</th><th>Model</th><th>Plans</th><th>Codes</th><th>Reviews</th><th>Answers</th><th></th></tr></thead><tbody id="members"></tbody></table>
       <div class="row" style="margin-top:10px">
         <button id="addmember" type="button" class="primary">Add an AI agent</button>
-        <button id="fromagents" type="button">Start from my current agents</button>
-        <button id="presetsoftware" type="button">Use the software team preset</button>
-        <button id="presetlean" type="button">Use the low-usage preset (Claude Pro)</button>
       </div>
-      <div class="row" id="officerow" style="margin-top:8px"></div>
+      <details id="presets" class="advanced">
+        <summary>Start from a preset</summary>
+        <div class="row">
+          <button id="fromagents" type="button">Start from my current agents</button>
+          <button id="presetsoftware" type="button">Use the software team preset</button>
+          <button id="presetlean" type="button">Use the low-usage preset (Claude Pro)</button>
+        </div>
+        <div class="row" id="officerow" style="margin-top:8px"></div>
+      </details>
+      <ul id="teamnotes" class="help"></ul>
     </div>
+    <div class="row">
+      <button id="saveteam" class="primary">Save team</button>
+      <button id="teamoff" type="button">Go back to classic Claude and Codex</button>
+    </div>
+    <div id="teammsg" class="msg"></div>
+    <details id="team-advanced" class="advanced">
+      <summary>Advanced</summary>
     <div class="card">
       <h2>How they work together</h2>
+      <p class="help">Saved with Save team, above.</p>
       <div class="grid">
         <label for="leadplanner">Lead planner (merges the plans)</label><select id="leadplanner"></select>
         <label for="mergeplans">When several plans are written</label><select id="mergeplans"><option value="auto">The lead planner merges them</option><option value="pick">I pick one myself</option></select>
@@ -413,16 +424,27 @@ export const APP_PAGE = String.raw`<!doctype html>
         <label for="backup-review">Reviews</label><select id="backup-review" data-backup="review"></select>
         <label for="backup-answer">Answers questions</label><select id="backup-answer" data-backup="answer"></select>
       </div>
-      <ul id="teamnotes" class="help"></ul>
     </div>
-    <div class="row">
-      <button id="saveteam" class="primary">Save team</button>
-      <button id="teamoff" type="button">Go back to classic Claude and Codex</button>
-    </div>
-    <div id="teammsg" class="msg"></div>
+      <div class="card">
+        <h2>Claude and Codex defaults</h2>
+        <div id="teamon" class="banner" hidden><div style="flex:1">With a team, each member's model above wins. These defaults return if the team is off.</div></div>
+        <div class="sides" id="sides"></div>
+        <div class="row"><button id="saveagents" class="primary">Save defaults</button></div>
+        <div id="agentsmsg" class="msg"></div>
+      </div>
+    </details>
   </section>
 
   <section id="view-memory" class="view">
+    <div class="card">
+      <h2>Search the memory</h2>
+      <p class="help">Searches notes, decisions, past runs and chats.</p>
+      <form id="memsearch" class="row">
+        <input id="memq" placeholder="For example: auth tests" style="flex:1;min-width:240px" aria-label="Words to look for">
+        <button type="submit">Search</button>
+      </form>
+      <div id="memhits" class="msg"></div>
+    </div>
     <div class="card">
       <h2>Add to the shared memory</h2>
       <p class="help">Claude Code and Codex read this before every step.</p>
@@ -434,26 +456,19 @@ export const APP_PAGE = String.raw`<!doctype html>
       <div id="remembermsg" class="msg"></div>
     </div>
     <div class="card">
-      <h2>Search the memory</h2>
-      <p class="help">Searches notes, decisions, past runs and chats.</p>
-      <form id="memsearch" class="row">
-        <input id="memq" placeholder="For example: auth tests" style="flex:1;min-width:240px" aria-label="Words to look for">
-        <button type="submit">Search</button>
-      </form>
-      <div id="memhits" class="msg"></div>
-    </div>
-    <div class="card">
       <h2>Memory notes</h2>
       <p class="help" id="memwhere"></p>
       <div id="disagree"></div>
       <div id="notes"></div>
     </div>
-    <div class="card">
-      <h2>Who changed what</h2>
-      <p class="help">Newest first. Undo takes back one change.<span class="q" tabindex="0" role="img" aria-label="Help: Undo takes back one change and keeps everything added since." data-tip="Undo takes back one change and keeps everything added since.">?</span></p>
-      <ul id="changes" class="changes"></ul>
-      <div id="undomsg" class="msg"></div>
-    </div>
+    <details class="advanced">
+      <summary>Who changed what</summary>
+      <div class="card">
+        <p class="help">Newest first. Undo takes back one change.<span class="q" tabindex="0" role="img" aria-label="Help: Undo takes back one change and keeps everything added since." data-tip="Undo takes back one change and keeps everything added since.">?</span></p>
+        <ul id="changes" class="changes"></ul>
+        <div id="undomsg" class="msg"></div>
+      </div>
+    </details>
   </section>
 
   <section id="view-tickets" class="view">
@@ -485,12 +500,6 @@ export const APP_PAGE = String.raw`<!doctype html>
   </section>
 
   <section id="view-settings" class="view">
-    <div class="card" id="keyscard">
-      <h2>AI providers and keys</h2>
-      <p class="help">Paste a provider's API key. It's kept on this computer only, never in the project or git.<span class="q" tabindex="0" role="img" aria-label="Help: Keys are kept on this computer only, in your home folder, for every project. They never go into the project, ai-connectors.yaml, the shared memory or git, and the app doesn't show them again. If the provider's environment variable is set, that one is used instead." data-tip="Keys are kept on this computer only, in your home folder, for every project. They never go into the project, ai-connectors.yaml, the shared memory or git, and the app doesn't show them again. If the provider's environment variable is set, that one is used instead.">?</span></p>
-      <div id="keyrows"></div>
-      <div id="keysmsg" class="msg"></div>
-    </div>
     <div class="card">
       <h2>Which AI does the work</h2>
       <p class="help" id="onlyhelp">Use both, or only one if that's your plan.</p>
@@ -503,13 +512,21 @@ export const APP_PAGE = String.raw`<!doctype html>
         <button id="onlysave" type="button">Use this</button>
       </div>
       <div id="onlymsg" class="msg"></div>
+      <label style="display:flex;gap:8px;align-items:center;margin-top:12px"><input id="approvePlan" type="checkbox"> Ask me to approve the plan before any file changes</label>
+    </div>
+    <details id="settings-advanced" class="advanced">
+      <summary>Advanced</summary>
+    <div class="card" id="keyscard">
+      <h2>AI providers and keys</h2>
+      <p class="help">Paste a provider's API key. It's kept on this computer only, never in the project or git.<span class="q" tabindex="0" role="img" aria-label="Help: Keys are kept on this computer only, in your home folder, for every project. They never go into the project, ai-connectors.yaml, the shared memory or git, and the app doesn't show them again. If the provider's environment variable is set, that one is used instead." data-tip="Keys are kept on this computer only, in your home folder, for every project. They never go into the project, ai-connectors.yaml, the shared memory or git, and the app doesn't show them again. If the provider's environment variable is set, that one is used instead.">?</span></p>
+      <div id="keyrows"></div>
+      <div id="keysmsg" class="msg"></div>
     </div>
     <div class="card">
       <h2>Steps of a full run</h2>
       <p class="help">One agent does each step and the other reviews it.</p>
       <table><thead id="phasehead"></thead><tbody id="phases"></tbody></table>
       <div class="row" style="margin-top:10px"><button id="addphase" type="button">Add a step</button></div>
-      <label style="display:flex;gap:8px;align-items:center;margin-top:12px"><input id="approvePlan" type="checkbox"> Ask me to approve the plan before any file changes</label>
     </div>
     <div class="card">
       <h2>Usage and hand-over</h2>
@@ -548,6 +565,15 @@ export const APP_PAGE = String.raw`<!doctype html>
         <label for="agentFiles">Copy it into AGENTS.md and CLAUDE.md</label><input id="agentFiles" type="checkbox">
       </div>
     </div>
+      <div class="card">
+        <h2>Is everything ready?</h2>
+        <p class="help">Checks that Claude Code, Codex and git are installed.</p>
+        <button id="runchecks" class="primary">Run the checks</button>
+        <button id="livechecks">Try the real agents</button>
+        <p class="help">Try the real agents sends two tiny prompts each. It uses a little of each plan.<span class="q" tabindex="0" role="img" aria-label="Help: The real-agent check runs in an empty folder, so it doesn't touch your project." data-tip="The real-agent check runs in an empty folder, so it doesn't touch your project.">?</span></p>
+        <div id="checklines" class="lines" style="margin-top:12px"></div>
+      </div>
+    </details>
     <div class="row"><button id="savesettings" class="primary">Save settings</button></div>
     <div class="card" style="margin-top:18px">
       <h2>This project</h2>
@@ -556,17 +582,6 @@ export const APP_PAGE = String.raw`<!doctype html>
       <button id="removeproj" class="stop" type="button">Remove from the list</button>
     </div>
     <div id="settingsmsg" class="msg"></div>
-  </section>
-
-  <section id="view-checks" class="view">
-    <div class="card">
-      <h2>Is everything ready?</h2>
-      <p class="help">Checks that Claude Code, Codex and git are installed.</p>
-      <button id="runchecks" class="primary">Run the checks</button>
-      <button id="livechecks">Try the real agents</button>
-      <p class="help">Try the real agents sends two tiny prompts each. It uses a little of each plan.<span class="q" tabindex="0" role="img" aria-label="Help: The real-agent check runs in an empty folder, so it doesn't touch your project." data-tip="The real-agent check runs in an empty folder, so it doesn't touch your project.">?</span></p>
-      <div id="checklines" class="lines" style="margin-top:12px"></div>
-    </div>
   </section>
 </main>
 <div id="finder" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="findertitle">
@@ -875,12 +890,14 @@ export const APP_PAGE = String.raw`<!doctype html>
   });
 
   function show(v) {
+    // The old agents tab now lives in Team, and the checks in Settings.
+    v = ({ agents: "team", checks: "settings" })[v] || v;
     if (v !== "office") officeBig(false, true);
     view = v;
     document.querySelectorAll("nav button[data-view]").forEach(function (b) { b.classList.toggle("on", b.getAttribute("data-view") === v); });
     renderProjects();
     if (!current) return;
-    if (v === "agents" || v === "settings" || v === "team") loadSettings();
+    if (v === "settings" || v === "team") loadSettings();
     if (v === "memory") loadMemory();
     if (v === "tickets") loadTickets();
     if (v === "office") { refreshRuns(); loadChat(conv && conv.id); }
@@ -1502,7 +1519,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     return api("GET", "/api/projects/" + current + "/settings").then(function (s) {
       settings = s;
       renderAgents(); renderSettings(); renderTeam();
-    }).catch(function (err) { say(view === "agents" ? "agentsmsg" : view === "team" ? "teammsg" : "settingsmsg", err.message); });
+    }).catch(function (err) { say(view === "team" ? "teammsg" : "settingsmsg", err.message); });
   }
   var NAMES = { claude: "Claude", codex: "Codex" };
   // Every agent the project has: Claude, Codex and any it adds (like ds-pro from the DeepSeek office).
@@ -1529,7 +1546,7 @@ export const APP_PAGE = String.raw`<!doctype html>
         "</div></div>";
     }).join("");
   }
-  // What an agent or member does, and the skills it has: shared by the Agents and Team pages.
+  // What an agent or member does, and the skills it has: shared by the Claude/Codex defaults and the team rows.
   function profileHtml(p, id) {
     var all = (settings && settings.skills) || [], picked = (p && p.skills) || [];
     var names = all.map(function (k) { return k.name; });
@@ -1668,16 +1685,23 @@ export const APP_PAGE = String.raw`<!doctype html>
     r.usage.swapAt = $("swapAt").value === "" ? null : Number($("swapAt").value);
     r.swapOnLimit = $("swapOnLimit").checked; r.test = blank($("testcmd").value);
     r.qa = r.qa || {}; r.qa.tests = $("qaTests").checked; r.qa.start = blank($("qaStart").value); r.qa.url = blank($("qaUrl").value);
-    if (!!r.qa.start !== !!r.qa.url) return say("settingsmsg", "To check the app, give both the start command and the page address, or leave both empty.");
+    if (!!r.qa.start !== !!r.qa.url) return $("settings-advanced").open = true, say("settingsmsg","To check the app, give both the start command and the page address, or leave both empty.");
     r.deploy = r.deploy || {}; r.deploy.command = blank($("deploycmd").value);
     r.tickets = r.tickets || {}; r.tickets.autoShip = $("autoship").checked;
     r.brain.vault = blank($("vault").value); r.brain.folder = $("folder").value.trim() || "AI Office";
     r.brain.memoryBudget = Number($("budget").value); r.brain.agentFiles = $("agentFiles").checked;
     r.approvePlan = $("approvePlan").checked;
     var budget = readTokens($("runTokens").value);
-    if (budget === undefined) return say("settingsmsg", "Give the token budget as a number, like 300000 or 300k, or leave it empty.");
+    if (budget === undefined) return $("settings-advanced").open = true, say("settingsmsg","Give the token budget as a number, like 300000 or 300k, or leave it empty.");
     r.saving = { on: $("savingOn").checked, runTokens: budget };
     save(r, "settingsmsg");
+  });
+  // The approve-plan tick sits beside "Use this", away from Save settings, so it saves on its own.
+  $("approvePlan").addEventListener("change", function (e) {
+    if (!settings) return;
+    var r = clone(settings.recipe);
+    r.approvePlan = e.target.checked;
+    save(r, "onlymsg");
   });
 
   // ---- team ----
@@ -2054,7 +2078,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     var st = k.fromEnv ? ["ok", "Using " + k.env + " from this computer"] : k.saved ? ["ok", "Saved on this computer"] : k.usedBy.length ? ["bad", "No key yet, and this project uses it"] : ["warn", "No key yet"];
     var more = [];
     if (k.usedBy.length) more.push("Used by " + k.usedBy.join(", ") + ".");
-    if (k.office) more.push("Can run the whole office: see the Team page.");
+    if (k.office) more.push("Can run the whole office: Team, under Start from a preset.");
     if (k.fromEnv && k.saved) more.push("A key is also saved in the app; it's used if " + k.env + " is unset.");
     if (k.note) more.push(k.note);
     return '<form class="keyrow" data-provider="' + esc(k.id) + '"><b>' + esc(k.label) + '</b><span class="kst ' + st[0] + '">' + esc(st[1]) + "</span>" +
@@ -2069,6 +2093,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     $("keyrows").innerHTML = keys.map(keyRow).join("");
     // Came here from "Add the key" on the Team page: put the cursor in that box.
     if (focusKey) {
+      $("settings-advanced").open = true;
       var box = document.querySelector('#keyrows form[data-provider="' + focusKey + '"] input[type=password]');
       focusKey = null;
       if (box) { if (box.scrollIntoView) box.scrollIntoView({ block: "center" }); box.focus(); }
@@ -2147,12 +2172,33 @@ export const APP_PAGE = String.raw`<!doctype html>
   });
 
   // ---- memory ----
+  // A note as people read it: no frontmatter, headings, blank lines or "(add your first ...)" placeholders.
+  function noteLines(text) {
+    var lines = String(text || "").split(/\r?\n/), out = [], i = 0;
+    if (lines[0] && lines[0].trim() === "---") {
+      for (i = 1; i < lines.length && lines[i].trim() !== "---"; i++) {}
+      i++;
+    }
+    for (; i < lines.length; i++) {
+      var raw = lines[i].trim(), t = raw.replace(/^[-*]\s+/, "");
+      if (!t || /^#{1,6}\s/.test(raw) || /^\(add /i.test(t)) continue;
+      out.push(t);
+    }
+    return out;
+  }
+  function shownHtml(lines) {
+    return lines.length ? '<ul class="notelines">' + lines.map(function (l) { return "<li>" + esc(l) + "</li>"; }).join("") + "</ul>" : '<p class="help">Nothing saved yet.</p>';
+  }
+  function lineCount(lines) { return lines.length + " line" + (lines.length === 1 ? "" : "s"); }
   function loadMemory() {
     return api("GET", "/api/projects/" + current + "/memory").then(function (m) {
       $("memwhere").innerHTML = "Saved in <code>" + esc(m.folder) + "</code>" + (m.agentFiles ? ", and copied into AGENTS.md and CLAUDE.md." : ". The copy in AGENTS.md is turned off in Settings.");
       $("notes").innerHTML = m.files.map(function (f) {
-        return '<details class="note"' + (f.name === "Conventions.md" ? " open" : "") + '><summary><b>' + esc(f.name.replace(/\.md$/, "")) + "</b><small>" + f.lines + " line" + (f.lines === 1 ? "" : "s") + "</small></summary>" +
-          '<div class="body"><textarea data-file="' + esc(f.name) + '" aria-label="' + esc(f.name) + '">' + esc(f.text) + '</textarea><div class="row" style="margin-top:8px"><button data-save="' + esc(f.name) + '">Save ' + esc(f.name) + '</button><span class="msg"></span></div></div></details>';
+        var shown = noteLines(f.text);
+        return '<details class="note"' + (f.name === "Conventions.md" ? " open" : "") + '><summary><b>' + esc(f.name.replace(/\.md$/, "")) + "</b><small>" + lineCount(shown) + "</small></summary>" +
+          '<div class="body"><div class="shown">' + shownHtml(shown) + "</div>" +
+          '<button type="button" data-edit="' + esc(f.name) + '">Edit</button>' +
+          '<div class="edit" hidden><textarea data-file="' + esc(f.name) + '" aria-label="' + esc(f.name) + '">' + esc(f.text) + '</textarea><div class="row" style="margin-top:8px"><button data-save="' + esc(f.name) + '">Save ' + esc(f.name) + '</button><span class="msg"></span></div></div></div></details>';
       }).join("");
       $("disagree").innerHTML = (m.disagree || []).length
         ? '<div class="disagree"><b>These notes may disagree.</b> Claude and Codex are told to point it out when it matters. Edit or undo one to settle it.<br>' + m.disagree.map(esc).join("<br>") + "</div>"
@@ -2164,10 +2210,23 @@ export const APP_PAGE = String.raw`<!doctype html>
     }).catch(function (err) { $("notes").textContent = err.message; });
   }
   $("notes").addEventListener("click", function (e) {
+    if (e.target.hasAttribute("data-edit")) {
+      var ed = e.target.parentNode.querySelector(".edit");
+      ed.hidden = !ed.hidden;
+      e.target.textContent = ed.hidden ? "Edit" : "Hide the editor";
+      if (!ed.hidden) ed.querySelector("textarea").focus();
+      return;
+    }
     var name = e.target.getAttribute("data-save"); if (!name) return;
-    var box = e.target.closest(".body"), out = box.querySelector(".msg");
-    api("PUT", "/api/projects/" + current + "/memory/" + encodeURIComponent(name), { text: box.querySelector("textarea").value })
-      .then(function (d) { out.textContent = d.lines.join(" "); out.className = "msg good"; })
+    var box = e.target.closest(".body"), out = box.querySelector(".msg"), text = box.querySelector("textarea").value;
+    api("PUT", "/api/projects/" + current + "/memory/" + encodeURIComponent(name), { text: text })
+      .then(function (d) {
+        out.textContent = d.lines.join(" "); out.className = "msg good";
+        // Show what was just saved above the editor.
+        var shown = noteLines(text);
+        box.querySelector(".shown").innerHTML = shownHtml(shown);
+        box.parentNode.querySelector("summary small").textContent = lineCount(shown);
+      })
       .catch(function (err) { out.textContent = err.message; out.className = "msg bad"; });
   });
   $("changes").addEventListener("click", function (e) {
