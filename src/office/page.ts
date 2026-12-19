@@ -137,8 +137,9 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   .chip { font-size: 12px; padding: 1px 8px; border-radius: 6px; border: 1px solid var(--line); color: var(--muted); }
   .chip.now { border-color: #ffd84d; color: #ffd84d; font-weight: 600; }
   .chip.past { color: var(--ok); border-color: #24563a; }
-  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 12px; }
-  .stat b { display: block; font-size: 18px; } .stat span { font-size: 12px; color: var(--muted); }
+  .statline { margin: 12px 0 0; font-size: 12.5px; color: var(--muted); }
+  .statline b { color: var(--ink); font-weight: 600; }
+  .statline > span:not([hidden]) ~ span:not([hidden])::before { content: " \00b7  "; }
   .feed { list-style: none; margin: 0; padding: 0; max-height: 420px; overflow: auto; }
   .feed li { padding: 8px 0; border-bottom: 1px solid var(--line); }
   .feed li:last-child { border-bottom: 0; }
@@ -324,11 +325,7 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
         <div class="next" id="next"></div>
         <div id="findings"></div>
         <div class="reason" id="reason" hidden></div>
-        <div class="stats">
-          <div class="stat"><b id="steps">0</b><span>steps</span></div>
-          <div class="stat" id="plan-box"><b id="plan-used">&ndash;</b><span id="plan-what">of your plan used</span></div>
-          <div class="stat" id="cost-box" hidden><b id="api-cost">$0.00</b><span id="cost-what">API cost</span></div>
-        </div>
+        <p class="statline"><span><b id="steps">0</b> steps</span><span id="plan-box"><b id="plan-used">&ndash;</b> <span id="plan-what">of your plan used</span></span><span id="cost-box" hidden><b id="api-cost">$0.00</b> <span id="cost-what">API cost</span></span></p>
       </div>
       <div class="card">
         <h2>Desks</h2>
