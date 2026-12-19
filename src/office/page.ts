@@ -241,15 +241,17 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   <main>
     <section class="stage" id="stage">
       <div class="controls">
+        <button type="button" id="addRoomBtn" title="Add a room">+ Room</button>
+        <button type="button" id="addWorkerBtn" title="Add a worker">+ Worker</button>
         <details id="viewmenu"><summary title="Replay, design, compact desks and reset the view">View</summary>
           <div class="menu">
             <button type="button" id="replayOpen" hidden>Replay</button>
-            <button type="button" id="designOpen" aria-pressed="false" title="Choose a theme, add furniture and move the desks">Design</button>
+            <button type="button" id="designOpen" aria-pressed="false" title="Themes, furniture and desk spots">Design</button>
             <button type="button" id="compact" aria-pressed="false" title="Show only names and usage on the desks">Compact desks</button>
             <button type="button" id="resetView">Reset view</button>
           </div>
         </details>
-        <button type="button" id="expand" aria-pressed="false" title="Make the office fill the window">Expand</button>
+        <button type="button" id="expand" aria-pressed="false" title="Make the office fill the window">Full screen</button>
         <button type="button" class="zoom" id="zoomOut" aria-label="Zoom out">&minus;</button>
         <button type="button" class="zoom plus" id="zoomIn" aria-label="Zoom in">+</button>
       </div>
@@ -480,15 +482,12 @@ ${OFFICE_SCENE}
     $("dsMainName").addEventListener("input", mainField);
     $("dsMainAbout").addEventListener("input", mainField);
     // Adding a room asks which way the office grows, and how big the new room is.
-    function showAddPick(on) {
-      $("dsAddPick").hidden = !on;
-      $("dsAddRoom").setAttribute("aria-expanded", on ? "true" : "false");
-      if (on) { $("dsAddSize").innerHTML = sizeOptions(null, false); var first = $("dsAddPick").querySelector("button[data-side]"); if (first) first.focus(); }
-    }
     $("dsAddRoom").addEventListener("click", function () {
       if (scene.design().rooms.length >= window.OfficeScene.maxRooms) return;
       showAddPick($("dsAddPick").hidden);
     });
+    $("addRoomBtn").addEventListener("click", openAddRoom);
+    syncRoomLimit();
     $("dsAddCancel").addEventListener("click", function () { showAddPick(false); $("dsAddRoom").focus(); });
     $("dsAddPick").addEventListener("click", function (e) {
       var b = e.target.closest("button[data-side]"); if (!b) return;
@@ -636,7 +635,7 @@ ${OFFICE_SCENE}
   function setBig(on) {
     document.body.classList.toggle("big", on);
     $("expand").setAttribute("aria-pressed", on ? "true" : "false");
-    $("expand").textContent = on ? "Shrink" : "Expand";
+    $("expand").textContent = on ? "Exit full screen" : "Full screen";
     $("expand").title = on ? "Back to the usual size" : "Make the office fill the window";
     if (inApp) { try { window.parent.postMessage({ type: "ai-connectors:office-big", on: on }, location.origin); } catch (e) {} }
   }
@@ -651,9 +650,28 @@ ${OFFICE_SCENE}
     return fetch("api/design").then(function (r) { if (!r.ok) throw new Error("no design"); return r.json(); })
       .catch(function () { try { return JSON.parse(localStorage.getItem(DKEY) || "null"); } catch (e) { return null; } });
   }
+  // The add-room picker lives in the design panel; the toolbar's + Room opens it.
+  function showAddPick(on) {
+    $("dsAddPick").hidden = !on;
+    $("dsAddRoom").setAttribute("aria-expanded", on ? "true" : "false");
+    if (on) { $("dsAddSize").innerHTML = sizeOptions(null, false); var first = $("dsAddPick").querySelector("button[data-side]"); if (first) first.focus(); }
+  }
+  function openAddRoom() {
+    if (!scene || scene.design().rooms.length >= window.OfficeScene.maxRooms) return;
+    if (!designing) setDesigning(true);
+    showAddPick(true);
+  }
+  function syncRoomLimit() {
+    if (!scene || !$("addRoomBtn")) return;
+    var full = scene.design().rooms.length >= window.OfficeScene.maxRooms;
+    $("addRoomBtn").disabled = full;
+    $("dsAddRoom").disabled = full;
+    $("addRoomBtn").title = full ? "The office can have " + window.OfficeScene.maxRooms + " rooms" : "Add a room";
+  }
   function savedSay(t) { if ($("dsSaved")) $("dsSaved").textContent = t; }
   function saveDesign(d) {
     design = d;
+    syncRoomLimit();
     clearTimeout(saveTimer);
     saveTimer = setTimeout(function () {
       fetch("api/design", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(d) })
@@ -825,7 +843,7 @@ ${OFFICE_SCENE}
   loadDesign().then(function (d) {
     if (!d) return;
     design = d;
-    if (scene) { scene.setDesign(d); syncDesignPanel(); paintStage(); }
+    if (scene) { scene.setDesign(d); syncDesignPanel(); paintStage(); syncRoomLimit(); }
   });
 
   // With a team, a hand-off names only the CLI; the desks that finished before it and started after it say who.
