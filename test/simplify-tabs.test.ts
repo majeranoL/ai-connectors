@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { APP_PAGE } from "../src/desktop/ui.js";
 
@@ -100,6 +101,47 @@ describe("simpler app tabs", () => {
     expect(view.slice(fold, view.indexOf(">", fold))).not.toMatch(/\bopen\b/);
     expect(view.indexOf("</details>", fold)).toBeGreaterThan(changes);
     expect(script).toContain('data-edit="');
+  });
+
+  describe("review fixes", () => {
+    const src = /function noteLines\(text\) \{[\s\S]*?\n  \}/.exec(script)?.[0];
+    const noteLines = (text: string): string[] => new Function(`${src}; return noteLines;`)()(text);
+
+    it("opens Advanced before jumping to a provider key", () => {
+      expect(script).toMatch(/if \(focusKey\) \{\s*\$\("settings-advanced"\)\.open = true;/);
+    });
+
+    it("saves the approve-plan tick as soon as it changes", () => {
+      expect(script).toMatch(/\$\("approvePlan"\)\.addEventListener\("change"/);
+    });
+
+    it("refreshes a note's lines after saving it", () => {
+      const handler = script.slice(script.indexOf('var name = e.target.getAttribute("data-save")'));
+      expect(handler.slice(0, 900)).toContain("noteLines(");
+    });
+
+    it("opens Advanced when Save settings points at a field inside it", () => {
+      const save = script.slice(script.indexOf('$("savesettings").addEventListener'));
+      const body = save.slice(0, save.indexOf("save(r, \"settingsmsg\")"));
+      expect(body.match(/\$\("settings-advanced"\)\.open = true/g)?.length).toBe(2);
+    });
+
+    it("counts the lines it shows", () => {
+      const lc = /function lineCount\(lines\) \{[^\n]*\}/.exec(script)?.[0];
+      const lineCount = (l: string[]): string => new Function(`${lc}; return lineCount;`)()(l);
+      expect(lineCount(noteLines("# Lessons\n- (add your first lesson here)"))).toBe("0 lines");
+      expect(lineCount(noteLines("- Use pnpm"))).toBe("1 line");
+      expect(script).toContain("lineCount(shown)");
+    });
+
+    it("keeps real lines that look like placeholders or headings", () => {
+      expect(noteLines("- (see ADR 4)\n- #123 tracks the auth bug\n- (add your first convention here)\n## Section")).toEqual(["(see ADR 4)", "#123 tracks the auth bug"]);
+    });
+
+    it("no longer names the removed tabs", () => {
+      for (const f of ["src/desktop/ui.ts", "src/core/brain.ts", "src/cli/commands.ts"]) expect(readFileSync(f, "utf8")).not.toContain("Agents and models");
+      expect(script).not.toContain("Can run the whole office: see the Team page.");
+    });
   });
 
   it("serves a page whose script parses", () => {

@@ -890,7 +890,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   });
 
   function show(v) {
-    // Agents and models now live in Team, and the checks in Settings.
+    // The old agents tab now lives in Team, and the checks in Settings.
     v = ({ agents: "team", checks: "settings" })[v] || v;
     if (v !== "office") officeBig(false, true);
     view = v;
@@ -1546,7 +1546,7 @@ export const APP_PAGE = String.raw`<!doctype html>
         "</div></div>";
     }).join("");
   }
-  // What an agent or member does, and the skills it has: shared by the Agents and Team pages.
+  // What an agent or member does, and the skills it has: shared by the Claude/Codex defaults and the team rows.
   function profileHtml(p, id) {
     var all = (settings && settings.skills) || [], picked = (p && p.skills) || [];
     var names = all.map(function (k) { return k.name; });
@@ -1685,16 +1685,23 @@ export const APP_PAGE = String.raw`<!doctype html>
     r.usage.swapAt = $("swapAt").value === "" ? null : Number($("swapAt").value);
     r.swapOnLimit = $("swapOnLimit").checked; r.test = blank($("testcmd").value);
     r.qa = r.qa || {}; r.qa.tests = $("qaTests").checked; r.qa.start = blank($("qaStart").value); r.qa.url = blank($("qaUrl").value);
-    if (!!r.qa.start !== !!r.qa.url) return say("settingsmsg", "To check the app, give both the start command and the page address, or leave both empty.");
+    if (!!r.qa.start !== !!r.qa.url) return $("settings-advanced").open = true, say("settingsmsg","To check the app, give both the start command and the page address, or leave both empty.");
     r.deploy = r.deploy || {}; r.deploy.command = blank($("deploycmd").value);
     r.tickets = r.tickets || {}; r.tickets.autoShip = $("autoship").checked;
     r.brain.vault = blank($("vault").value); r.brain.folder = $("folder").value.trim() || "AI Office";
     r.brain.memoryBudget = Number($("budget").value); r.brain.agentFiles = $("agentFiles").checked;
     r.approvePlan = $("approvePlan").checked;
     var budget = readTokens($("runTokens").value);
-    if (budget === undefined) return say("settingsmsg", "Give the token budget as a number, like 300000 or 300k, or leave it empty.");
+    if (budget === undefined) return $("settings-advanced").open = true, say("settingsmsg","Give the token budget as a number, like 300000 or 300k, or leave it empty.");
     r.saving = { on: $("savingOn").checked, runTokens: budget };
     save(r, "settingsmsg");
+  });
+  // The approve-plan tick sits beside "Use this", away from Save settings, so it saves on its own.
+  $("approvePlan").addEventListener("change", function (e) {
+    if (!settings) return;
+    var r = clone(settings.recipe);
+    r.approvePlan = e.target.checked;
+    save(r, "onlymsg");
   });
 
   // ---- team ----
@@ -2071,7 +2078,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     var st = k.fromEnv ? ["ok", "Using " + k.env + " from this computer"] : k.saved ? ["ok", "Saved on this computer"] : k.usedBy.length ? ["bad", "No key yet, and this project uses it"] : ["warn", "No key yet"];
     var more = [];
     if (k.usedBy.length) more.push("Used by " + k.usedBy.join(", ") + ".");
-    if (k.office) more.push("Can run the whole office: see the Team page.");
+    if (k.office) more.push("Can run the whole office: Team, under Start from a preset.");
     if (k.fromEnv && k.saved) more.push("A key is also saved in the app; it's used if " + k.env + " is unset.");
     if (k.note) more.push(k.note);
     return '<form class="keyrow" data-provider="' + esc(k.id) + '"><b>' + esc(k.label) + '</b><span class="kst ' + st[0] + '">' + esc(st[1]) + "</span>" +
@@ -2086,6 +2093,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     $("keyrows").innerHTML = keys.map(keyRow).join("");
     // Came here from "Add the key" on the Team page: put the cursor in that box.
     if (focusKey) {
+      $("settings-advanced").open = true;
       var box = document.querySelector('#keyrows form[data-provider="' + focusKey + '"] input[type=password]');
       focusKey = null;
       if (box) { if (box.scrollIntoView) box.scrollIntoView({ block: "center" }); box.focus(); }
@@ -2172,19 +2180,23 @@ export const APP_PAGE = String.raw`<!doctype html>
       i++;
     }
     for (; i < lines.length; i++) {
-      var t = lines[i].trim().replace(/^[-*]\s+/, "");
-      if (!t || t.charAt(0) === "#" || /^\(.*\)$/.test(t)) continue;
+      var raw = lines[i].trim(), t = raw.replace(/^[-*]\s+/, "");
+      if (!t || /^#{1,6}\s/.test(raw) || /^\(add /i.test(t)) continue;
       out.push(t);
     }
     return out;
   }
+  function shownHtml(lines) {
+    return lines.length ? '<ul class="notelines">' + lines.map(function (l) { return "<li>" + esc(l) + "</li>"; }).join("") + "</ul>" : '<p class="help">Nothing saved yet.</p>';
+  }
+  function lineCount(lines) { return lines.length + " line" + (lines.length === 1 ? "" : "s"); }
   function loadMemory() {
     return api("GET", "/api/projects/" + current + "/memory").then(function (m) {
       $("memwhere").innerHTML = "Saved in <code>" + esc(m.folder) + "</code>" + (m.agentFiles ? ", and copied into AGENTS.md and CLAUDE.md." : ". The copy in AGENTS.md is turned off in Settings.");
       $("notes").innerHTML = m.files.map(function (f) {
         var shown = noteLines(f.text);
-        return '<details class="note"' + (f.name === "Conventions.md" ? " open" : "") + '><summary><b>' + esc(f.name.replace(/\.md$/, "")) + "</b><small>" + f.lines + " line" + (f.lines === 1 ? "" : "s") + "</small></summary>" +
-          '<div class="body">' + (shown.length ? '<ul class="notelines">' + shown.map(function (l) { return "<li>" + esc(l) + "</li>"; }).join("") + "</ul>" : '<p class="help">Nothing saved yet.</p>') +
+        return '<details class="note"' + (f.name === "Conventions.md" ? " open" : "") + '><summary><b>' + esc(f.name.replace(/\.md$/, "")) + "</b><small>" + lineCount(shown) + "</small></summary>" +
+          '<div class="body"><div class="shown">' + shownHtml(shown) + "</div>" +
           '<button type="button" data-edit="' + esc(f.name) + '">Edit</button>' +
           '<div class="edit" hidden><textarea data-file="' + esc(f.name) + '" aria-label="' + esc(f.name) + '">' + esc(f.text) + '</textarea><div class="row" style="margin-top:8px"><button data-save="' + esc(f.name) + '">Save ' + esc(f.name) + '</button><span class="msg"></span></div></div></div></details>';
       }).join("");
@@ -2206,9 +2218,15 @@ export const APP_PAGE = String.raw`<!doctype html>
       return;
     }
     var name = e.target.getAttribute("data-save"); if (!name) return;
-    var box = e.target.closest(".body"), out = box.querySelector(".msg");
-    api("PUT", "/api/projects/" + current + "/memory/" + encodeURIComponent(name), { text: box.querySelector("textarea").value })
-      .then(function (d) { out.textContent = d.lines.join(" "); out.className = "msg good"; })
+    var box = e.target.closest(".body"), out = box.querySelector(".msg"), text = box.querySelector("textarea").value;
+    api("PUT", "/api/projects/" + current + "/memory/" + encodeURIComponent(name), { text: text })
+      .then(function (d) {
+        out.textContent = d.lines.join(" "); out.className = "msg good";
+        // Show what was just saved above the editor.
+        var shown = noteLines(text);
+        box.querySelector(".shown").innerHTML = shownHtml(shown);
+        box.parentNode.querySelector("summary small").textContent = lineCount(shown);
+      })
       .catch(function (err) { out.textContent = err.message; out.className = "msg bad"; });
   });
   $("changes").addEventListener("click", function (e) {
