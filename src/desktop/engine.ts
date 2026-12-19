@@ -1504,6 +1504,8 @@ export function isAppSource(dir: string): boolean {
 export interface OfficeDesign {
   theme: string;
   classic: boolean;
+  /** "auto" grows the room with the team; otherwise a size the office knows, like "big". */
+  room: string;
   items: { k: string; x: number; z: number; r: number }[];
   desks: Record<string, [number, number]>;
 }
@@ -1511,7 +1513,7 @@ export interface OfficeDesign {
 const finite = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && Math.abs(v) < 100 ? Math.round(v * 100) / 100 : null);
 
 /**
- * Keeps only the shape the office reads: a theme name, furniture with a spot and a turn, and desk spots.
+ * Keeps only the shape the office reads: a theme name, a room size, furniture with a spot and a turn, and desk spots.
  * The office itself checks names against its own lists and keeps everything inside the room.
  */
 export function cleanOfficeDesign(raw: unknown): OfficeDesign {
@@ -1520,10 +1522,11 @@ export function cleanOfficeDesign(raw: unknown): OfficeDesign {
   const out: OfficeDesign = {
     theme: typeof d.theme === "string" && /^[a-z]{1,20}$/.test(d.theme) ? d.theme : "classic",
     classic: d.classic !== false,
+    room: typeof d.room === "string" && /^[a-z]{1,20}$/.test(d.room) ? d.room : "auto",
     items: [],
     desks: {},
   };
-  for (const it of Array.isArray(d.items) ? d.items.slice(0, 60) : []) {
+  for (const it of Array.isArray(d.items) ? d.items.slice(0, 150) : []) {
     if (!it || typeof it !== "object") continue;
     const { k, x, z, r } = it as Record<string, unknown>;
     const fx = finite(x), fz = finite(z);
@@ -1531,7 +1534,7 @@ export function cleanOfficeDesign(raw: unknown): OfficeDesign {
     out.items.push({ k, x: fx, z: fz, r: ((Math.round(finite(r) ?? 0) % 4) + 4) % 4 });
   }
   const desks = d.desks && typeof d.desks === "object" && !Array.isArray(d.desks) ? (d.desks as Record<string, unknown>) : {};
-  for (const id of Object.keys(desks).slice(0, 24)) {
+  for (const id of Object.keys(desks).slice(0, 80)) {
     const v = desks[id];
     if (!/^(claude|codex)(#\d{1,2})?$/.test(id) || !Array.isArray(v)) continue;
     const x = finite(v[0]), dz = finite(v[1]);

@@ -4,6 +4,18 @@
 export const OFFICE_SCENE = String.raw`(function (root) {
   "use strict";
   var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
+  // The room grows to the right and to the front, so the back wall, the left wall and the brain stay put.
+  // BASE is the room as it came; everything first drawn for it keeps its place when the room grows.
+  var BASE = { x0: -6, x1: 6, z0: -5, z1: 5 };
+  var ROOMS = {
+    cozy: { name: "Cozy", w: 12, d: 10 },
+    roomy: { name: "Roomy", w: 16, d: 14 },
+    big: { name: "Big", w: 20, d: 17 },
+    huge: { name: "Huge", w: 26, d: 20 }
+  };
+  var ROOM_ORDER = ["cozy", "roomy", "big", "huge"];
+  var room = "cozy";
+  function roomBounds(k) { var s = ROOMS[k] || ROOMS.cozy; return { x0: BASE.x0, x1: BASE.x0 + s.w, z0: BASE.z0, z1: BASE.z0 + s.d }; }
   var DEF = { yaw: 0.62, pitch: 0.68, zoom: 1, panX: 0, panY: 0 };
   var TAU = Math.PI * 2;
   var LIGHT = norm([-0.45, 1, 0.55]);
@@ -21,15 +33,66 @@ export const OFFICE_SCENE = String.raw`(function (root) {
   };
   var layoutMemo = { key: null, seats: null };
   function deskNo(id) { return Number(String(id).split("#")[1]) || 1; }
+  // Desk centres that fit in an even row between a and b, step apart, each hw wide on either side.
+  function spread(a, b, step, hw) {
+    var n = Math.floor((b - a - hw * 2) / step) + 1, out = [];
+    for (var i = 0; i < n; i++) out.push((a + b) / 2 - (n - 1) * step / 2 + i * step);
+    return out;
+  }
+  // The extra desks a bigger room has room for: columns in the new space on the right, then rows in
+  // the new space at the front, kept clear of the walls and of the furniture that stands against them.
+  // A desk and its chair take 1.8 from the back of the chair to the front of the desk (chair back at dz - 3.9).
+  var DEPTH = 1.8, ROW = 2.6, COL = 2.2, EXTRA_HW = 0.8;
+  function extraSpots(k) {
+    var B = roomBounds(k), out = [], back = B.z0 + 0.4, front = B.z1 - 1.3;
+    function rows(a, b) { var n = Math.floor((b - a - DEPTH) / ROW) + 1, r = []; for (var i = 0; i < n; i++) r.push(Math.round((a + i * ROW + 3.9) * 100) / 100); return r; }
+    var eastCols = spread(BASE.x1 + 0.4, B.x1 - 1.1, COL, EXTRA_HW), frontCols = spread(BASE.x0 + 0.4, BASE.x1 + 0.2, COL, EXTRA_HW);
+    var eastRows = rows(back, front), frontRows = rows(BASE.z1 + 0.3, front);
+    eastRows.forEach(function (dz) { eastCols.forEach(function (x) { out.push([Math.round(x * 100) / 100, dz, EXTRA_HW]); }); });
+    frontRows.forEach(function (dz) { frontCols.forEach(function (x) { out.push([Math.round(x * 100) / 100, dz, EXTRA_HW]); }); });
+    return out;
+  }
+  // How many desks a room holds besides the two main ones.
+  function capacity(k) { return POOL.claude.length + POOL.codex.length + extraSpots(k).length; }
+  // The smallest room that seats everyone and still holds the furniture and desks you placed.
+  // mains is how many of the two main desks are in use; a free main desk seats an extra agent.
+  function autoRoom(extra, mains) {
+    for (var i = 0; i < ROOM_ORDER.length - 1; i++) {
+      var k = ROOM_ORDER[i], B = roomBounds(k), fits = capacity(k) + (2 - mains) >= extra;
+      DESIGN.items.forEach(function (it) { if (it.x > B.x1 - 0.35 || it.z > B.z1 - 0.35) fits = false; });
+      Object.keys(DESIGN.desks).forEach(function (id) { var v = DESIGN.desks[id]; if (v[0] > B.x1 - 1.1 || v[1] > B.z1 + 1.5) fits = false; });
+      if (fits) return k;
+    }
+    return ROOM_ORDER[ROOM_ORDER.length - 1];
+  }
+  function useRoom(k) {
+    if (k === room) return false;
+    room = k;
+    var B = roomBounds(k);
+    R.x1 = B.x1; R.z1 = B.z1;
+    WALLS = makeWalls();
+    DESK_X = [R.x0 + 1.1, R.x1 - 1.1]; DESK_DZ = [-1.1, R.z1 + 1.5];
+    STATIC = null; layoutMemo.key = null;
+    return true;
+  }
+  // A main desk shows only for an AI the project uses: unused says the page marked it so.
+  function isUnused(agents, a) { return !!(agents && agents[a] && agents[a].unused); }
   function layout(agents) {
     var ids = Object.keys(agents || {}).filter(function (id) { return id.indexOf("#") > 0 && AG[id.split("#")[0]]; });
     ids.sort(function (p, q) { return deskNo(p) - deskNo(q) || (p < q ? -1 : 1); });
-    var key = ids.join(",") + "|" + JSON.stringify(DESIGN.desks);
+    var off = ["claude", "codex"].filter(function (a) { return isUnused(agents, a); });
+    useRoom(DESIGN.room === "auto" ? autoRoom(ids.length, 2 - off.length) : DESIGN.room);
+    var key = ids.join(",") + "|" + off.join(",") + "|" + room + "|" + JSON.stringify(DESIGN.desks);
     if (layoutMemo.key === key) return layoutMemo.seats;
-    var seats = { claude: MAIN.claude, codex: MAIN.codex }, free = { claude: POOL.claude.slice(), codex: POOL.codex.slice() }, wait = [];
+    var seats = {}, free = { claude: POOL.claude.slice(), codex: POOL.codex.slice() }, shared = extraSpots(room), wait = [], last = [];
+    ["claude", "codex"].forEach(function (a) {
+      if (off.indexOf(a) < 0) seats[a] = MAIN[a];
+      else free[a].unshift([MAIN[a].x, MAIN[a].dz, MAIN[a].hw]);
+    });
     function sit(id, a, spot) { seats[id] = { a: a, x: spot[0], dz: spot[1], hw: spot[2], n: deskNo(id) }; }
     ids.forEach(function (id) { var a = id.split("#")[0], spot = free[a].shift(); if (spot) sit(id, a, spot); else wait.push(id); });
-    wait.forEach(function (id) { var a = id.split("#")[0], spot = free[a === "claude" ? "codex" : "claude"].shift(); if (spot) sit(id, a, spot); });
+    wait.forEach(function (id) { var a = id.split("#")[0], spot = free[a === "claude" ? "codex" : "claude"].shift(); if (spot) sit(id, a, spot); else last.push(id); });
+    last.forEach(function (id) { var spot = shared.shift(); if (spot) sit(id, id.split("#")[0], spot); });
     Object.keys(seats).forEach(function (id) {
       var o = DESIGN.desks[id], st = seats[id];
       if (o) seats[id] = { a: st.a, x: o[0], dz: o[1], hw: st.hw, n: st.n, moved: true };
@@ -53,23 +116,26 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     ocean: { name: "Deep sea", floor: ["#1f4f60", "#1b4858", "#245667", "#1d4c5c"], grout: "rgba(4,24,34,0.55)", wallLo: "#0f3441", wallHi: "#2a6a7c", cap: "#3e8697", rail: "#5ab7c9", slab: "#05141b", wood: "#d6b889", woodTop: "#e3c99e", leg: "#6a5134", chair: "#17313c", chairTop: "#20414e", bg: "#0c2a36" }
   };
   var T = THEMES.classic;
-  var DESIGN = { theme: "classic", classic: true, items: [], desks: {} };
+  var DESIGN = { theme: "classic", classic: true, room: "auto", items: [], desks: {} };
+  var MAX_ITEMS = 150, MAX_DESKS = 80;
   var SEAT_ID = /^(claude|codex)(#[1-9][0-9]?)?$/;
   function num(v, a, b) { v = Number(v); return isFinite(v) ? clamp(Math.round(v * 20) / 20, a, b) : null; }
   // Everything the page saves comes back through here, so a bad file can't break the room.
   function cleanDesign(d) {
     d = d && typeof d === "object" ? d : {};
-    var out = { theme: THEMES[d.theme] ? d.theme : "classic", classic: d.classic !== false, items: [], desks: {} };
-    (Array.isArray(d.items) ? d.items : []).slice(0, 60).forEach(function (it) {
+    var out = { theme: THEMES[d.theme] ? d.theme : "classic", classic: d.classic !== false, room: ROOMS[d.room] ? d.room : "auto", items: [], desks: {} };
+    // A room that grows by itself may grow as far as the biggest one.
+    var B = roomBounds(out.room === "auto" ? ROOM_ORDER[ROOM_ORDER.length - 1] : out.room);
+    (Array.isArray(d.items) ? d.items : []).slice(0, MAX_ITEMS).forEach(function (it) {
       if (!it || !KINDS[it.k]) return;
-      var x = num(it.x, R.x0 + 0.35, R.x1 - 0.35), z = num(it.z, R.z0 + 0.35, R.z1 - 0.35);
+      var x = num(it.x, B.x0 + 0.35, B.x1 - 0.35), z = num(it.z, B.z0 + 0.35, B.z1 - 0.35);
       if (x == null || z == null) return;
       out.items.push({ k: it.k, x: x, z: z, r: ((Math.round(Number(it.r) || 0) % 4) + 4) % 4 });
     });
-    Object.keys(d.desks && typeof d.desks === "object" ? d.desks : {}).slice(0, 24).forEach(function (id) {
+    Object.keys(d.desks && typeof d.desks === "object" ? d.desks : {}).slice(0, MAX_DESKS).forEach(function (id) {
       var v = d.desks[id];
       if (!SEAT_ID.test(id) || !Array.isArray(v)) return;
-      var x = num(v[0], DESK_X[0], DESK_X[1]), dz = num(v[1], DESK_DZ[0], DESK_DZ[1]);
+      var x = num(v[0], B.x0 + 1.1, B.x1 - 1.1), dz = num(v[1], -1.1, B.z1 + 1.5);
       if (x != null && dz != null) out.desks[id] = [x, dz];
     });
     return out;
@@ -79,6 +145,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     DESIGN = cleanDesign(d);
     T = THEMES[DESIGN.theme];
     STATIC = null; layoutMemo.key = null;
+    if (DESIGN.room !== "auto") useRoom(DESIGN.room);
     return DESIGN;
   }
 
@@ -185,12 +252,13 @@ export const OFFICE_SCENE = String.raw`(function (root) {
   function sprite(out, at, fn, bias) { out.push({ at: at, fn: fn, b: bias || 0 }); }
 
   // ---------- walls ----------
-  var WALLS = {
+  function makeWalls() { return {
     n: { n: [0, 0, 1], pt: function (u, v, o) { return [u, v, R.z0 + R.t + o]; }, a: R.x0, b: R.x1, box: [R.x0, R.z0, R.x1, R.z0 + R.t] },
     s: { n: [0, 0, -1], pt: function (u, v, o) { return [u, v, R.z1 - R.t - o]; }, a: R.x0, b: R.x1, box: [R.x0, R.z1 - R.t, R.x1, R.z1] },
     w: { n: [1, 0, 0], pt: function (u, v, o) { return [R.x0 + R.t + o, v, u]; }, a: R.z0, b: R.z1, box: [R.x0, R.z0, R.x0 + R.t, R.z1] },
     e: { n: [-1, 0, 0], pt: function (u, v, o) { return [R.x1 - R.t - o, v, u]; }, a: R.z0, b: R.z1, box: [R.x1 - R.t, R.z0, R.x1, R.z1] }
-  };
+  }; }
+  var WALLS = makeWalls();
   var WHOLE = { whole: true };
   function wq(out, W, u0, v0, u1, v1, off, color, o) { face(out, [W.pt(u0, v0, off), W.pt(u1, v0, off), W.pt(u1, v1, off), W.pt(u0, v1, off)], W.n, color, o || WHOLE); }
   function wcirc(out, W, cu, cv, r, off, color, n) {
@@ -250,6 +318,9 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     win(d.e, E, -3.7, -2.3, 1.25, 2.25);
     frame(d.e, E, 3.3, "circle");
     win(d.s, S, -3.2, -1.6, 1.2, 2.2);
+    // A bigger room gets more windows along its new walls.
+    for (var u = BASE.x1 + 1.5; u + 1.4 < R.x1 - 0.5; u += 3.5) { win(d.n, N, u, u + 1.4, 1.2, 2.3); win(d.s, S, u, u + 1.4, 1.2, 2.2); }
+    for (var v = BASE.z1 + 1.5; v + 1.4 < R.z1 - 0.5; v += 3.5) { win(d.w, Wl, v, v + 1.4, 1.2, 2.2); win(d.e, E, v, v + 1.4, 1.25, 2.25); }
     wq(d.s, S, 3.2, 0, 4.4, 2.15, 0.02, "#5b3f2c");
     wq(d.s, S, 3.28, 0.04, 4.32, 2.08, 0.03, "#7a5638");
     wq(d.s, S, 3.42, 0.95, 3.52, 1.05, 0.05, "#e5c46b");
@@ -371,14 +442,107 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       prism(o, it.x, it.z, 0.012, 0.016, 0.7, 0.7, 28, "#f4d3c4", { flat: true });
     } }
   };
+  // Rooms and corners: places that make the office feel lived in. visit is where an agent stands
+  // when it takes a break there, before turning; group sorts them in the design panel.
+  function stool(o, it, lx, lz) {
+    var p = at(it, lx, lz);
+    prism(o, p[0], p[1], 0, 0.62, 0.04, 0.04, 6, "#2a2e38");
+    prism(o, p[0], p[1], 0.62, 0.7, 0.2, 0.2, 10, "#e05555", { top: "#ef6d6d" });
+  }
+  var ROOM_KINDS = {
+    restroom: { name: "Restroom", group: "room", rad: 1.05, sh: [1.0, 0.9], visit: [0.3, 1.25], build: function (o, it) {
+      var hi = T.wallHi, cap = { top: T.cap };
+      flatRect(o, it, -0.9, -0.8, 0.9, 0.8, 0.012, "#dfe7ec");
+      rb(o, it, -0.95, 0, -0.85, 0.95, 1.9, -0.77, hi, cap);
+      rb(o, it, -0.95, 0, -0.77, -0.87, 1.9, 0.77, hi, cap);
+      rb(o, it, 0.87, 0, -0.77, 0.95, 1.9, 0.77, hi, cap);
+      rb(o, it, -0.95, 0, 0.77, -0.1, 1.9, 0.85, hi, cap);
+      rb(o, it, 0.7, 0, 0.77, 0.95, 1.9, 0.85, hi, cap);
+      rb(o, it, 0.62, 0, 0.85, 0.7, 1.82, 1.55, "#7a5638", { top: "#8a6444" });
+      rb(o, it, -0.7, 1.42, 0.85, -0.3, 1.78, 0.87, "#3c7be0", { flat: true });
+      rb(o, it, -0.54, 1.5, 0.87, -0.46, 1.7, 0.875, "#ffffff", { flat: true });
+      rb(o, it, -0.65, 0.3, -0.77, -0.2, 0.75, -0.56, "#eef1f4");
+      rb(o, it, -0.6, 0, -0.56, -0.25, 0.4, -0.1, "#f4f6f8", { top: "#ffffff" });
+      rb(o, it, 0.35, 0.74, -0.77, 0.8, 0.84, -0.42, "#f4f6f8");
+      rb(o, it, 0.5, 0, -0.72, 0.65, 0.74, -0.6, "#e6eaee");
+      rb(o, it, 0.4, 1.08, -0.77, 0.75, 1.55, -0.75, "#bfe3f7", { flat: true });
+    } },
+    coffee: { name: "Coffee corner", group: "room", rad: 0.9, sh: [0.95, 0.4], visit: [0, 1.05], build: function (o, it) {
+      rb(o, it, -0.9, 0, -0.35, 0.9, 0.86, 0.3, "#5b3f2c");
+      rb(o, it, -0.95, 0.86, -0.4, 0.95, 0.92, 0.35, "#e9edf1", { top: "#f5f7f9" });
+      rb(o, it, -0.72, 0.92, -0.32, -0.16, 1.4, 0.08, "#2a2f3b", { top: "#c9ced6" });
+      rb(o, it, -0.64, 1.0, 0.08, -0.24, 1.3, 0.11, "#c9ced6");
+      var cup = at(it, -0.44, 0.2); prism(o, cup[0], cup[1], 0.92, 1.0, 0.045, 0.05, 8, "#f2f2f2");
+      rb(o, it, -0.04, 0.92, -0.22, 0.16, 1.28, 0.04, "#3a3550");
+      var hop = at(it, 0.06, -0.09); prism(o, hop[0], hop[1], 1.28, 1.44, 0.07, 0.11, 8, "#7a5638", { flat: true });
+      ["#d97a52", "#3c7be0", "#f6d04d"].forEach(function (c, i) { var m = at(it, 0.38 + i * 0.17, 0.12); prism(o, m[0], m[1], 0.92, 1.03, 0.05, 0.05, 8, c); });
+      rb(o, it, -0.62, 1.5, -0.4, 0.62, 2.02, -0.36, "#262a36");
+      [1.88, 1.76, 1.64].forEach(function (y, i) { rb(o, it, -0.5, y, -0.36, -0.5 + 0.7 - i * 0.15, y + 0.04, -0.35, i ? "#e9ecf1" : "#f6d04d", { flat: true }); });
+      stool(o, it, -0.42, 0.72); stool(o, it, 0.42, 0.72);
+      var st = at(it, -0.44, 0.05);
+      sprite(o, [st[0], 1.6, st[1]], function (ctx, cam) { halo(ctx, cam, [st[0], 1.62, st[1]], 0.35, "255,255,255", 0.22); }, -0.3);
+    } },
+    pantry: { name: "Food pantry", group: "room", rad: 1.0, sh: [1.05, 0.45], visit: [0.2, 1.0], build: function (o, it) {
+      rb(o, it, -1.0, 0, -0.4, -0.3, 1.9, 0.3, "#dfe5ea", { top: "#eef2f5" });
+      rb(o, it, -0.98, 1.18, 0.3, -0.32, 1.21, 0.31, "#9aa4ae", { flat: true });
+      rb(o, it, -0.43, 0.45, 0.3, -0.38, 1.05, 0.36, "#8a939c");
+      rb(o, it, -0.43, 1.3, 0.3, -0.38, 1.75, 0.36, "#8a939c");
+      rb(o, it, -0.2, 0, -0.4, 1.0, 0.06, 0.05, T.leg);
+      rb(o, it, -0.2, 0.06, -0.4, -0.15, 1.7, 0.05, T.wood);
+      rb(o, it, 0.95, 0.06, -0.4, 1.0, 1.7, 0.05, T.wood);
+      rb(o, it, -0.2, 1.7, -0.4, 1.0, 1.75, 0.05, T.wood, { top: T.woodTop });
+      var snacks = ["#ff8a3d", "#e05555", "#f6d04d", "#5fd18a", "#4a6ee0", "#b3a3ea"];
+      [0.06, 0.62, 1.16].forEach(function (y, row) {
+        if (row) rb(o, it, -0.15, y - 0.04, -0.4, 0.95, y, 0.05, T.leg);
+        for (var i = 0; i < 5; i++) rb(o, it, -0.1 + i * 0.21, y, -0.33, 0.06 + i * 0.21, y + 0.22 + ((i + row) % 3) * 0.06, -0.02, snacks[(i + row * 2) % snacks.length]);
+      });
+      var b = at(it, 0.4, -0.18); prism(o, b[0], b[1], 1.75, 1.84, 0.12, 0.2, 10, "#f2f2f2");
+      blob(o, b[0] - 0.06, 1.88, b[1], 0.07, 0.07, 0.07, "#ef5b5b", 2);
+      blob(o, b[0] + 0.07, 1.89, b[1] + 0.03, 0.07, 0.07, 0.07, "#f6d04d", 5);
+    } },
+    vending: { name: "Snack machine", group: "room", rad: 0.5, sh: [0.5, 0.42], visit: [0, 0.95], build: function (o, it) {
+      rb(o, it, -0.45, 0, -0.4, 0.45, 1.95, 0.35, "#d64a4a", { top: "#e25c5c" });
+      rb(o, it, -0.38, 0.7, 0.35, 0.15, 1.82, 0.37, "#bfe3f7", { flat: true });
+      var c = ["#ff8a3d", "#5fd18a", "#4a6ee0", "#f6d04d"];
+      for (var r = 0; r < 4; r++) for (var k = 0; k < 3; k++) rb(o, it, -0.33 + k * 0.16, 0.8 + r * 0.26, 0.37, -0.22 + k * 0.16, 0.95 + r * 0.26, 0.38, c[(r + k) % 4], { flat: true });
+      rb(o, it, 0.21, 1.1, 0.35, 0.38, 1.6, 0.37, "#2a2f3b", { flat: true });
+      rb(o, it, -0.35, 0.22, 0.35, 0.15, 0.48, 0.37, "#1d2230", { flat: true });
+      var g = at(it, -0.12, 0.4);
+      sprite(o, [g[0], 1.25, g[1]], function (ctx, cam) { halo(ctx, cam, [g[0], 1.25, g[1]], 0.6, "190,230,255", 0.28); }, -0.25);
+    } },
+    meeting: { name: "Meeting table", group: "room", rad: 1.1, sh: [1.1, 1.1], build: function (o, it) {
+      prism(o, it.x, it.z, 0, 0.7, 0.09, 0.09, 8, T.leg);
+      prism(o, it.x, it.z, 0.7, 0.76, 0.8, 0.8, 20, T.wood, { top: T.woodTop });
+      [[0, -1.12, 0, -1], [0, 1.12, 0, 1], [-1.12, 0, -1, 0], [1.12, 0, 1, 0]].forEach(function (c) {
+        var lx = c[0], lz = c[1];
+        rb(o, it, lx - 0.22, 0.42, lz - 0.22, lx + 0.22, 0.5, lz + 0.22, T.chair, { top: T.chairTop });
+        var bx = lx + c[2] * 0.2, bz = lz + c[3] * 0.2;
+        rb(o, it, bx - (c[2] ? 0.04 : 0.22), 0.5, bz - (c[3] ? 0.04 : 0.22), bx + (c[2] ? 0.04 : 0.22), 1.05, bz + (c[3] ? 0.04 : 0.22), T.chair);
+        var p = at(it, lx, lz); prism(o, p[0], p[1], 0, 0.42, 0.04, 0.04, 6, "#20242f");
+      });
+      var lap = at(it, 0.2, -0.1); box(o, lap[0] - 0.18, 0.76, lap[1] - 0.12, lap[0] + 0.18, 0.79, lap[1] + 0.12, "#c9ced6");
+    } },
+    partition: { name: "Wall", group: "room", rad: 0.6, sh: [1.0, 0.08], build: function (o, it) {
+      rb(o, it, -1.0, 0, -0.06, 1.0, 0.6, 0.06, T.wallLo);
+      rb(o, it, -1.0, 0.6, -0.06, 1.0, 1.9, 0.06, T.wallHi, { top: T.cap });
+    } }
+  };
+  Object.keys(ROOM_KINDS).forEach(function (k) { KINDS[k] = ROOM_KINDS[k]; });
+  KINDS.cooler.visit = [0, 0.6];
   function buildPlaced() { var out = []; DESIGN.items.forEach(function (it) { if (!KINDS[it.k].rug) KINDS[it.k].build(out, it); }); return out; }
   function buildRugs() { var out = []; DESIGN.items.forEach(function (it) { if (KINDS[it.k].rug) KINDS[it.k].build(out, it); }); return out; }
+  function moved(list, dx, dz) {
+    if (!dx && !dz) return list;
+    return list.map(function (f) { return f.p ? { p: f.p.map(function (q) { return [q[0] + dx, q[1], q[2] + dz]; }), n: f.n, f: f.f, b: f.b } : f; });
+  }
   function buildItems() {
     var it = [];
     // the brain's pedestal stays whatever you choose
     prism(it, BRAIN.x, BRAIN.z, 0.06, 0.62, 0.8, 0.62, 8, "#3b3152");
     prism(it, BRAIN.x, BRAIN.z, 0.62, 0.86, 0.64, 0.5, 8, "#86e6f7");
     if (!DESIGN.classic) return it;
+    // What stands against the right wall or the front wall moves with that wall when the room grows.
+    var ex = R.x1 - BASE.x1, ez = R.z1 - BASE.z1, E = [], F = [], EF = [];
     // cabinet with a little plant, back left
     box(it, -5.0, 0, -4.8, -3.75, 1.85, -4.3, "#8a5f3c", { top: "#9c6d47" });
     [0.62, 1.24].forEach(function (y) { box(it, -4.95, y - 0.02, -4.3, -3.8, y + 0.01, -4.28, "#5f4029"); });
@@ -387,7 +551,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     prism(it, -4.05, -4.55, 1.85, 2.0, 0.1, 0.12, 8, "#e3e6ea", { top: "#4a3326" });
     blob(it, -4.05, 2.12, -4.55, 0.14, 0.13, 0.14, "#4dc27c", 2);
     plant(it, -5.35, -4.35, 1.15, "#e3e6ea");
-    plant(it, 5.3, -4.4, 0.9, "#a85d3e");
+    plant(E, 5.3, -4.4, 0.9, "#a85d3e");
     // couch, lamp, coffee table
     var cx0 = -5.78, cx1 = -4.98, cz0 = 1.5, cz1 = 3.9, sofa = "#b3a3ea";
     box(it, cx0 + 0.05, 0, cz0 + 0.05, cx1 - 0.05, 0.1, cz1 - 0.05, "#3e3557");
@@ -397,42 +561,43 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     box(it, cx0, 0.42, cz1 - 0.2, cx1, 0.66, cz1, sofa);
     box(it, cx0 + 0.26, 0.42, 2.0, cx0 + 0.42, 0.74, 2.45, "#f6d04d");
     box(it, cx0 + 0.26, 0.42, 3.0, cx0 + 0.42, 0.74, 3.45, "#7fe0ef");
-    prism(it, -5.4, 4.45, 0, 0.05, 0.2, 0.2, 10, "#3a3550");
-    box(it, -5.425, 0.05, 4.425, -5.375, 1.36, 4.475, "#3a3550");
-    prism(it, -5.4, 4.45, 1.3, 1.62, 0.28, 0.17, 10, "#fff1c1", { flat: true });
-    sprite(it, [-5.4, 1.5, 4.45], function (ctx, cam) { halo(ctx, cam, [-5.4, 1.45, 4.45], 1.1, "255,225,160", 0.32); }, -0.3);
+    var lz = 4.45 + ez;
+    prism(it, -5.4, lz, 0, 0.05, 0.2, 0.2, 10, "#3a3550");
+    box(it, -5.425, 0.05, lz - 0.025, -5.375, 1.36, lz + 0.025, "#3a3550");
+    prism(it, -5.4, lz, 1.3, 1.62, 0.28, 0.17, 10, "#fff1c1", { flat: true });
+    sprite(it, [-5.4, 1.5, lz], function (ctx, cam) { halo(ctx, cam, [-5.4, 1.45, lz], 1.1, "255,225,160", 0.32); }, -0.3);
     box(it, -4.55, 0.36, 2.25, -3.75, 0.42, 3.15, "#b5805a", { top: "#c8916a" });
     [[-4.52, 2.28], [-3.82, 2.28], [-4.52, 3.08], [-3.82, 3.08]].forEach(function (l) { box(it, l[0], 0, l[1], l[0] + 0.05, 0.36, l[1] + 0.05, "#5b3f2c"); });
     box(it, -4.42, 0.42, 2.4, -4.06, 0.48, 2.7, "#6a7de0");
     box(it, -4.39, 0.48, 2.43, -4.09, 0.52, 2.67, "#e06a6a");
     prism(it, -3.95, 2.95, 0.42, 0.52, 0.05, 0.05, 8, "#f2f2f2");
-    plant(it, -3.55, 4.35, 0.75, "#a85d3e");
+    plant(F, -3.55, 4.35, 0.75, "#a85d3e");
     // kitchen counter, water cooler, plants on the right
-    box(it, 5.05, 0, -1.7, 5.78, 0.82, 0.1, "#33405e");
-    box(it, 5.0, 0.82, -1.75, 5.8, 0.88, 0.15, "#e9edf1");
-    box(it, 5.25, 0.88, -1.45, 5.7, 1.36, -0.98, "#2a2f3b", { top: "#383e4c" });
-    box(it, 5.22, 1.0, -1.32, 5.25, 1.2, -1.1, "#ff8a3d");
-    prism(it, 5.35, -0.5, 0.88, 1.0, 0.06, 0.06, 8, "#ff8a3d");
-    prism(it, 5.5, -0.22, 0.88, 1.0, 0.06, 0.06, 8, "#59d1e6");
-    box(it, 5.15, 0, 0.85, 5.55, 0.95, 1.25, "#eef2f5");
-    box(it, 5.1, 0.62, 0.95, 5.15, 0.7, 1.0, "#3c7be0");
-    box(it, 5.1, 0.62, 1.1, 5.15, 0.7, 1.15, "#ef5b5b");
-    prism(it, 5.35, 1.05, 0.95, 1.4, 0.17, 0.17, 10, "#a8d8f2");
-    prism(it, 5.35, 1.05, 1.4, 1.46, 0.08, 0.08, 8, "#3c7be0");
-    plant(it, 5.3, 2.25, 0.8, "#a85d3e");
-    plant(it, 5.15, 4.35, 1.05, "#e3e6ea");
+    box(E, 5.05, 0, -1.7, 5.78, 0.82, 0.1, "#33405e");
+    box(E, 5.0, 0.82, -1.75, 5.8, 0.88, 0.15, "#e9edf1");
+    box(E, 5.25, 0.88, -1.45, 5.7, 1.36, -0.98, "#2a2f3b", { top: "#383e4c" });
+    box(E, 5.22, 1.0, -1.32, 5.25, 1.2, -1.1, "#ff8a3d");
+    prism(E, 5.35, -0.5, 0.88, 1.0, 0.06, 0.06, 8, "#ff8a3d");
+    prism(E, 5.5, -0.22, 0.88, 1.0, 0.06, 0.06, 8, "#59d1e6");
+    box(E, 5.15, 0, 0.85, 5.55, 0.95, 1.25, "#eef2f5");
+    box(E, 5.1, 0.62, 0.95, 5.15, 0.7, 1.0, "#3c7be0");
+    box(E, 5.1, 0.62, 1.1, 5.15, 0.7, 1.15, "#ef5b5b");
+    prism(E, 5.35, 1.05, 0.95, 1.4, 0.17, 0.17, 10, "#a8d8f2");
+    prism(E, 5.35, 1.05, 1.4, 1.46, 0.08, 0.08, 8, "#3c7be0");
+    plant(E, 5.3, 2.25, 0.8, "#a85d3e");
+    plant(EF, 5.15, 4.35, 1.05, "#e3e6ea");
     // printer and cactus at the front
-    box(it, 2.55, 0, 3.95, 3.45, 0.48, 4.55, "#3a4560");
-    box(it, 2.6, 0.48, 4.0, 3.4, 0.78, 4.5, "#eef0f3", { top: "#f7f8fa" });
-    box(it, 2.7, 0.78, 4.05, 3.3, 0.8, 4.25, "#2b2f3a");
-    box(it, 2.75, 0.8, 4.27, 3.25, 0.82, 4.45, "#ffffff");
-    prism(it, 1.6, 4.4, 0, 0.28, 0.16, 0.19, 8, "#e3e6ea", { top: "#4a3326" });
-    box(it, 1.53, 0.28, 4.33, 1.67, 0.95, 4.47, "#3fae6a");
-    box(it, 1.67, 0.55, 4.37, 1.8, 0.62, 4.43, "#3fae6a");
-    box(it, 1.73, 0.62, 4.37, 1.8, 0.8, 4.43, "#3fae6a");
-    box(it, 1.4, 0.48, 4.37, 1.53, 0.55, 4.43, "#3fae6a");
-    box(it, 1.4, 0.55, 4.37, 1.47, 0.7, 4.43, "#3fae6a");
-    return it;
+    box(F, 2.55, 0, 3.95, 3.45, 0.48, 4.55, "#3a4560");
+    box(F, 2.6, 0.48, 4.0, 3.4, 0.78, 4.5, "#eef0f3", { top: "#f7f8fa" });
+    box(F, 2.7, 0.78, 4.05, 3.3, 0.8, 4.25, "#2b2f3a");
+    box(F, 2.75, 0.8, 4.27, 3.25, 0.82, 4.45, "#ffffff");
+    prism(F, 1.6, 4.4, 0, 0.28, 0.16, 0.19, 8, "#e3e6ea", { top: "#4a3326" });
+    box(F, 1.53, 0.28, 4.33, 1.67, 0.95, 4.47, "#3fae6a");
+    box(F, 1.67, 0.55, 4.37, 1.8, 0.62, 4.43, "#3fae6a");
+    box(F, 1.73, 0.62, 4.37, 1.8, 0.8, 4.43, "#3fae6a");
+    box(F, 1.4, 0.48, 4.37, 1.53, 0.55, 4.43, "#3fae6a");
+    box(F, 1.4, 0.55, 4.37, 1.47, 0.7, 4.43, "#3fae6a");
+    return it.concat(moved(E, ex, 0), moved(F, 0, ez), moved(EF, ex, ez));
   }
   // things fixed to a wall are drawn only while that wall is shown
   function buildMounts() {
@@ -477,7 +642,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     var slab = []; box(slab, R.x0 - 0.3, -0.32, R.z0 - 0.3, R.x1 + 0.3, 0, R.z1 + 0.3, T.slab, { whole: true });
     STATIC = {
       slab: slab, floor: buildFloor(), platform: buildPlatform(), items: buildItems().concat(buildPlaced()), rugs: buildRugs(), mounts: buildMounts(), decor: buildDecor(),
-      shadows: (DESIGN.classic ? SHADOWS : []).concat(DESIGN.items.filter(function (it) { return KINDS[it.k].sh; }).map(function (it) {
+      shadows: (DESIGN.classic ? SHADOWS.map(function (q) { return [q[0] + (q[0] > 4.5 ? R.x1 - BASE.x1 : 0), q[1] + (q[1] > 4 ? R.z1 - BASE.z1 : 0), q[2], q[3]]; }) : []).concat(DESIGN.items.filter(function (it) { return KINDS[it.k].sh; }).map(function (it) {
         var sh = KINDS[it.k].sh, sw = it.r % 2 === 1;
         return [it.x, it.z, sw ? sh[1] : sh[0], sw ? sh[0] : sh[1]];
       })),
@@ -551,32 +716,35 @@ export const OFFICE_SCENE = String.raw`(function (root) {
   }
   function hexToRgb(h) { var c = rgb(h); return c[0] + "," + c[1] + "," + c[2]; }
 
-  function newAnim() { return { holder: null, from: null, to: null, t0: -99, beats: null, lastBy: null, pulse: -99, parts: [], trips: null, walks: [], at: {} }; }
+  function newAnim() { return { holder: null, from: null, to: null, t0: -99, beats: null, lastBy: null, pulse: -99, parts: [], trips: null, walks: [], at: {}, nextBreak: null, breaks: 0 }; }
   // A walk from a desk to the brain and back, when someone saves a lesson or a decision.
   var WALK = { speed: 1.7, stay: 1.6 };
-  function walkPath(seat) {
-    var hw = seat.hw || 1, cz = DESK.chairZ + seat.dz, side = seat.x <= BRAIN.x ? 1 : -1;
+  // to is where the walk ends, stopping r short of it: the brain, or a spot in front of the coffee corner.
+  function walkPath(seat, to) {
+    to = to || { x: BRAIN.x, z: BRAIN.z, r: 1.85 };
+    var hw = seat.hw || 1, cz = DESK.chairZ + seat.dz, side = seat.x <= to.x ? 1 : -1;
     var sx = seat.x + side * (hw + 0.4), fz = DESK.z1 + seat.dz + 0.45;
     var pts = [[seat.x, cz], [sx, cz], [sx, fz]];
-    var dx = sx - BRAIN.x, dz = fz - BRAIN.z, d = Math.sqrt(dx * dx + dz * dz) || 1, r = 1.85;
-    if (d > r) pts.push([BRAIN.x + dx / d * r, BRAIN.z + dz / d * r]);
+    var dx = sx - to.x, dz = fz - to.z, d = Math.sqrt(dx * dx + dz * dz) || 1, r = to.r || 0;
+    if (d > r) pts.push([to.x + dx / d * r, to.z + dz / d * r]);
     var len = 0;
     for (var i = 1; i < pts.length; i++) len += Math.sqrt(Math.pow(pts[i][0] - pts[i - 1][0], 2) + Math.pow(pts[i][1] - pts[i - 1][1], 2));
     return { pts: pts, len: len };
   }
-  function walkTime(w) { return w.path.len / WALK.speed * 2 + WALK.stay; }
+  function stayOf(w) { return w.stay != null ? w.stay : WALK.stay; }
+  function walkTime(w) { return w.path.len / WALK.speed * 2 + stayOf(w); }
   // Where a walker is at time t: [x, z, moving, k along the whole trip].
   function walkAt(w, t) {
-    var go = w.path.len / WALK.speed, el = t - w.t0, dist;
+    var go = w.path.len / WALK.speed, el = t - w.t0, dist, stay = stayOf(w);
     if (el < go) dist = el * WALK.speed;
-    else if (el < go + WALK.stay) dist = w.path.len;
-    else dist = Math.max(0, w.path.len - (el - go - WALK.stay) * WALK.speed);
+    else if (el < go + stay) dist = w.path.len;
+    else dist = Math.max(0, w.path.len - (el - go - stay) * WALK.speed);
     var pts = w.path.pts, acc = 0;
     for (var i = 1; i < pts.length; i++) {
       var seg = Math.sqrt(Math.pow(pts[i][0] - pts[i - 1][0], 2) + Math.pow(pts[i][1] - pts[i - 1][1], 2));
       if (acc + seg >= dist || i === pts.length - 1) {
         var k = seg ? clamp((dist - acc) / seg, 0, 1) : 1;
-        return [lerp(pts[i - 1][0], pts[i][0], k), lerp(pts[i - 1][1], pts[i][1], k), el < go || el >= go + WALK.stay];
+        return [lerp(pts[i - 1][0], pts[i][0], k), lerp(pts[i - 1][1], pts[i][1], k), el < go || el >= go + stay];
       }
       acc += seg;
     }
@@ -601,6 +769,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       if (!w.sent && t - w.t0 >= w.path.len / WALK.speed) { w.sent = true; an.pulse = t + 0.15; }
     });
     an.walks = an.walks.filter(function (w) { return t - w.t0 < walkTime(w) && t >= w.t0; });
+    takeBreaks(an, model, t, motion);
     if (model.holder !== an.holder) {
       if (an.holder && model.holder) { an.from = an.holder; an.to = model.holder; an.t0 = t; }
       an.holder = model.holder;
@@ -615,8 +784,29 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     } else if (beats < an.beats) an.beats = beats;
     an.parts = an.parts.filter(function (p) { return t - p.t0 < 1.4; });
   }
+  // Now and then an agent with nothing to do gets up for a coffee, a snack or the restroom, if the
+  // office has one. Only agents that are waiting go, never the one with the baton or one that needs
+  // you, and one who gets work is back at the desk at once.
+  var BREAK = { first: 4, every: 9, stay: 4.5, most: 2 };
+  function takeBreaks(an, model, t, motion) {
+    var agents = model.agents || {};
+    function idle(id) { var st = agents[id]; return !!st && st.state === "waiting" && !st.unused && model.holder !== id && !(model.waiting && model.waiting.seat === id); }
+    an.walks = an.walks.filter(function (w) { return !w.brk || idle(w.seat); });
+    if (motion === false) return;
+    if (an.nextBreak == null) an.nextBreak = t + BREAK.first;
+    if (t < an.nextBreak) return;
+    an.nextBreak = t + BREAK.every;
+    var spots = DESIGN.items.filter(function (it) { return KINDS[it.k].visit; });
+    if (!spots.length || an.walks.filter(function (w) { return w.brk; }).length >= BREAK.most) return;
+    var seats = layout(agents), free = Object.keys(seats).filter(function (id) { return idle(id) && !an.walks.some(function (w) { return w.seat === id; }); });
+    if (!free.length) return;
+    an.breaks++;
+    var id = free[(an.breaks * 7) % free.length], it = spots[(an.breaks * 3) % spots.length], v = KINDS[it.k].visit, p = at(it, v[0], v[1]);
+    an.walks.push({ seat: id, a: seats[id].a, t0: t, path: walkPath(seats[id], { x: p[0], z: p[1], r: 0 }), sent: true, brk: true, stay: BREAK.stay, to: it.k });
+  }
   function batonPos(an, t, motion) {
     if (!an.holder || !AG[an.holder]) return null;
+    if (layoutMemo.seats && !layoutMemo.seats[an.holder]) return null;
     var p1 = deskSpot(an.holder);
     if (an.to && an.from && t - an.t0 < 1.4 && t >= an.t0) {
       var k = (t - an.t0) / 1.4; k = k * k * (3 - 2 * k);
@@ -755,8 +945,10 @@ export const OFFICE_SCENE = String.raw`(function (root) {
 
   // ui, when you're designing the office: { sel: { type: "item", i } or { type: "desk", id } }.
   function draw(ctx, w, h, view, model, t, an, motion, ui) {
-    var S = statics(), cam = makeCam(view, w, h), i;
     model = model || {};
+    // The seats first: a team that outgrows the room makes it grow before anything is drawn.
+    var seats = layout(model.agents), extra = extraSeats(seats);
+    var S = statics(), cam = makeCam(view, w, h), i;
     syncAnim(an, model, t, motion);
     var pulse = t < an.pulse ? 0 : Math.exp(-(t - an.pulse) * 2.2);
     ctx.clearRect(0, 0, w, h);
@@ -774,7 +966,6 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     ellipse(ctx, cam, BRAIN.x, 0.064, BRAIN.z, 1.52, 1.52, "rgba(74,128,171,1)");
     ctx.restore();
     S.shadows.forEach(function (s) { ellipse(ctx, cam, s[0], 0.005, s[1], s[2], s[3], "rgba(18,8,24,0.18)"); });
-    var seats = layout(model.agents), extra = extraSeats(seats);
     var sel = ui && ui.sel;
     if (sel && sel.type === "item" && DESIGN.items[sel.i]) {
       var si = DESIGN.items[sel.i], sr = KINDS[si.k].rad + 0.12;
@@ -801,7 +992,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     var list = S.items.slice(), away = {};
     an.at = {};
     an.walks.forEach(function (w) {
-      var p = walkAt(w, t), back = t - w.t0 > w.path.len / WALK.speed + WALK.stay;
+      var p = walkAt(w, t), back = t - w.t0 > w.path.len / WALK.speed + stayOf(w);
       away[w.seat] = true;
       an.at[w.seat] = [p[0], 2.0, p[1]];
       ellipse(ctx, cam, p[0], 0.006, p[1], 0.32, 0.32, "rgba(18,8,24,0.22)");
@@ -810,6 +1001,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     far.forEach(function (k) { list = list.concat(S.mounts[k]); });
     ["claude", "codex"].forEach(function (a) {
       var st = (model.agents && model.agents[a]) || { state: "waiting", level: "unknown" }, seat = seats[a];
+      if (!seat) return;
       desk(list, seat.x, seat.dz, seat.hw); chair(list, seat.x, seat.dz);
       if (!away[a]) character(list, a, st, t, motion, seat);
       monitor(list, a, st, t, motion, seat);
@@ -1090,7 +1282,8 @@ export const OFFICE_SCENE = String.raw`(function (root) {
         if (ctx) { ctx.setTransform(dpr, 0, 0, dpr, 0, 0); cam = draw(ctx, w, h, view, model, t, an, motion, designOn ? { sel: sel } : null); }
         else cam = makeCam(view, w, h);
         var desks = [], signs = [], now = layout(model.agents);
-        ["claude", "codex"].forEach(function (a) { ANCHORS[a] = [now[a].x, 2.3, DESK.chairZ + now[a].dz]; });
+        ANCHORS.office[0] = (R.x0 + R.x1) / 2;
+        ["claude", "codex"].forEach(function (a) { if (now[a]) ANCHORS[a] = [now[a].x, 2.3, DESK.chairZ + now[a].dz]; });
         Object.keys(now).forEach(function (id) { if (id.indexOf("#") > 0) ANCHORS[id] = [now[id].x, 2.3, DESK.chairZ + now[id].dz]; });
         Object.keys(ANCHORS).forEach(function (id) {
           if (!tags[id]) return;
@@ -1159,6 +1352,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       });
       ["claude", "codex"].forEach(function (a) {
         var st = (model.agents && model.agents[a]) || {};
+        tags[a].hidden = !seats[a];
         var pct = st.percent == null ? null : Math.round(st.percent);
         tags[a].className = "lbl agent " + a + " " + (st.state || "waiting") + (askId === a ? " ask" : "");
         tags[a].setAttribute("aria-label", "Open " + (st.name || (a === "claude" ? "Claude" : "Codex")) + "'s desk");
@@ -1187,12 +1381,13 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     return {
       update: update, reset: reset, zoomBy: zoomBy, focus: focus, setCompact: setCompact, isCompact: isCompact,
       setDesign: useDesign, design: function () { return cleanDesign(DESIGN); }, setDesignMode: setDesignMode, arm: arm, turn: turnSel, remove: removeSel,
-      themeBackground: function () { return T.bg; }
+      themeBackground: function () { return T.bg; }, room: function () { return room; }
     };
   }
 
-  var KIND_LIST = Object.keys(KINDS).map(function (k) { return { id: k, name: KINDS[k].name }; });
+  var KIND_LIST = Object.keys(KINDS).map(function (k) { return { id: k, name: KINDS[k].name, group: KINDS[k].group || "furniture" }; });
+  var ROOM_LIST = ROOM_ORDER.map(function (k) { return { id: k, name: ROOMS[k].name, w: ROOMS[k].w, d: ROOMS[k].d, desks: capacity(k) + 2 }; });
   var THEME_LIST = Object.keys(THEMES).map(function (k) { return { id: k, name: THEMES[k].name, swatch: [THEMES[k].floor[0], THEMES[k].wallHi, THEMES[k].wallLo] }; });
-  root.OfficeScene = { draw: draw, mount: mount, setDesign: setDesign, cleanDesign: cleanDesign, kinds: KIND_LIST, themes: THEME_LIST, makeCam: makeCam, project: proj, newAnim: newAnim, layout: layout, pickSeat: pickSeat, walkPath: walkPath, DEF: DEF, ANCHORS: ANCHORS };
+  root.OfficeScene = { draw: draw, mount: mount, setDesign: setDesign, cleanDesign: cleanDesign, kinds: KIND_LIST, themes: THEME_LIST, rooms: ROOM_LIST, room: function () { return room; }, extraSpots: extraSpots, makeCam: makeCam, project: proj, newAnim: newAnim, layout: layout, pickSeat: pickSeat, walkPath: walkPath, DEF: DEF, ANCHORS: ANCHORS };
 })(typeof window !== "undefined" ? window : globalThis);
 `;
