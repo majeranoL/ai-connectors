@@ -1158,9 +1158,9 @@ export class AppEngine {
     }
     let slot: Slot | undefined;
     if (recipe?.offices.length) {
-      // With offices: the office this conversation is waiting on, else the main office.
+      // With offices: only the slot working for this conversation; never another conversation's message or error.
       const mine = pick ? Object.keys(byOffice).find((o) => byOffice[o]!.conversation === pick) : undefined;
-      slot = slotOf.get(mine ?? mainOffice(recipe).id);
+      slot = mine ? slotOf.get(mine) : undefined;
     } else {
       slot = this.shownSlot(id, (s) => !!s.chat) ?? this.shownSlot(id);
     }

@@ -88,7 +88,21 @@ async function open(withOffices: boolean) {
 }
 
 const run = (id: string, office?: string) => call(`/api/projects/${id}/runs`, { method: "POST", body: { task: office ? `Work in ${office}` : "Fix the typo", quick: true, ...(office ? { office } : {}) } });
-const load = (dir: string, runId: string): Promise<RunState> => new RunStore(dir).load(runId);
+/** Loads a run, retrying a read that hits the engine's temp-file + rename save (EPERM/EBUSY/ENOENT or a partial file on Windows). */
+async function load(dir: string, runId: string): Promise<RunState> {
+  for (let i = 0; ; i++) {
+    try {
+      return await new RunStore(dir).load(runId);
+    } catch (err) {
+      if (i >= 80) throw err;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+  }
+}
+/** Waits until the run's status is (or, with `not`, is no longer) the given one. */
+async function waitStatus(dir: string, runId: string, status: string, not = false): Promise<void> {
+  for (let i = 0; i < 400 && ((await load(dir, runId)).status === status) === not; i++) await new Promise((r) => setTimeout(r, 25));
+}
 
 describe("offices work at the same time", () => {
   it("runs two offices at the same time", async () => {
@@ -125,10 +139,11 @@ describe("offices work at the same time", () => {
     await gates.dev.waiting;
     const social = json(await run(id, "social")).run as string;
     await gates.social.waiting;
+    await waitStatus(dir, social, "running");
     const stop = await call(`/api/projects/${id}/stop`, { method: "POST", body: { office: "social" } });
     expect(stop.status).toBe(200);
     // The social run ends stopped while dev keeps working.
-    for (let i = 0; i < 200 && (await load(dir, social)).status === "running"; i++) await new Promise((r) => setTimeout(r, 25));
+    await waitStatus(dir, social, "running", true);
     const stopped = await load(dir, social);
     expect(stopped.status).toBe("paused");
     expect(stopped.reason).toBe(STOPPED_REASON);
@@ -186,6 +201,7 @@ describe("offices work at the same time", () => {
     expect(approved.status).toBe(200);
     expect(json(approved).conversation).toBe(json(sent).conversation);
     await gates.social.waiting;
+    await waitStatus(dir, planned, "running");
 
     const again = await run(id, "social");
     expect(again.status).toBe(409);
@@ -195,7 +211,7 @@ describe("offices work at the same time", () => {
     await gates.dev.waiting;
 
     expect((await call(`/api/projects/${id}/stop`, { method: "POST", body: { office: "social" } })).status).toBe(200);
-    for (let i = 0; i < 200 && (await load(dir, planned)).status === "running"; i++) await new Promise((r) => setTimeout(r, 25));
+    await waitStatus(dir, planned, "running", true);
     const stopped = await load(dir, planned);
     expect(stopped.status).toBe("paused");
     expect(stopped.reason).toBe(STOPPED_REASON);
@@ -223,6 +239,12 @@ describe("offices work at the same time", () => {
     const dev = await chat("dev", "Fix the typo in the readme");
     expect(dev.status).toBe(200);
     await gates.dev.waiting;
+    // An idle conversation never shows another conversation's pending message.
+    const idle = json(await call(`/api/projects/${id}/chat`, { method: "POST", body: { message: "remember that the brand is blue", office: "social" } })).conversation as string;
+    const idleState = json(await call(`/api/projects/${id}/chat?conversation=${idle}`));
+    expect(idleState.pending).toBeNull();
+    expect(idleState.error).toBeNull();
+    expect(idleState.pendingByOffice.dev.message).toBe("Fix the typo in the readme");
     const social = await chat("social", "Write the weekly post");
     expect(social.status).toBe(200);
     await gates.social.waiting;
