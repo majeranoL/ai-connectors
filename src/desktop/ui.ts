@@ -386,14 +386,28 @@ export const APP_PAGE = String.raw`<!doctype html>
       <table><thead><tr><th>Name</th><th>AI that runs it</th><th>Model</th><th>Plans</th><th>Codes</th><th>Reviews</th><th>Answers</th><th></th></tr></thead><tbody id="members"></tbody></table>
       <div class="row" style="margin-top:10px">
         <button id="addmember" type="button" class="primary">Add an AI agent</button>
-        <button id="fromagents" type="button">Start from my current agents</button>
-        <button id="presetsoftware" type="button">Use the software team preset</button>
-        <button id="presetlean" type="button">Use the low-usage preset (Claude Pro)</button>
       </div>
-      <div class="row" id="officerow" style="margin-top:8px"></div>
+      <details id="presets" class="advanced">
+        <summary>Start from a preset</summary>
+        <div class="row">
+          <button id="fromagents" type="button">Start from my current agents</button>
+          <button id="presetsoftware" type="button">Use the software team preset</button>
+          <button id="presetlean" type="button">Use the low-usage preset (Claude Pro)</button>
+        </div>
+        <div class="row" id="officerow" style="margin-top:8px"></div>
+      </details>
+      <ul id="teamnotes" class="help"></ul>
     </div>
+    <div class="row">
+      <button id="saveteam" class="primary">Save team</button>
+      <button id="teamoff" type="button">Go back to classic Claude and Codex</button>
+    </div>
+    <div id="teammsg" class="msg"></div>
+    <details id="team-advanced" class="advanced">
+      <summary>Advanced</summary>
     <div class="card">
       <h2>How they work together</h2>
+      <p class="help">Saved with Save team, above.</p>
       <div class="grid">
         <label for="leadplanner">Lead planner (merges the plans)</label><select id="leadplanner"></select>
         <label for="mergeplans">When several plans are written</label><select id="mergeplans"><option value="auto">The lead planner merges them</option><option value="pick">I pick one myself</option></select>
@@ -407,15 +421,7 @@ export const APP_PAGE = String.raw`<!doctype html>
         <label for="backup-review">Reviews</label><select id="backup-review" data-backup="review"></select>
         <label for="backup-answer">Answers questions</label><select id="backup-answer" data-backup="answer"></select>
       </div>
-      <ul id="teamnotes" class="help"></ul>
     </div>
-    <div class="row">
-      <button id="saveteam" class="primary">Save team</button>
-      <button id="teamoff" type="button">Go back to classic Claude and Codex</button>
-    </div>
-    <div id="teammsg" class="msg"></div>
-    <details id="team-advanced" class="advanced">
-      <summary>Advanced</summary>
       <div class="card">
         <h2>Claude and Codex defaults</h2>
         <div id="teamon" class="banner" hidden><div style="flex:1">With a team, each member's model above wins. These defaults return if the team is off.</div></div>

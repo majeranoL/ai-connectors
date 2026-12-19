@@ -55,6 +55,23 @@ describe("simpler app tabs", () => {
     for (const id of ["savesettings", "removeproj"]) { expect(advBlock).not.toContain(`id="${id}"`); expect(view).toContain(`id="${id}"`); }
   });
 
+  it("puts presets in one menu and folds team details", () => {
+    const view = block("view-team"), presets = block("presets"), adv = block("team-advanced");
+    expect(openTag("presets")).toMatch(/^<details\b/);
+    expect(openTag("presets")).not.toMatch(/\bopen\b/);
+    expect(presets).toContain("<summary>Start from a preset</summary>");
+    for (const id of ["fromagents", "presetsoftware", "presetlean", "officerow"]) expect(presets).toContain(`id="${id}"`);
+    expect(presets).not.toContain('id="addmember"');
+    expect(view).toContain('id="addmember"');
+    for (const id of ["leadplanner", "mergeplans", "maxatonce", "backups"]) expect(adv).toContain(`id="${id}"`);
+    expect(adv).not.toContain('id="saveteam"');
+    // Warnings like "nobody writes code yet" stay in sight.
+    expect(count(markup, 'id="teamnotes"')).toBe(1);
+    expect(adv).not.toContain('id="teamnotes"');
+    expect(presets).not.toContain('id="teamnotes"');
+    expect(view).toContain('id="saveteam"');
+  });
+
   it("serves a page whose script parses", () => {
     expect(() => new Function(script)).not.toThrow();
   });
