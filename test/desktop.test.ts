@@ -6,7 +6,9 @@ import { fileURLToPath } from "node:url";
 import { ClaudeAdapter } from "../src/adapters/claude.js";
 import { CodexAdapter } from "../src/adapters/codex.js";
 import { afterEach, describe, expect, it } from "vitest";
-import { initCommand } from "../src/cli/commands.js";
+import { initCommand, officesCommand, teamCommand } from "../src/cli/commands.js";
+import { RunStore } from "../src/core/store.js";
+import type { StepRequest } from "../src/adapters/types.js";
 import { startApp, type AppServer } from "../src/desktop/server.js";
 import { APP_PAGE } from "../src/desktop/ui.js";
 import type { StepOutcome } from "../src/adapters/types.js";
@@ -707,5 +709,68 @@ describe("desktop app server", () => {
     const team = readFileSync(join(json(saved).brain.dir, "Team.md"), "utf8");
     expect(team).toContain("| Claude | Claude Code |");
     expect(team).toContain("Plans the database work.");
+  });
+
+  describe("offices", () => {
+    /** A project with a social office and Mia in it, and agents that do whatever a step asks. */
+    async function withSocial() {
+      const answer = (agent: FakeAgent) => {
+        for (let i = 0; i < 12; i++) agent.then((req: StepRequest) => ("findings" in ((req.schema.properties as object) ?? {}) ? ok(review()) : ok(work({ plan: "1. Post it" }))));
+        return agent;
+      };
+      const agents = { claude: answer(new FakeAgent("claude")), codex: answer(new FakeAgent("codex")) };
+      await open(agents);
+      const { dir, id } = await addRepo();
+      await officesCommand(dir, "add", ["social"], { name: "Social media" }, () => {});
+      await teamCommand(dir, "add", ["Mia"], { as: "fullstack", cli: "claude", office: "social" }, () => {});
+      return { dir, id, agents };
+    }
+
+    it("runs a task in the office it is sent to", async () => {
+      const { dir, id } = await withSocial();
+      const started = await call(`/api/projects/${id}/runs`, { method: "POST", body: { task: "Write a post", office: "social" } });
+      expect(started.status).toBe(200);
+      await app!.engine.settle(id);
+      const saved = await new RunStore(dir).load(json(started).run);
+      expect(saved.office).toBe("social");
+      expect(saved.worktree).toBeNull();
+    });
+
+    it("refuses an unknown office for a run, a chat message and a ticket", async () => {
+      const { id } = await withSocial();
+      const bad = /No office called nope\. Offices: dev, social\./;
+      const run = await call(`/api/projects/${id}/runs`, { method: "POST", body: { task: "x", office: "nope" } });
+      expect(run.status).toBe(400);
+      expect(run.body).toMatch(bad);
+      const chat = await call(`/api/projects/${id}/chat`, { method: "POST", body: { message: "hello", office: "nope" } });
+      expect(chat.status).toBe(400);
+      expect(chat.body).toMatch(bad);
+      const ticket = await call(`/api/projects/${id}/tickets`, { method: "POST", body: { title: "Post", type: "feature", description: "Write the weekly post for our social accounts so followers hear from us.", acceptance: ["It is written"], priority: "normal", office: "nope" } });
+      expect(ticket.status).toBe(400);
+      expect(ticket.body).toMatch(bad);
+    });
+
+    it("stores the office on a ticket and works it in that office", async () => {
+      const { dir, id } = await withSocial();
+      const made = await call(`/api/projects/${id}/tickets`, { method: "POST", body: { title: "Weekly post", type: "feature", description: "Write the weekly post for our social accounts so followers hear from us.", acceptance: ["It is written"], priority: "normal", office: "social" } });
+      expect(made.status).toBe(200);
+      expect(json(made).office).toBe("social");
+      await app!.engine.settle(id);
+      const runs = await new RunStore(dir).list();
+      expect(runs.length).toBeGreaterThan(0);
+      for (const r of runs) {
+        expect(r.office).toBe("social");
+        expect(r.worktree).toBeNull();
+      }
+    });
+
+    it("sends a chat message to the office it names", async () => {
+      const { dir, id } = await withSocial();
+      const sent = await call(`/api/projects/${id}/chat`, { method: "POST", body: { message: "/do write a post", office: "social" } });
+      expect(sent.status).toBe(200);
+      await app!.engine.settle(id);
+      const runs = await new RunStore(dir).list();
+      expect(runs[0]!.office).toBe("social");
+    });
   });
 });

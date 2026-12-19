@@ -149,15 +149,20 @@ export function ticketTask(t: Ticket): string {
   return lines.join("\n");
 }
 
+function byUrgency(list: Ticket[]): Ticket | null {
+  const order = (p: Priority) => PRIORITIES.indexOf(p);
+  return list.sort((a, b) => order(b.priority) - order(a.priority) || a.createdAt.localeCompare(b.createdAt))[0] ?? null;
+}
+
 /** Which ticket goes next in an office (the main one by default): critical first, then high, normal and low, oldest first within each. */
 export function nextUp(tickets: Ticket[], office?: string | null): Ticket | null {
   const want = office ?? MAIN_OFFICE_ID;
-  const order = (p: Priority) => PRIORITIES.indexOf(p);
-  return (
-    tickets
-      .filter((t) => t.status === "new" && (t.office ?? MAIN_OFFICE_ID) === want)
-      .sort((a, b) => order(b.priority) - order(a.priority) || a.createdAt.localeCompare(b.createdAt))[0] ?? null
-  );
+  return byUrgency(tickets.filter((t) => t.status === "new" && (t.office ?? MAIN_OFFICE_ID) === want));
+}
+
+/** Which ticket goes next when one task runs at a time and any office's ticket may take the turn. */
+export function nextUpAnywhere(tickets: Ticket[]): Ticket | null {
+  return byUrgency(tickets.filter((t) => t.status === "new"));
 }
 
 function ticketsDir(repoDir: string): string {

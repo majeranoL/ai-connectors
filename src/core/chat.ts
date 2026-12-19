@@ -5,7 +5,7 @@ import { syncAgentFiles } from "./agentfiles.js";
 import { Brain } from "./brain.js";
 import { stripSource } from "./memory.js";
 import { ConversationStore, renderContext, writeConversationNote, type Conversation, type Turn } from "./conversation.js";
-import { findOffice, officeDir, recipeForOffice } from "./offices.js";
+import { findOffice, mainOffice, officeDir, recipeForOffice } from "./offices.js";
 import type { Recipe } from "./recipe.js";
 import { recipeForRoute, route, type Route } from "./router.js";
 import { needAgents } from "./team.js";
@@ -233,7 +233,8 @@ export async function chatTurn(message: string, opts: ChatOptions): Promise<Chat
       opts.onEvent?.(e);
     },
   });
-  const office = opts.office ? findOffice(opts.recipe, opts.office) : null;
+  // Without an office named, a recipe that has offices records the main one, as startInOffice does.
+  const office = opts.office ? findOffice(opts.recipe, opts.office) : opts.recipe.offices.length ? mainOffice(opts.recipe) : null;
   const simple = office?.flow === "simple";
   // A simple office works in its own folder, with no branch of its own.
   const routed = async () => {

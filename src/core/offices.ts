@@ -25,6 +25,13 @@ export function findOffice(recipe: Recipe, id: string): Office | null {
   return listOffices(recipe).find((o) => o.id === id) ?? null;
 }
 
+/** The office with this id, or a RecipeError that names the offices there are. */
+export function requireOffice(recipe: Recipe, id: string): Office {
+  const office = findOffice(recipe, id);
+  if (!office) throw new RecipeError(`No office called ${id}. Offices: ${listOffices(recipe).map((o) => o.id).join(", ")}.`);
+  return office;
+}
+
 /** The id of the office a member works in: its own, or the main office. */
 export function officeOfMember(recipe: Recipe, m: TeamMember): string {
   return m.office ?? mainOffice(recipe).id;
@@ -44,10 +51,7 @@ export function officeOfCopy(recipe: object): Office | null {
  * null or no id means the main office.
  */
 export function recipeForOffice(recipe: Recipe, officeId?: string | null): Recipe {
-  const office = officeId ? findOffice(recipe, officeId) : mainOffice(recipe);
-  if (!office) {
-    throw new RecipeError(`No office called ${officeId}. Offices: ${listOffices(recipe).map((o) => o.id).join(", ")}.`);
-  }
+  const office = officeId ? requireOffice(recipe, officeId) : mainOffice(recipe);
   const copy = JSON.parse(JSON.stringify(recipe)) as Recipe;
   if (!recipe.offices.length && !recipe.team) return copy;
   const main = office.id === mainOffice(recipe).id;

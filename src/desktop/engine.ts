@@ -23,6 +23,7 @@ import { FolderError, folderPlaces, listFolder, searchFolders, type FolderEntry,
 import { findTools, freshWindowsPath, type ToolStatus } from "../core/tools.js";
 import { checkModels, defaultRecipe, hasNoAgents, loadRecipe, onlyAgent, parseRecipe, Recipe, RECIPE_FILE, RecipeError, recipeToYaml } from "../core/recipe.js";
 import { chatTurn, rememberRequest } from "../core/chat.js";
+import { recipeForOffice, requireOffice, startInOffice } from "../core/offices.js";
 import { ConversationStore } from "../core/conversation.js";
 import { Runner } from "../core/runner.js";
 import { AGENTS, type AgentName } from "../core/schemas.js";
@@ -31,7 +32,7 @@ import { discardChanges, KeepError, keepChanges, runChanges, type RunChanges } f
 import { DeployError, deployInfo, deploySummary, runDeploy, type DeployInfo, type DeployRecord } from "../core/deploy.js";
 import { gitHelperFor, isAncestor, pushBranch, PushError, pushStatus, recentSubjects, writeCommitMessage, type PushStatus } from "../core/gitops.js";
 import { waitingOn, type Waiting } from "../office/server.js";
-import { checkTicket, FINISHED, MAX_INFO_ROUNDS, nextUp, STATUS_LABEL, TicketError, TicketStore, ticketTask, WAITS_ON_YOU, type Ticket, type TicketStatus } from "../core/tickets.js";
+import { checkTicket, FINISHED, MAX_INFO_ROUNDS, nextUpAnywhere, STATUS_LABEL, TicketError, TicketStore, ticketTask, WAITS_ON_YOU, type Ticket, type TicketStatus } from "../core/tickets.js";
 
 /** A plain commit subject from a task, for when no agent writes the message. */
 function commitSubject(task: string): string {
@@ -69,6 +70,8 @@ export interface StartOptions {
   here?: boolean;
   /** With token saving: the whole plan, build and review even for a small task. */
   full?: boolean;
+  /** Send the task to this office. Leave out for the main office. */
+  office?: string;
 }
 
 /** What a project is busy with right now. */
@@ -726,6 +729,8 @@ export class AppEngine {
     let recipe: Recipe;
     try {
       recipe = await loadRecipe(p.path);
+      // Plan with only the office's members, and say so now if there is no such office.
+      if (opts.office) recipe = recipeForOffice(recipe, opts.office);
       recipe.approvePlan ??= true;
       // With token saving, a small task runs as a quick ask unless you ask for the full run.
       const quick = !!opts.quick || (!opts.full && quickByDefault(task, recipe));
@@ -736,7 +741,12 @@ export class AppEngine {
       throw new AppError((err as Error).message);
     }
     this.needTools(recipe);
-    return this.launch(id, (onEvent, signal) => new Runner({ repoDir: p.path, home: this.opts.home, adapters: this.adaptersFor(recipe), onEvent, signal }).start(task, recipe));
+    return this.launch(id, (onEvent, signal) => this.begin(new Runner({ repoDir: p.path, home: this.opts.home, adapters: this.adaptersFor(recipe), onEvent, signal }), p.path, task, recipe, opts.office));
+  }
+
+  /** Start a run: in the office's own copy of the recipe when the project has offices, as before when it has none. */
+  private begin(runner: Runner, repoDir: string, task: string, recipe: Recipe, office?: string | null): Promise<RunState> {
+    return office || recipe.offices.length ? startInOffice(runner, repoDir, task, recipe, office) : runner.start(task, recipe);
   }
 
   /** Pick up a paused, failed or stopped run. */
@@ -1019,7 +1029,7 @@ export class AppEngine {
   }
 
   /** Send one chat message. Answers once the router has picked who handles it; the reply lands in the conversation. */
-  async chat(id: string, message: string, conversation?: string | null): Promise<{ conversation: string; run: string | null }> {
+  async chat(id: string, message: string, conversation?: string | null, office?: string | null): Promise<{ conversation: string; run: string | null }> {
     const text = typeof message === "string" ? message.trim() : "";
     if (!text) throw new AppError("Type a message first.");
     if (text.length > MAX_TASK) throw new AppError(`Keep the message under ${MAX_TASK} characters.`);
@@ -1036,6 +1046,7 @@ export class AppEngine {
     try {
       recipe = await loadRecipe(p.path);
       recipe.approvePlan ??= true;
+      if (office) requireOffice(recipe, office);
     } catch (err) {
       throw new AppError((err as Error).message);
     }
@@ -1060,6 +1071,7 @@ export class AppEngine {
         recipe,
         adapters: this.adaptersFor(recipe),
         conversation: conversation ?? null,
+        ...(office ? { office } : {}),
         signal,
         onEvent: (e) => {
           onEvent(e);
@@ -1203,8 +1215,9 @@ export class AppEngine {
     let input;
     try {
       input = checkTicket(raw);
+      if (input.office) requireOffice(await loadRecipe(p.path), input.office);
     } catch (err) {
-      throw new AppError((err as Error).message, err instanceof TicketError ? 400 : 500);
+      throw new AppError((err as Error).message, err instanceof TicketError || err instanceof RecipeError ? 400 : 500);
     }
     const t = await new TicketStore(p.path).create(input);
     await this.pumpTickets(id);
@@ -1300,11 +1313,14 @@ export class AppEngine {
     if (all.some((t) => t.status === "needs-approval")) return;
     // A run of yours waiting on you (a plan, or changes to keep) goes first too.
     if (await this.waitingFor(p.path, new Set(all.map((t) => t.run).filter((r): r is string => !!r)))) return;
-    const t = nextUp(all);
+    // One task runs at a time per project, so the most urgent ticket of any office goes next.
+    const t = nextUpAnywhere(all);
     if (!t) return;
     let recipe: Recipe;
     try {
       recipe = await loadRecipe(p.path);
+      // Only the ticket's office takes part (and an office that was removed since fails the ticket, below).
+      if (t.office) recipe = recipeForOffice(recipe, t.office);
       // The PM always plans first, and the run stops after the plan so questions can come back.
       recipe.approvePlan = true;
       applyQuick(recipe, { quick: false }, ticketTask(t));
@@ -1317,7 +1333,7 @@ export class AppEngine {
     try {
       const { run } = await this.launch(
         id,
-        (onEvent, signal) => new Runner({ repoDir: p.path, home: this.opts.home, adapters: this.adaptersFor(recipe), onEvent, signal }).start(ticketTask(t), recipe),
+        (onEvent, signal) => this.begin(new Runner({ repoDir: p.path, home: this.opts.home, adapters: this.adaptersFor(recipe), onEvent, signal }), p.path, ticketTask(t), recipe, t.office),
         { ticket: t.id },
       );
       await this.queueTicket(() => store.move(t.id, "planning", "The project manager picked it up and is planning it.", { run }));

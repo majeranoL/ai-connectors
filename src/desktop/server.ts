@@ -177,7 +177,7 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
           }
           case "POST chat": {
             const b = await readJson(req);
-            return send(200, await engine.chat(id, String(b.message ?? ""), typeof b.conversation === "string" && b.conversation ? b.conversation : null));
+            return send(200, await engine.chat(id, String(b.message ?? ""), typeof b.conversation === "string" && b.conversation ? b.conversation : null, typeof b.office === "string" && b.office ? b.office : null));
           }
           case "GET checks":
             return send(200, await engine.checks(id));
@@ -189,7 +189,7 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
           case "POST runs": {
             const b = await readJson(req);
             const by = b.by === "claude" || b.by === "codex" ? b.by : undefined;
-            return send(200, await engine.start(id, { task: String(b.task ?? ""), quick: b.quick === true, by, review: b.review !== false, here: b.here === true, full: b.full === true }));
+            return send(200, await engine.start(id, { task: String(b.task ?? ""), quick: b.quick === true, by, review: b.review !== false, here: b.here === true, full: b.full === true, office: typeof b.office === "string" && b.office ? b.office : undefined }));
           }
           case "POST resume": {
             const b = await readJson(req);
