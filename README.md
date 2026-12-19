@@ -48,7 +48,11 @@ ai-connectors only starts the official CLIs on your machine. It never reads, sto
 git clone https://github.com/majeranoL/ai-connectors.git && cd ai-connectors && npm install && npm run build && npm link
 
 cd your-project
-ai-connectors init          # ai-connectors.yaml, AGENTS.md + CLAUDE.md, and the brain
+ai-connectors init          # ai-connectors.yaml, AGENTS.md + CLAUDE.md, and the brain (no agents yet)
+ai-connectors team jobs     # the jobs a new agent can take: project manager, front-end developer, ...
+ai-connectors team add "Sage" --as pm --cli claude
+ai-connectors team add "Echo" --as fullstack --cli codex
+ai-connectors team add "Hawk" --as reviewer --cli claude
 ai-connectors doctor        # checks claude, codex, git and the recipe
 ai-connectors doctor --live # tries a real step with each agent (uses a little of each plan)
 ai-connectors run "Add rate limiting to the login endpoint" --office
@@ -99,7 +103,7 @@ Turn the approval step off in Settings. On the command line, `approvePlan: true`
 - **Agents and models:** each side's model, its extra agents (0 to 2) and their models, whether the CLI may use its own subagents, what it does in your own words, and the skills it uses (see Skills below). With a team on, these are set per member on the Team page instead.
 - **Memory:** read and edit the notes both agents share, add a rule or a lesson in one line, search the memory, decisions, runs and conversations, see notes that may disagree, and see who changed what, with an Undo button on each change.
 - **Settings:** your keys for DeepSeek, Kimi, MiMo and other providers (kept on this computer, never in the project; see [Bring your own AI](#bring-your-own-ai-deepseek-kimi-mimo-and-more)), the steps of a full run, when to warn and hand over on usage, the test command and the Obsidian vault.
-- **Team:** the members, their models and jobs, the software team presets, and **Run the whole office on DeepSeek** (or Kimi, or MiMo) to put every member on that provider in one step.
+- **Team:** your AI agents. A new project starts with none, only the brain: press **Add an AI agent**, pick a job (the app suggests the one your team needs next, like a project manager first, then a developer, then a reviewer) and it fills in the agent's roles, skills and how it works, plus a name you can change. Pick the AI that runs it: Claude Code, Codex, or a model from your providers (DeepSeek Pro and so on). Also here: models, job titles, the software team presets, and **Run the whole office on DeepSeek** (or Kimi, or MiMo) to put every member on that provider in one step.
 - **Checks:** whether `claude`, `codex` and git are ready, and a button that tries a real step with each agent.
 - **First run:** on first launch, or from the sidebar, a screen shows whether Claude Code, Codex and Git are on this computer, with the install commands for any that are missing (copy them with one click) and the sign-in step for each. Check again picks up a tool installed while the app is open, without restarting it.
 
@@ -118,7 +122,7 @@ ai-connectors app        # or open the same screens in your browser
 
 | Command | What it does |
 | --- | --- |
-| `ai-connectors init [--vault <path>]` | Writes `ai-connectors.yaml`, sets up `AGENTS.md`/`CLAUDE.md`, creates the brain. `--vault` points the brain at an existing Obsidian vault. |
+| `ai-connectors init [--vault <path>] [--classic]` | Writes `ai-connectors.yaml` with no agents yet, sets up `AGENTS.md`/`CLAUDE.md`, creates the brain. `--vault` points the brain at an existing Obsidian vault; `--classic` starts with Claude and Codex sharing the work instead. |
 | `ai-connectors chat ["<message>"]` | Talks to Claude and Codex as one assistant (see One AI: chat). With no message it keeps chatting. `--new` starts a new conversation, `--conversation <id>` continues an older one. |
 | `ai-connectors ask "<task>"` | A quick task: one agent does it and the other reviews it once, with no plan step. `--by claude` picks who does it, `--no-review` skips the review, `--here` works in your checkout instead of a separate branch. Same as `run --quick`. |
 | `ai-connectors memory [show\|add\|search\|history\|undo\|sync]` | Shows the memory both agents share, saves a line to it (`add "Use pnpm" --rule`, or a lesson with `--from claude`), searches it with runs and conversations (`search "auth tests"`), lists who changed what (`history`), takes one change back (`undo 12`), or copies it into `AGENTS.md`/`CLAUDE.md` again. |
@@ -227,6 +231,10 @@ In the app, each model is three menus: the family (Haiku, Sonnet, Opus or Fable 
 
 ## Your team: who plans, codes, reviews and answers
 
+A new project starts with no AI agents, only the shared brain (`team: { members: [] }` in `ai-connectors.yaml`). You add each agent yourself, give it its own name, and pick a job for it; sending a task before there's anyone to do it says how to add one instead of failing, while "remember that ..." works from the start. `ai-connectors init --classic` keeps the older start, where Claude and Codex share the work with no team.
+
+**Jobs for a new agent.** `ai-connectors team jobs` (or **Add an AI agent** on the Team page) lists ready-made jobs: project manager, front-end, back-end, full-stack and mobile developer, UI/UX designer, software architect, code reviewer, QA engineer, security reviewer, DevOps engineer, data engineer, technical writer and helper. Each fills in the roles it plays, a description of how it works, the skills that suit it (ticked when they're on this computer) and a name like Pixel or Atlas; change any of it before you save. `ai-connectors team add "Pixel" --as frontend --cli claude` does the same from the terminal, and `--cli` takes any agent the project adds, like `ds-pro`. A team can be saved while it's still missing someone; a run says which step has nobody (for example "Nobody in the team plans yet, so the plan step can't run").
+
 Instead of one Claude and one Codex, you can set up a team: each member has a name, the CLI that runs it, a model, and one or more roles. For example, one Opus that codes, another Opus that plans, and Astra on Codex planning at the same time:
 
 ```bash
@@ -257,7 +265,7 @@ How a run uses the team:
 - **Chat.** Questions go to the first member with the answer role, changes to the first coder, and a reviewer checks the change, preferring one on the other CLI. With job titles, the member whose job fits the message takes it first: "fix the button CSS" goes to the frontend developer, "add an API endpoint" to the backend developer, and the reviewer whose job fits (DevOps for a CI change) looks first. `@Name` picks a member.
 - **Limits.** A member whose CLI is near or at its limit sits out, and the next member with the role takes over. When everyone with a role is low, the role's backup takes it (for example, if the Opus planner is out, Astra plans). With no backup, anyone in the team with usage left stands in. All of this needs `swapOnLimit` on. Members on one CLI share that account's usage, so a backup helps most on the other CLI; `doctor` says so when it doesn't.
 
-The `team` command: `list`, `set`, `add "<name>" --cli codex --model luna --roles review` (with `--skills a,b` and `--about "..."` if you like), `remove`, `model`, `roles`, `skills "<name>" a,b` (or `none`), `about "<name>" "what it does"`, `title "<name>" "Frontend developer"` (or `none`), `preset software`, `git "<name>"` (or `none`: who writes commit messages), `lead`, `merge auto|pick`, `max <n>`, `backup plan "Astra"` (or `backup plan none`), `from-agents` (turns today's Claude, Codex and helpers into an equal team) and `off`. The app has a Team page with the same choices. `doctor` lists the team and warns about gaps, like nobody reviewing.
+The `team` command: `list`, `jobs`, `set`, `add "<name>" --cli codex --model luna --roles review` (with `--skills a,b` and `--about "..."` if you like), `remove`, `model`, `roles`, `skills "<name>" a,b` (or `none`), `about "<name>" "what it does"`, `title "<name>" "Frontend developer"` (or `none`), `preset software`, `git "<name>"` (or `none`: who writes commit messages), `lead`, `merge auto|pick`, `max <n>`, `backup plan "Astra"` (or `backup plan none`), `from-agents` (turns today's Claude, Codex and helpers into an equal team) and `off`. The app has a Team page with the same choices. `doctor` lists the team and warns about gaps, like nobody reviewing.
 
 ### Job titles and the software team preset
 

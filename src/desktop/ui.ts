@@ -116,6 +116,18 @@ export const APP_PAGE = String.raw`<!doctype html>
   .preset .sg.on { border-color: #3d6b86; background: #163648; }
   .preset .sg.off { color: var(--muted); }
   .preset .sg.no { color: var(--muted); text-decoration: line-through; opacity: .75; }
+  .rolepick { border: 1px solid #2c5970; border-radius: 10px; padding: 12px 14px; margin-bottom: 12px; }
+  .rolepick h3 { margin: 0 0 4px; font-size: 14px; }
+  .rolegrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; margin: 10px 0; }
+  .rolecard { display: grid; gap: 4px; text-align: left; border: 1px solid var(--line); border-radius: 10px; padding: 10px; background: transparent; color: inherit; cursor: pointer; font: inherit; }
+  .rolecard:hover, .rolecard:focus-visible { border-color: #3d6b86; }
+  .rolecard.sugg { border-color: #3d6b86; background: #10232e; }
+  .rolecard .tagline { font-size: 11px; color: #8fd0f0; text-transform: uppercase; letter-spacing: .04em; }
+  .rolecard small { color: var(--muted); font-size: 12px; line-height: 1.35; }
+  .rolecard .rs { font-size: 11.5px; color: var(--muted); }
+  .rolehint { font-size: 12.5px; margin-top: 4px; }
+  .emptyteam { border: 1px dashed #2c5970; border-radius: 10px; padding: 14px; margin-bottom: 12px; }
+  .emptyteam b { display: block; margin-bottom: 4px; }
   .side h2 .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
   .claude .dot { background: var(--claude); } .codex .dot { background: var(--codex); }
   table { border-collapse: collapse; width: 100%; }
@@ -290,11 +302,12 @@ export const APP_PAGE = String.raw`<!doctype html>
   </section>
   <div id="none" class="start">
     <h2>Start here</h2>
-    <p>Claude Code and Codex work together in one of your code projects and share one memory. Three steps get you going.</p>
+    <p>Your own team of AI agents works in one of your code projects and shares one memory, the brain. A new project starts with only the brain: you add each agent, name it and give it a job. Four steps get you going.</p>
     <ol>
       <li id="st-tools"><span class="num">1</span><div><b>Claude Code and Codex</b><div id="st-toolsmsg" class="help">Checking this computer...</div></div><button id="st-toolsbtn" type="button" hidden>How to install</button></li>
       <li><span class="num">2</span><div><b>Pick your project folder</b><div class="help">Search for it by name or browse to it. Pick your own project, not the folder ai-connectors itself is in.</div></div><button id="st-pick" class="primary" type="button">Choose a folder</button></li>
-      <li><span class="num">3</span><div><b>Say what to build</b><div class="help">Type a question or a task in the chat. The office beside it shows who is working on what.</div></div></li>
+      <li><span class="num">3</span><div><b>Add your AI agents</b><div class="help">On the Team page, press Add an AI agent, give it a name and pick a job like project manager or front-end developer. The app fills in its skills and how it works, and you can change any of it.</div></div></li>
+      <li><span class="num">4</span><div><b>Say what to build</b><div class="help">Type a question or a task in the chat. The office beside it shows who is working on what.</div></div></li>
     </ol>
   </div>
 
@@ -304,8 +317,12 @@ export const APP_PAGE = String.raw`<!doctype html>
       <button id="isapp-pick" type="button">Choose another folder</button>
       <button id="isapp-remove" type="button">Remove from the list</button>
     </div>
+    <div id="noagents" class="banner" hidden>
+      <div style="flex:1"><b>Your office has only the brain so far.</b> Add an AI agent, give it a name and a job, and it can start on your tasks. The shared memory already works: say "remember that ..." in the chat.</div>
+      <button id="noagents-add" class="primary" type="button">Add an AI agent</button>
+    </div>
     <div id="setup" class="banner" hidden>
-      <div style="flex:1">This project isn't set up yet. Setting it up adds <code>ai-connectors.yaml</code>, the shared memory, and <code>AGENTS.md</code> and <code>CLAUDE.md</code> if they're missing.</div>
+      <div style="flex:1">This project isn't set up yet. Setting it up adds <code>ai-connectors.yaml</code>, the shared memory (the brain), and <code>AGENTS.md</code> and <code>CLAUDE.md</code> if they're missing. It starts with no AI agents: you add them on the Team page.</div>
       <button id="dosetup" class="primary">Set it up</button>
     </div>
     <div class="flow">
@@ -362,13 +379,15 @@ export const APP_PAGE = String.raw`<!doctype html>
   <section id="view-team" class="view">
     <div class="card">
       <h2>Your team</h2>
-      <p class="help">One row per member: a name, the CLI that runs it, a model and its roles. Open <b>Job, skills and what it may do</b> under a member to give it a job title and skills.</p>
+      <p class="help">One row per AI agent: its name, the AI that runs it, a model and its roles. Open <b>Job, skills and what it may do</b> under an agent to change its job title, skills and how it works.</p>
       <details class="more"><summary>How members share the work</summary><p class="help" style="margin:4px 0 8px">Everyone with a role works on that role's steps at the same time: planners each write a plan, then the lead planner merges them; reviewers each check the work; coders share a build that splits into parts. A job title steers the work: frontend work goes to the frontend developer, backend work to the backend developer. What a member may do and its skills go into its instructions and into the vault.</p></details>
-      <div id="noteam" class="help" hidden>No team yet, so Claude and Codex share the work the classic way. Start from the software team preset or your current agents, or add members one by one.</div>
+      <div id="noteam" class="help" hidden>No team yet, so Claude and Codex share the work the classic way. Add your own AI agents one by one, or start from a team preset or your current agents.</div>
+      <div id="emptyteam" class="emptyteam" hidden><b>No AI agents yet, only the brain.</b><span class="help">Add your first agent: name it, pick a job and the AI that runs it. A project manager, a developer and a reviewer are enough to run a task. Or start from a whole team preset below.</span></div>
+      <div id="rolepick" class="rolepick" hidden></div>
       <div id="presetinfo" class="preset" hidden></div>
-      <table><thead><tr><th>Name</th><th>CLI</th><th>Model</th><th>Plans</th><th>Codes</th><th>Reviews</th><th>Answers</th><th></th></tr></thead><tbody id="members"></tbody></table>
+      <table><thead><tr><th>Name</th><th>AI that runs it</th><th>Model</th><th>Plans</th><th>Codes</th><th>Reviews</th><th>Answers</th><th></th></tr></thead><tbody id="members"></tbody></table>
       <div class="row" style="margin-top:10px">
-        <button id="addmember" type="button">Add a member</button>
+        <button id="addmember" type="button" class="primary">Add an AI agent</button>
         <button id="fromagents" type="button">Start from my current agents</button>
         <button id="presetsoftware" type="button">Use the software team preset</button>
         <button id="presetlean" type="button">Use the low-usage preset (Claude Pro)</button>
@@ -394,7 +413,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     </div>
     <div class="row">
       <button id="saveteam" class="primary">Save team</button>
-      <button id="teamoff" type="button">Turn the team off</button>
+      <button id="teamoff" type="button">Go back to classic Claude and Codex</button>
     </div>
     <div id="teammsg" class="msg"></div>
   </section>
@@ -640,7 +659,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     document.querySelectorAll(".view").forEach(function (v) { v.classList.toggle("on", !!p && !firstrun && v.id === "view-" + view); });
     if (p) {
       $("pname").textContent = p.name; $("ppath").textContent = p.path; $("ppath").title = p.path; $("setpath").textContent = p.path;
-      $("setup").hidden = p.setUp; $("isapp").hidden = !p.isApp;
+      $("setup").hidden = p.setUp; $("isapp").hidden = !p.isApp; $("noagents").hidden = !p.noAgents || p.isApp;
       $("message").placeholder = "Ask about " + p.name + " or say what to change. Enter sends, Shift+Enter adds a line.";
     } else if (!firstrun) startStatus();
     if ($("stop")) showStop();
@@ -1637,19 +1656,30 @@ export const APP_PAGE = String.raw`<!doctype html>
   // ---- team ----
   var ROLES = ["plan", "code", "review", "answer"];
   var draft = null;
+  // Agents a member can run on: the project's own, then the ones your providers offer (added when you save).
+  function newAgents() { return (settings && settings.newAgents) || []; }
+  function memberAgentById(id) { return agentById(id) || newAgents().filter(function (a) { return a.id === id; })[0] || null; }
+  function agentOptions(cli) {
+    var own = agentList().map(function (a) {
+      return '<option value="' + esc(a.id) + '"' + (cli === a.id ? " selected" : "") + ">" + esc(cliLabel(a)) + "</option>";
+    }).join("");
+    var extra = newAgents();
+    if (!extra.length) return own;
+    return own + '<optgroup label="From your AI providers">' + extra.map(function (a) {
+      return '<option value="' + esc(a.id) + '"' + (cli === a.id ? " selected" : "") + ">" + esc(cliLabel(a) + (a.keyReady ? "" : ", add its key in Settings")) + "</option>";
+    }).join("") + "</optgroup>";
+  }
   function memberRow(m, i) {
-    var cli = agentById(m.cli) ? m.cli : "claude";
+    var cli = memberAgentById(m.cli) ? m.cli : "claude";
     return '<tr data-i="' + i + '">' +
-      '<td><input data-k="name" value="' + esc(m.name) + '" placeholder="For example: Opus planner" aria-label="Member name"></td>' +
-      '<td><select data-k="cli" aria-label="CLI">' + agentList().map(function (a) {
-        return '<option value="' + esc(a.id) + '"' + (cli === a.id ? " selected" : "") + ">" + esc(cliLabel(a)) + "</option>";
-      }).join("") + "</select></td>" +
+      '<td><input data-k="name" value="' + esc(m.name) + '" placeholder="Give it a name, like Nova" aria-label="Agent name"></td>' +
+      '<td><select data-k="cli" aria-label="AI that runs it">' + agentOptions(cli) + "</select></td>" +
       '<td data-k="modelcell">' + pickerHtml(cli, m.model, "member-model-" + i, "The CLI's default", "Model for " + (m.name || "this member")) + "</td>" +
       ROLES.map(function (r) { return '<td><input type="checkbox" data-role="' + r + '"' + (m.roles.indexOf(r) >= 0 ? " checked" : "") + ' aria-label="' + r + '"></td>'; }).join("") +
       '<td><button type="button" data-drop>Remove</button></td></tr>' +
       '<tr class="memmore" data-more="' + i + '"><td colspan="8"><details class="more"' + (m.name ? "" : " open") + "><summary>Job, skills and what it may do<small>" + esc(memberSummary(m)) + "</small></summary>" +
       '<div class="jobline">' +
-      '<label>Job title<input data-k="title" maxlength="40" value="' + esc(m.title || "") + '" placeholder="For example: Frontend developer"></label>' +
+      '<label>Job title<input data-k="title" maxlength="40" value="' + esc(m.title || "") + '" placeholder="For example: Front-end developer"><span class="rolehint" data-hint hidden></span></label>' +
       '<label>Also works on (words, separated by commas)<input data-k="focus" value="' + esc((m.focus || []).join(", ")) + '" placeholder="For example: payments, src/admin"></label></div>' +
       profileHtml(m, "member-" + i) + "</details></td></tr>";
   }
@@ -1706,7 +1736,9 @@ export const APP_PAGE = String.raw`<!doctype html>
     draft = t ? clone(t) : { members: [], leadPlanner: null, mergePlans: "auto", maxAtOnce: 4, backups: {} };
     if (!fresh || fresh !== presetShown) { $("presetinfo").hidden = true; presetShown = null; }
     $("noteam").hidden = !!t;
+    $("emptyteam").hidden = !t || draft.members.length > 0;
     $("teamoff").hidden = !settings.recipe.team;
+    if (!fresh) closeRolePick();
     $("members").innerHTML = draft.members.map(memberRow).join("");
     renderLead(draft.members, draft.leadPlanner);
     renderBackups(draft.members, draft.backups || {});
@@ -1724,10 +1756,101 @@ export const APP_PAGE = String.raw`<!doctype html>
     renderBackups(readMembers(), readBackups());
   });
   $("members").addEventListener("click", function (e) { if (e.target.hasAttribute("data-drop")) { dropMember(e.target.closest("tr")); renderLead(readMembers(), $("leadplanner").value); renderBackups(readMembers(), readBackups()); } });
-  $("addmember").addEventListener("click", function () {
+  // ---- adding an agent: pick a job and the app fills in its roles, skills and how it works ----
+  function roles() { return (settings && settings.roles) || []; }
+  function roleById(id) { return roles().filter(function (r) { return r.id === id; })[0] || null; }
+  // The same order the app suggests in: someone to plan, someone to build, someone to check, then specialists.
+  function nextRoleId(members) {
+    var first = { plan: "pm", code: "fullstack", review: "reviewer" };
+    var lacking = ["plan", "code", "review"].filter(function (r) { return !members.some(function (m) { return m.roles.indexOf(r) >= 0; }); })[0];
+    if (lacking) return first[lacking];
+    var titles = members.map(function (m) { return String(m.title || "").toLowerCase(); });
+    var next = ["frontend", "backend", "qa", "designer", "devops"].filter(function (id) { var r = roleById(id); return r && titles.indexOf(r.title.toLowerCase()) < 0; })[0];
+    return next || "fullstack";
+  }
+  // The job whose words match what was typed, like "front end dev"; the longest match wins.
+  function matchRole(text) {
+    var t = " " + String(text || "").toLowerCase().replace(/[^a-z0-9/+-]+/g, " ").trim() + " ", best = null, len = 0;
+    if (!t.trim()) return null;
+    roles().forEach(function (r) { (r.keywords || []).forEach(function (k) { if (k.length > len && t.indexOf(" " + k + " ") >= 0) { best = r; len = k.length; } }); });
+    return best;
+  }
+  function freeName(r, taken) {
+    var used = taken.map(function (n) { return n.toLowerCase(); });
+    var free = r.names.filter(function (n) { return used.indexOf(n.toLowerCase()) < 0; })[0];
+    if (free) return free;
+    for (var i = 2; ; i++) { var n = r.names[0] + " " + i; if (used.indexOf(n.toLowerCase()) < 0) return n; }
+  }
+  function roleCard(r, suggested) {
+    var sk = (r.skills || []).filter(function (k) { return k.ticked; }).map(function (k) { return k.name; });
+    return '<button type="button" class="rolecard' + (suggested ? " sugg" : "") + '" data-role-id="' + esc(r.id) + '">' +
+      (suggested ? '<span class="tagline">Suggested next</span>' : "") +
+      "<b>" + esc(r.title) + "</b><small>" + esc(r.summary) + "</small>" +
+      '<span class="rs">' + esc(r.roles.map(function (x) { return ROLE_WORD[x] || x; }).join(", ")) + (sk.length ? " · skills: " + esc(sk.join(", ")) : "") + "</span></button>";
+  }
+  var ROLE_WORD = { plan: "plans", code: "writes code", review: "reviews", answer: "answers questions" };
+  function openRolePick() {
+    var members = readMembers(), next = nextRoleId(members), list = roles();
+    var sugg = roleById(next);
+    $("rolepick").innerHTML = "<h3>What should the new agent do?</h3>" +
+      '<div class="help">Pick a job and the app fills in its roles, skills and how it works, plus a name you can change. Nothing is saved until you press Save team.</div>' +
+      '<div class="rolegrid">' + (sugg ? roleCard(sugg, true) : "") + list.filter(function (r) { return r.id !== next; }).map(function (r) { return roleCard(r, false); }).join("") + "</div>" +
+      '<div class="row"><button type="button" data-role-id="">Start blank</button><button type="button" id="rolecancel">Cancel</button></div>';
+    $("rolepick").hidden = false;
+    var b = $("rolepick").querySelector(".rolecard"); if (b) b.focus();
+  }
+  function closeRolePick() { $("rolepick").hidden = true; $("rolepick").innerHTML = ""; }
+  function addAgentRow(r) {
     var n = 0;
     $("members").querySelectorAll("tr[data-i]").forEach(function (tr) { n = Math.max(n, Number(tr.getAttribute("data-i")) + 1); });
-    $("members").insertAdjacentHTML("beforeend", memberRow({ name: "", title: null, focus: [], cli: (settings && settings.onlyAgent) || "claude", model: null, roles: [], skills: [], about: null }, n));
+    var taken = readMembers().map(function (m) { return m.name; });
+    var m = r
+      ? { name: freeName(r, taken), title: r.title, focus: (r.focus || []).slice(), cli: (settings && settings.onlyAgent) || "claude", model: null, roles: r.roles.slice(),
+          skills: (r.skills || []).filter(function (k) { return k.ticked; }).map(function (k) { return k.name; }), about: r.about, git: !!r.git }
+      : { name: "", title: null, focus: [], cli: (settings && settings.onlyAgent) || "claude", model: null, roles: [], skills: [], about: null };
+    $("members").insertAdjacentHTML("beforeend", memberRow(m, n));
+    $("emptyteam").hidden = true;
+    var row = $("members").querySelector('tr[data-i="' + n + '"]');
+    renderLead(readMembers(), $("leadplanner").value);
+    renderBackups(readMembers(), readBackups());
+    if (row) { var box = row.querySelector("[data-k=name]"); box.focus(); box.select(); }
+    say("teammsg", r ? "Added " + m.name + ", the " + r.title + ". Rename it, pick the AI that runs it, then press Save team." : "Name the new agent, pick its roles, then press Save team.", true);
+  }
+  $("addmember").addEventListener("click", function () { if ($("rolepick").hidden) openRolePick(); else closeRolePick(); });
+  $("noagents-add").addEventListener("click", function () { show("team"); setTimeout(function () { if (settings) openRolePick(); }, 400); });
+  $("rolepick").addEventListener("click", function (e) {
+    if (e.target.id === "rolecancel") return closeRolePick();
+    var b = e.target.closest("[data-role-id]");
+    if (!b) return;
+    var id = b.getAttribute("data-role-id");
+    closeRolePick();
+    addAgentRow(id ? roleById(id) : null);
+  });
+  // Typing a job title the app knows offers to fill in that job's skills and how it works.
+  $("members").addEventListener("input", function (e) {
+    if (e.target.getAttribute("data-k") !== "title") return;
+    var hint = e.target.parentNode.querySelector("[data-hint]"), r = matchRole(e.target.value);
+    var more = e.target.closest("tr.memmore"), about = more ? more.querySelector("[data-k=about]").value.trim() : "";
+    if (!hint) return;
+    // Nothing to offer once that job's description is already filled in.
+    if (!r || about === r.about) { hint.hidden = true; hint.innerHTML = ""; return; }
+    hint.innerHTML = 'Sounds like a ' + esc(r.title) + '. <button type="button" data-fill-role="' + esc(r.id) + '">Fill in its skills and how it works</button>';
+    hint.hidden = false;
+  });
+  $("members").addEventListener("click", function (e) {
+    var id = e.target.getAttribute && e.target.getAttribute("data-fill-role");
+    if (!id) return;
+    var r = roleById(id), more = e.target.closest("tr.memmore"), tr = more && more.previousElementSibling;
+    if (!r || !tr) return;
+    var i = tr.getAttribute("data-i"), cur = readMembers().filter(function (_, k) { return $("members").querySelectorAll("tr[data-i]")[k] === tr; })[0];
+    var m = { name: cur.name || freeName(r, readMembers().map(function (x) { return x.name; })), title: r.title, focus: cur.focus, cli: cur.cli, model: cur.model, roles: r.roles.slice(),
+      skills: (r.skills || []).filter(function (k) { return k.ticked; }).map(function (k) { return k.name; }), about: r.about, git: !!r.git };
+    var holder = document.createElement("tbody");
+    holder.innerHTML = memberRow(m, i);
+    more.parentNode.insertBefore(holder.children[1], more.nextSibling);
+    more.parentNode.insertBefore(holder.children[0], more.nextSibling);
+    tr.remove(); more.remove();
+    say("teammsg", "Filled in " + m.name + " as the " + r.title + ". Look it over, then press Save team.", true);
   });
   // The software team preset: fills the rows, ticks the skills found on this computer, and shows what it
   // suggests for each member so you can untick anything before you save.
@@ -1790,9 +1913,16 @@ export const APP_PAGE = String.raw`<!doctype html>
   $("saveteam").addEventListener("click", function () {
     if (!settings) return;
     var members = readMembers();
-    if (!members.length) return say("teammsg", "Add at least one member, or turn the team off.");
+    var unnamed = members.filter(function (m) { return !m.name; }).length;
+    if (unnamed) return say("teammsg", unnamed === 1 ? "Give the new agent a name first." : "Give every agent a name first.");
     var r = clone(settings.recipe);
     var had = !!r.team;
+    // A member on a provider's model the project doesn't have yet adds that agent under agents.
+    members.forEach(function (m) {
+      if (r.agents[m.cli]) return;
+      var a = newAgents().filter(function (x) { return x.id === m.cli; })[0];
+      if (a) r.agents[m.cli] = clone(a.entry);
+    });
     r.team = { members: members, leadPlanner: $("leadplanner").value || null, mergePlans: $("mergeplans").value, maxAtOnce: Number($("maxatonce").value) || 4, backups: readBackups() };
     if (!had) r.phases = r.phases.map(function (p) { var q = clone(p); if (q.reviewer === null && q.review === undefined) q.review = false; return q; });
     if (presetShown && presetIsLean) r.saving = { on: true, runTokens: (r.saving && r.saving.runTokens) || null };

@@ -393,7 +393,9 @@ export class Brain {
     const body = [
       "# Team",
       "",
-      recipe.team
+      recipe.team && !recipe.team.members.length
+        ? "No AI agents yet, only this shared brain. Add each agent on the Team page with its own name, job, skills and the AI that runs it."
+        : recipe.team
         ? "Who works on this project. Each member gets its skills and its \"what it does\" in its instructions before every step."
         : "Claude and Codex share the work. Each gets its skills and its \"what it does\" in its instructions before every step.",
       "Change these on the Team page, or on Agents and models when there is no team. Whoever handles git writes the commit message when you keep changes; pushing to GitHub waits for your press every time.",

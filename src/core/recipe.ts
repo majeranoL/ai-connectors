@@ -238,7 +238,8 @@ export type TeamMember = z.infer<typeof TeamMember>;
  */
 export const Team = z
   .object({
-    members: z.array(TeamMember).min(1).max(12),
+    /** Empty means no AI agents yet, only the shared brain: a new project starts that way. */
+    members: z.array(TeamMember).max(12),
     /** The planner who merges everyone's plans and fixes the plan after review. null is the first planner. */
     leadPlanner: z.string().nullable().default(null),
     /** auto: the lead planner merges the plans. pick: the run waits for you to choose one. */
@@ -263,8 +264,6 @@ function defaultPhases(): Phase[] {
     { name: "build", kind: "build", author: "codex", reviewer: "claude", maxRounds: 2, worktree: true },
   ];
 }
-
-const KIND_ROLE: Record<Phase["kind"], TeamRole> = { plan: "plan", build: "code", answer: "answer" };
 
 const RecipeBase = z
   .object({
@@ -343,12 +342,8 @@ export const Recipe = RecipeBase
         ctx.addIssue({ code: "custom", path: ["team", "backups", role], message: `nobody in the team is called "${name}"` });
       }
     }
-    r.phases.forEach((p, i) => {
-      const role = KIND_ROLE[p.kind];
-      if (!r.team!.members.some((m) => m.roles.includes(role))) {
-        ctx.addIssue({ code: "custom", path: ["phases", i], message: `the ${p.name} step needs someone with the ${role} role in the team` });
-      }
-    });
+    // A team with nobody yet, or nobody for a step, can still be saved: you add agents one at a
+    // time. A run checks before it starts and says who is missing (teamGaps in team.ts).
   })
   .transform((r) => {
     registerAgents(r.agents, r.providers);
@@ -455,6 +450,19 @@ export const RECIPE_FILE = "ai-connectors.yaml";
 /** Plan with Claude, review with Codex, build with Codex, review with Claude. */
 export function defaultRecipe(): Recipe {
   return Recipe.parse({ phases: defaultPhases() });
+}
+
+/**
+ * What a new project starts with: no AI agents, only the shared brain. You add each agent yourself,
+ * with its own name, job, skills and the AI that runs it (the app suggests jobs, like a front-end developer).
+ */
+export function starterRecipe(): Recipe {
+  return Recipe.parse({ phases: defaultPhases(), team: { members: [] } });
+}
+
+/** True when the project has a team with nobody in it yet: only the brain. */
+export function hasNoAgents(recipe: { team: Team | null }): boolean {
+  return !!recipe.team && recipe.team.members.length === 0;
 }
 
 export class RecipeError extends Error {}

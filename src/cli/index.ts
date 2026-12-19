@@ -79,7 +79,8 @@ program
   .description("Add ai-connectors.yaml, a shared AGENTS.md and the shared brain to this repo")
   .option("--vault <path>", "Obsidian vault to use as the shared brain")
   .option("--force", "Overwrite an existing ai-connectors.yaml")
-  .action(async (opts: { vault?: string; force?: boolean }) => {
+  .option("--classic", "Start with Claude and Codex sharing the work, instead of no agents")
+  .action(async (opts: { vault?: string; force?: boolean; classic?: boolean }) => {
     await initCommand(process.cwd(), { ...opts, check: makeAdapters(defaultRecipe()) }, print);
   });
 
@@ -227,9 +228,10 @@ program
 program
   .command("team")
   .description("Choose who plans, codes, reviews and answers, and on which CLI and model")
-  .argument("[action]", "list, set, add, remove, model, roles, title, skills, about, git, lead, merge, max, backup, preset, from-agents or off")
+  .argument("[action]", "list, jobs, set, add, remove, model, roles, title, skills, about, git, lead, merge, max, backup, preset, from-agents or off")
   .argument("[args...]", "members as name:cli:model:roles for set; a member's name for the others")
-  .option("--cli <cli>", "With add: claude or codex")
+  .option("--cli <cli>", "With add: claude, codex, or an agent the project adds, like ds-pro")
+  .option("--as <job>", "With add: start from a job, like frontend, backend, pm, qa or designer (see: ai-connectors team jobs)")
   .option("--model <name>", "With add: the member's model, e.g. opus, haiku, astra or luna")
   .option("--roles <roles>", "With add: plan, code, review and/or answer, separated by commas")
   .option("--skills <names>", "With add: skills this member uses, separated by commas (see `ai-connectors skills`)")
@@ -240,6 +242,8 @@ program
     [
       "",
       "Examples:",
+      '  ai-connectors team jobs   (the jobs a new agent can take, with the one suggested next)',
+      '  ai-connectors team add "Pixel" --as frontend --cli claude   (a front-end developer named Pixel)',
       '  ai-connectors team set "Opus coder:claude:opus:code" "Opus planner:claude:opus:plan,review" "Astra:codex:astra:plan,review"',
       '  ai-connectors team add "Luna reviewer" --cli codex --model luna --roles review',
       '  ai-connectors team preset software   (a project manager, frontend, backend, designer, QA and DevOps)',
@@ -257,7 +261,7 @@ program
       "  ai-connectors team off",
     ].join("\n"),
   )
-  .action(async (action: string | undefined, args: string[], opts: { cli?: string; model?: string; roles?: string; skills?: string; about?: string; title?: string }) => {
+  .action(async (action: string | undefined, args: string[], opts: { cli?: string; model?: string; roles?: string; skills?: string; about?: string; title?: string; as?: string }) => {
     await teamCommand(process.cwd(), action, args, opts, print);
   });
 

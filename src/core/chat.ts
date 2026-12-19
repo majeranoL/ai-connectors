@@ -7,6 +7,7 @@ import { stripSource } from "./memory.js";
 import { ConversationStore, renderContext, writeConversationNote, type Conversation, type Turn } from "./conversation.js";
 import type { Recipe } from "./recipe.js";
 import { recipeForRoute, route, type Route } from "./router.js";
+import { needAgents } from "./team.js";
 import { Runner, STOPPED_REASON, type ResumeOptions } from "./runner.js";
 import { lean } from "./saving.js";
 import type { AgentName, Finding } from "./schemas.js";
@@ -162,7 +163,7 @@ export async function chatTurn(message: string, opts: ChatOptions): Promise<Chat
       const where = remember.kind === "rule" ? "a rule" : "a lesson";
       if (!saved.length) answer = `That's already in the shared memory.`;
       else {
-        answer = `Saved to the shared memory as ${where}: "${saved[0]}". Claude and Codex both read it before every step.`;
+        answer = `Saved to the shared memory as ${where}: "${saved[0]}". Every agent reads it before every step.`;
         const clash = (await brain.disagreements()).find((d) => d.yes.text.includes(saved[0]!) || d.no.text.includes(saved[0]!));
         if (clash) {
           const other = clash.yes.text.includes(saved[0]!) ? clash.no : clash.yes;
@@ -186,6 +187,8 @@ export async function chatTurn(message: string, opts: ChatOptions): Promise<Chat
     return { conversation, route: null, reply, state: null };
   }
 
+  // "remember that ..." works with only the brain; everything else needs an agent to do it.
+  needAgents(opts.recipe);
   const limits = await new UsageStore(join(opts.repoDir, STATE_DIR)).load();
   // "go on" after a reply that didn't finish picks that run back up.
   const last = [...conversation.turns].reverse().find((t) => t.from === "ai");

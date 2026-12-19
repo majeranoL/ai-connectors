@@ -35,6 +35,26 @@ const TITLE_WORDS: Array<{ match: RegExp; words: string[] }> = [
     match: /project manager|product manager|\bpm\b|scrum|lead/i,
     words: ["plan", "planning", "roadmap", "scope", "milestone", "requirements", "spec", "estimate", "priorities"],
   },
+  {
+    match: /mobile|\bios\b|android/i,
+    words: ["mobile", "ios", "android", "react native", "flutter", "expo", "swift", "kotlin", "app store", "play store", "push notification"],
+  },
+  {
+    match: /\bdata\b|analytics|\betl\b/i,
+    words: ["data", "sql", "query", "report", "reports", "etl", "pipeline", "import", "export", "csv", "analytics", "dashboard"],
+  },
+  {
+    match: /security|appsec/i,
+    words: ["security", "auth", "login", "password", "permission", "permissions", "secret", "secrets", "token", "xss", "csrf", "injection", "vulnerability", "encrypt"],
+  },
+  {
+    match: /writer|docs|documentation/i,
+    words: ["docs", "documentation", "readme", "guide", "changelog", "comments", "tutorial"],
+  },
+  {
+    match: /architect/i,
+    words: ["architecture", "structure", "refactor", "module", "modules", "design doc", "interfaces"],
+  },
 ];
 
 /** Everything a member works on: what its title brings, plus its own words. Lower case, no repeats. */

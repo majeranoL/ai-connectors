@@ -20,8 +20,9 @@ import { PROVIDER_PRESETS } from "../core/providers.js";
 import { describeEstimate, estimateRun, fitOrder, formatTokens, lean, LEAN, parseTokens, quickByDefault, tokensPerStep } from "../core/saving.js";
 import { AGENT_LABEL, agentsUsed, looksSoloDefault, moveMember, soloNote } from "../core/solo.js";
 import { parseOnly, setOnly } from "../core/useonly.js";
-import { agentSettings, checkModels, onlyAgent, onlyLabelOf, usesOnly, defaultRecipe, loadRecipe, parseRecipe, RECIPE_FILE, RecipeError, recipeToYaml, type Recipe, type Team, type TeamMember, type TeamRole } from "../core/recipe.js";
-import { BACKUP_WORDS, describeTeam, deskName, membersFor, phasesForTeam, teamDesks, teamFromAgents, teamNotes, withoutTeam } from "../core/team.js";
+import { agentSettings, checkModels, hasNoAgents, starterRecipe, onlyAgent, onlyLabelOf, usesOnly, defaultRecipe, loadRecipe, parseRecipe, RECIPE_FILE, RecipeError, recipeToYaml, type Recipe, type Team, type TeamMember, type TeamRole } from "../core/recipe.js";
+import { memberFromRole, nextRole, ROLE_TEMPLATES, roleTemplate } from "../core/roles.js";
+import { BACKUP_WORDS, needAgents, describeTeam, deskName, membersFor, phasesForTeam, teamDesks, teamFromAgents, teamNotes, withoutTeam } from "../core/team.js";
 import { deskModel, isKnownModel, modelLabel } from "../core/models.js";
 import { chatTurn } from "../core/chat.js";
 import { usedPercent } from "../core/router.js";
@@ -173,8 +174,10 @@ Keep project instructions here so the two never drift apart.
 export interface InitOptions {
   vault?: string;
   force?: boolean;
-  /** Ask each CLI for its version, so a computer with only one of them gets a recipe for that one. */
+  /** Ask each CLI for its version, so a computer with only one of them gets a recipe for that one (with classic). */
   check?: Adapters;
+  /** The older start: Claude and Codex share the work, with no team. Without it a project starts with no agents. */
+  classic?: boolean;
 }
 
 /** Which AI is on this computer by itself, if only one is. Asks each CLI for its version; nothing is sent to it. */
@@ -192,6 +195,14 @@ export async function initCommand(cwd: string, opts: InitOptions, print: Print):
   if (existsSync(recipePath) && !opts.force) {
     recipe = await loadRecipe(repoDir);
     print(`Kept the existing ${RECIPE_FILE}.`);
+  } else if (!opts.classic) {
+    // A new project starts with only the shared brain; you add each agent with its own name and job.
+    recipe = starterRecipe();
+    if (opts.vault) recipe.brain.vault = opts.vault;
+    await writeFile(recipePath, recipeToYaml(recipe));
+    print(`Wrote ${RECIPE_FILE} with no AI agents yet, only the shared brain.`);
+    print("Add your first agent on the Team page of the app, or here. See the jobs it can take with: ai-connectors team jobs");
+    print('For example: ai-connectors team add "Pixel" --as frontend --cli claude');
   } else {
     recipe = defaultRecipe();
     if (opts.vault) recipe.brain.vault = opts.vault;
@@ -232,7 +243,7 @@ export async function initCommand(cwd: string, opts: InitOptions, print: Print):
   }
   print(`Shared brain: ${brain.baseDir}`);
   print(recipe.brain.vault ? "It's inside your Obsidian vault." : `Open ${brain.vaultDir} as a vault in Obsidian to browse it.`);
-  print('Next: ai-connectors run "describe your task"');
+  print(hasNoAgents(recipe) ? "Next: add an agent, then ai-connectors run \"describe your task\"" : 'Next: ai-connectors run "describe your task"');
 }
 
 /** Every desk the recipe sets up: each side's lead, then its helpers, or each team member. */
@@ -297,6 +308,8 @@ export interface QuickOptions {
 }
 
 export function applyQuick(recipe: Recipe, opts: QuickOptions, task?: string): void {
+  // Nobody to do the work yet: say how to add an agent before anything else can go wrong.
+  needAgents(recipe);
   if (!opts.quick) {
     if (opts.by || opts.here || opts.review === false) throw new RecipeError("--by, --here and --no-review only work with --quick (or ai-connectors ask).");
     return;
@@ -357,6 +370,7 @@ export interface RunCommandOptions extends AgentFlags, QuickOptions {
 export async function runCommand(cwd: string, task: string, opts: RunCommandOptions, print: Print): Promise<RunState> {
   const repoDir = await repoDirFor(cwd);
   const recipe = await loadRecipe(repoDir, opts.recipe);
+  needAgents(recipe);
   if (opts.maxRounds) for (const p of recipe.phases) p.maxRounds = opts.maxRounds;
   if (opts.swap === false) recipe.swapOnLimit = false;
   if (opts.lean) recipe.saving.on = true;
@@ -788,6 +802,15 @@ function parseRoles(text: string | undefined): TeamRole[] {
   return [...new Set(roles)];
 }
 
+/** claude, codex, or an agent the project adds under agents (like ds-pro). */
+function parseAgentId(r: Recipe, text: string): AgentName {
+  const side = SIDE[text.toLowerCase()];
+  if (side) return side;
+  const id = Object.keys(r.agents).find((a) => a.toLowerCase() === text.toLowerCase());
+  if (!id) throw new RecipeError(`Say which AI runs it: ${Object.keys(r.agents).join(", ")} (not "${text}").`);
+  return id;
+}
+
 function parseCli(text: string | undefined): AgentName {
   const cli = SIDE[(text ?? "").toLowerCase()];
   if (!cli) throw new RecipeError(`Say which CLI runs it: claude or codex${text ? ` (not "${text}")` : ""}.`);
@@ -830,11 +853,17 @@ export async function teamCommand(
   cwd: string,
   action: string | undefined,
   args: string[],
-  opts: { cli?: string; model?: string; roles?: string; skills?: string; about?: string; title?: string },
+  opts: { cli?: string; model?: string; roles?: string; skills?: string; about?: string; title?: string; as?: string },
   print: Print,
 ): Promise<void> {
   const repoDir = await repoDirFor(cwd);
   const show = (r: Recipe) => {
+    if (hasNoAgents(r)) {
+      print("No AI agents yet, only the shared brain.");
+      print(`Add your first one with a job: ai-connectors team add "${nextRole([]).names[0]}" --as ${nextRole([]).id} --cli claude`);
+      print("See every job it can take, with its skills and what it does: ai-connectors team jobs");
+      return;
+    }
     if (!r.team) {
       print("No team yet: Claude and Codex share the work the classic way.");
       print('Set one up in one go:  ai-connectors team set "Opus coder:claude:opus:code" "Opus planner:claude:opus:plan,review" "Astra:codex:astra:plan,review"');
@@ -878,10 +907,34 @@ export async function teamCommand(
         r.phases = phasesForTeam(r.phases);
         return "Made a team from your current agents. Runs work the same until you change it.";
       });
+    case "jobs":
+    case "suggest": {
+      const r = await loadRecipe(repoDir);
+      const next = nextRole(r.team?.members ?? []);
+      print("Jobs you can give a new agent (ai-connectors team add \"<name>\" --as <job>):");
+      for (const t of ROLE_TEMPLATES) {
+        print(`  ${t.id.padEnd(10)} ${t.title}${t.id === next.id ? "  (suggested next)" : ""}: ${t.summary}`);
+      }
+      print(`Each job fills in the roles, what it does and the skills that suit it; change any of it afterwards with team about, team skills or team roles.`);
+      return;
+    }
     case "add":
       return done((r) => {
         const team = needTeam(r);
         const name = args.join(" ").trim();
+        if (opts.as !== undefined) {
+          const job = roleTemplate(opts.as);
+          if (!job) throw new RecipeError(`There's no job called "${opts.as}". Pick one of: ${ROLE_TEMPLATES.map((t) => t.id).join(", ")} (see ai-connectors team jobs).`);
+          const cli = opts.cli ? parseAgentId(r, opts.cli) : (onlyAgent(r) ?? "claude");
+          const m = memberFromRole(job, { name, cli, model: !opts.model || opts.model === "default" ? null : opts.model }, findSkills(repoDir), team.members.map((x) => x.name));
+          if (opts.roles) m.roles = parseRoles(opts.roles);
+          if (opts.title) m.title = opts.title.trim().slice(0, 40) || m.title;
+          if (opts.about) m.about = opts.about.trim() || m.about;
+          if (opts.skills) m.skills = opts.skills.split(",").map((s: string) => s.trim()).filter(Boolean);
+          team.members.push(m);
+          if (team.members.length === 1) r.phases = phasesForTeam(r.phases);
+          return `Added ${m.name}, the ${m.title}, on ${toolName(m.cli)}${m.skills.length ? ` with ${m.skills.join(", ")}` : ""}.`;
+        }
         if (!name) throw new RecipeError('Name the new member: ai-connectors team add "Opus planner" --cli claude --model opus --roles plan,review');
         team.members.push({
           name,
@@ -1326,6 +1379,7 @@ export async function savingCommand(cwd: string, action: string | undefined, arg
     }
     const full = estimateRun(lean(r), perStep);
     print(`  A full run: ${describeEstimate(full, null).replace(/^This run will likely use /, "")}`);
+    if (hasNoAgents(r)) return;
     const quick = structuredClone(r);
     applyQuick(quick, { quick: true });
     print(`  A quick ask: ${describeEstimate(estimateRun(lean(quick), perStep), null).replace(/^This run will likely use /, "")}`);
