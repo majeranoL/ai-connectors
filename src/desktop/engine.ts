@@ -361,6 +361,13 @@ export class AppEngine {
     return { id, name: findOffice(recipe, id)?.name ?? id, hasOffices: recipe.offices.length > 0, main: id === main.id };
   }
 
+  /** Whether the project lists offices. Without offices, busy is checked first, exactly as before offices existed. */
+  private async listsOffices(p: Project): Promise<boolean> {
+    return loadRecipe(p.path)
+      .then((r) => r.offices.length > 0)
+      .catch(() => false);
+  }
+
   /** "<Office> is already working on a task." when the project has offices; the old wording when it has none. */
   private busyError(o: OfficeRef, plain: string): AppError {
     return new AppError(o.hasOffices ? `${o.name} is already working on a task. Wait for it to finish first.` : plain, 409);
@@ -816,6 +823,8 @@ export class AppEngine {
     if (!task) throw new AppError("Say what you want done.");
     if (task.length > MAX_TASK) throw new AppError(`Keep the task under ${MAX_TASK} characters.`);
     const p = await this.project(id);
+    const plain = "A task is already running in this project. Wait for it to finish first.";
+    if (this.anyBusy(id) && !(await this.listsOffices(p))) throw new AppError(plain, 409);
     let recipe: Recipe;
     let where: OfficeRef;
     try {
@@ -824,7 +833,7 @@ export class AppEngine {
     } catch (err) {
       throw new AppError((err as Error).message);
     }
-    if (this.busyIn(id, where.id)) throw this.busyError(where, "A task is already running in this project. Wait for it to finish first.");
+    if (this.busyIn(id, where.id)) throw this.busyError(where, plain);
     try {
       // Plan with only the office's members, and say so now if there is no such office.
       if (opts.office || recipe.offices.length) {
@@ -852,6 +861,7 @@ export class AppEngine {
   /** Pick up a paused, failed or stopped run. */
   async resume(id: string, run?: string, extraRounds?: number, pick?: number): Promise<{ run: string }> {
     const p = await this.project(id);
+    if (this.anyBusy(id) && !(await this.listsOffices(p))) throw new AppError("A task is already running in this project.", 409);
     const store = new RunStore(p.path);
     // A run another office is working on right now isn't one to pick up.
     const live = new Set(this.keysOf(id).map((k) => this.running.get(k)?.run).filter((r): r is string => !!r));
@@ -875,13 +885,15 @@ export class AppEngine {
     const text = typeof feedback === "string" ? feedback.trim() : "";
     if (text.length > MAX_TASK) throw new AppError(`Keep it under ${MAX_TASK} characters.`);
     const p = await this.project(id);
+    if (this.anyBusy(id) && !(await this.listsOffices(p))) throw new AppError("A task is already running in this project.", 409);
     const saved = await this.loadRun(p, run);
     const where = await this.officeOfRun(p, saved);
     if (this.busyIn(id, where.id)) throw this.busyError(where, "A task is already running in this project.");
     if (saved.status !== "paused" || !saved.approval) throw new AppError("That run isn't waiting for a plan to be approved.", 409);
     const conversation = await this.conversationFor(p, run);
     if (conversation) {
-      const res = await this.chat(id, text || "Approved. Go ahead and make the changes.", conversation);
+      // The run goes on in its own office's slot, not the main office's.
+      const res = await this.chat(id, text || "Approved. Go ahead and make the changes.", conversation, where.hasOffices ? where.id : null);
       return { run: res.run ?? run, conversation: res.conversation };
     }
     const res = await this.launch(id, where, (onEvent, signal) =>
@@ -1144,7 +1156,9 @@ export class AppEngine {
     if (!text) throw new AppError("Type a message first.");
     if (text.length > MAX_TASK) throw new AppError(`Keep the message under ${MAX_TASK} characters.`);
     const p = await this.project(id);
-    if (this.anyBusy(id)) throw new AppError("I'm still working on the last message in this project.", 409);
+    const plain = "I'm still working on the last message in this project.";
+    const offices = await this.listsOffices(p);
+    if (!offices && this.anyBusy(id)) throw new AppError(plain, 409);
     if (conversation) {
       try {
         await new ConversationStore(p.path).load(conversation);
@@ -1161,6 +1175,8 @@ export class AppEngine {
     } catch (err) {
       throw new AppError((err as Error).message);
     }
+    // With offices, only the office the message goes to has to be free.
+    if (this.busyIn(id, where.id)) throw this.busyError(where, plain);
     // "remember that ..." only writes to the shared memory, so it's done at once, with no run.
     // It works with only the brain; anything else needs an agent.
     if (!rememberRequest(text) && hasNoAgents(recipe)) throw new AppError(NO_AGENTS_MESSAGE, 409);

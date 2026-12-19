@@ -133,8 +133,15 @@ describe("offices work at the same time", () => {
     expect(stopped.status).toBe("paused");
     expect(stopped.reason).toBe(STOPPED_REASON);
     expect((await load(dir, dev)).status).toBe("running");
-    // Nothing is running in social any more.
-    expect((await call(`/api/projects/${id}/stop`, { method: "POST", body: { office: "social" } })).status).toBe(409);
+    // Nothing is running in social any more, once its slot lets go (just after the run is saved).
+    const stopSocial = () => call(`/api/projects/${id}/stop`, { method: "POST", body: { office: "social" } });
+    let last = await stopSocial();
+    for (let i = 0; i < 200 && last.status === 200; i++) {
+      await new Promise((r) => setTimeout(r, 25));
+      last = await stopSocial();
+    }
+    expect(last.status).toBe(409);
+    expect((await load(dir, dev)).status).toBe("running");
     gates.dev.open();
     await app!.engine.settle(id);
     expect((await load(dir, dev)).status).toBe("done");
@@ -154,6 +161,59 @@ describe("offices work at the same time", () => {
       expect(s.reason).toBe(STOPPED_REASON);
     }
     expect((await call(`/api/projects/${id}/stop`, { method: "POST", body: {} })).status).toBe(409);
+  });
+
+  it("runs a plan approved from a social chat in the social office's slot", async () => {
+    const { dir, id, gates } = await open(true);
+    // A planner in the social office, so its work stops at a plan for you to approve.
+    await teamCommand(dir, "add", ["Pam"], { as: "pm", cli: "claude", office: "social" }, () => {});
+    // The chat writes its plan with every gate open.
+    gates.dev.open();
+    gates.social.open();
+    const sent = await call(`/api/projects/${id}/chat`, { method: "POST", body: { message: "/plan write the weekly post", office: "social" } });
+    expect(sent.status).toBe(200);
+    const planned = json(sent).run as string;
+    await app!.engine.settle(id);
+    const waiting = await load(dir, planned);
+    expect(waiting.status).toBe("paused");
+    expect(waiting.approval).toBeTruthy();
+    expect(waiting.office).toBe("social");
+
+    // From here on every step waits again.
+    gates.dev = new Gate();
+    gates.social = new Gate();
+    const approved = await call(`/api/projects/${id}/approve`, { method: "POST", body: { run: planned } });
+    expect(approved.status).toBe(200);
+    expect(json(approved).conversation).toBe(json(sent).conversation);
+    await gates.social.waiting;
+
+    const again = await run(id, "social");
+    expect(again.status).toBe(409);
+    expect(json(again).error).toBe("Social media is already working on a task. Wait for it to finish first.");
+    const dev = await run(id, "dev");
+    expect(dev.status).toBe(200);
+    await gates.dev.waiting;
+
+    expect((await call(`/api/projects/${id}/stop`, { method: "POST", body: { office: "social" } })).status).toBe(200);
+    for (let i = 0; i < 200 && (await load(dir, planned)).status === "running"; i++) await new Promise((r) => setTimeout(r, 25));
+    const stopped = await load(dir, planned);
+    expect(stopped.status).toBe("paused");
+    expect(stopped.reason).toBe(STOPPED_REASON);
+    expect((await load(dir, json(dev).run)).status).toBe("running");
+    gates.dev.open();
+    await app!.engine.settle(id);
+    expect((await load(dir, json(dev).run)).status).toBe("done");
+  });
+
+  it("answers a pick-up with no run id with the old busy message without offices", async () => {
+    const { id, gates } = await open(false);
+    expect((await run(id)).status).toBe(200);
+    await gates.dev.waiting;
+    const resume = await call(`/api/projects/${id}/resume`, { method: "POST", body: {} });
+    expect(resume.status).toBe(409);
+    expect(json(resume).error).toBe("A task is already running in this project.");
+    gates.dev.open();
+    await app!.engine.settle(id);
   });
 
   it("keeps the old message without offices", async () => {
