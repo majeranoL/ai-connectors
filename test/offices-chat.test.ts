@@ -48,6 +48,45 @@ describe("chat in an office", () => {
     expect(adapters.codex.calls).toHaveLength(0);
   });
 
+  it("answers a question in a simple office whose members only answer, but refuses a change there", async () => {
+    const answerOnly = () =>
+      parseRecipe(
+        stringify({
+          offices: [{ id: "dev", name: "Development", flow: "development" }, { id: "social", name: "Social media" }],
+          team: {
+            members: [
+              { name: "Helper", agent: "claude", roles: ["answer"], office: "social" },
+              { name: "Dev", agent: "codex", roles: ["code", "review", "answer"] },
+            ],
+          },
+        }),
+      );
+    const claude = everything(new FakeAgent("claude"));
+    const codex = new FakeAgent("codex");
+    const res = await chatTurn("How should we word the weekly post?", { repoDir: tempGitRepo(), recipe: answerOnly(), adapters: { claude, codex }, conversation: null, office: "social" });
+    expect(res.route!.kind).toBe("question");
+    expect(res.state!.status).toBe("done");
+    expect(claude.calls).toHaveLength(1);
+    expect(codex.calls).toHaveLength(0);
+
+    const adapters = { claude: new FakeAgent("claude"), codex: new FakeAgent("codex") };
+    await expect(chatTurn("/do write the weekly post", { repoDir: tempGitRepo(), recipe: answerOnly(), adapters, conversation: null, office: "social" })).rejects.toThrow("Nobody in Social media does the work yet.");
+    expect(adapters.claude.calls).toHaveLength(0);
+    expect(adapters.codex.calls).toHaveLength(0);
+  });
+
+  it("refuses a question to a simple office with nobody in it, naming the office", async () => {
+    const empty = parseRecipe(
+      stringify({
+        offices: [{ id: "dev", name: "Development", flow: "development" }, { id: "social", name: "Social media" }],
+        team: { members: [{ name: "Dev", agent: "codex", roles: ["code", "review", "answer"] }] },
+      }),
+    );
+    const adapters = { claude: new FakeAgent("claude"), codex: new FakeAgent("codex") };
+    await expect(chatTurn("How should we word the weekly post?", { repoDir: tempGitRepo(), recipe: empty, adapters, conversation: null, office: "social" })).rejects.toThrow("Nobody in Social media does the work yet.");
+    expect(adapters.codex.calls).toHaveLength(0);
+  });
+
   it("records the main office when none is given but the project has offices", async () => {
     const repoDir = tempGitRepo();
     const res = await chatTurn("/do fix the typo", { repoDir, recipe: recipe(), adapters: { claude: new FakeAgent("claude"), codex: everything(new FakeAgent("codex")) }, conversation: null });

@@ -82,9 +82,12 @@ export function recipeForOffice(recipe: Recipe, officeId?: string | null): Recip
  * Before work goes to an office: a simple office needs someone in it who does the work. Call it on a copy from
  * recipeForOffice before anything else (like a quick ask) changes the copy's team. Other recipes pass.
  */
-export function checkOfficeReady(recipe: Pick<Recipe, "team">): void {
+export function checkOfficeReady(recipe: Pick<Recipe, "team">, need: "work" | "anyone" = "work"): void {
   const office = officeOfCopy(recipe);
-  if (office?.flow === "simple" && !recipe.team?.members.some((m) => m.roles.includes("code"))) {
+  const members = recipe.team?.members ?? [];
+  // A question needs only someone in the office; work needs someone who does it.
+  const ready = need === "anyone" ? members.length > 0 : members.some((m) => m.roles.includes("code"));
+  if (office?.flow === "simple" && !ready) {
     throw new RecipeError(`Nobody in ${office.name} does the work yet.`);
   }
 }

@@ -194,7 +194,6 @@ export async function chatTurn(message: string, opts: ChatOptions): Promise<Chat
   needAgents(opts.recipe);
   // With offices, the message is routed among that office's members only.
   const teamRecipe = opts.office || opts.recipe.offices.length ? recipeForOffice(opts.recipe, opts.office) : opts.recipe;
-  checkOfficeReady(teamRecipe);
   const limits = await new UsageStore(join(opts.repoDir, STATE_DIR)).load();
   // "go on" after a reply that didn't finish picks that run back up.
   const last = [...conversation.turns].reverse().find((t) => t.from === "ai");
@@ -202,6 +201,8 @@ export async function chatTurn(message: string, opts: ChatOptions): Promise<Chat
   const waiting = last?.run && last.status === "paused" ? await new RunStore(opts.repoDir).load(last.run).catch(() => null) : null;
   const answer: ResumeOptions | null = waiting?.status === "paused" && waiting.approval ? (approvesPlan(text) ? { approve: true } : { feedback: text }) : null;
   const resuming = !!last?.run && !!last.status && last.status !== "done" && (!!answer || CONTINUE.test(text));
+  // A simple office with nobody in it can't take any message; resuming a run skips the office checks.
+  if (!resuming) checkOfficeReady(teamRecipe, "anyone");
   const r: Route = resuming
     ? {
         kind: last!.kind === "memory" || !last!.kind ? "change" : last!.kind,
@@ -213,6 +214,8 @@ export async function chatTurn(message: string, opts: ChatOptions): Promise<Chat
         reason: answer ? (answer.approve ? "you approved the plan" : "redoing the plan with your changes") : "picking up where it stopped",
       }
     : route(text, teamRecipe, { limits, now: now() });
+  // A question needs only someone who answers; a change or a bigger task needs someone in the office who does the work.
+  if (!resuming && r.kind !== "question") checkOfficeReady(teamRecipe);
   if (!r.text) throw new Error("Say what you'd like after the @name or /command.");
 
   // The agent sees the conversation before this message; the message itself is the task.
