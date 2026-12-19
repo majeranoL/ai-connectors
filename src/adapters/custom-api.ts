@@ -3,7 +3,7 @@
 // The runner puts what it needs to see, like a build's diff, in the prompt. Keys come from an environment
 // variable and are only ever sent to the provider's own address.
 import type { AgentName } from "../core/schemas.js";
-import { authHeaders, providerKey, type Provider } from "../core/providers.js";
+import { authHeaders, keyHint, providerKey, type Provider } from "../core/providers.js";
 import { resolveModel, resolveEffort } from "../core/models.js";
 import {
   extractJson,
@@ -112,7 +112,7 @@ export class CustomApiAdapter implements AgentAdapter {
 
   private keyProblem(): string | null {
     if (!this.provider.apiKeyEnv || providerKey(this.provider, this.env)) return null;
-    return `${this.label} needs its key in the ${this.provider.apiKeyEnv} environment variable. Set it, then start ai-connectors again.`;
+    return `${this.label} needs its key. ${keyHint(this.provider)}.`;
   }
 
   private model(req: StepRequest): string | null {
@@ -171,7 +171,7 @@ export class CustomApiAdapter implements AgentAdapter {
     if (!res.ok) {
       const said = shortError(errorText(text), key);
       if (res.status === 401 || res.status === 403) {
-        return { kind: "error", message: `${this.label} turned the key down (${res.status}). Check the key in ${this.provider.apiKeyEnv ?? "its environment variable"}.${said ? ` ${this.label} said: ${said}` : ""}` };
+        return { kind: "error", message: `${this.label} turned the key down (${res.status}). Check the key saved in the app, or in ${this.provider.apiKeyEnv ?? "its environment variable"}.${said ? ` ${this.label} said: ${said}` : ""}` };
       }
       if (res.status === 429 || res.status === 402 || looksLikeLimit(said) || /insufficient (?:balance|credit|quota)/i.test(said)) {
         return { kind: "limit", message: `${this.label} is out of usage or credit (${res.status}).${said ? ` ${said}` : ""}` };
@@ -211,7 +211,7 @@ export class CustomApiAdapter implements AgentAdapter {
         headers: authHeaders(this.provider, key),
         signal: AbortSignal.timeout(15_000),
       });
-      if (res.status === 401 || res.status === 403) return { ok: false, message: `${this.label} turned the key down (${res.status}). Check ${this.provider.apiKeyEnv ?? "the key"}.` };
+      if (res.status === 401 || res.status === 403) return { ok: false, message: `${this.label} turned the key down (${res.status}). Check the key saved in the app, or in ${this.provider.apiKeyEnv ?? "its environment variable"}.` };
       if (!res.ok) return { ok: false, message: `${this.label} answered ${res.status} at ${this.provider.baseUrl}/models.` };
       return { ok: true, version: `${this.label} API at ${new URL(this.provider.baseUrl).host}` };
     } catch (err) {

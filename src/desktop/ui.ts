@@ -124,6 +124,12 @@ export const APP_PAGE = String.raw`<!doctype html>
   td input[type=text], td input:not([type]) { width: 100%; }
   td input[type=number] { width: 70px; }
   .msg { white-space: pre-wrap; margin-top: 10px; font-size: 13px; }
+  .keyrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 9px 0; border-top: 1px solid var(--line); margin: 0; }
+  .keyrow > b { min-width: 110px; }
+  .keyrow input[type=password] { flex: 1; min-width: 200px; }
+  .keyrow .kmore { flex-basis: 100%; font-size: 12px; color: var(--muted); }
+  .kst { font-size: 12px; border-radius: 999px; padding: 1px 9px; border: 1px solid var(--line); }
+  .kst.ok { color: var(--ok); border-color: #275c3d; } .kst.warn { color: var(--warn); border-color: #6b5320; } .kst.bad { color: var(--bad); border-color: #6b2525; }
   .msg.bad { color: var(--bad); } .msg.good { color: var(--ok); }
   .plans { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; max-height: 45vh; overflow: auto; }
   .plans h3 { font-size: 14px; margin: 0 0 8px; }
@@ -367,6 +373,7 @@ export const APP_PAGE = String.raw`<!doctype html>
         <button id="presetsoftware" type="button">Use the software team preset</button>
         <button id="presetlean" type="button">Use the low-usage preset (Claude Pro)</button>
       </div>
+      <div class="row" id="officerow" style="margin-top:8px"></div>
     </div>
     <div class="card">
       <h2>How they work together</h2>
@@ -455,6 +462,12 @@ export const APP_PAGE = String.raw`<!doctype html>
   </section>
 
   <section id="view-settings" class="view">
+    <div class="card" id="keyscard">
+      <h2>AI providers and keys</h2>
+      <p class="help">Bring your own AI, like DeepSeek. Paste a provider's API key and press Save key. It's kept on this computer only, in your home folder, for every project. It never goes into the project, ai-connectors.yaml, the shared memory or git, and the app doesn't show it again. If the provider's environment variable is set, that one is used instead.</p>
+      <div id="keyrows"></div>
+      <div id="keysmsg" class="msg"></div>
+    </div>
     <div class="card">
       <h2>Which AI does the work</h2>
       <p class="help" id="onlyhelp">Use both Claude and Codex, or only one of them if that's the plan you have. With one AI, it plans, builds and checks its own work, each check in a fresh session.</p>
@@ -1543,6 +1556,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   }
   function renderSettings() {
     var r = settings.recipe;
+    renderKeys();
     $("phasehead").innerHTML = r.team
       ? "<tr><th>Name</th><th>Kind</th><th>Reviewed by the team</th><th>Review rounds</th><th>Own branch</th><th></th></tr>"
       : "<tr><th>Name</th><th>Kind</th><th>Done by</th><th>Reviewed by</th><th>Review rounds</th><th>Own branch</th><th></th></tr>";
@@ -1698,6 +1712,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     renderBackups(draft.members, draft.backups || {});
     $("mergeplans").value = draft.mergePlans; $("maxatonce").value = draft.maxAtOnce;
     $("teamnotes").innerHTML = (fresh ? [] : settings.teamNotes || []).map(function (n) { return "<li>" + esc(n) + "</li>"; }).join("");
+    renderOffices();
   }
   $("members").addEventListener("change", function (e) {
     // Another CLI has other models: start its menu over, keeping the effort.
@@ -1793,6 +1808,104 @@ export const APP_PAGE = String.raw`<!doctype html>
       return { name: p.name, kind: p.kind, author: author, reviewer: reviewer, maxRounds: p.maxRounds, worktree: p.worktree };
     });
     save(r, "teammsg");
+  });
+
+  // ---- provider keys ----
+  // The server only ever says whether a key is saved or set, never what it is.
+  function keyRow(k) {
+    var st = k.fromEnv ? ["ok", "Using " + k.env + " from this computer"] : k.saved ? ["ok", "Saved on this computer"] : k.usedBy.length ? ["bad", "No key yet, and this project uses it"] : ["warn", "No key yet"];
+    var more = [];
+    if (k.usedBy.length) more.push("Used by " + k.usedBy.join(", ") + ".");
+    if (k.office) more.push("Can run the whole office: see the Team page.");
+    if (k.fromEnv && k.saved) more.push("A key is also saved in the app; it's used if " + k.env + " is unset.");
+    if (k.note) more.push(k.note);
+    return '<form class="keyrow" data-provider="' + esc(k.id) + '"><b>' + esc(k.label) + '</b><span class="kst ' + st[0] + '">' + esc(st[1]) + "</span>" +
+      '<input type="password" autocomplete="off" spellcheck="false" placeholder="' + (k.saved ? "Paste a new key to replace it" : "Paste your " + esc(k.label) + " API key") + '" aria-label="' + esc(k.label) + ' API key">' +
+      '<button type="submit">Save key</button>' + (k.saved ? '<button type="button" data-unkey>Remove</button>' : "") +
+      (more.length ? '<span class="kmore">' + esc(more.join(" ")) + "</span>" : "") + "</form>";
+  }
+  function renderKeys() {
+    var keys = (settings && settings.keys) || [];
+    // Providers this project uses come first.
+    keys = keys.slice().sort(function (a, b) { return (b.usedBy.length ? 1 : 0) - (a.usedBy.length ? 1 : 0); });
+    $("keyrows").innerHTML = keys.map(keyRow).join("");
+    // Came here from "Add the key" on the Team page: put the cursor in that box.
+    if (focusKey) {
+      var box = document.querySelector('#keyrows form[data-provider="' + focusKey + '"] input[type=password]');
+      focusKey = null;
+      if (box) { if (box.scrollIntoView) box.scrollIntoView({ block: "center" }); box.focus(); }
+    }
+  }
+  var focusKey = null;
+  function afterKeys(d) {
+    settings.keys = d.keys;
+    renderKeys(); renderOffices();
+    say("keysmsg", d.message, true);
+  }
+  $("keyrows").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var form = e.target.closest("form[data-provider]"); if (!form || !settings) return;
+    var box = form.querySelector("input[type=password]"), key = box.value.trim();
+    if (!key) return say("keysmsg", "Paste the key first.");
+    form.querySelector("button[type=submit]").disabled = true;
+    api("PUT", "/api/projects/" + current + "/keys/" + encodeURIComponent(form.getAttribute("data-provider")), { key: key })
+      .then(function (d) { box.value = ""; afterKeys(d); })
+      .catch(function (err) { say("keysmsg", err.message); form.querySelector("button[type=submit]").disabled = false; });
+  });
+  $("keyrows").addEventListener("click", function (e) {
+    if (!e.target.hasAttribute("data-unkey")) return;
+    var form = e.target.closest("form[data-provider]");
+    e.target.disabled = true;
+    api("DELETE", "/api/projects/" + current + "/keys/" + encodeURIComponent(form.getAttribute("data-provider")))
+      .then(afterKeys)
+      .catch(function (err) { say("keysmsg", err.message); e.target.disabled = false; });
+  });
+
+  // ---- whole office on one provider ----
+  function keyReady(o) {
+    if (!o.env) return true;
+    var k = ((settings && settings.keys) || []).filter(function (x) { return x.id === o.id; })[0];
+    return k ? k.saved || k.fromEnv : o.keyReady;
+  }
+  function renderOffices() {
+    var offices = (settings && settings.offices) || [];
+    $("officerow").innerHTML = offices.map(function (o) {
+      return '<button type="button" data-office="' + esc(o.id) + '">Run the whole office on ' + esc(o.label) + "</button>";
+    }).join("");
+  }
+  function officeHtml(o) {
+    var ready = keyReady(o);
+    return "<h3>" + esc(o.label) + " office, not saved yet</h3>" +
+      '<div class="help">The six software jobs, all on ' + esc(o.label) + " through Claude Code: PM, Frontend and Backend use " + esc(o.strong) + "; Designer, QA and DevOps use " + esc(o.fast) +
+      ". One member works on each step. Saving it replaces this project's team, makes " + esc(o.label) + " the only AI here, and turns token saving on.</div>" +
+      '<p class="help" style="margin:8px 0">' + (ready
+        ? '<span class="kst ok">Your ' + esc(o.label) + " key is ready</span>"
+        : '<span class="kst warn">No ' + esc(o.label) + ' key yet</span> Add it before you send a task. <button type="button" data-addkey="' + esc(o.id) + '">Add the key</button>') + "</p>" +
+      '<div class="row"><button type="button" class="primary" data-saveoffice="' + esc(o.id) + '">Save the ' + esc(o.label) + ' office</button><button type="button" id="presetundo">Put my team back</button></div>';
+  }
+  $("officerow").addEventListener("click", function (e) {
+    var id = e.target.getAttribute("data-office"); if (!id || !settings) return;
+    var o = (settings.offices || []).filter(function (x) { return x.id === id; })[0]; if (!o) return;
+    presetShown = null;
+    renderTeam();
+    $("presetinfo").innerHTML = officeHtml(o);
+    $("presetinfo").hidden = false;
+    say("teammsg", "Look it over, then press Save the " + o.label + " office.", true);
+  });
+  $("presetinfo").addEventListener("click", function (e) {
+    var add = e.target.getAttribute("data-addkey");
+    if (add) {
+      focusKey = add;
+      show("settings");
+      return;
+    }
+    var id = e.target.getAttribute("data-saveoffice"); if (!id) return;
+    e.target.disabled = true;
+    api("POST", "/api/projects/" + current + "/office", { provider: id }).then(function (s) {
+      settings = s; renderAgents(); renderSettings(); renderTeam();
+      say("teammsg", s.lines.join("\n"), true);
+      return loadProjects();
+    }).catch(function (err) { say("teammsg", err.message); e.target.disabled = false; });
   });
 
   // ---- memory ----

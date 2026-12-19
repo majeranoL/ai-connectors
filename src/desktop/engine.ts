@@ -1,5 +1,6 @@
 import { agentInfo, labelOf, toolName } from "../core/agents.js";
-import { resolveProvider } from "../core/providers.js";
+import { PROVIDER_PRESETS, resolveProvider } from "../core/providers.js";
+import { KeyError, KeyStore } from "../core/keys.js";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
@@ -12,14 +13,14 @@ import { Brain, stripFrontmatter } from "../core/brain.js";
 import { CLAUDE_ALIASES, CODEX_SHORT_NAMES, EFFORTS, MODEL_CATALOG } from "../core/models.js";
 import { teamFromAgents, teamNotes } from "../core/team.js";
 import { findSkills } from "../core/skills.js";
-import { presetFor, softwareTeam, softwareTeamLean } from "../core/presets.js";
+import { applyProviderOffice, officeProviders, presetFor, providerOffice, softwareTeam, softwareTeamLean } from "../core/presets.js";
 import { agentsUsed, soloNote } from "../core/solo.js";
 import { setOnly } from "../core/useonly.js";
 import { quickByDefault } from "../core/saving.js";
 import { describeDisagreement } from "../core/memory.js";
 import { FolderError, folderPlaces, listFolder, searchFolders, type FolderEntry, type FolderListing, type FolderPlace } from "../core/folders.js";
 import { findTools, freshWindowsPath, type ToolStatus } from "../core/tools.js";
-import { checkModels, defaultRecipe, loadRecipe, onlyAgent, Recipe, RECIPE_FILE, RecipeError, recipeToYaml } from "../core/recipe.js";
+import { checkModels, defaultRecipe, loadRecipe, onlyAgent, parseRecipe, Recipe, RECIPE_FILE, RecipeError, recipeToYaml } from "../core/recipe.js";
 import { chatTurn, rememberRequest } from "../core/chat.js";
 import { ConversationStore } from "../core/conversation.js";
 import { Runner } from "../core/runner.js";
@@ -208,6 +209,46 @@ export function modelMenus(recipe: Recipe) {
   return { claude: [...CLAUDE_ALIASES], codex: Object.keys(CODEX_SHORT_NAMES), catalog, efforts };
 }
 
+/** One provider's key as the app shows it. The key itself never leaves the engine. */
+export interface KeyRow {
+  /** The provider's id, like deepseek. */
+  id: string;
+  label: string;
+  /** The environment variable it reads, like DEEPSEEK_API_KEY. The app saves under the same name. */
+  env: string;
+  /** A key is saved in the app (~/.ai-connectors/keys.json). */
+  saved: boolean;
+  /** The environment variable is set, so it wins over a saved key. */
+  fromEnv: boolean;
+  /** Its models can run a whole office (it has an Anthropic-style address). */
+  office: boolean;
+  /** Agents in this project that run on it. */
+  usedBy: string[];
+  note: string | null;
+}
+
+/** The known providers that take a key, then any the project adds, one row per key name. */
+export function keyRows(recipe: Recipe, store: KeyStore, env: NodeJS.ProcessEnv = process.env): KeyRow[] {
+  const ids = [...Object.keys(PROVIDER_PRESETS), ...Object.keys(recipe.providers).filter((id) => !PROVIDER_PRESETS[id])];
+  const offices = new Set(officeProviders(recipe.providers));
+  const rows: KeyRow[] = [];
+  for (const id of ids) {
+    const p = resolveProvider(id, recipe.providers);
+    if (!p?.apiKeyEnv || rows.some((r) => r.env === p.apiKeyEnv)) continue;
+    rows.push({
+      id,
+      label: p.label,
+      env: p.apiKeyEnv,
+      saved: store.has(p.apiKeyEnv),
+      fromEnv: !!env[p.apiKeyEnv]?.trim(),
+      office: offices.has(id),
+      usedBy: Object.entries(recipe.agents).filter(([, a]) => a.provider === id).map(([agent]) => agent),
+      note: p.note,
+    });
+  }
+  return rows;
+}
+
 export class AppEngine {
   private running = new Map<string, Slot>();
   /** Projects with a run starting or going. Checked and set in one step, so two clicks can't start two runs. */
@@ -355,7 +396,96 @@ export class AppEngine {
       // Providers the added agents run on, for "Only DeepSeek" under Which AI does the work.
       providers: providerChoices(recipe),
       onlyAgent: onlyAgent(recipe),
+      // Provider keys on this computer: saved or not, never the key itself.
+      keys: keyRows(recipe, this.keys),
+      // Whole-office presets on one provider, for the Team page's buttons.
+      offices: officeProviders(recipe.providers).map((pid) => {
+        const o = providerOffice(pid, [], recipe.providers);
+        const [pro, flash] = o.fallback as [string, string];
+        const p = resolveProvider(pid, recipe.providers)!;
+        return {
+          id: pid,
+          label: p.label,
+          strong: o.agents[pro]!.model,
+          fast: o.agents[flash]!.model,
+          env: p.apiKeyEnv,
+          keyReady: !p.apiKeyEnv || !!process.env[p.apiKeyEnv]?.trim() || this.keys.has(p.apiKeyEnv),
+          on: onlyAgent(recipe) === pid || recipe.only === pid,
+        };
+      }),
     };
+  }
+
+  /**
+   * Where saved provider keys live: ~/.ai-connectors/keys.json, or AI_CONNECTORS_KEYS_FILE. The same
+   * place the agents read from, so a key saved here is used on the next step.
+   */
+  private get keys(): KeyStore {
+    return new KeyStore();
+  }
+
+  /** Each provider's key: saved in the app, set in the environment, or missing. */
+  async keyList(id: string): Promise<{ keys: KeyRow[] }> {
+    const p = await this.project(id);
+    const recipe = await loadRecipe(p.path);
+    return { keys: keyRows(recipe, this.keys) };
+  }
+
+  private async keyRowFor(id: string, provider: string): Promise<{ recipe: Recipe; row: KeyRow }> {
+    const p = await this.project(id);
+    const recipe = await loadRecipe(p.path);
+    const row = keyRows(recipe, this.keys).find((r) => r.id === provider);
+    if (!row) throw new AppError(`There's no provider called "${provider}" that takes a key.`, 404);
+    return { recipe, row };
+  }
+
+  /**
+   * Save a provider's key on this computer, outside every project. The answer says whether it's saved,
+   * never what it is.
+   */
+  async saveKey(id: string, provider: string, raw: unknown): Promise<{ keys: KeyRow[]; message: string }> {
+    const { recipe, row } = await this.keyRowFor(id, provider);
+    if (typeof raw !== "string") throw new AppError("Paste the key first.");
+    try {
+      this.keys.set(row.env, raw);
+    } catch (err) {
+      if (err instanceof KeyError) throw new AppError(err.message);
+      throw new AppError("The key couldn't be saved on this computer.", 500);
+    }
+    const message = row.fromEnv
+      ? `Saved your ${row.label} key. ${row.env} is also set on this computer, and that one is used while it's set.`
+      : `Saved your ${row.label} key on this computer. Every project here can use it.`;
+    return { keys: keyRows(recipe, this.keys), message };
+  }
+
+  async removeKey(id: string, provider: string): Promise<{ keys: KeyRow[]; message: string }> {
+    const { recipe, row } = await this.keyRowFor(id, provider);
+    const had = this.keys.remove(row.env);
+    const message = had ? `Removed the ${row.label} key saved in the app.` : `No ${row.label} key was saved in the app.`;
+    return { keys: keyRows(recipe, this.keys), message: row.fromEnv ? `${message} ${row.env} is still set on this computer.` : message };
+  }
+
+  /** The whole office on one provider, like `ai-connectors team preset deepseek`. Saved straight away. */
+  async office(id: string, raw: unknown) {
+    const p = await this.project(id);
+    const current = await loadRecipe(p.path);
+    const pick = typeof raw === "string" ? officeProviders(current.providers).find((k) => k === raw.toLowerCase()) : undefined;
+    if (!pick) throw new AppError(`Pick a provider that can run the whole office: ${officeProviders(current.providers).join(", ")}.`);
+    let lines: string[];
+    let checked: Recipe;
+    try {
+      lines = applyProviderOffice(current, pick, safeSkills(p.path, this.opts.home)).lines;
+      checked = parseRecipe(recipeToYaml(current));
+      checkModels(checked, "That team");
+    } catch (err) {
+      throw new AppError((err as Error).message);
+    }
+    await writeFile(join(p.path, RECIPE_FILE), recipeToYaml(checked));
+    await new Brain(p.path, checked.brain).writeTeam(checked).catch(() => undefined);
+    const settings = await this.settings(id);
+    const row = settings.keys.find((k) => k.id === pick);
+    if (row && !row.saved && !row.fromEnv) lines.push(`Add your ${row.label} key under Settings, AI providers and keys, before you send a task.`);
+    return { ...settings, lines };
   }
 
   /** Use one AI only ("claude" or "codex"), or both again (null). Team members move with the closest model. */

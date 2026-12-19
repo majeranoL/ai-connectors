@@ -1,4 +1,5 @@
-import { RecipeError, type Team, type TeamMember, type TeamRole } from "./recipe.js";
+import { agentSettings, RecipeError, type Recipe, type Team, type TeamMember, type TeamRole } from "./recipe.js";
+import { phasesForTeam } from "./team.js";
 import { PROVIDER_PRESETS, resolveProvider, type ProviderSettings } from "./providers.js";
 import type { AgentName } from "./schemas.js";
 import { moveMember } from "./solo.js";
@@ -375,4 +376,38 @@ export function providerOffice(providerId: string, installed: ReadonlyArray<{ na
   });
   const preset = presetTeam(defs, installed, { maxAtOnce: 1, maxMatched: 0 });
   return { ...preset, provider: providerId, agents, fallback: [pro, flash] };
+}
+
+/** Providers that can run a whole office: an Anthropic-style address and at least one model. */
+export function officeProviders(providers: Record<string, ProviderSettings> = {}): string[] {
+  return Object.keys(PROVIDER_PRESETS).filter((id) => {
+    const p = resolveProvider(id, providers);
+    return !!p?.anthropicUrl && p.models.length > 0;
+  });
+}
+
+/**
+ * Put the whole office on one provider, in place: its two agents, the lean software team on them,
+ * only that provider, the fallback order and token saving. The same change as `team preset deepseek`,
+ * shared by the CLI and the app. Answers with what changed, in plain lines.
+ */
+export function applyProviderOffice(recipe: Recipe, providerId: string, installed: ReadonlyArray<{ name: string; description: string }>): { office: ProviderOffice; lines: string[] } {
+  const id = providerId.toLowerCase();
+  const office = providerOffice(id, installed, recipe.providers);
+  for (const [agent, a] of Object.entries(office.agents)) recipe.agents[agent] = { ...agentSettings(recipe, agent), ...a };
+  recipe.team = office.team;
+  recipe.phases = phasesForTeam(recipe.phases);
+  recipe.only = id;
+  recipe.usage.fallback = office.fallback;
+  recipe.saving.on = true;
+  const [pro, flash] = office.fallback as [string, string];
+  const env = resolveProvider(id, recipe.providers)?.apiKeyEnv;
+  const lines = [
+    `Saved the software team on ${office.agents[pro]!.label} and ${office.agents[flash]!.label} only, through Claude Code, with token saving on.`,
+    `PM, Frontend and Backend use ${pro} (${office.agents[pro]!.model}); Designer, QA and DevOps use ${flash} (${office.agents[flash]!.model}).`,
+    env
+      ? `Claude Code gets the key from ${env} if it's set, or from the key saved in the app. ai-connectors never writes it into the project.`
+      : "This provider needs no key.",
+  ];
+  return { office, lines };
 }

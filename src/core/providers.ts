@@ -3,6 +3,7 @@
 // header and the JSON mode for known providers; any other service works by filling the same fields by hand.
 // Addresses and models were checked against each provider's docs on 2026-12-18.
 import { z } from "zod";
+import { lookupKey } from "./keys.js";
 
 /** How a provider returns JSON: it enforces the schema, it promises valid JSON, or neither (the schema goes in the prompt). */
 export const JsonMode = z.enum(["schema", "object", "prompt"]);
@@ -18,7 +19,7 @@ export const ProviderSettings = z
     baseUrl: z.string().trim().min(1).optional(),
     /** The Anthropic-style address Claude Code can use, like https://api.deepseek.com/anthropic. Without one, the provider is text-only. */
     anthropicUrl: z.string().trim().min(1).nullable().optional(),
-    /** The environment variable that holds the key. Keys never go in ai-connectors.yaml. */
+    /** The environment variable that holds the key (or the name the app saves it under). Keys never go in ai-connectors.yaml. */
     apiKeyEnv: z.string().trim().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "use an environment variable name, like DEEPSEEK_API_KEY").nullable().optional(),
     /** How the key is sent: bearer (Authorization: Bearer ...), api-key, or the name of another header. */
     authHeader: z.string().trim().min(1).optional(),
@@ -174,11 +175,18 @@ export function providerProblems(id: string, p: ProviderSettings): string[] {
   return out;
 }
 
-/** The key for a provider, from its environment variable. null when it needs none or it isn't set. */
+/**
+ * The key for a provider: its environment variable if set, otherwise the key saved in the app
+ * (~/.ai-connectors/keys.json, see core/keys.ts). null when it needs none or has none.
+ */
 export function providerKey(p: Provider, env: NodeJS.ProcessEnv = process.env): string | null {
   if (!p.apiKeyEnv) return null;
-  const v = env[p.apiKeyEnv]?.trim();
-  return v ? v : null;
+  return lookupKey(p.apiKeyEnv, env);
+}
+
+/** How a provider needing a key can get one, for messages: the app's form or the environment variable. */
+export function keyHint(p: Provider): string {
+  return p.apiKeyEnv ? `Add the key in the app (Settings, AI providers and keys), or set the ${p.apiKeyEnv} environment variable` : "It needs no key";
 }
 
 /** The header that carries the key, for the OpenAI-style API. */
