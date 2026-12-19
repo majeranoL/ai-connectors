@@ -270,6 +270,8 @@ describe("the desktop app", () => {
     expect(one.team.members).toMatchObject([{ name: "Pixel", cli: "claude" }]);
     expect(OFFICE_PAGE).toContain('fetch("api/team")');
     expect(OFFICE_PAGE).toContain("function idleAgents(r)");
+    // Rooms list the team's named agents before any run too.
+    expect(OFFICE_PAGE).toContain("idle ? idle.agents : null");
   });
 
   it("keeps an older project with no team file working the classic way", async () => {
