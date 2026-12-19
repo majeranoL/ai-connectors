@@ -4,7 +4,15 @@ import { describe, expect, it } from "vitest";
 import type { StepRequest } from "../src/adapters/types.js";
 import { applyQuick, runCommand, teamCommand } from "../src/cli/commands.js";
 import { defaultRecipe, loadRecipe, recipeToYaml } from "../src/core/recipe.js";
-import { FakeAgent, ok, review, tempGitRepo, work } from "./helpers.js";
+import type { AgentCheck } from "../src/adapters/types.js";
+import { AppEngine } from "../src/desktop/engine.js";
+import { FakeAgent, ok, review, tempDir, tempGitRepo, work } from "./helpers.js";
+
+class Missing extends FakeAgent {
+  override async check(): Promise<AgentCheck & { version: string }> {
+    return { ok: false, message: `spawn ${this.name} ENOENT` } as AgentCheck & { version: string };
+  }
+}
 
 /** A git repo whose recipe has the DeepSeek office from `team preset deepseek`. */
 async function deepseekRepo(): Promise<string> {
@@ -72,5 +80,28 @@ describe("token saving's quick path with a DeepSeek office", () => {
     expect(state.recipe.phases.map((p) => p.name)).toEqual(["quick"]);
     expect(pro.calls.length + flash.calls.length).toBe(2);
     expect(readFileSync(join(repoDir, "ai-connectors.yaml"), "utf8")).toContain("ds-pro");
+  });
+});
+
+describe("the app's check for missing programs with a DeepSeek office", () => {
+  it("lets a send through when Claude Code is here, since DeepSeek runs through it", async () => {
+    const repoDir = await deepseekRepo();
+    const pro = new FakeAgent("ds-pro").then(...anyStep(4));
+    const flash = new FakeAgent("ds-flash").then(...anyStep(4));
+    const engine = new AppEngine({ configDir: tempDir(), adapters: () => ({ claude: new FakeAgent("claude"), codex: new Missing("codex"), "ds-pro": pro, "ds-flash": flash }) });
+    await engine.tools();
+    const p = await engine.addProject(repoDir);
+    const { run } = await engine.start(p.id, { task: "fix the typo in the readme" });
+    expect(run).toBeTruthy();
+    await engine.settle(p.id);
+  });
+
+  it("names Claude Code once when it's missing, and doesn't suggest Only Codex", async () => {
+    const repoDir = await deepseekRepo();
+    const engine = new AppEngine({ configDir: tempDir(), adapters: () => ({ claude: new Missing("claude"), codex: new FakeAgent("codex") }) });
+    await engine.tools();
+    const p = await engine.addProject(repoDir);
+    const err = await engine.start(p.id, { task: "fix the typo in the readme" }).then(() => null, (e: Error) => e);
+    expect(err?.message).toBe("This project uses Claude Code, which isn't on this computer. Install it, then press Check again.");
   });
 });

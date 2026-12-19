@@ -1,3 +1,4 @@
+import { agentInfo } from "../core/agents.js";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
@@ -148,6 +149,19 @@ const MAX_NOTE = 200_000;
  * Each method takes a project id from the app's own list, never a raw path,
  * so the window can only touch folders the person added.
  */
+/**
+ * The programs a project's agents run through: Claude Code for Claude and any agent on a provider's
+ * Anthropic-style address (like DeepSeek's), Codex for Codex. An agent on an OpenAI-style API needs neither.
+ */
+export function toolsNeeded(recipe: Recipe): Array<"claude" | "codex"> {
+  const needs = new Set<"claude" | "codex">();
+  for (const a of agentsUsed(recipe)) {
+    const type = agentInfo(a).type;
+    if (type === "claude" || type === "codex") needs.add(type);
+  }
+  return (["claude", "codex"] as const).filter((t) => needs.has(t));
+}
+
 export class AppEngine {
   private running = new Map<string, Slot>();
   /** Projects with a run starting or going. Checked and set in one step, so two clicks can't start two runs. */
@@ -455,13 +469,15 @@ export class AppEngine {
   /** Stop before a run that needs an AI the last check didn't find, and say how to go on. */
   private needTools(recipe: Recipe): void {
     if (!this.toolsSeen) return;
-    const missing = agentsUsed(recipe).filter((a) => !this.toolsSeen!.has(a));
+    const missing = toolsNeeded(recipe).filter((t) => !this.toolsSeen!.has(t));
     if (!missing.length) return;
-    const names = missing.map((a) => (a === "claude" ? "Claude Code" : "Codex"));
+    const names = missing.map((t) => (t === "claude" ? "Claude Code" : "Codex"));
     const have = AGENTS.find((a) => this.toolsSeen!.has(a));
+    // Switching to only Claude or only Codex helps a project on the two built-in AIs, not one on a provider.
+    const onProvider = agentsUsed(recipe).some((a) => agentInfo(a).provider);
     throw new AppError(
-      `This project uses ${names.join(" and ")}, which isn't on this computer.` +
-        (have && missing.length === 1 ? ` In Settings, under Which AI does the work, pick Only ${have === "claude" ? "Claude" : "Codex"}, or install ${names[0]} and press Check again.` : " Install it, then press Check again."),
+      `This project uses ${names.join(" and ")}, which ${missing.length > 1 ? "aren't" : "isn't"} on this computer.` +
+        (have && missing.length === 1 && !onProvider ? ` In Settings, under Which AI does the work, pick Only ${have === "claude" ? "Claude" : "Codex"}, or install ${names[0]} and press Check again.` : " Install it, then press Check again."),
       409,
     );
   }
