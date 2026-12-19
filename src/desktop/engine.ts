@@ -1506,13 +1506,56 @@ export interface OfficeDesign {
   classic: boolean;
   /** "auto" grows the room with the team; otherwise a size the office knows, like "big". */
   room: string;
-  /** A piece placed in a room you added has in: that room's id, and x counted from the room's left divider. */
+  /**
+   * A piece placed in a room you added has in: that room's id, x counted from the room's left edge, and z counted
+   * from the room's back edge as if it stood at the main office's back wall.
+   */
   items: { k: string; x: number; z: number; r: number; in?: string }[];
   desks: Record<string, [number, number]>;
-  /** Rooms beside the main office, left to right, named and described by you. At most one is the break room. */
+  /** Rooms around the main office, named and described by you, each on the side you chose. At most one is the break room. */
   rooms: OfficeRoom[];
-  /** Your name for the main office, and what happens there. */
-  main: { name: string; about: string };
+  /** Your name for the main office, what happens there, and its look. */
+  main: { name: string; about: string; look?: OfficeLook };
+}
+
+/** A room's own look. Only what you changed is kept. */
+export interface OfficeLook {
+  color?: string;
+  floor?: string;
+  desk?: string;
+}
+
+/** The sides a room can stand on; "right" is left off, since it's where rooms always stood. */
+const OFFICE_SIDES = ["right", "left", "front", "back"];
+/** The size you can pick for a room, in metres out from the office. */
+export const OFFICE_ROOM_SIZE = { min: 6, max: 20 };
+const OFFICE_COLORS = ["sky", "mint", "lemon", "peach", "rose", "lilac", "slate", "sand"];
+const OFFICE_FLOORS = ["carpet", "wood", "tiles", "stone"];
+const OFFICE_DESKS = ["oak", "walnut", "white", "black"];
+const OFFICE_GAMES = ["pickleball", "videogame", "chess", "pingpong", "foosball", "darts", "arcade"];
+
+function officeLook(raw: unknown): OfficeLook | null {
+  if (!raw || typeof raw !== "object") return null;
+  const l = raw as Record<string, unknown>;
+  const out: OfficeLook = {};
+  if (typeof l.color === "string" && OFFICE_COLORS.includes(l.color)) out.color = l.color;
+  if (typeof l.floor === "string" && OFFICE_FLOORS.includes(l.floor)) out.floor = l.floor;
+  if (typeof l.desk === "string" && OFFICE_DESKS.includes(l.desk)) out.desk = l.desk;
+  return Object.keys(out).length ? out : null;
+}
+
+function officeSize(v: unknown): number | null {
+  if (v === null || v === undefined || v === "" || v === "auto") return null;
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? Math.min(OFFICE_ROOM_SIZE.max, Math.max(OFFICE_ROOM_SIZE.min, Math.round(n))) : null;
+}
+
+/** The games you picked for the break room, each once; left off when it's only the arcade machines it always had. */
+function officeGames(raw: unknown): string[] | null {
+  if (!Array.isArray(raw)) return null;
+  const out: string[] = [];
+  for (const g of raw) if (typeof g === "string" && OFFICE_GAMES.includes(g) && !out.includes(g)) out.push(g);
+  return out.length === 1 && out[0] === "arcade" ? null : out;
 }
 
 export interface OfficeRoom {
@@ -1523,6 +1566,13 @@ export interface OfficeRoom {
   kind: "work" | "break";
   /** Who works here, by the names on the Team page. An agent works in one room only. */
   agents: string[];
+  /** Which side of the main office the room stands on. Left off for the right. */
+  side?: "left" | "front" | "back";
+  /** How far the room reaches out from the office, in metres. Left off when it grows by itself. */
+  size?: number;
+  look?: OfficeLook;
+  /** The break room's games. Left off when it's only the arcade machines. */
+  games?: string[];
 }
 
 /** One line of your own words: no control characters, cut to length. */
@@ -1554,12 +1604,19 @@ export function cleanOfficeRooms(raw: unknown): OfficeRoom[] {
         }
       }
     }
-    out.push({ id, name: officeWords(r.name, 40), about: officeWords(r.about, 200), kind, agents });
+    const room: OfficeRoom = { id, name: officeWords(r.name, 40), about: officeWords(r.about, 200), kind, agents };
+    if (typeof r.side === "string" && OFFICE_SIDES.indexOf(r.side) > 0) room.side = r.side as OfficeRoom["side"];
+    const size = officeSize(r.size), look = officeLook(r.look), games = kind === "break" ? officeGames(r.games) : null;
+    if (size) room.size = size;
+    if (look) room.look = look;
+    if (games) room.games = games;
+    out.push(room);
   }
   return out;
 }
 
-const finite = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && Math.abs(v) < 100 ? Math.round(v * 100) / 100 : null);
+// Rooms can stand on every side, so a desk you moved into a far room can be a few hundred metres out.
+const finite = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && Math.abs(v) < 1000 ? Math.round(v * 100) / 100 : null);
 
 /**
  * Keeps only the shape the office reads: a theme name, a room size, furniture with a spot and a turn, and desk spots.
@@ -1579,6 +1636,8 @@ export function cleanOfficeDesign(raw: unknown): OfficeDesign {
   };
   const main = d.main && typeof d.main === "object" ? (d.main as Record<string, unknown>) : {};
   out.main = { name: officeWords(main.name, 40), about: officeWords(main.about, 200) };
+  const mainLook = officeLook(main.look);
+  if (mainLook) out.main.look = mainLook;
   const roomIds = new Set(out.rooms.map((r) => r.id));
   for (const it of Array.isArray(d.items) ? d.items.slice(0, 150) : []) {
     if (!it || typeof it !== "object") continue;
