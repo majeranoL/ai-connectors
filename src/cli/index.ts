@@ -9,6 +9,8 @@ import { parseTokens } from "../core/saving.js";
 import { createInterface } from "node:readline/promises";
 import {
   agentsCommand,
+  needOffice,
+  officesCommand,
   teamCommand,
   chatCommand,
   doctorCommand,
@@ -55,7 +57,7 @@ async function withOffice<T>(enabled: boolean | undefined, port: number | undefi
   }
 }
 
-type RunFlags = { recipe?: string; maxRounds?: number; swap?: boolean; office?: boolean; port?: number; lean?: boolean; budget?: number; full?: boolean } & AgentFlags & QuickOptions;
+type RunFlags = { recipe?: string; maxRounds?: number; swap?: boolean; office?: boolean; in?: string; port?: number; lean?: boolean; budget?: number; full?: boolean } & AgentFlags & QuickOptions;
 
 function tokens(value: string): number {
   const n = parseTokens(value);
@@ -111,6 +113,7 @@ program
   .option("--max-rounds <n>", "Cap on review rounds for every phase", positiveInt)
   .option("--no-swap", "Pause instead of swapping agents when one hits a usage limit")
   .option("--office", "Open the AI Office view while it runs")
+  .option("--in <office>", "Send the task to this office (see: ai-connectors offices list)")
   .option("--port <n>", "Port for the office view", positiveInt)
   .option("--claude-model <name>", "Model for Claude's lead, e.g. opus, sonnet, haiku or claude-opus-5-5:high (model:effort)")
   .option("--codex-model <name>", "Model for Codex's lead, e.g. astra, sol or luna:max (model:effort)")
@@ -126,7 +129,7 @@ program
   .option("--budget <tokens>", "Stop the run before it passes this many tokens, like 300k", tokens)
   .option("--full", "With token saving: the whole plan, build and review, even for a small task")
   .action(async (task: string, opts: RunFlags) => {
-    const state = await withOffice(opts.office, opts.port, () => withStop((signal) => runCommand(process.cwd(), task, { ...opts, signal }, print)));
+    const state = await withOffice(opts.office, opts.port, () => withStop((signal) => runCommand(process.cwd(), task, { ...opts, office: opts.in, signal }, print)));
     if (!opts.office) process.exitCode = state.status === "done" ? 0 : 1;
   });
 
@@ -138,12 +141,13 @@ program
   .option("--no-review", "Skip the other agent's review")
   .option("--here", "Work in this checkout instead of a separate branch")
   .option("--office", "Open the AI Office view while it runs")
+  .option("--in <office>", "Send the task to this office (see: ai-connectors offices list)")
   .option("--port <n>", "Port for the office view", positiveInt)
   .option("--claude-model <name>", "Model for Claude, e.g. opus, sonnet, haiku or claude-opus-5-5:high (model:effort)")
   .option("--codex-model <name>", "Model for Codex, e.g. astra, sol or luna:max (model:effort)")
   .addHelpText("after", '\nExamples:\n  ai-connectors ask "Fix the typo in the signup page"\n  ai-connectors ask "Add a test for parseDate" --by claude --here')
   .action(async (task: string, opts: RunFlags) => {
-    const state = await withOffice(opts.office, opts.port, () => withStop((signal) => runCommand(process.cwd(), task, { ...opts, quick: true, signal }, print)));
+    const state = await withOffice(opts.office, opts.port, () => withStop((signal) => runCommand(process.cwd(), task, { ...opts, office: opts.in, quick: true, signal }, print)));
     if (!opts.office) process.exitCode = state.status === "done" ? 0 : 1;
   });
 
@@ -153,15 +157,17 @@ program
   .argument("[message...]", "Send one message and exit; leave out to keep chatting")
   .option("--new", "Start a new conversation instead of continuing the last one")
   .option("--conversation <id>", "Continue a particular conversation")
+  .option("--in <office>", "Send the messages to this office (see: ai-connectors offices list)")
   .addHelpText(
     "after",
     "\nEach message goes to the agent that fits it: questions to the answerer, changes to the builder (the other one checks),\nbig tasks to the full plan, build and review. With a team, the members with the answer, code and review roles take them.\nStart a message with @claude, @codex or a member's @name to pick, or /ask, /do or /plan to say what kind it is.\nSay \"remember that ...\" to save a lesson to the shared memory. Ctrl+C stops the work; \"go on\" picks it up.\n\nExamples:\n  ai-connectors chat\n  ai-connectors chat \"How does the login work?\"\n  ai-connectors chat \"@claude /do add a test for parseDate\"",
   )
-  .action(async (words: string[], opts: { new?: boolean; conversation?: string }) => {
+  .action(async (words: string[], opts: { new?: boolean; conversation?: string; in?: string }) => {
+    if (opts.in) await needOffice(process.cwd(), opts.in);
     let conversation = opts.conversation;
     let fresh = opts.new;
     if (words.length) {
-      const res = await withStop((signal) => chatCommand(process.cwd(), words.join(" "), { new: fresh, conversation, signal }, print), CHAT_STOP);
+      const res = await withStop((signal) => chatCommand(process.cwd(), words.join(" "), { new: fresh, conversation, office: opts.in, signal }, print), CHAT_STOP);
       process.exitCode = res.ok ? 0 : 1;
       return;
     }
@@ -182,7 +188,7 @@ program
         if (/^(exit|quit|bye)$/i.test(line)) break;
         working = new AbortController();
         try {
-          const res = await chatCommand(process.cwd(), line, { new: fresh, conversation, signal: working.signal }, print);
+          const res = await chatCommand(process.cwd(), line, { new: fresh, conversation, office: opts.in, signal: working.signal }, print);
           conversation = res.conversation;
           fresh = false;
         } catch (err) {
@@ -236,6 +242,7 @@ program
   .option("--roles <roles>", "With add: plan, code, review and/or answer, separated by commas")
   .option("--skills <names>", "With add: skills this member uses, separated by commas (see `ai-connectors skills`)")
   .option("--about <text>", "With add: what this member does and may do, in your own words")
+  .option("--office <id>", "With add: the office the member works in (see: ai-connectors offices list)")
   .option("--title <title>", 'With add: its job title, like "Frontend developer"; work that fits the job goes to it first')
   .addHelpText(
     "after",
@@ -263,6 +270,19 @@ program
   )
   .action(async (action: string | undefined, args: string[], opts: { cli?: string; model?: string; roles?: string; skills?: string; about?: string; title?: string; as?: string }) => {
     await teamCommand(process.cwd(), action, args, opts, print);
+  });
+
+program
+  .command("offices")
+  .description("Departments of the company: each has its own members and does the work sent to it")
+  .argument("[action]", "list, add or remove")
+  .argument("[id]", "the office's id, like social")
+  .option("--name <name>", "With add: the office's name, like \"Social media\"")
+  .option("--purpose <text>", "With add: what the office is for")
+  .option("--flow <flow>", "With add: simple (the default: plan if there is a planner, then do it in its own folder) or development")
+  .addHelpText("after", '\nExamples:\n  ai-connectors offices list\n  ai-connectors offices add social --name "Social media" --purpose "Posts and replies"\n  ai-connectors team add "Mia" --as fullstack --cli claude --office social\n  ai-connectors run --in social "Write this week\'s post"\n  ai-connectors offices remove social   (its members move to the main office)')
+  .action(async (action: string | undefined, id: string | undefined, opts: { name?: string; purpose?: string; flow?: string }) => {
+    await officesCommand(process.cwd(), action, id ? [id] : [], opts, print);
   });
 
 program

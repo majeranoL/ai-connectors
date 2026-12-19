@@ -223,6 +223,8 @@ export const TeamMember = z
     /** Passed to the CLI's --model. null uses the CLI's default. */
     model: z.string().nullable().default(null),
     roles: z.array(TeamRole).min(1),
+    /** The office it works in, by id. Left out: the main office. */
+    office: z.string().optional(),
     ...Profile,
   })
   .strict()
@@ -232,6 +234,33 @@ export const TeamMember = z
 /** A member as the app uses it: cli is the agent id, whichever field the file used. */
 export type TeamMember = z.infer<typeof TeamMember>;
 
+/** Who takes over a role, by member name. */
+const Backups = z
+  .object({ plan: z.string().optional(), code: z.string().optional(), review: z.string().optional(), answer: z.string().optional() })
+  .strict();
+
+/** The id of the implied main office, and the pattern every office id follows. */
+export const OFFICE_ID = /^[a-z][a-z0-9-]{0,23}$/;
+
+/** The most offices a project can have. */
+export const MAX_OFFICES = 8;
+
+/** A department: its members do the work sent to it. development works in the repo; simple works in its own folder. */
+export const Office = z
+  .object({
+    id: z.string().regex(OFFICE_ID, "an office id starts with a lowercase letter and uses only lowercase letters, digits and dashes (up to 24 characters)"),
+    name: z.string().trim().min(1).max(40),
+    purpose: z.string().trim().max(300).default(""),
+    flow: z.enum(["development", "simple"]).default("simple"),
+    /** This office's lead planner, by member name. null is its first planner. */
+    leadPlanner: z.string().nullable().default(null),
+    backups: Backups.default(() => ({})),
+    /** The most of this office's members that work at the same time on one step. */
+    maxAtOnce: z.number().int().min(1).max(12).optional(),
+  })
+  .strict();
+export type Office = z.infer<typeof Office>;
+
 /**
  * Your own team: any mix of Claude Code and Codex agents, each with a model and roles.
  * Every member with a role works on that role's steps at the same time.
@@ -239,7 +268,7 @@ export type TeamMember = z.infer<typeof TeamMember>;
 export const Team = z
   .object({
     /** Empty means no AI agents yet, only the shared brain: a new project starts that way. */
-    members: z.array(TeamMember).max(12),
+    members: z.array(TeamMember).max(40),
     /** The planner who merges everyone's plans and fixes the plan after review. null is the first planner. */
     leadPlanner: z.string().nullable().default(null),
     /** auto: the lead planner merges the plans. pick: the run waits for you to choose one. */
@@ -250,10 +279,7 @@ export const Team = z
      * Who takes over a role when everyone with it is out of usage or near the limit, by member name.
      * Most useful on the other CLI, since members on one CLI share that account's usage.
      */
-    backups: z
-      .object({ plan: z.string().optional(), code: z.string().optional(), review: z.string().optional(), answer: z.string().optional() })
-      .strict()
-      .default(() => ({})),
+    backups: Backups.default(() => ({})),
   })
   .strict();
 export type Team = z.infer<typeof Team>;
@@ -271,6 +297,8 @@ const RecipeBase = z
     phases: z.array(Phase).min(1).default(defaultPhases),
     /** Your own team of agents and roles. null keeps one Claude and one Codex, set up under agents. */
     team: Team.nullable().default(null),
+    /** Departments. Left out: one main development office. The first must be a development office. */
+    offices: z.array(Office).max(MAX_OFFICES).default([]),
     /** When one agent reports a usage limit, give its work to the other agent. */
     swapOnLimit: z.boolean().default(true),
     /** Test command the author is asked to run (and that Claude is allowed to run). */
@@ -306,6 +334,7 @@ const RecipeBase = z
 export const Recipe = RecipeBase
   .superRefine((r, ctx) => {
     checkAgents(r, ctx);
+    checkOffices(r, ctx);
     if (r.only && r.team) {
       const onlyLabel = onlyLabelOf(r);
       r.team.members.forEach((m, i) => {
@@ -384,6 +413,24 @@ export function onlyLabelOf(r: RecipeShape): string {
 /** Settings for an agent id, or the defaults when the recipe has no entry for it. */
 export function agentSettings(recipe: { agents: Record<string, AgentSettings> }, agent: AgentName): AgentSettings {
   return recipe.agents[agent] ?? AgentSettings.parse({});
+}
+
+/** Office ids are unique and the first is a development office; every member's office is one of them. */
+function checkOffices(r: z.infer<typeof RecipeBase>, ctx: z.RefinementCtx): void {
+  const ids = new Set<string>();
+  r.offices.forEach((o, i) => {
+    if (ids.has(o.id)) ctx.addIssue({ code: "custom", path: ["offices", i, "id"], message: `two offices are called "${o.id}"; give each its own id` });
+    ids.add(o.id);
+  });
+  if (r.offices.length && r.offices[0]!.flow !== "development") {
+    ctx.addIssue({ code: "custom", path: ["offices", 0, "flow"], message: `the first office is the main one and must be a development office, but "${r.offices[0]!.id}" is simple` });
+  }
+  const known = r.offices.length ? ids : new Set(["dev"]);
+  r.team?.members.forEach((m, i) => {
+    if (m.office !== undefined && !known.has(m.office)) {
+      ctx.addIssue({ code: "custom", path: ["team", "members", i, "office"], message: `${m.name} works in the office "${m.office}", but there is no such office; add it under offices or move ${m.name} to one that exists` });
+    }
+  });
 }
 
 /** Every agent id is set up, every provider is usable, and each job goes to an agent that can do it. */
@@ -522,18 +569,20 @@ export function recipeToYaml(recipe: Recipe): string {
           ...recipe.team,
           members: recipe.team.members.map((m) => {
             const { name, title, focus, ...rest } = m;
-            return { name, ...(title ? { title } : {}), ...(focus?.length ? { focus } : {}), ...rest };
+            const { office, ...others } = rest;
+            return { name, ...(title ? { title } : {}), ...(focus?.length ? { focus } : {}), ...others, ...(office !== undefined ? { office } : {}) };
           }),
         },
       }
     : recipe;
   // Token saving left at its defaults stays out of the file.
-  const { saving, only, qa, deploy, tickets, providers, ...restOf } = tidy;
+  const { saving, only, qa, deploy, tickets, providers, offices, ...restOf } = tidy;
   const qaDefault = QaSettings.parse({});
   const out = {
     ...restOf,
     ...(saving && (saving.on || saving.runTokens !== null) ? { saving } : {}),
     ...(only ? { only } : {}),
+    ...(offices?.length ? { offices } : {}),
     ...(providers && Object.keys(providers).length ? { providers } : {}),
     ...(qa && JSON.stringify(qa) !== JSON.stringify(qaDefault) ? { qa } : {}),
     ...(deploy && deploy.command ? { deploy } : {}),

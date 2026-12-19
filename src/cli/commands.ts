@@ -20,8 +20,9 @@ import { PROVIDER_PRESETS } from "../core/providers.js";
 import { describeEstimate, estimateRun, fitOrder, formatTokens, lean, LEAN, parseTokens, quickByDefault, tokensPerStep } from "../core/saving.js";
 import { AGENT_LABEL, agentsUsed, looksSoloDefault, moveMember, soloNote } from "../core/solo.js";
 import { parseOnly, setOnly } from "../core/useonly.js";
-import { agentSettings, checkModels, hasNoAgents, starterRecipe, onlyAgent, onlyLabelOf, usesOnly, defaultRecipe, loadRecipe, parseRecipe, RECIPE_FILE, RecipeError, recipeToYaml, type Recipe, type Team, type TeamMember, type TeamRole } from "../core/recipe.js";
+import { agentSettings, checkModels, hasNoAgents, starterRecipe, onlyAgent, onlyLabelOf, usesOnly, defaultRecipe, loadRecipe, MAX_OFFICES, OFFICE_ID, parseRecipe, RECIPE_FILE, RecipeError, recipeToYaml, type Recipe, type Team, type TeamMember, type TeamRole } from "../core/recipe.js";
 import { memberFromRole, nextRole, ROLE_TEMPLATES, roleTemplate } from "../core/roles.js";
+import { checkOfficeReady, listOffices, mainOffice, officeOfMember, requireOffice, startInOffice, recipeForOffice } from "../core/offices.js";
 import { BACKUP_WORDS, needAgents, describeTeam, deskName, membersFor, phasesForTeam, teamDesks, teamFromAgents, teamNotes, withoutTeam } from "../core/team.js";
 import { deskModel, isKnownModel, modelLabel } from "../core/models.js";
 import { chatTurn } from "../core/chat.js";
@@ -362,6 +363,8 @@ export interface RunCommandOptions extends AgentFlags, QuickOptions {
   full?: boolean;
   maxRounds?: number;
   swap?: boolean;
+  /** Send the task to this office; only its members take part. Leave out for the main office. */
+  office?: string;
   adapters?: Adapters;
   /** Ctrl+C: the run pauses where it is. */
   signal?: AbortSignal;
@@ -369,8 +372,14 @@ export interface RunCommandOptions extends AgentFlags, QuickOptions {
 
 export async function runCommand(cwd: string, task: string, opts: RunCommandOptions, print: Print): Promise<RunState> {
   const repoDir = await repoDirFor(cwd);
-  const recipe = await loadRecipe(repoDir, opts.recipe);
+  let recipe = await loadRecipe(repoDir, opts.recipe);
+  // Check the office first, then plan with only its members, so a quick ask picks from them.
+  if (opts.office) requireOffice(recipe, opts.office);
   needAgents(recipe);
+  if (opts.office || recipe.offices.length) {
+    recipe = recipeForOffice(recipe, opts.office);
+    checkOfficeReady(recipe);
+  }
   if (opts.maxRounds) for (const p of recipe.phases) p.maxRounds = opts.maxRounds;
   if (opts.swap === false) recipe.swapOnLimit = false;
   if (opts.lean) recipe.saving.on = true;
@@ -399,7 +408,7 @@ export async function runCommand(cwd: string, task: string, opts: RunCommandOpti
       if (line) print(line);
     },
   });
-  const state = await runner.start(task, recipe);
+  const state = opts.office || recipe.offices.length ? await startInOffice(runner, repoDir, task, recipe, opts.office) : await runner.start(task, recipe);
   print("");
   print(describeRun(state));
   print(`Baton: ${join(new RunStore(repoDir).dir(state.id), "baton.md")}`);
@@ -412,6 +421,8 @@ export interface ChatCommandOptions {
   /** Continue this conversation. */
   conversation?: string;
   recipe?: string;
+  /** Send the message to this office. Leave out for the main office. */
+  office?: string;
   adapters?: Adapters;
   /** Ctrl+C: the work pauses, and "go on" picks it up. */
   signal?: AbortSignal;
@@ -431,6 +442,7 @@ export async function chatCommand(cwd: string, message: string, opts: ChatComman
     recipe,
     adapters: opts.adapters ?? makeAdapters(recipe),
     conversation,
+    ...(opts.office ? { office: opts.office } : {}),
     ...(opts.signal ? { signal: opts.signal } : {}),
     onRoute: ({ route: r }) => {
       const checker = r.reviewerName ?? (r.reviewer ? AGENT_NAME[r.reviewer] : null);
@@ -848,12 +860,85 @@ async function editTeam(repoDir: string, change: (r: Recipe) => string): Promise
   return said;
 }
 
+/** Stop with the list of offices when there is no office with this id. */
+export async function needOffice(cwd: string, id: string): Promise<void> {
+  requireOffice(await loadRecipe(await repoDirFor(cwd)), id);
+}
+
+/** `ai-connectors offices`: the departments of the company, each with its own members. */
+export async function officesCommand(
+  cwd: string,
+  action: string | undefined,
+  args: string[],
+  opts: { name?: string; purpose?: string; flow?: string },
+  print: Print,
+): Promise<void> {
+  const repoDir = await repoDirFor(cwd);
+  const show = (r: Recipe) => {
+    const width = Math.max(...listOffices(r).map((o) => o.id.length));
+    for (const o of listOffices(r)) {
+      const names = (r.team?.members ?? []).filter((m) => officeOfMember(r, m) === o.id).map((m) => m.name);
+      print(`${o.id.padEnd(width)}  ${o.name}  ${o.flow}  ${names.length ? names.join(", ") : "nobody yet"}`);
+    }
+  };
+  switch (action ?? "list") {
+    case "list":
+    case "show":
+      return show(await loadRecipe(repoDir));
+    case "add": {
+      const id = (args[0] ?? "").trim();
+      if (!id) throw new RecipeError('Give the office an id and a name: ai-connectors offices add social --name "Social media"');
+      if (!OFFICE_ID.test(id)) throw new RecipeError("Office ids use lowercase letters, numbers and dashes, like social.");
+      const before = await loadRecipe(repoDir);
+      if (listOffices(before).some((o) => o.id === id)) throw new RecipeError(`There is already an office called ${id}.`);
+      if (listOffices(before).length >= MAX_OFFICES) throw new RecipeError(`You can have up to ${MAX_OFFICES} offices.`);
+      const name = opts.name?.trim();
+      if (!name) throw new RecipeError("Give the office a name with --name, like --name \"Social media\".");
+      const flow = opts.flow ?? "simple";
+      if (flow !== "simple" && flow !== "development") throw new RecipeError(`--flow is simple or development, not "${flow}".`);
+      const said = await editTeam(repoDir, (r) => {
+        if (listOffices(r).some((o) => o.id === id)) throw new RecipeError(`There is already an office called ${id}.`);
+        if (!r.offices.length) r.offices = listOffices(r);
+        r.offices.push({ id, name, flow, purpose: opts.purpose?.trim() ?? "", leadPlanner: null, backups: {} });
+        // Offices hold team members, so the team comes on from today's agents when there isn't one.
+        if (!r.team && !hasNoAgents(r)) {
+          r.team = teamFromAgents(r);
+          r.phases = phasesForTeam(r.phases);
+        }
+        return `Added the ${name} office (${flow === "simple" ? "simple flow" : "development flow"}). Put members in it with: ai-connectors team add "<name>" --as <job> --office ${id}`;
+      });
+      print(said);
+      return show(await loadRecipe(repoDir));
+    }
+    case "remove": {
+      const id = (args[0] ?? "").trim();
+      const moved: string[] = [];
+      const said = await editTeam(repoDir, (r) => {
+        const office = requireOffice(r, id);
+        if (office.id === mainOffice(r).id) throw new RecipeError(`${office.name} is the main office, so it can't be removed.`);
+        for (const m of r.team?.members ?? []) {
+          if (m.office === office.id) {
+            delete m.office;
+            moved.push(m.name);
+          }
+        }
+        r.offices = r.offices.filter((o) => o.id !== office.id);
+        const home = mainOffice(r).name;
+        return `Removed the ${office.name} office. ${moved.length ? `Moved to ${home}: ${moved.join(", ")}.` : "Nobody was in it."}`;
+      });
+      return print(said);
+    }
+    default:
+      throw new RecipeError(`Unknown action "${action}". Use list, add or remove.`);
+  }
+}
+
 /** `ai-connectors team`: who plans, codes, reviews and answers, and on which CLI and model. */
 export async function teamCommand(
   cwd: string,
   action: string | undefined,
   args: string[],
-  opts: { cli?: string; model?: string; roles?: string; skills?: string; about?: string; title?: string; as?: string },
+  opts: { cli?: string; model?: string; roles?: string; skills?: string; about?: string; title?: string; as?: string; office?: string },
   print: Print,
 ): Promise<void> {
   const repoDir = await repoDirFor(cwd);
@@ -931,12 +1016,14 @@ export async function teamCommand(
           if (opts.title) m.title = opts.title.trim().slice(0, 40) || m.title;
           if (opts.about) m.about = opts.about.trim() || m.about;
           if (opts.skills) m.skills = opts.skills.split(",").map((s: string) => s.trim()).filter(Boolean);
+          if (opts.office) m.office = requireOffice(r, opts.office).id;
           team.members.push(m);
           if (team.members.length === 1) r.phases = phasesForTeam(r.phases);
           return `Added ${m.name}, the ${m.title}, on ${toolName(m.cli)}${m.skills.length ? ` with ${m.skills.join(", ")}` : ""}.`;
         }
         if (!name) throw new RecipeError('Name the new member: ai-connectors team add "Opus planner" --cli claude --model opus --roles plan,review');
         team.members.push({
+          ...(opts.office ? { office: requireOffice(r, opts.office).id } : {}),
           name,
           title: opts.title?.trim().slice(0, 40) || null,
           focus: [],

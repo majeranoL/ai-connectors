@@ -40,6 +40,9 @@ export interface RunState {
   /** Highest usage warning already shown per agent, so each shows once. */
   usageWarned?: Partial<Record<AgentName, UsageLevel>>;
   worktree: { path: string; branch: string; base: string } | null;
+  /** The office this run was sent to, and the folder it works in when that is not a branch copy of the project. */
+  office?: string;
+  workDir?: string | null;
   baton: Baton;
   /** The latest plan's parts, for a build split across helpers. */
   parts?: Part[] | null;

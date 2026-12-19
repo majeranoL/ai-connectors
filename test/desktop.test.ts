@@ -6,7 +6,11 @@ import { fileURLToPath } from "node:url";
 import { ClaudeAdapter } from "../src/adapters/claude.js";
 import { CodexAdapter } from "../src/adapters/codex.js";
 import { afterEach, describe, expect, it } from "vitest";
-import { initCommand } from "../src/cli/commands.js";
+import { initCommand, officesCommand, teamCommand } from "../src/cli/commands.js";
+import { RunStore } from "../src/core/store.js";
+import { TicketStore } from "../src/core/tickets.js";
+import { parseRecipe, recipeToYaml } from "../src/core/recipe.js";
+import type { StepRequest } from "../src/adapters/types.js";
 import { startApp, type AppServer } from "../src/desktop/server.js";
 import { APP_PAGE } from "../src/desktop/ui.js";
 import type { StepOutcome } from "../src/adapters/types.js";
@@ -675,6 +679,20 @@ describe("desktop app server", () => {
     expect(claude.calls).toHaveLength(1);
   });
 
+  it("keeps each member's office when the Team page is saved", () => {
+    const row = APP_PAGE.slice(APP_PAGE.indexOf("function memberRow"), APP_PAGE.indexOf("function memberSummary"));
+    expect(row).toContain("data-office");
+    const read = APP_PAGE.slice(APP_PAGE.indexOf("function readMembers"), APP_PAGE.indexOf("function dropMember"));
+    expect(read).toContain('getAttribute("data-office")');
+    expect(read).toMatch(/office:/);
+    const script = /<script>([\s\S]*)<\/script>/.exec(APP_PAGE)![1]!;
+    expect(() => new Function(script)).not.toThrow();
+    // What the page sends back goes through the same save as the file.
+    const yaml = ["offices:", "  - { id: dev, name: Development, flow: development }", "  - { id: social, name: Social media }", "team:", "  members:", "    - { name: Mia, agent: claude, roles: [code], office: social }", ""].join("\n");
+    const r = parseRecipe(recipeToYaml(parseRecipe(yaml)));
+    expect(r.team!.members[0]!.office).toBe("social");
+  });
+
   it("serves a page whose script parses", async () => {
     // APP_PAGE is imported at the top.
     const script = /<script>([\s\S]*)<\/script>/.exec(APP_PAGE)![1]!;
@@ -707,5 +725,120 @@ describe("desktop app server", () => {
     const team = readFileSync(join(json(saved).brain.dir, "Team.md"), "utf8");
     expect(team).toContain("| Claude | Claude Code |");
     expect(team).toContain("Plans the database work.");
+  });
+
+  describe("offices", () => {
+    /** A project with a social office and Mia in it, and agents that do whatever a step asks. */
+    async function withSocial() {
+      const answer = (agent: FakeAgent) => {
+        for (let i = 0; i < 12; i++) agent.then((req: StepRequest) => ("findings" in ((req.schema.properties as object) ?? {}) ? ok(review()) : ok(work({ plan: "1. Post it" }))));
+        return agent;
+      };
+      const agents = { claude: answer(new FakeAgent("claude")), codex: answer(new FakeAgent("codex")) };
+      await open(agents);
+      const { dir, id } = await addRepo();
+      await officesCommand(dir, "add", ["social"], { name: "Social media" }, () => {});
+      await teamCommand(dir, "add", ["Mia"], { as: "fullstack", cli: "claude", office: "social" }, () => {});
+      return { dir, id, agents };
+    }
+
+    it("runs a task in the office it is sent to", async () => {
+      const { dir, id } = await withSocial();
+      const started = await call(`/api/projects/${id}/runs`, { method: "POST", body: { task: "Write a post", office: "social" } });
+      expect(started.status).toBe(200);
+      await app!.engine.settle(id);
+      const saved = await new RunStore(dir).load(json(started).run);
+      expect(saved.office).toBe("social");
+      expect(saved.worktree).toBeNull();
+    });
+
+    it("runs a quick ask in a simple office", async () => {
+      const { dir, id, agents } = await withSocial();
+      const started = await call(`/api/projects/${id}/runs`, { method: "POST", body: { task: "Write a post", office: "social", quick: true } });
+      expect(started.status).toBe(200);
+      await app!.engine.settle(id);
+      const saved = await new RunStore(dir).load(json(started).run);
+      expect(saved.office).toBe("social");
+      expect(saved.status).toBe("done");
+      expect(agents.claude.calls.length).toBeGreaterThan(0);
+    });
+
+    it("moves on to the next ticket after one fails to start", async () => {
+      const { dir, id } = await withSocial();
+      const body = { title: "Weekly post", type: "feature", description: "Write the weekly post for our social accounts so followers hear from us.", acceptance: ["It is written"], priority: "normal" };
+      // A ticket left behind by an office that has since been removed, first in line.
+      const gone = await new TicketStore(dir).create({ ...body, title: "Old", priority: "critical", office: "gone" } as never);
+      const next = await call(`/api/projects/${id}/tickets`, { method: "POST", body: { ...body, office: "social" } });
+      expect(next.status).toBe(200);
+      await app!.engine.settle(id);
+      const all = (await app!.engine.tickets(id)).tickets;
+      expect(all.find((x) => x.id === gone.id)!.status).toBe("failed");
+      expect(all.find((x) => x.id === json(next).id)!.status).not.toBe("new");
+    });
+
+    it("refuses an unknown office for a run, a chat message and a ticket", async () => {
+      const { id } = await withSocial();
+      const bad = /No office called nope\. Offices: dev, social\./;
+      const run = await call(`/api/projects/${id}/runs`, { method: "POST", body: { task: "x", office: "nope" } });
+      expect(run.status).toBe(400);
+      expect(run.body).toMatch(bad);
+      const chat = await call(`/api/projects/${id}/chat`, { method: "POST", body: { message: "hello", office: "nope" } });
+      expect(chat.status).toBe(400);
+      expect(chat.body).toMatch(bad);
+      const ticket = await call(`/api/projects/${id}/tickets`, { method: "POST", body: { title: "Post", type: "feature", description: "Write the weekly post for our social accounts so followers hear from us.", acceptance: ["It is written"], priority: "normal", office: "nope" } });
+      expect(ticket.status).toBe(400);
+      expect(ticket.body).toMatch(bad);
+    });
+
+    it("stores the office on a ticket and works it in that office", async () => {
+      const { dir, id } = await withSocial();
+      const made = await call(`/api/projects/${id}/tickets`, { method: "POST", body: { title: "Weekly post", type: "feature", description: "Write the weekly post for our social accounts so followers hear from us.", acceptance: ["It is written"], priority: "normal", office: "social" } });
+      expect(made.status).toBe(200);
+      expect(json(made).office).toBe("social");
+      await app!.engine.settle(id);
+      const runs = await new RunStore(dir).list();
+      expect(runs.length).toBeGreaterThan(0);
+      for (const r of runs) {
+        expect(r.office).toBe("social");
+        expect(r.worktree).toBeNull();
+      }
+      // Nothing to keep: the ticket finishes at once, so the queue moves on.
+      const t = (await app!.engine.tickets(id)).tickets.find((x) => x.id === json(made).id)!;
+      expect(t.status).toBe("shipped");
+      expect(t.history.at(-1)!.note).toBe("Done in the Social media office; nothing to keep.");
+      expect(await app!.engine.projects().then((l) => l.find((p) => p.id === id)!.tickets!.waiting)).toBe(0);
+    });
+
+    it("starts a dev ticket queued behind a social ticket", async () => {
+      const { dir, id } = await withSocial();
+      const body = { title: "Weekly post", type: "feature", description: "Write the weekly post for our social accounts so followers hear from us.", acceptance: ["It is written"], priority: "normal" };
+      await call(`/api/projects/${id}/tickets`, { method: "POST", body: { ...body, office: "social" } });
+      const dev = await call(`/api/projects/${id}/tickets`, { method: "POST", body: { ...body, title: "Fix it" } });
+      expect(dev.status).toBe(200);
+      await app!.engine.settle(id);
+      const all = (await app!.engine.tickets(id)).tickets;
+      expect(all.find((x) => x.title === "Weekly post")!.status).toBe("shipped");
+      expect(all.find((x) => x.title === "Fix it")!.status).not.toBe("new");
+      const offices = (await new RunStore(dir).list()).map((r) => r.office);
+      expect(offices).toContain("dev");
+    });
+
+    it("refuses a quick ask with no office when only another office has someone who codes", async () => {
+      const { dir, id, agents } = await withSocial();
+      for (const n of ["Claude", "Codex"]) await teamCommand(dir, "remove", [n], {}, () => {});
+      const run = await call(`/api/projects/${id}/runs`, { method: "POST", body: { task: "Fix the typo", quick: true } });
+      expect(run.status).toBe(400);
+      expect(run.body).toMatch(/no AI agents|code/i);
+      expect(agents.claude.calls).toHaveLength(0);
+    });
+
+    it("sends a chat message to the office it names", async () => {
+      const { dir, id } = await withSocial();
+      const sent = await call(`/api/projects/${id}/chat`, { method: "POST", body: { message: "/do write a post", office: "social" } });
+      expect(sent.status).toBe(200);
+      await app!.engine.settle(id);
+      const runs = await new RunStore(dir).list();
+      expect(runs[0]!.office).toBe("social");
+    });
   });
 });
