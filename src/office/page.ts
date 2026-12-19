@@ -321,6 +321,8 @@ ${OFFICE_SCENE}
   var mounted = false;
   var scene = null;
   var heard = {};
+  // idle: the desks before any run, from the team itself (agents and team), so rooms can list them.
+  var idle = null;
   var latest = null, view = null, deskId = null, askId = null, baseTitle = document.title;
   var rp = { on: false, at: 0, timer: null, data: null };
   var inApp = window.parent !== window;
@@ -587,13 +589,14 @@ ${OFFICE_SCENE}
   }
   // The agents you can put in a room: everyone at a desk in this project, by the name you gave them.
   function teamNames() {
-    var out = [];
-    if (view && view.agents) Object.keys(view.agents).forEach(function (id) {
-      var st = view.agents[id];
+    var out = [], seen = view && view.agents ? view.agents : idle ? idle.agents : null;
+    // Before any run the desks come from the team itself, so agents you just named can go in a room.
+    if (seen) Object.keys(seen).forEach(function (id) {
+      var st = seen[id];
       if (st && !st.unused && st.name && out.indexOf(st.name) < 0) out.push(st.name);
     });
     // In the order of the Team page, when there is a team.
-    var team = view && view.data && view.data.state.recipe.team, order = team ? team.members.map(function (m) { return m.name; }) : [];
+    var team = view && view.data ? view.data.state.recipe.team : idle ? idle.team : null, order = team ? team.members.map(function (m) { return m.name; }) : [];
     return out.sort(function (a, b) { var i = order.indexOf(a), j = order.indexOf(b); return (i < 0 ? 999 : i) - (j < 0 ? 999 : j); });
   }
   function renderRoomList(focusLast) {
@@ -1121,11 +1124,37 @@ ${OFFICE_SCENE}
     if (mounted) return;
     mount();
     scene.update({ agents: { claude: { state: "waiting", say: "Waiting for a task" }, codex: { state: "waiting", say: "Waiting for a task" } }, phases: [] });
+    // Seat the project's own team; a project with no agents yet shows just the brain.
+    fetch("api/team").then(function (r) { return r.ok ? r.json() : null; }).then(function (r) {
+      if (!r || latest) return;
+      idle = { agents: idleAgents(r), team: r.team };
+      scene.update({ agents: idle.agents, phases: [] });
+      if (designing && !$("dsRoomList").contains(document.activeElement)) renderRoomList();
+      if (r.team && !r.team.members.length) $("next").textContent = "No AI agents yet, only the brain. Add one on the Team page, then ask in the chat.";
+    }).catch(function () {});
     $("task").textContent = "No runs yet"; $("ticket").hidden = true;
     $("phaseTitle").textContent = "Nothing running";
     $("next").innerHTML = inApp ? "Ask in the chat to start a task. You can design the office while you wait." :
       "Start a run with <code>ai-connectors run \"your task\"</code>. You can design the office while you wait.";
     refreshAccountUsage();
+  }
+  // Desks before any run: each member (or Claude and Codex with their helpers), and none for an AI the project doesn't use.
+  function idleAgents(r) {
+    var used = usedAgents(r), out = {}, wait = function (a, w) { return { state: "waiting", say: "Waiting for a task", name: label(a, w) }; };
+    setTeam(r.team); buildAlias(r);
+    ["claude", "codex"].forEach(function (a) {
+      out[a] = wait(a, 1);
+      if (used.indexOf(a) < 0) { out[a].unused = true; return; }
+      for (var w = 2; w <= desksOf(a, r); w++) out[a + "#" + w] = wait(a, w);
+    });
+    used.forEach(function (a) {
+      if (a === "claude" || a === "codex") return;
+      for (var w = 1; w <= Math.max(1, desksOf(a, r)); w++) {
+        var id = w > 1 ? a + "#" + w : a;
+        if (alias[id]) out[alias[id]] = wait(a, w);
+      }
+    });
+    return out;
   }
   // Plan limits belong to the account, so the panel shows the last reading even before this project's first run.
   function refreshAccountUsage() {
