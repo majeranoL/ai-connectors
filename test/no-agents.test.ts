@@ -10,6 +10,9 @@ import { memberFromRole, nextRole, ROLE_TEMPLATES, roleChoices, roleTemplate, su
 import { NO_AGENTS_MESSAGE, needAgents, readyToRun, teamGaps, teamNotes } from "../src/core/team.js";
 import { startApp, type AppServer } from "../src/desktop/server.js";
 import { APP_PAGE } from "../src/desktop/ui.js";
+import { officeApi } from "../src/office/server.js";
+import { OFFICE_PAGE } from "../src/office/page.js";
+import { RunStore } from "../src/core/store.js";
 import { FakeAgent, ok, review, tempDir, tempGitRepo, work } from "./helpers.js";
 
 const SKILLS = [
@@ -254,6 +257,19 @@ describe("the desktop app", () => {
     for (const bit of ['id="addmember"', "Add an AI agent", 'id="rolepick"', "Suggested next", 'id="noagents"', 'id="emptyteam"', "From your AI providers", "Add your AI agents"]) {
       expect(APP_PAGE).toContain(bit);
     }
+  });
+
+  it("tells the office who sits there before any run, so a project with no agents shows just the brain", async () => {
+    const dir = tempGitRepo();
+    await initCommand(dir, {}, () => {});
+    const empty = await officeApi(new RunStore(dir), "api/team");
+    expect(empty.code).toBe(200);
+    expect(empty.body).toMatchObject({ team: { members: [] }, only: null });
+    await teamCommand(dir, "add", ["Pixel"], { as: "frontend", cli: "claude" }, () => {});
+    const one = (await officeApi(new RunStore(dir), "api/team")).body as { team: { members: Array<{ name: string; cli: string }> } };
+    expect(one.team.members).toMatchObject([{ name: "Pixel", cli: "claude" }]);
+    expect(OFFICE_PAGE).toContain('fetch("api/team")');
+    expect(OFFICE_PAGE).toContain("function idleAgents(r)");
   });
 
   it("keeps an older project with no team file working the classic way", async () => {

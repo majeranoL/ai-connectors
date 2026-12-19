@@ -95,7 +95,7 @@ export async function accountUsage(repoDir: string, now = new Date()): Promise<U
 }
 
 /**
- * Answers the office's read-only API (api/runs, api/runs/<id> and api/usage) for one repo.
+ * Answers the office's read-only API (api/runs, api/runs/<id>, api/usage and api/team) for one repo.
  * Shared by the standalone office and the desktop app.
  */
 export async function officeApi(store: RunStore, path: string): Promise<{ code: number; body: unknown }> {
@@ -106,6 +106,12 @@ export async function officeApi(store: RunStore, path: string): Promise<{ code: 
     return { code: 200, body: (await store.list()).map((r) => ({ ...summary(r), ticket: owner.get(r.id) ?? null })) };
   }
   if (path === "api/usage") return { code: 200, body: await accountUsage(store.repoDir) };
+  // Who sits in the office before any run: the team (or none), the agents and only, so an empty office shows just the brain.
+  if (path === "api/team") {
+    const r = await loadRecipe(store.repoDir).catch(() => defaultRecipe());
+    const agents = Object.fromEntries(Object.entries(r.agents).map(([id, a]) => [id, { type: a.type ?? null, provider: a.provider ?? null, label: a.label ?? null, helpers: a.helpers }]));
+    return { code: 200, body: { team: r.team, agents, only: r.only } };
+  }
   const m = /^api\/runs\/([^/]+)$/.exec(path);
   if (m?.[1]) {
     const id = decodeURIComponent(m[1]);
