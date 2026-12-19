@@ -84,6 +84,9 @@ export const APP_PAGE = String.raw`<!doctype html>
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 14px; }
   .card h2 { font-size: 15px; margin: 0 0 10px; }
   .card p.help { color: var(--muted); margin: -4px 0 12px; }
+  details.advanced { margin: 14px 0; }
+  details.advanced > summary { cursor: pointer; font-weight: 600; padding: 6px 0; color: var(--muted); }
+  details.advanced[open] > summary { margin-bottom: 8px; }
   .q { display: inline-block; position: relative; width: 16px; height: 16px; line-height: 16px; margin-left: 6px; border-radius: 50%; border: 1px solid var(--line); color: var(--muted); font-size: 11px; font-weight: 600; text-align: center; cursor: help; vertical-align: middle; }
   .q:hover::after, .q:focus::after { content: attr(data-tip); position: absolute; left: 0; top: 22px; z-index: 20; width: 280px; max-width: 70vw; padding: 8px 10px; border-radius: 8px; background: #0b151b; border: 1px solid var(--line); color: var(--ink); font-size: 12px; font-weight: 400; line-height: 1.4; text-align: left; white-space: normal; box-shadow: 0 6px 18px rgba(0,0,0,.4); }
   .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
@@ -284,11 +287,9 @@ export const APP_PAGE = String.raw`<!doctype html>
     <div class="ptitle"><h1 id="pname"></h1><div id="ppath"></div></div>
     <button data-view="office" class="on">Office</button>
     <button data-view="tickets" id="tickets">Tickets <span id="tkcount" class="count" hidden></span></button>
-    <button data-view="agents">Agents and models</button>
     <button data-view="team">Team</button>
     <button data-view="memory">Memory</button>
     <button data-view="settings">Settings</button>
-    <button data-view="checks">Checks</button>
   </nav>
   <section id="firstrun" hidden>
     <h2>Before you start</h2>
@@ -298,7 +299,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     <h3 style="margin:18px 0 4px;font-size:15px">Then</h3>
     <ol class="help" style="margin-top:4px">
       <li>Press <b>Add a project folder</b> on the left.</li>
-      <li>On <b>Checks</b>, press <b>Try the real agents</b>. It uses a little of each plan.</li>
+      <li>Then <b>Try the real agents</b> in Settings, under Advanced.</li>
     </ol>
     <div class="row" style="margin-top:14px">
       <button id="toolsagain" type="button">Check again</button>
@@ -374,13 +375,6 @@ export const APP_PAGE = String.raw`<!doctype html>
     </div>
   </section>
 
-  <section id="view-agents" class="view">
-    <div id="teamon" class="banner" hidden><div style="flex:1">This project has a team: set members and models on the Team page. These settings return if it is off.</div></div>
-    <div class="sides" id="sides"></div>
-    <div class="row"><button id="saveagents" class="primary">Save agents and models</button></div>
-    <div id="agentsmsg" class="msg"></div>
-  </section>
-
   <section id="view-team" class="view">
     <div class="card">
       <h2>Your team<span class="q" tabindex="0" role="img" aria-label="Help: One row per AI agent: its name, the AI that runs it, a model and its roles. Open Job, skills and what it may do under an agent to change its job title, skills and how it works." data-tip="One row per AI agent: its name, the AI that runs it, a model and its roles. Open Job, skills and what it may do under an agent to change its job title, skills and how it works.">?</span></h2>
@@ -420,6 +414,16 @@ export const APP_PAGE = String.raw`<!doctype html>
       <button id="teamoff" type="button">Go back to classic Claude and Codex</button>
     </div>
     <div id="teammsg" class="msg"></div>
+    <details id="team-advanced" class="advanced">
+      <summary>Advanced</summary>
+      <div class="card">
+        <h2>Claude and Codex defaults</h2>
+        <div id="teamon" class="banner" hidden><div style="flex:1">With a team, each member's model above wins. These defaults return if the team is off.</div></div>
+        <div class="sides" id="sides"></div>
+        <div class="row"><button id="saveagents" class="primary">Save defaults</button></div>
+        <div id="agentsmsg" class="msg"></div>
+      </div>
+    </details>
   </section>
 
   <section id="view-memory" class="view">
@@ -548,6 +552,17 @@ export const APP_PAGE = String.raw`<!doctype html>
         <label for="agentFiles">Copy it into AGENTS.md and CLAUDE.md</label><input id="agentFiles" type="checkbox">
       </div>
     </div>
+    <details id="settings-advanced" class="advanced">
+      <summary>Advanced</summary>
+      <div class="card">
+        <h2>Is everything ready?</h2>
+        <p class="help">Checks that Claude Code, Codex and git are installed.</p>
+        <button id="runchecks" class="primary">Run the checks</button>
+        <button id="livechecks">Try the real agents</button>
+        <p class="help">Try the real agents sends two tiny prompts each. It uses a little of each plan.<span class="q" tabindex="0" role="img" aria-label="Help: The real-agent check runs in an empty folder, so it doesn't touch your project." data-tip="The real-agent check runs in an empty folder, so it doesn't touch your project.">?</span></p>
+        <div id="checklines" class="lines" style="margin-top:12px"></div>
+      </div>
+    </details>
     <div class="row"><button id="savesettings" class="primary">Save settings</button></div>
     <div class="card" style="margin-top:18px">
       <h2>This project</h2>
@@ -556,17 +571,6 @@ export const APP_PAGE = String.raw`<!doctype html>
       <button id="removeproj" class="stop" type="button">Remove from the list</button>
     </div>
     <div id="settingsmsg" class="msg"></div>
-  </section>
-
-  <section id="view-checks" class="view">
-    <div class="card">
-      <h2>Is everything ready?</h2>
-      <p class="help">Checks that Claude Code, Codex and git are installed.</p>
-      <button id="runchecks" class="primary">Run the checks</button>
-      <button id="livechecks">Try the real agents</button>
-      <p class="help">Try the real agents sends two tiny prompts each. It uses a little of each plan.<span class="q" tabindex="0" role="img" aria-label="Help: The real-agent check runs in an empty folder, so it doesn't touch your project." data-tip="The real-agent check runs in an empty folder, so it doesn't touch your project.">?</span></p>
-      <div id="checklines" class="lines" style="margin-top:12px"></div>
-    </div>
   </section>
 </main>
 <div id="finder" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="findertitle">
@@ -875,12 +879,14 @@ export const APP_PAGE = String.raw`<!doctype html>
   });
 
   function show(v) {
+    // Agents and models now live in Team, and the checks in Settings.
+    v = ({ agents: "team", checks: "settings" })[v] || v;
     if (v !== "office") officeBig(false, true);
     view = v;
     document.querySelectorAll("nav button[data-view]").forEach(function (b) { b.classList.toggle("on", b.getAttribute("data-view") === v); });
     renderProjects();
     if (!current) return;
-    if (v === "agents" || v === "settings" || v === "team") loadSettings();
+    if (v === "settings" || v === "team") loadSettings();
     if (v === "memory") loadMemory();
     if (v === "tickets") loadTickets();
     if (v === "office") { refreshRuns(); loadChat(conv && conv.id); }
@@ -1502,7 +1508,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     return api("GET", "/api/projects/" + current + "/settings").then(function (s) {
       settings = s;
       renderAgents(); renderSettings(); renderTeam();
-    }).catch(function (err) { say(view === "agents" ? "agentsmsg" : view === "team" ? "teammsg" : "settingsmsg", err.message); });
+    }).catch(function (err) { say(view === "team" ? "teammsg" : "settingsmsg", err.message); });
   }
   var NAMES = { claude: "Claude", codex: "Codex" };
   // Every agent the project has: Claude, Codex and any it adds (like ds-pro from the DeepSeek office).
