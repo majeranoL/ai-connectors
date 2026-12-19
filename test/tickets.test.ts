@@ -38,6 +38,23 @@ describe("tickets", () => {
     expect(pick?.id).toBe("T-3");
   });
 
+  it("gives a ticket without an office to the main office, whatever its id", () => {
+    const t = (id: string, office?: string) => ({ id, priority: "normal", createdAt: id, status: "new", ...(office ? { office } : {}) }) as Ticket;
+    const list = [t("T-1", "social"), t("T-2"), t("T-3", "eng")];
+    expect(nextUp(list, "eng", "eng")?.id).toBe("T-2");
+    expect(nextUp(list, null, "eng")?.id).toBe("T-2");
+    expect(nextUp(list, "social", "eng")?.id).toBe("T-1");
+    expect(nextUp([t("T-3", "eng")], "eng", "eng")?.id).toBe("T-3");
+    expect(nextUp([t("T-2")], "dev", "eng")).toBeNull();
+  });
+
+  it("gives tickets submitted at the same time their own ids", async () => {
+    const store = new TicketStore(tempDir());
+    const made = await Promise.all([1, 2, 3, 4].map(() => store.create(checkTicket(good))));
+    expect(made.map((t) => t.id).sort()).toEqual(["T-1", "T-2", "T-3", "T-4"]);
+    expect(await store.list()).toHaveLength(4);
+  });
+
   it("writes the ticket out for the PM, with the criteria the review checks", async () => {
     const store = new TicketStore(tempDir());
     const t = await store.create(checkTicket(good));
