@@ -72,6 +72,36 @@ describe("simpler app tabs", () => {
     expect(view).toContain('id="saveteam"');
   });
 
+  describe("memory notes as plain lines", () => {
+    const src = /function noteLines\(text\) \{[\s\S]*?\n  \}/.exec(script)?.[0];
+    const noteLines = (text: string): string[] => new Function(`${src}; return noteLines;`)()(text);
+
+    it("drops the file's frontmatter, headings, blanks and placeholders", () => {
+      const text = "---\ntags:\n  - ai-office\n  - memory\n---\n\n# Conventions\n\nIntro sentence.\n- (add your first convention here)\n- Use pnpm";
+      expect(noteLines(text)).toEqual(["Intro sentence.", "Use pnpm"]);
+    });
+
+    it("gives nothing for an empty note", () => {
+      expect(noteLines("")).toEqual([]);
+      expect(noteLines("---\ntags:\n  - memory\n---\n# Lessons\n")).toEqual([]);
+    });
+
+    it("keeps a saved lesson's text without its dash", () => {
+      expect(noteLines("- Run vitest from PowerShell (claude, 20261219-1)")).toEqual(["Run vitest from PowerShell (claude, 20261219-1)"]);
+    });
+  });
+
+  it("orders memory: search first, changes folded", () => {
+    const view = block("view-memory");
+    expect(view.indexOf('id="memsearch"')).toBeLessThan(view.indexOf('id="remember"') < 0 ? view.indexOf('id="line"') : view.indexOf('id="remember"'));
+    const changes = view.indexOf('id="changes"');
+    const fold = view.lastIndexOf("<details", changes);
+    expect(fold).toBeGreaterThan(-1);
+    expect(view.slice(fold, view.indexOf(">", fold))).not.toMatch(/\bopen\b/);
+    expect(view.indexOf("</details>", fold)).toBeGreaterThan(changes);
+    expect(script).toContain('data-edit="');
+  });
+
   it("serves a page whose script parses", () => {
     expect(() => new Function(script)).not.toThrow();
   });

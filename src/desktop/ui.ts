@@ -195,6 +195,9 @@ export const APP_PAGE = String.raw`<!doctype html>
   .note summary { padding: 9px 12px; cursor: pointer; display: flex; justify-content: space-between; }
   .note summary small { color: var(--muted); }
   .note .body { padding: 0 12px 12px; }
+  .note .notelines { margin: 0 0 10px; padding-left: 18px; }
+  .note .notelines li { margin: 3px 0; }
+  .note .edit { margin-top: 10px; }
   .hits, .changes { list-style: none; padding: 0; margin: 10px 0 0; font-size: 13px; }
   .hits li, .changes li { padding: 6px 0; border-top: 1px solid var(--line); display: flex; gap: 10px; align-items: baseline; }
   .hits code, .changes small { color: var(--muted); white-space: nowrap; }
@@ -434,6 +437,15 @@ export const APP_PAGE = String.raw`<!doctype html>
 
   <section id="view-memory" class="view">
     <div class="card">
+      <h2>Search the memory</h2>
+      <p class="help">Searches notes, decisions, past runs and chats.</p>
+      <form id="memsearch" class="row">
+        <input id="memq" placeholder="For example: auth tests" style="flex:1;min-width:240px" aria-label="Words to look for">
+        <button type="submit">Search</button>
+      </form>
+      <div id="memhits" class="msg"></div>
+    </div>
+    <div class="card">
       <h2>Add to the shared memory</h2>
       <p class="help">Claude Code and Codex read this before every step.</p>
       <form id="remember" class="row">
@@ -444,26 +456,19 @@ export const APP_PAGE = String.raw`<!doctype html>
       <div id="remembermsg" class="msg"></div>
     </div>
     <div class="card">
-      <h2>Search the memory</h2>
-      <p class="help">Searches notes, decisions, past runs and chats.</p>
-      <form id="memsearch" class="row">
-        <input id="memq" placeholder="For example: auth tests" style="flex:1;min-width:240px" aria-label="Words to look for">
-        <button type="submit">Search</button>
-      </form>
-      <div id="memhits" class="msg"></div>
-    </div>
-    <div class="card">
       <h2>Memory notes</h2>
       <p class="help" id="memwhere"></p>
       <div id="disagree"></div>
       <div id="notes"></div>
     </div>
-    <div class="card">
-      <h2>Who changed what</h2>
-      <p class="help">Newest first. Undo takes back one change.<span class="q" tabindex="0" role="img" aria-label="Help: Undo takes back one change and keeps everything added since." data-tip="Undo takes back one change and keeps everything added since.">?</span></p>
-      <ul id="changes" class="changes"></ul>
-      <div id="undomsg" class="msg"></div>
-    </div>
+    <details class="advanced">
+      <summary>Who changed what</summary>
+      <div class="card">
+        <p class="help">Newest first. Undo takes back one change.<span class="q" tabindex="0" role="img" aria-label="Help: Undo takes back one change and keeps everything added since." data-tip="Undo takes back one change and keeps everything added since.">?</span></p>
+        <ul id="changes" class="changes"></ul>
+        <div id="undomsg" class="msg"></div>
+      </div>
+    </details>
   </section>
 
   <section id="view-tickets" class="view">
@@ -2159,12 +2164,29 @@ export const APP_PAGE = String.raw`<!doctype html>
   });
 
   // ---- memory ----
+  // A note as people read it: no frontmatter, headings, blank lines or "(add your first ...)" placeholders.
+  function noteLines(text) {
+    var lines = String(text || "").split(/\r?\n/), out = [], i = 0;
+    if (lines[0] && lines[0].trim() === "---") {
+      for (i = 1; i < lines.length && lines[i].trim() !== "---"; i++) {}
+      i++;
+    }
+    for (; i < lines.length; i++) {
+      var t = lines[i].trim().replace(/^[-*]\s+/, "");
+      if (!t || t.charAt(0) === "#" || /^\(.*\)$/.test(t)) continue;
+      out.push(t);
+    }
+    return out;
+  }
   function loadMemory() {
     return api("GET", "/api/projects/" + current + "/memory").then(function (m) {
       $("memwhere").innerHTML = "Saved in <code>" + esc(m.folder) + "</code>" + (m.agentFiles ? ", and copied into AGENTS.md and CLAUDE.md." : ". The copy in AGENTS.md is turned off in Settings.");
       $("notes").innerHTML = m.files.map(function (f) {
+        var shown = noteLines(f.text);
         return '<details class="note"' + (f.name === "Conventions.md" ? " open" : "") + '><summary><b>' + esc(f.name.replace(/\.md$/, "")) + "</b><small>" + f.lines + " line" + (f.lines === 1 ? "" : "s") + "</small></summary>" +
-          '<div class="body"><textarea data-file="' + esc(f.name) + '" aria-label="' + esc(f.name) + '">' + esc(f.text) + '</textarea><div class="row" style="margin-top:8px"><button data-save="' + esc(f.name) + '">Save ' + esc(f.name) + '</button><span class="msg"></span></div></div></details>';
+          '<div class="body">' + (shown.length ? '<ul class="notelines">' + shown.map(function (l) { return "<li>" + esc(l) + "</li>"; }).join("") + "</ul>" : '<p class="help">Nothing saved yet.</p>') +
+          '<button type="button" data-edit="' + esc(f.name) + '">Edit</button>' +
+          '<div class="edit" hidden><textarea data-file="' + esc(f.name) + '" aria-label="' + esc(f.name) + '">' + esc(f.text) + '</textarea><div class="row" style="margin-top:8px"><button data-save="' + esc(f.name) + '">Save ' + esc(f.name) + '</button><span class="msg"></span></div></div></div></details>';
       }).join("");
       $("disagree").innerHTML = (m.disagree || []).length
         ? '<div class="disagree"><b>These notes may disagree.</b> Claude and Codex are told to point it out when it matters. Edit or undo one to settle it.<br>' + m.disagree.map(esc).join("<br>") + "</div>"
@@ -2176,6 +2198,13 @@ export const APP_PAGE = String.raw`<!doctype html>
     }).catch(function (err) { $("notes").textContent = err.message; });
   }
   $("notes").addEventListener("click", function (e) {
+    if (e.target.hasAttribute("data-edit")) {
+      var ed = e.target.parentNode.querySelector(".edit");
+      ed.hidden = !ed.hidden;
+      e.target.textContent = ed.hidden ? "Edit" : "Hide the editor";
+      if (!ed.hidden) ed.querySelector("textarea").focus();
+      return;
+    }
     var name = e.target.getAttribute("data-save"); if (!name) return;
     var box = e.target.closest(".body"), out = box.querySelector(".msg");
     api("PUT", "/api/projects/" + current + "/memory/" + encodeURIComponent(name), { text: box.querySelector("textarea").value })
