@@ -186,7 +186,7 @@ describe("desktop app server", () => {
     expect((await call(at, { method: "PUT", body: design, origin: "http://evil.example" })).status).toBe(403);
     const saved = await call(at, { method: "PUT", body: design });
     expect(saved.status).toBe(200);
-    expect(json(saved)).toEqual({ theme: "night", classic: false, room: "big", items: [{ k: "plant", x: 1.23, z: -2, r: 1 }], desks: { claude: [-2, 1] } });
+    expect(json(saved)).toEqual({ theme: "night", classic: false, room: "big", items: [{ k: "plant", x: 1.23, z: -2, r: 1 }], desks: { claude: [-2, 1] }, rooms: [], main: { name: "", about: "" } });
     // A design saved before rooms could grow comes back as one that grows with the team.
     expect(json(await call(at, { method: "PUT", body: { theme: "night" } }))).toMatchObject({ room: "auto" });
     await call(at, { method: "PUT", body: design });
