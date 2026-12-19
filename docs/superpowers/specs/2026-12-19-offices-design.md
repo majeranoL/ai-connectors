@@ -55,8 +55,16 @@ usage limit.
 - **Break room by default.** Every project always has exactly one break room. Existing designs
   without one get it added. It can be renamed, resized, moved and given games, but not removed.
   Agents at their 5-hour or weekly limit wait there with the existing reset countdown.
+- **Offices work at the same time.** Each office has its own running task and its own ticket queue:
+  Development can build while Social posts. A project may have one active run per office (today: one
+  per project). Engine "busy" tracking, run listing, "what waits on you" and the office picture become
+  per office. Offices on the same CLI account share its usage limit; the usage tracker and break room
+  already show that, and backups still apply per office.
 - **Bigger team.** The team limit goes from 12 to 40 members. Up to 8 offices (main included);
   with the break room that stays within the scene's current 8 extra rooms.
+
+## Decided with the user (concurrency)
+- Offices work at the same time (option b), so a scheduled post never waits behind a build.
 
 ## Non-goals (this project)
 - Tools and keys per agent (MCP), schedules, the CEO inbox, worker-raised critical problems:
@@ -69,8 +77,8 @@ usage limit.
 - A project that has no `offices:` must keep working exactly as today (one main office, same flow,
   same files, same branch names).
 - Simple-flow work must never touch the user's code checkout or git branches.
-- No office setting may live only in the app's design file; the CLI and the agents must see the same
-  company the app shows.
+- No setting that decides who does the work may live only in the app's design file; the CLI and the
+  agents must see the same company the app shows.
 
 ## Constraints
 - Windows is the main platform; tests run on Windows and Linux (run vitest from PowerShell locally).
@@ -94,6 +102,26 @@ usage limit.
 - Money actions will always need the CEO's approval (applies once tools exist; recorded here so the
   simple flow doesn't preclude it).
 - Break room always present; team limit 40.
+
+## Calls made during design review (builder's questions, settled)
+- **Migration is app-only.** The CLI never reads the app's design file; a recipe without `offices:`
+  means one implied main office.
+- **Offices need a team.** Adding an office turns `team` on (from the current agents, like "Start from
+  my current agents"). An office with nobody who does the work (no `code` role) gets a team note
+  ("Nobody in <office> does the work yet") and its runs are refused, like today's "Nobody writes code".
+- **Simple-flow access.** The agent's working directory is the office folder; Claude (acceptEdits) and
+  Codex (workspace-write) only write inside their working directory, so the code checkout can't be
+  changed. Reading outside it stays allowed. `.ai-connectors/offices/` gets its own `.gitignore` so
+  office files stay out of git.
+- **Chat to an office.** A question goes to that office's member with `answer` (else its doer), on the
+  answer path; a change runs that office's flow.
+- **Names, lead planner, backups.** Member names stay unique across the company. Each office may have
+  its own `leadPlanner`, `backups` and `maxAtOnce`; the existing team-level values apply to the main
+  office and are the fallback. A backup must be in the same office.
+- **Where settings live.** Settings that decide who does the work (office id, name, purpose, flow,
+  members, lead planner, backups) live in `ai-connectors.yaml`. Picture-only settings (side, size,
+  colour, floor, desk style, furniture, the break room and its games) live in the app's design file.
+  This refines the anti-goal below.
 
 ## Migration
 - On first load of a project's settings in the app (and on `ai-connectors office list`), if the recipe
