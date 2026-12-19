@@ -216,6 +216,51 @@ describe("offices work at the same time", () => {
     await app!.engine.settle(id);
   });
 
+  it("lets each office chat at the same time and lists each office's pending message", async () => {
+    const { id, gates } = await open(true);
+    const chat = (office: string, message: string, conversation?: string) =>
+      call(`/api/projects/${id}/chat`, { method: "POST", body: { message, office, ...(conversation ? { conversation } : {}) } });
+    const dev = await chat("dev", "Fix the typo in the readme");
+    expect(dev.status).toBe(200);
+    await gates.dev.waiting;
+    const social = await chat("social", "Write the weekly post");
+    expect(social.status).toBe(200);
+    await gates.social.waiting;
+    const again = await chat("social", "And a second post");
+    expect(again.status).toBe(409);
+    expect(json(again).error).toBe("Social media is already working on a task. Wait for it to finish first.");
+
+    const state = json(await call(`/api/projects/${id}/chat?conversation=${json(social).conversation}`));
+    expect(Object.keys(state.pendingByOffice).sort()).toEqual(["dev", "social"]);
+    expect(state.pendingByOffice.dev.message).toBe("Fix the typo in the readme");
+    expect(state.pendingByOffice.social.message).toBe("Write the weekly post");
+    expect(state.pendingByOffice.social.stopping).toBe(false);
+    // pending follows the conversation asked for
+    expect(state.pending.message).toBe("Write the weekly post");
+    const devState = json(await call(`/api/projects/${id}/chat?conversation=${json(dev).conversation}`));
+    expect(devState.pending.message).toBe("Fix the typo in the readme");
+
+    gates.dev.open();
+    gates.social.open();
+    await app!.engine.settle(id);
+    const done = json(await call(`/api/projects/${id}/chat`));
+    expect(done.pending).toBeNull();
+    expect(done.pendingByOffice).toEqual({});
+  });
+
+  it("keeps pending as it was without offices", async () => {
+    const { id, gates } = await open(false);
+    const sent = await call(`/api/projects/${id}/chat`, { method: "POST", body: { message: "Fix the typo in the readme" } });
+    expect(sent.status).toBe(200);
+    await gates.dev.waiting;
+    const state = json(await call(`/api/projects/${id}/chat`));
+    expect(state.pending.message).toBe("Fix the typo in the readme");
+    expect(state.pending.stopping).toBe(false);
+    expect(Object.keys(state.pendingByOffice)).toEqual(["dev"]);
+    gates.dev.open();
+    await app!.engine.settle(id);
+  });
+
   it("keeps the old message without offices", async () => {
     const { id, gates } = await open(false);
     expect((await run(id)).status).toBe(200);

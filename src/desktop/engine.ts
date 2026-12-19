@@ -1144,10 +1144,34 @@ export class AppEngine {
         throw new AppError("That conversation isn't in this project.", 404);
       }
     }
-    const slot = this.shownSlot(id, (s) => !!s.chat) ?? this.shownSlot(id);
     const recipe = await loadRecipe(p.path).catch(() => null);
     const members = recipe?.team ? recipe.team.members.map((m) => ({ name: m.name, cli: m.cli, roles: m.roles })) : null;
-    return { conversations: list, current, members, pending: slot?.chat ? { ...slot.chat, stopping: slot.stopping } : null, error: slot?.error ?? null };
+    // What each office's chat is busy with, by office id. A conversation doesn't record its office, so
+    // the office it is working in right now is the one whose pending message belongs to it.
+    const pre = this.slotKey(id, "");
+    const byOffice: Record<string, NonNullable<Slot["chat"]> & { stopping: boolean }> = {};
+    const slotOf = new Map<string, Slot>();
+    for (const k of this.keysOf(id)) {
+      const s = this.running.get(k)!;
+      slotOf.set(k.slice(pre.length), s);
+      if (s.chat && this.busy.has(k)) byOffice[k.slice(pre.length)] = { ...s.chat, stopping: s.stopping };
+    }
+    let slot: Slot | undefined;
+    if (recipe?.offices.length) {
+      // With offices: the office this conversation is waiting on, else the main office.
+      const mine = pick ? Object.keys(byOffice).find((o) => byOffice[o]!.conversation === pick) : undefined;
+      slot = slotOf.get(mine ?? mainOffice(recipe).id);
+    } else {
+      slot = this.shownSlot(id, (s) => !!s.chat) ?? this.shownSlot(id);
+    }
+    return {
+      conversations: list,
+      current,
+      members,
+      pending: slot?.chat ? { ...slot.chat, stopping: slot.stopping } : null,
+      pendingByOffice: byOffice,
+      error: slot?.error ?? null,
+    };
   }
 
   /** Send one chat message. Answers once the router has picked who handles it; the reply lands in the conversation. */
