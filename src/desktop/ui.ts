@@ -214,6 +214,9 @@ export const APP_PAGE = String.raw`<!doctype html>
   #toolsbtn:hover { color: var(--ink); }
   .modal { position: fixed; inset: 0; background: rgba(4, 9, 12, .72); display: flex; align-items: flex-start; justify-content: center; padding: 6vh 16px; z-index: 10; }
   .modal[hidden] { display: none; }
+  #quickadd .sheet { overflow: auto; }
+  #quickadd .rolecard[aria-pressed="true"] { border-color: #8fd0f0; background: #10232e; }
+  #quickadd .qarow { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .sheet { width: min(760px, 100%); max-height: 86vh; display: flex; flex-direction: column; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
   .sheet h2 { flex: 1; margin: 0; font-size: 16px; }
   #findq { width: 100%; }
@@ -575,6 +578,19 @@ export const APP_PAGE = String.raw`<!doctype html>
     <div id="findmsg" class="msg"></div>
   </div>
 </div>
+<div id="quickadd" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="qatitle">
+  <div class="sheet">
+    <div class="row"><h2 id="qatitle">Add a worker</h2><button id="qaclose" type="button" aria-label="Close">Close</button></div>
+    <div class="help">Pick a job. Its skills and instructions are filled in for you.</div>
+    <div id="qajobs" class="rolegrid"></div>
+    <div class="qarow">
+      <label for="qaname">Name</label><input id="qaname" maxlength="40" autocomplete="off" aria-label="Worker name">
+      <label for="qacli">Runs on</label><select id="qacli" aria-label="AI that runs it"></select>
+    </div>
+    <div class="row"><button id="qaadd" class="primary" type="button">Add</button><button id="qacancel" type="button">Cancel</button></div>
+    <div id="qamsg" class="msg"></div>
+  </div>
+</div>
 <script>
 (function () {
   "use strict";
@@ -845,7 +861,16 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (e.origin !== location.origin || e.source !== $("office").contentWindow || !e.data || e.data.type !== "ai-connectors:office-big" || e.data.from) return;
     officeBig(!!e.data.on, false);
   });
-  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && document.body.classList.contains("officebig")) officeBig(false, true); });
+  // The office's + Worker button asks for the quick-add popup.
+  window.addEventListener("message", function (e) {
+    if (e.origin !== location.origin || e.source !== $("office").contentWindow || !e.data || e.data.type !== "ai-connectors:add-worker") return;
+    openQuickAdd();
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape") return;
+    if (!$("quickadd").hidden) closeQuickAdd();
+    else if (document.body.classList.contains("officebig")) officeBig(false, true);
+  });
 
   function show(v) {
     if (v !== "office") officeBig(false, true);
@@ -1910,11 +1935,12 @@ export const APP_PAGE = String.raw`<!doctype html>
     renderTeam(settings.fromAgents);
     say("teammsg", "Filled in from your current agents. Change anything, then save.", true);
   });
-  $("saveteam").addEventListener("click", function () {
-    if (!settings) return;
-    var members = readMembers();
-    var unnamed = members.filter(function (m) { return !m.name; }).length;
-    if (unnamed) return say("teammsg", unnamed === 1 ? "Give the new agent a name first." : "Give every agent a name first.");
+  // The recipe's team object, from members and how they work together.
+  function buildTeam(members, opts) {
+    return { members: members, leadPlanner: opts.leadPlanner || null, mergePlans: opts.mergePlans, maxAtOnce: Number(opts.maxAtOnce) || 4, backups: opts.backups || {} };
+  }
+  // A copy of the saved recipe with that team in it.
+  function recipeWithTeam(members, opts) {
     var r = clone(settings.recipe);
     var had = !!r.team;
     // A member on a provider's model the project doesn't have yet adds that agent under agents.
@@ -1923,10 +1949,82 @@ export const APP_PAGE = String.raw`<!doctype html>
       var a = newAgents().filter(function (x) { return x.id === m.cli; })[0];
       if (a) r.agents[m.cli] = clone(a.entry);
     });
-    r.team = { members: members, leadPlanner: $("leadplanner").value || null, mergePlans: $("mergeplans").value, maxAtOnce: Number($("maxatonce").value) || 4, backups: readBackups() };
+    r.team = buildTeam(members, opts);
     if (!had) r.phases = r.phases.map(function (p) { var q = clone(p); if (q.reviewer === null && q.review === undefined) q.review = false; return q; });
+    return r;
+  }
+  $("saveteam").addEventListener("click", function () {
+    if (!settings) return;
+    var members = readMembers();
+    var unnamed = members.filter(function (m) { return !m.name; }).length;
+    if (unnamed) return say("teammsg", unnamed === 1 ? "Give the new agent a name first." : "Give every agent a name first.");
+    var r = recipeWithTeam(members, { leadPlanner: $("leadplanner").value, mergePlans: $("mergeplans").value, maxAtOnce: $("maxatonce").value, backups: readBackups() });
     if (presetShown && presetIsLean) r.saving = { on: true, runTokens: (r.saving && r.saving.runTokens) || null };
     save(r, "teammsg");
+  });
+  // ---- quick add: the office's + Worker button ----
+  // Members as saved, or, with no team yet, the ones "Start from my current agents" would make.
+  var qa = { members: [], role: null, guess: "" };
+  function quickMembers() {
+    var t = settings.recipe.team;
+    if (t) return clone(t.members);
+    return clone((settings.fromAgents && settings.fromAgents.members) || []);
+  }
+  function quickPickRole(id) {
+    var r = id ? roleById(id) : null, box = $("qaname");
+    qa.role = r;
+    // A name the person typed stays; one the app suggested follows the job.
+    if (r && (!box.value.trim() || box.value === qa.guess)) { qa.guess = freeName(r, qa.members.map(function (m) { return m.name; })); box.value = qa.guess; }
+    Array.prototype.forEach.call($("qajobs").querySelectorAll("[data-role-id]"), function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-role-id") === id ? "true" : "false"); });
+  }
+  function showQuickAdd() {
+    qa.members = quickMembers();
+    var next = nextRoleId(qa.members), sugg = roleById(next);
+    $("qajobs").innerHTML = (sugg ? roleCard(sugg, true) : "") + roles().filter(function (r) { return r.id !== next; }).map(function (r) { return roleCard(r, false); }).join("");
+    $("qacli").innerHTML = agentOptions((settings && settings.onlyAgent) || "claude");
+    qa.guess = ""; $("qaname").value = "";
+    quickPickRole(sugg ? sugg.id : null);
+    say("qamsg", "");
+    $("qaadd").disabled = false;
+    $("quickadd").hidden = false;
+    $("qaname").focus(); $("qaname").select();
+  }
+  function openQuickAdd() {
+    if (!current) return;
+    if (settings) return showQuickAdd();
+    loadSettings().then(function () { if (settings) showQuickAdd(); });
+  }
+  function closeQuickAdd() {
+    $("quickadd").hidden = true;
+    try { $("office").focus(); $("office").contentWindow.focus(); } catch (e) {}
+  }
+  $("qajobs").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-role-id]");
+    if (b) quickPickRole(b.getAttribute("data-role-id"));
+  });
+  $("qaclose").addEventListener("click", closeQuickAdd);
+  $("qacancel").addEventListener("click", closeQuickAdd);
+  $("qaname").addEventListener("keydown", function (e) { if (e.key === "Enter") $("qaadd").click(); });
+  $("qaadd").addEventListener("click", function () {
+    if (!settings) return;
+    var name = $("qaname").value.trim(), r = qa.role;
+    if (!name) return say("qamsg", "Give the new worker a name first.");
+    if (qa.members.some(function (m) { return m.name.toLowerCase() === name.toLowerCase(); })) return say("qamsg", "That name is taken. Pick another.");
+    var m = r
+      ? { name: name, title: r.title, focus: (r.focus || []).slice(), cli: $("qacli").value, model: null, roles: r.roles.slice(),
+          skills: (r.skills || []).filter(function (k) { return k.ticked; }).map(function (k) { return k.name; }), about: r.about, git: !!r.git }
+      : { name: name, title: null, focus: [], cli: $("qacli").value, model: null, roles: [], skills: [], about: null, git: false };
+    // How the team works together stays as saved; the Team page may not be on screen.
+    var t = settings.recipe.team || {};
+    var recipe = recipeWithTeam(qa.members.concat([m]), { leadPlanner: t.leadPlanner, mergePlans: t.mergePlans || "auto", maxAtOnce: t.maxAtOnce || 4, backups: t.backups });
+    $("qaadd").disabled = true;
+    save(recipe, "qamsg").then(function () {
+      if ($("qamsg").classList.contains("good")) {
+        $("quickadd").hidden = true;
+        officeBig(false, false);
+        $("office").src = $("office").src;
+      } else $("qaadd").disabled = false;
+    });
   });
   $("teamoff").addEventListener("click", function () {
     if (!settings || !settings.recipe.team) return;

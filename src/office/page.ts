@@ -487,6 +487,11 @@ ${OFFICE_SCENE}
       showAddPick($("dsAddPick").hidden);
     });
     $("addRoomBtn").addEventListener("click", openAddRoom);
+    // + Worker only makes sense inside the app, which owns the team settings.
+    $("addWorkerBtn").hidden = !inApp;
+    $("addWorkerBtn").addEventListener("click", function () {
+      try { window.parent.postMessage({ type: "ai-connectors:add-worker" }, location.origin); } catch (e) {}
+    });
     syncRoomLimit();
     $("dsAddCancel").addEventListener("click", function () { showAddPick(false); $("dsAddRoom").focus(); });
     $("dsAddPick").addEventListener("click", function (e) {

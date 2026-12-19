@@ -41,4 +41,10 @@ describe("office toolbar", () => {
     expect(body).toContain("maxRooms");
     expect(body).toContain("addRoomBtn");
   });
+
+  it("asks the app to add a worker, and hides + Worker outside the app", () => {
+    const s = lastScript();
+    expect(s).toContain("ai-connectors:add-worker");
+    expect(s).toContain("$(\"addWorkerBtn\").hidden = !inApp");
+  });
 });
