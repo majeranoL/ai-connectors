@@ -84,7 +84,7 @@ function team(opts: { question?: string; reviewFindings?: () => ReturnType<typeo
 async function project(adapters: ReturnType<typeof team>, setup: (dir: string) => void = () => {}) {
   app = await startApp({ configDir: tempDir(), key: "k", adapters: () => adapters });
   const dir = tempGitRepo();
-  await initCommand(dir, {}, () => {});
+  await initCommand(dir, { classic: true }, () => {});
   setup(dir);
   const g = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], { cwd: dir, stdio: "pipe" }).toString().trim();
   g("add", "-A");

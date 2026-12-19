@@ -176,7 +176,7 @@ describe("setting up and checking without Codex", () => {
   it("writes a Claude-only recipe when only Claude Code is on the computer", async () => {
     const repoDir = tempGitRepo();
     const lines: string[] = [];
-    await initCommand(repoDir, { check: { claude: new FakeAgent("claude"), codex: new NoCodex() } }, (l) => lines.push(l));
+    await initCommand(repoDir, { classic: true, check: { claude: new FakeAgent("claude"), codex: new NoCodex() } }, (l) => lines.push(l));
     expect(parseRecipe(readFileSync(join(repoDir, RECIPE_FILE), "utf8")).only).toBe("claude");
     expect(lines.join("\n")).toContain("for Claude only, since Codex isn't on this computer");
   });

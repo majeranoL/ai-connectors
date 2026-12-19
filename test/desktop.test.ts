@@ -68,7 +68,7 @@ async function open(adapters = quickAgents()) {
 
 async function addRepo(setUp = true) {
   const dir = tempGitRepo();
-  if (setUp) await initCommand(dir, {}, () => {});
+  if (setUp) await initCommand(dir, { classic: true }, () => {});
   const r = await call("/api/projects", { method: "POST", body: { path: dir } });
   expect(r.status).toBe(200);
   return { dir, id: json(r).id as string };
@@ -587,10 +587,14 @@ describe("desktop app server", () => {
     expect(json(saved).desks.map((d: { label: string }) => d.label)).toEqual(["Opus coder", "Opus planner", "Astra"]);
     expect(readFileSync(join(dir, "ai-connectors.yaml"), "utf8")).toContain("name: Opus planner");
 
+    // A team with nobody to code can be saved, since agents are added one at a time, but it says so and won't run.
     recipe.team.members = recipe.team.members.slice(1);
-    const bad = await call(`/api/projects/${id}/settings`, { method: "PUT", body: { recipe } });
-    expect(bad.status).toBe(400);
-    expect(json(bad).error).toMatch(/code role/);
+    const partial = await call(`/api/projects/${id}/settings`, { method: "PUT", body: { recipe } });
+    expect(partial.status).toBe(200);
+    expect(json(partial).teamNotes[0]).toMatch(/Nobody in the team writes code yet/);
+    const run = await call(`/api/projects/${id}/runs`, { method: "POST", body: { task: "Add a thing" } });
+    expect(run.status).toBe(400);
+    expect(json(run).error).toMatch(/Add a developer/);
     expect((await call(`/api/projects/${id}/resume`, { method: "POST", body: { pick: 1 } })).status).toBe(400);
   });
 

@@ -8,7 +8,7 @@ import { defaultRecipe, parseRecipe, recipeToYaml, type Recipe } from "../src/co
 import { recipeForRoute } from "../src/core/router.js";
 import { Runner } from "../src/core/runner.js";
 import { RunStore, type RunEvent } from "../src/core/store.js";
-import { describeTeam, phasesForTeam, teamFromAgents, teamNotes } from "../src/core/team.js";
+import { describeTeam, phasesForTeam, teamFromAgents, teamGaps, teamNotes } from "../src/core/team.js";
 import { FakeAgent, ok, review, tempGitRepo, work } from "./helpers.js";
 
 /** One Opus coding, one Opus planning, and Astra on Codex planning at the same time. */
@@ -48,13 +48,17 @@ describe("team in the settings file", () => {
     expect(parseRecipe(recipeToYaml(r)).team).toEqual(r.team);
   });
 
-  it("refuses a team that can't do a step, duplicate names, a bad lead or a model from the other CLI", () => {
+  it("refuses duplicate names, a bad lead or a model from the other CLI, and names a step nobody can do", () => {
     const bad = (change: (doc: any) => void) => {
       const doc = parse(recipeToYaml(teamRecipe()));
       change(doc);
       return () => parseRecipe(stringify(doc));
     };
-    expect(bad((d) => (d.team.members[0].roles = ["review"]))).toThrow(/code/);
+    // Nobody to code is allowed while the team is being built; a run refuses it (teamGaps).
+    expect(bad((d) => (d.team.members[0].roles = ["review"]))).not.toThrow();
+    const gaps = parse(recipeToYaml(teamRecipe()));
+    gaps.team.members[0].roles = ["review"];
+    expect(teamGaps(parseRecipe(stringify(gaps)))).toEqual([expect.stringMatching(/Nobody in the team writes code yet, so the build step can't run/)]);
     expect(bad((d) => (d.team.members[2].name = "opus planner"))).toThrow(/name/i);
     expect(bad((d) => (d.team.leadPlanner = "Opus coder"))).toThrow(/plan/);
     expect(bad((d) => (d.team.members[2].model = "opus"))).toThrow(/cli/);

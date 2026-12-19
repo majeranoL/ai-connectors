@@ -22,7 +22,7 @@ import { agentSettings, type Phase, type Recipe, type TeamRole } from "./recipe.
 import { assignParts } from "./presets.js";
 import { describeEstimate, estimateRun, fitOrder, formatTokens, lean, LEAN, overBudget, spentSoFar, tokensPerStep } from "./saving.js";
 import { AGENT_LABEL, agentsUsed, fallbackOrder, solo } from "./solo.js";
-import { BACKUP_WORDS, deskModelFor, deskName, findDesk, isReviewed, membersFor, pickMember, ROLE_WORDS, roleFor, type TeamDesk } from "./team.js";
+import { BACKUP_WORDS, readyToRun, deskModelFor, deskName, findDesk, isReviewed, membersFor, pickMember, ROLE_WORDS, roleFor, type TeamDesk } from "./team.js";
 import {
   AGENTS,
   jsonSchemaFor,
@@ -143,6 +143,7 @@ export class Runner {
   }
 
   async start(task: string, given: Recipe, extra: { conversation?: string | null } = {}): Promise<RunState> {
+    readyToRun(given);
     const recipe = solo(lean(given));
     const at = this.now();
     const id = makeRunId(task, at);

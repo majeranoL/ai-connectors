@@ -1,4 +1,5 @@
-import { agentInfo, labelOf, toolName } from "../core/agents.js";
+import { agentInfo, labelOf, registerAgents, toolName } from "../core/agents.js";
+import { roleChoices } from "../core/roles.js";
 import { PROVIDER_PRESETS, resolveProvider } from "../core/providers.js";
 import { KeyError, KeyStore } from "../core/keys.js";
 import { createHash } from "node:crypto";
@@ -11,7 +12,7 @@ import { applyQuick, describeEvent, deskList, doctorCommand, initCommand, makeAd
 import { syncAgentFiles } from "../core/agentfiles.js";
 import { Brain, stripFrontmatter } from "../core/brain.js";
 import { CLAUDE_ALIASES, CODEX_SHORT_NAMES, EFFORTS, MODEL_CATALOG } from "../core/models.js";
-import { teamFromAgents, teamNotes } from "../core/team.js";
+import { NO_AGENTS_MESSAGE, readyToRun, teamFromAgents, teamNotes } from "../core/team.js";
 import { findSkills } from "../core/skills.js";
 import { applyProviderOffice, officeProviders, presetFor, providerOffice, softwareTeam, softwareTeamLean } from "../core/presets.js";
 import { agentsUsed, soloNote } from "../core/solo.js";
@@ -20,7 +21,7 @@ import { quickByDefault } from "../core/saving.js";
 import { describeDisagreement } from "../core/memory.js";
 import { FolderError, folderPlaces, listFolder, searchFolders, type FolderEntry, type FolderListing, type FolderPlace } from "../core/folders.js";
 import { findTools, freshWindowsPath, type ToolStatus } from "../core/tools.js";
-import { checkModels, defaultRecipe, loadRecipe, onlyAgent, parseRecipe, Recipe, RECIPE_FILE, RecipeError, recipeToYaml } from "../core/recipe.js";
+import { checkModels, defaultRecipe, hasNoAgents, loadRecipe, onlyAgent, parseRecipe, Recipe, RECIPE_FILE, RecipeError, recipeToYaml } from "../core/recipe.js";
 import { chatTurn, rememberRequest } from "../core/chat.js";
 import { ConversationStore } from "../core/conversation.js";
 import { Runner } from "../core/runner.js";
@@ -209,6 +210,32 @@ export function modelMenus(recipe: Recipe) {
   return { claude: [...CLAUDE_ALIASES], codex: Object.keys(CODEX_SHORT_NAMES), catalog, efforts };
 }
 
+/** An agent a new team member can run on that the project doesn't have yet: a provider's strong or fast model. */
+export interface NewAgentChoice extends AgentChoice {
+  /** The entry added under agents when a member that uses it is saved. */
+  entry: { provider: string; model: string; label: string };
+  /** The provider's key is saved here or set in the environment (or it needs none). */
+  keyReady: boolean;
+}
+
+/**
+ * Agents on the providers from Settings > AI providers and keys that a new member could run on, for
+ * providers whose models run through Claude Code. DeepSeek gives ds-pro and ds-flash, as its whole-office preset does.
+ */
+export function newAgentChoices(recipe: Recipe, keyReady: (env: string | null) => boolean): NewAgentChoice[] {
+  const out: NewAgentChoice[] = [];
+  for (const pid of officeProviders(recipe.providers)) {
+    const p = resolveProvider(pid, recipe.providers)!;
+    const office = providerOffice(pid, [], recipe.providers);
+    registerAgents(office.agents, recipe.providers);
+    for (const [id, entry] of Object.entries(office.agents)) {
+      if (recipe.agents[id]) continue;
+      out.push({ id, label: entry.label, tool: toolName(id), type: "claude", provider: pid, entry, keyReady: keyReady(p.apiKeyEnv ?? null) });
+    }
+  }
+  return out;
+}
+
 /** One provider's key as the app shows it. The key itself never leaves the engine. */
 export interface KeyRow {
   /** The provider's id, like deepseek. */
@@ -277,7 +304,7 @@ export class AppEngine {
 
   async projects(): Promise<
     Array<
-      Project & { exists: boolean; setUp: boolean; isApp: boolean; running: string | null; stopping: boolean; error: string | null; waiting: Waiting | null; tickets: TicketGlance | null }
+      Project & { exists: boolean; setUp: boolean; noAgents: boolean; isApp: boolean; running: string | null; stopping: boolean; error: string | null; waiting: Waiting | null; tickets: TicketGlance | null }
     >
   > {
     return Promise.all(
@@ -286,11 +313,14 @@ export class AppEngine {
         const setUp = exists && existsSync(join(p.path, RECIPE_FILE));
         const running = this.running.get(p.id)?.run ?? null;
         const tickets = setUp ? await this.ticketGlance(p.path) : null;
+        // Set up with no AI agents yet: the office has only the brain, so the app says to add one.
+        const noAgents = setUp && hasNoAgents(await loadRecipe(p.path).catch(() => defaultRecipe()));
         return {
           ...p,
           exists,
           isApp: exists && isAppSource(p.path),
           setUp,
+          noAgents,
           running,
           stopping: !!this.running.get(p.id)?.stopping && this.busy.has(p.id),
           error: this.running.get(p.id)?.error ?? null,
@@ -378,8 +408,18 @@ export class AppEngine {
     const recipe = await loadRecipe(p.path);
     const brain = new Brain(p.path, recipe.brain);
     const skills = safeSkills(p.path, this.opts.home);
+    const keyReady = (env: string | null) => !env || !!process.env[env]?.trim() || this.keys.has(env);
+    const newAgents = newAgentChoices(recipe, keyReady);
+    // Model menus cover the agents a new member could run on too, so a DeepSeek member picks a DeepSeek model.
+    const withNew = { ...recipe, agents: { ...recipe.agents, ...Object.fromEntries(newAgents.map((a) => [a.id, { ...recipe.agents.claude, ...a.entry, model: a.entry.model }])) } } as Recipe;
     return {
       recipe,
+      // No AI agents yet: the office has only the brain until you add one.
+      noAgents: hasNoAgents(recipe),
+      // Jobs a new agent can start from (a front-end developer and so on), with the skills found here.
+      roles: roleChoices(skills),
+      // Agents on your providers a new member can run on; saving a member that uses one adds it under agents.
+      newAgents,
       fromFile: existsSync(join(p.path, RECIPE_FILE)),
       // Where the shared memory is, and whether that folder is already an Obsidian vault.
       brain: { dir: brain.baseDir, vault: brain.vaultDir, obsidian: existsSync(join(brain.vaultDir, ".obsidian")) },
@@ -390,7 +430,7 @@ export class AppEngine {
       skills,
       // Ready-made teams, with the skills found here ticked. Nothing is saved until you press Save.
       presets: { software: presetFor(softwareTeam(skills), onlyAgent(recipe)), softwareLean: presetFor(softwareTeamLean(skills), onlyAgent(recipe)) },
-      models: modelMenus(recipe),
+      models: modelMenus(withNew),
       // Every agent a member or step can run on: Claude, Codex and any the project adds (like ds-pro).
       agentList: agentChoices(recipe),
       // Providers the added agents run on, for "Only DeepSeek" under Which AI does the work.
@@ -690,6 +730,8 @@ export class AppEngine {
       // With token saving, a small task runs as a quick ask unless you ask for the full run.
       const quick = !!opts.quick || (!opts.full && quickByDefault(task, recipe));
       applyQuick(recipe, { quick, by: quick ? opts.by : undefined, review: quick ? opts.review : undefined, here: quick ? opts.here : undefined }, task);
+      // Someone for every step, before the run starts in the background.
+      readyToRun(recipe);
     } catch (err) {
       throw new AppError((err as Error).message);
     }
@@ -998,6 +1040,8 @@ export class AppEngine {
       throw new AppError((err as Error).message);
     }
     // "remember that ..." only writes to the shared memory, so it's done at once, with no run.
+    // It works with only the brain; anything else needs an agent.
+    if (!rememberRequest(text) && hasNoAgents(recipe)) throw new AppError(NO_AGENTS_MESSAGE, 409);
     if (rememberRequest(text)) {
       this.busy.add(id);
       try {
@@ -1155,6 +1199,7 @@ export class AppEngine {
   async createTicket(id: string, raw: unknown): Promise<Ticket> {
     const p = await this.project(id);
     if (!existsSync(join(p.path, RECIPE_FILE))) throw new AppError("Set this project up first, then submit tickets.", 409);
+    if (hasNoAgents(await loadRecipe(p.path).catch(() => defaultRecipe()))) throw new AppError(NO_AGENTS_MESSAGE, 409);
     let input;
     try {
       input = checkTicket(raw);

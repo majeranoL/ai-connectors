@@ -1,7 +1,7 @@
 import { toolName } from "./agents.js";
 import { deskModel, modelLabel } from "./models.js";
 import { agentLabel } from "./prompts.js";
-import { agentSettings, type Phase, type Recipe, type Team, type TeamRole } from "./recipe.js";
+import { agentSettings, hasNoAgents, RecipeError, type Phase, type Recipe, type Team, type TeamRole } from "./recipe.js";
 import type { AgentName, Role } from "./schemas.js";
 
 /** One team member at its desk. worker counts per CLI: the first Claude member is claude#1, the next claude#2. */
@@ -182,11 +182,47 @@ export function describeTeam(team: Team): string[] {
   });
 }
 
+/** What to tell someone who sends a task before the project has any agents. */
+export const NO_AGENTS_MESSAGE =
+  "This project has no AI agents yet, only the shared brain. Add one on the Team page (or with ai-connectors team add --as frontend), give it a name and a job, then send the task again.";
+
+/** Stops a run, a quick ask or a chat message before it starts when there's nobody to do the work. */
+export function needAgents(recipe: { team: Team | null }): void {
+  if (hasNoAgents(recipe)) throw new RecipeError(NO_AGENTS_MESSAGE);
+}
+
+/** The job to suggest for a role nobody has, in the words of the jobs a new agent can take. */
+const JOB_FOR: Record<TeamRole, string> = { plan: "a project manager", code: "a developer", review: "a code reviewer", answer: "a helper" };
+
+/** The Team page's column for each role. */
+const TICK_WORDS: Record<TeamRole, string> = { plan: "Plans", code: "Codes", review: "Reviews", answer: "Answers" };
+
+/** Steps nobody in the team can do yet, one line each. A team being built one agent at a time can have these. */
+export function teamGaps(recipe: Pick<Recipe, "team" | "phases">): string[] {
+  const team = recipe.team;
+  if (!team || !team.members.length) return [];
+  const out: string[] = [];
+  for (const p of recipe.phases) {
+    const role = KIND_ROLE[p.kind];
+    if (team.members.some((m) => m.roles.includes(role))) continue;
+    out.push(`Nobody in the team ${ROLE_WORDS[role]} yet, so the ${p.name} step can't run. Add ${JOB_FOR[role]} on the Team page, or tick ${TICK_WORDS[role]} for someone.`);
+  }
+  return out;
+}
+
+/** Before a run: there are agents, and someone for every step. */
+export function readyToRun(recipe: Pick<Recipe, "team" | "phases">): void {
+  needAgents(recipe);
+  const gaps = teamGaps(recipe);
+  if (gaps.length) throw new RecipeError(gaps.join("\n"));
+}
+
 /** Things worth saying about a team that is valid but may not do what was meant. */
 export function teamNotes(recipe: Recipe): string[] {
   const team = recipe.team;
   if (!team) return [];
-  const notes: string[] = [];
+  if (!team.members.length) return ["No AI agents yet, only the shared brain. Add your first agent and give it a job, like a project manager or a front-end developer."];
+  const notes: string[] = [...teamGaps(recipe)];
   if (!team.members.some((m) => m.roles.includes("review"))) notes.push("Nobody in the team reviews, so steps go unchecked.");
   if (!team.members.some((m) => m.roles.includes("answer"))) notes.push("Nobody in the team answers questions, so the chat asks the first member with usage left.");
   const planners = membersFor(team, "plan").length;
