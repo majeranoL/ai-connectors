@@ -1,6 +1,6 @@
 import type { AgentSettings } from "../core/recipe.js";
 import type { AgentName } from "../core/schemas.js";
-import { providerKey, type Provider } from "../core/providers.js";
+import { keyHint, providerKey, type Provider } from "../core/providers.js";
 import { costFromPrice } from "./custom-api.js";
 import { epochToIso, type LimitReading, type LimitWindow } from "../core/usage.js";
 import { execFileCapture, type Exec } from "./process.js";
@@ -117,7 +117,7 @@ export class ClaudeAdapter implements AgentAdapter {
   async run(req: StepRequest): Promise<StepOutcome> {
     const p = this.provider;
     if (p && p.apiKeyEnv && !providerKey(p, this.env)) {
-      return { kind: "error", message: `${this.label} needs its key in the ${p.apiKeyEnv} environment variable. Set it, then start ai-connectors again.` };
+      return { kind: "error", message: `${this.label} needs its key. ${keyHint(p)}.` };
     }
     const res = await this.exec(this.command, this.buildArgs(req), {
       cwd: req.cwd,
@@ -142,7 +142,7 @@ export class ClaudeAdapter implements AgentAdapter {
     }
     const p = this.provider;
     if (p?.apiKeyEnv && !providerKey(p, this.env)) {
-      return { ok: false, version: res.stdout.trim(), message: `Claude Code is installed, but ${this.label} needs its key in ${p.apiKeyEnv}.` };
+      return { ok: false, version: res.stdout.trim(), message: `Claude Code is installed, but ${this.label} needs its key. ${keyHint(p)}.` };
     }
     return { ok: true, version: p ? `${res.stdout.trim()} on ${p.label}` : res.stdout.trim() };
   }

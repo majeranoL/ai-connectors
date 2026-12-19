@@ -145,6 +145,14 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
             return send(200, await engine.saveSettings(id, (await readJson(req)).recipe));
           case "POST only":
             return send(200, await engine.only(id, (await readJson(req)).only ?? null));
+          case "GET keys":
+            return send(200, await engine.keyList(id));
+          case "PUT keys/*":
+            return send(200, await engine.saveKey(id, decodeURIComponent(extra!), (await readJson(req)).key));
+          case "DELETE keys/*":
+            return send(200, await engine.removeKey(id, decodeURIComponent(extra!)));
+          case "POST office":
+            return send(200, await engine.office(id, (await readJson(req)).provider));
           case "POST setup":
             return send(200, { lines: await engine.setUp(id) });
           case "GET memory":

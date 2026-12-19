@@ -98,7 +98,8 @@ Turn the approval step off in Settings. On the command line, `approvePlan: true`
 - **Office:** chat with Claude and Codex as one assistant, with the 3D office beside the chat so you can watch who is working. Pick who does it (or which team member) and what kind of work it is, or leave both on auto. Each step shows under your message while it works, and Stop pauses it. Older conversations are in the picker, and Resume picks up a message that stopped.
 - **Agents and models:** each side's model, its extra agents (0 to 2) and their models, whether the CLI may use its own subagents, what it does in your own words, and the skills it uses (see Skills below). With a team on, these are set per member on the Team page instead.
 - **Memory:** read and edit the notes both agents share, add a rule or a lesson in one line, search the memory, decisions, runs and conversations, see notes that may disagree, and see who changed what, with an Undo button on each change.
-- **Settings:** the steps of a full run, when to warn and hand over on usage, the test command and the Obsidian vault.
+- **Settings:** your keys for DeepSeek, Kimi, MiMo and other providers (kept on this computer, never in the project; see [Bring your own AI](#bring-your-own-ai-deepseek-kimi-mimo-and-more)), the steps of a full run, when to warn and hand over on usage, the test command and the Obsidian vault.
+- **Team:** the members, their models and jobs, the software team presets, and **Run the whole office on DeepSeek** (or Kimi, or MiMo) to put every member on that provider in one step.
 - **Checks:** whether `claude`, `codex` and git are ready, and a button that tries a real step with each agent.
 - **First run:** on first launch, or from the sidebar, a screen shows whether Claude Code, Codex and Git are on this computer, with the install commands for any that are missing (copy them with one click) and the sign-in step for each. Check again picks up a tool installed while the app is open, without restarting it.
 
@@ -418,7 +419,19 @@ ai-connectors agents only claude    # or: Settings > Which AI does the work > On
 
 ## Bring your own AI: DeepSeek, Kimi, MiMo and more
 
-Claude and Codex aren't the only agents. Add your own under `agents`, on a provider you have a key for. Every agent gets the same jobs: plan, build, review and answer.
+Claude and Codex aren't the only agents. Add your own on a provider you have a key for. Every agent gets the same jobs: plan, build, review and answer.
+
+### In the app, with no terminal
+
+1. **Add your key.** Open **Settings**, then **AI providers and keys**. Paste your DeepSeek key (or Kimi, MiMo, OpenRouter) and press **Save key**. The row then says *Saved on this computer*. The app never shows the key again; paste a new one to replace it, or press **Remove**.
+2. **Set up the team.** On the **Team** page, press **Run the whole office on DeepSeek**, look over what it sets up, and press **Save the DeepSeek office**. The project manager and developers use `deepseek-v4-pro`, the designer, QA and DevOps use `deepseek-flash`, DeepSeek becomes the only AI in the project, and token saving turns on. Kimi and MiMo have the same button.
+3. **Check and run.** **Checks** confirms Claude Code is installed and the key is there. Then send a task from the Office as usual.
+
+The app still needs Claude Code installed, because DeepSeek's models work through it.
+
+**Where the key is kept.** In one file in your home folder, `~/.ai-connectors/keys.json` (`C:\Users\<you>\.ai-connectors\keys.json` on Windows), readable only by you. It is never written into a project, `ai-connectors.yaml`, the shared memory, git or a log, and the app's page never receives it after you save it. The app and the CLI read the same file, so `ai-connectors run` and `doctor` use a saved key too. Only the agent that needs a key gets it, when its step starts. If the provider's environment variable (like `DEEPSEEK_API_KEY`) is set, it wins over a saved key. `AI_CONNECTORS_KEYS_FILE` moves the file, for a portable setup.
+
+### In ai-connectors.yaml and the CLI
 
 ```yaml
 agents:
@@ -430,13 +443,13 @@ usage:
 ```
 
 - **Two ways to run.** A provider with an Anthropic-style address (DeepSeek, Kimi, MiMo, OpenRouter, Ollama) runs through Claude Code, so its models read files, edit, run your tests and use subagents like Claude does. `type: custom-api` uses the provider's plain OpenAI-style API instead: it plans, reviews and answers, but can't edit files, so ai-connectors puts the build's changes in its prompt. A provider with only an OpenAI-style API is always text-only, and the recipe check won't give it build or code jobs.
-- **Keys stay in environment variables.** Each provider reads its key from one, like `DEEPSEEK_API_KEY`, `MOONSHOT_API_KEY`, `MIMO_API_KEY` or `OPENROUTER_API_KEY`. Nothing writes a key to `ai-connectors.yaml`, the brain or the logs, and addresses must be `https://` unless they're on this computer (Ollama).
-- **Any other service.** Add it under `providers` with `baseUrl` (and `anthropicUrl` if it has one), `apiKeyEnv`, and `json: schema`, `object` or `prompt` for how it returns JSON.
+- **Keys.** Save one in the app (above), or set the provider's environment variable, like `DEEPSEEK_API_KEY`, `MOONSHOT_API_KEY`, `MIMO_API_KEY` or `OPENROUTER_API_KEY`. Nothing writes a key to `ai-connectors.yaml`, the brain or the logs, and addresses must be `https://` unless they're on this computer (Ollama).
+- **Any other service.** Add it under `providers` with `baseUrl` (and `anthropicUrl` if it has one), `apiKeyEnv`, and `json: schema`, `object` or `prompt` for how it returns JSON. Once it's in `ai-connectors.yaml`, it gets its own key box in the app too.
 - **Cost.** Plan limits are Claude's and Codex's own. For a provider, set `price` and `budgetUsd`, and the usage tracker counts cost from the tokens each step used.
 - **Chat.** `@ds-pro` asks a particular agent. A change asked of a text-only agent goes to one that can edit files.
-- **The whole office on one provider.** `ai-connectors team preset deepseek` saves the software team on DeepSeek only: the project manager and developers on `deepseek-v4-pro`, the designer, QA and DevOps reviewers on `deepseek-flash`, with token saving on. `kimi` and `mimo` work the same way.
+- **The whole office on one provider.** `ai-connectors team preset deepseek` does what the Team page's button does. `kimi` and `mimo` work the same way.
 
-`ai-connectors doctor` checks each added agent: Claude Code and the key for one that runs through Claude Code, or the provider's model list for a plain API, which costs nothing.
+`ai-connectors doctor` (or **Checks** in the app) checks each added agent: Claude Code and the key for one that runs through Claude Code, or the provider's model list for a plain API, which costs nothing.
 
 ## Tests, QA and deploy
 

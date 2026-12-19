@@ -15,8 +15,8 @@ import { gitRoot, hasCommits } from "../core/git.js";
 import { installSteps } from "../core/tools.js";
 import { findSkills, skillDirs } from "../core/skills.js";
 import { pushBranch, pushStatus } from "../core/gitops.js";
-import { presetFor, providerOffice, softwareTeam, softwareTeamLean } from "../core/presets.js";
-import { PROVIDER_PRESETS, resolveProvider } from "../core/providers.js";
+import { applyProviderOffice, presetFor, softwareTeam, softwareTeamLean } from "../core/presets.js";
+import { PROVIDER_PRESETS } from "../core/providers.js";
 import { describeEstimate, estimateRun, fitOrder, formatTokens, lean, LEAN, parseTokens, quickByDefault, tokensPerStep } from "../core/saving.js";
 import { AGENT_LABEL, agentsUsed, looksSoloDefault, moveMember, soloNote } from "../core/solo.js";
 import { parseOnly, setOnly } from "../core/useonly.js";
@@ -937,23 +937,7 @@ export async function teamCommand(
         );
       }
       if (which !== "software" && which !== "software-lean") {
-        return done((r) => {
-          const office = providerOffice(which, findSkills(repoDir), r.providers);
-          for (const [id, a] of Object.entries(office.agents)) r.agents[id] = { ...agentSettings(r, id), ...a };
-          r.team = office.team;
-          r.phases = phasesForTeam(r.phases);
-          r.only = which;
-          r.usage.fallback = office.fallback;
-          r.saving.on = true;
-          const [pro, flash] = office.fallback;
-          const env = resolveProvider(which, r.providers)?.apiKeyEnv;
-          return [
-            `Saved the software team on ${AGENT_LABEL[pro!]} and ${AGENT_LABEL[flash!]} only, through Claude Code, with token saving on.`,
-            `PM, Frontend and Backend use ${pro} (${office.agents[pro!]!.model}); Designer, QA and DevOps use ${flash} (${office.agents[flash!]!.model}).`,
-            env ? `Claude Code reads the key from ${env}. Set it before a run; ai-connectors never writes it to a file.` : "This provider needs no key.",
-            "Check it with: ai-connectors doctor",
-          ].join("\n");
-        });
+        return done((r) => [...applyProviderOffice(r, which, findSkills(repoDir)).lines, "Check it with: ai-connectors doctor"].join("\n"));
       }
       const leanTeam = which === "software-lean";
       return done((r) => {
