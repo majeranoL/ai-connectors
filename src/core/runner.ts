@@ -142,7 +142,7 @@ export class Runner {
     }
   }
 
-  async start(task: string, given: Recipe, extra: { conversation?: string | null } = {}): Promise<RunState> {
+  async start(task: string, given: Recipe, extra: { conversation?: string | null; office?: string; workDir?: string | null } = {}): Promise<RunState> {
     readyToRun(given);
     const recipe = solo(lean(given));
     const at = this.now();
@@ -172,6 +172,7 @@ export class Runner {
       worktree: null,
       baton: emptyBaton(id, task, at.toISOString()),
       conversation: extra.conversation ?? null,
+      ...(extra.office ? { office: extra.office, workDir: extra.workDir ?? null } : {}),
       budgetStep: recipe.saving?.runTokens ?? null,
     };
     await this.emit(state, { type: "run.started", task });
@@ -223,6 +224,11 @@ export class Runner {
     }
     await this.persist(state);
     return this.advance(state);
+  }
+
+  /** Where this run's agents work: its branch copy, its office folder, or the project itself. */
+  private workDir(state: RunState): string {
+    return state.worktree?.path ?? state.workDir ?? this.opts.repoDir;
   }
 
   private async advance(state: RunState): Promise<RunState> {
@@ -327,7 +333,7 @@ export class Runner {
   private testCommand(state: RunState): string | null {
     if (state.recipe.test) return state.recipe.test;
     if (state.qa?.tests?.command) return state.qa.tests.command;
-    return detectTestCommand(state.worktree?.path ?? this.opts.repoDir);
+    return detectTestCommand(this.workDir(state));
   }
 
   /**
@@ -338,7 +344,7 @@ export class Runner {
   private async qaGate(state: RunState, phase: Phase): Promise<"pass" | "fix" | "stop"> {
     const qa = state.recipe.qa;
     if (!qa || this.stopped) return "pass";
-    const cwd = state.worktree?.path ?? this.opts.repoDir;
+    const cwd = this.workDir(state);
     const at = () => this.now().toISOString();
     const result: QaResult = { tests: null, page: null };
     let failed: Finding | null = null;
@@ -785,7 +791,7 @@ export class Runner {
     }
 
     const isReview = role === "review";
-    const cwd = state.worktree?.path ?? this.opts.repoDir;
+    const cwd = this.workDir(state);
     const shared = { memory: await this.readMemory(state, brain), batonPath: join(this.store.dir(state.id), "baton.md") };
     const stepNo = state.step + 1;
 
@@ -858,7 +864,7 @@ export class Runner {
     }
     if (crew.swap) await this.emit(state, { type: "swap", ...crew.swap });
 
-    const cwd = state.worktree?.path ?? this.opts.repoDir;
+    const cwd = this.workDir(state);
     const shared = { memory: await this.readMemory(state, brain), batonPath: join(this.store.dir(state.id), "baton.md") };
     const stepNo = state.step + 1;
     const focus = phase.kind === "plan" ? PLAN_FOCUS : BUILD_FOCUS;
@@ -1008,7 +1014,7 @@ export class Runner {
         return false;
       }
       seat = crew.desks[0]!;
-      const cwd = state.worktree?.path ?? this.opts.repoDir;
+      const cwd = this.workDir(state);
       const shared = { memory: await this.readMemory(state, brain), batonPath: join(this.store.dir(state.id), "baton.md") };
       const m = await this.mergePlans(state, phase, seat, plans.map((p) => ({ seat: p, report: p.report })), cwd, shared, stepNo);
       report = m.report;

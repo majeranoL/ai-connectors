@@ -1,3 +1,7 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { Runner } from "./runner.js";
+import type { RunState } from "./store.js";
 import { Phase, RecipeError, type Office, type Recipe, type TeamMember } from "./recipe.js";
 
 /** The id of the main office, which a recipe without offices implies. */
@@ -78,4 +82,28 @@ export function officeNotes(recipe: Recipe): string[] {
     else if (!mine.some((m) => m.roles.includes("code"))) notes.push(`Nobody in ${o.name} does the work yet. Give someone the Writes code role.`);
   }
   return notes;
+}
+
+/** The folder a simple office works in, made on first use along with the .gitignore that keeps it out of git. */
+export async function officeDir(repoDir: string, id: string): Promise<string> {
+  const root = join(repoDir, ".ai-connectors", "offices");
+  const dir = join(root, id);
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(root, ".gitignore"), "*\n!.gitignore\n", { flag: "wx" }).catch(() => undefined);
+  return dir;
+}
+
+/** Start a run for one office: its copy of the recipe, and for a simple office its own folder. */
+export async function startInOffice(
+  runner: Runner,
+  repoDir: string,
+  task: string,
+  recipe: Recipe,
+  office?: string | null,
+  extra: { conversation?: string | null } = {},
+): Promise<RunState> {
+  const copy = recipeForOffice(recipe, office);
+  const chosen = office ? findOffice(recipe, office)! : mainOffice(recipe);
+  const workDir = chosen.flow === "simple" ? await officeDir(repoDir, chosen.id) : null;
+  return runner.start(task, copy, { ...extra, office: chosen.id, workDir });
 }
