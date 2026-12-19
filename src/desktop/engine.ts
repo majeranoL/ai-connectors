@@ -23,7 +23,7 @@ import { FolderError, folderPlaces, listFolder, searchFolders, type FolderEntry,
 import { findTools, freshWindowsPath, type ToolStatus } from "../core/tools.js";
 import { checkModels, defaultRecipe, hasNoAgents, loadRecipe, onlyAgent, parseRecipe, Recipe, RECIPE_FILE, RecipeError, recipeToYaml } from "../core/recipe.js";
 import { chatTurn, rememberRequest } from "../core/chat.js";
-import { checkOfficeReady, findOffice, recipeForOffice, requireOffice, startInOffice } from "../core/offices.js";
+import { checkOfficeReady, findOffice, mainOffice, recipeForOffice, requireOffice, startInOffice } from "../core/offices.js";
 import { ConversationStore } from "../core/conversation.js";
 import { Runner } from "../core/runner.js";
 import { AGENTS, type AgentName } from "../core/schemas.js";
@@ -279,10 +279,100 @@ export function keyRows(recipe: Recipe, store: KeyStore, env: NodeJS.ProcessEnv 
   return rows;
 }
 
+/** The office a piece of work runs in. Projects without offices have one: the implied main office. */
+interface OfficeRef {
+  id: string;
+  name: string;
+  /** Whether the project lists offices, so messages can name the office. */
+  hasOffices: boolean;
+  /** Whether it is the project's main (development) office. */
+  main: boolean;
+}
+
 export class AppEngine {
+  /** What each office is busy with, by slotKey. An office's slot stays after its work ends, to show its error. */
   private running = new Map<string, Slot>();
-  /** Projects with a run starting or going. Checked and set in one step, so two clicks can't start two runs. */
-  private busy = new Set<string>();
+  /**
+   * Offices with work starting or going, by slotKey. Checked and set in one step, so two clicks can't
+   * start two runs in one office; offices of one project work at the same time.
+   */
+  private busy = new Map<string, OfficeRef>();
+
+  private slotKey(id: string, office: string): string {
+    return `${id}\u0000${office}`;
+  }
+
+  /** The slot keys of a project's offices that have, or had, a slot. */
+  private keysOf(id: string): string[] {
+    const pre = this.slotKey(id, "");
+    return [...this.running.keys()].filter((k) => k.startsWith(pre));
+  }
+
+  private busyIn(id: string, office: string): boolean {
+    return this.busy.has(this.slotKey(id, office));
+  }
+
+  private anyBusy(id: string): boolean {
+    const pre = this.slotKey(id, "");
+    for (const k of this.busy.keys()) if (k.startsWith(pre)) return true;
+    return false;
+  }
+
+  private mainBusy(id: string): boolean {
+    const pre = this.slotKey(id, "");
+    for (const [k, o] of this.busy) if (o.main && k.startsWith(pre)) return true;
+    return false;
+  }
+
+  /** The slot the project list and the chat show: a busy one first, else whichever is left. Without offices there is only one. */
+  private shownSlot(id: string, want: (s: Slot) => boolean = () => true): Slot | undefined {
+    let rest: Slot | undefined;
+    for (const k of this.keysOf(id)) {
+      const s = this.running.get(k)!;
+      if (!want(s)) continue;
+      if (this.busy.has(k)) return s;
+      rest ??= s;
+    }
+    return rest;
+  }
+
+  /** The office with this id (or the main office), as the slots see it. Throws a RecipeError for an office that isn't there. */
+  private officeIn(recipe: Recipe, given?: string | null): OfficeRef {
+    const main = mainOffice(recipe);
+    const o = given ? requireOffice(recipe, given) : main;
+    return { id: o.id, name: o.name, hasOffices: recipe.offices.length > 0, main: o.id === main.id };
+  }
+
+  /** The project's office with this id, or its main office. */
+  private async officeFor(p: Project, given?: string | null): Promise<OfficeRef> {
+    const recipe = await loadRecipe(p.path).catch(() => defaultRecipe());
+    try {
+      return this.officeIn(recipe, given);
+    } catch (err) {
+      throw new AppError((err as Error).message);
+    }
+  }
+
+  /** The office a saved run works in: the one it started in, or the main office. An office removed since keeps its own slot. */
+  private async officeOfRun(p: Project, state: Pick<RunState, "office">): Promise<OfficeRef> {
+    const recipe = await loadRecipe(p.path).catch(() => defaultRecipe());
+    const main = mainOffice(recipe);
+    const id = state.office ?? main.id;
+    return { id, name: findOffice(recipe, id)?.name ?? id, hasOffices: recipe.offices.length > 0, main: id === main.id };
+  }
+
+  /** "<Office> is already working on a task." when the project has offices; the old wording when it has none. */
+  private busyError(o: OfficeRef, plain: string): AppError {
+    return new AppError(o.hasOffices ? `${o.name} is already working on a task. Wait for it to finish first.` : plain, 409);
+  }
+
+  /** Hold the main office while git work runs on your checkout, so no run starts there meanwhile. */
+  private async holdMain(id: string, p: Project): Promise<() => void> {
+    const main = await this.officeFor(p);
+    const key = this.slotKey(id, main.id);
+    this.busy.set(key, main);
+    return () => this.busy.delete(key);
+  }
 
   constructor(private readonly opts: EngineOptions) {}
 
@@ -314,7 +404,8 @@ export class AppEngine {
       (await this.load()).map(async (p) => {
         const exists = existsSync(p.path);
         const setUp = exists && existsSync(join(p.path, RECIPE_FILE));
-        const running = this.running.get(p.id)?.run ?? null;
+        const slot = this.shownSlot(p.id);
+        const running = slot?.run ?? null;
         const tickets = setUp ? await this.ticketGlance(p.path) : null;
         // Set up with no AI agents yet: the office has only the brain, so the app says to add one.
         const noAgents = setUp && hasNoAgents(await loadRecipe(p.path).catch(() => defaultRecipe()));
@@ -325,9 +416,9 @@ export class AppEngine {
           setUp,
           noAgents,
           running,
-          stopping: !!this.running.get(p.id)?.stopping && this.busy.has(p.id),
-          error: this.running.get(p.id)?.error ?? null,
-          waiting: setUp && !running && !this.busy.has(p.id) && !this.shipping.has(p.id) ? await this.waitingFor(p.path, tickets?.runs) : null,
+          stopping: !!slot?.stopping && this.anyBusy(p.id),
+          error: slot?.error ?? null,
+          waiting: setUp && !running && !this.anyBusy(p.id) && !this.shipping.has(p.id) ? await this.waitingFor(p.path, tickets?.runs) : null,
           tickets: tickets ? { waiting: tickets.waiting, open: tickets.open, latest: tickets.latest } : null,
         };
       }),
@@ -725,10 +816,16 @@ export class AppEngine {
     if (!task) throw new AppError("Say what you want done.");
     if (task.length > MAX_TASK) throw new AppError(`Keep the task under ${MAX_TASK} characters.`);
     const p = await this.project(id);
-    if (this.busy.has(id)) throw new AppError("A task is already running in this project. Wait for it to finish first.", 409);
     let recipe: Recipe;
+    let where: OfficeRef;
     try {
       recipe = await loadRecipe(p.path);
+      where = this.officeIn(recipe, opts.office);
+    } catch (err) {
+      throw new AppError((err as Error).message);
+    }
+    if (this.busyIn(id, where.id)) throw this.busyError(where, "A task is already running in this project. Wait for it to finish first.");
+    try {
       // Plan with only the office's members, and say so now if there is no such office.
       if (opts.office || recipe.offices.length) {
         recipe = recipeForOffice(recipe, opts.office);
@@ -744,7 +841,7 @@ export class AppEngine {
       throw new AppError((err as Error).message);
     }
     this.needTools(recipe);
-    return this.launch(id, (onEvent, signal) => this.begin(new Runner({ repoDir: p.path, home: this.opts.home, adapters: this.adaptersFor(recipe), onEvent, signal }), p.path, task, recipe, opts.office));
+    return this.launch(id, where, (onEvent, signal) => this.begin(new Runner({ repoDir: p.path, home: this.opts.home, adapters: this.adaptersFor(recipe), onEvent, signal }), p.path, task, recipe, opts.office));
   }
 
   /** Start a run: in the office's own copy of the recipe when the project has offices, as before when it has none. */
@@ -755,14 +852,17 @@ export class AppEngine {
   /** Pick up a paused, failed or stopped run. */
   async resume(id: string, run?: string, extraRounds?: number, pick?: number): Promise<{ run: string }> {
     const p = await this.project(id);
-    if (this.busy.has(id)) throw new AppError("A task is already running in this project.", 409);
     const store = new RunStore(p.path);
-    const target = run ?? (await store.list()).find((r) => r.status !== "done")?.id;
+    // A run another office is working on right now isn't one to pick up.
+    const live = new Set(this.keysOf(id).map((k) => this.running.get(k)?.run).filter((r): r is string => !!r));
+    const target = run ?? (await store.list()).find((r) => r.status !== "done" && !live.has(r.id))?.id;
     if (!target) throw new AppError("There's nothing to pick up.");
     const saved = await store.load(target).catch(() => null);
     if (!saved) throw new AppError("That run isn't in this project.", 404);
     if (pick !== undefined && (!saved.plans || pick < 1 || pick > saved.plans.length)) throw new AppError("That plan isn't one of the ones waiting.");
-    return this.launch(id, (onEvent, signal) =>
+    const where = await this.officeOfRun(p, saved);
+    if (this.busyIn(id, where.id)) throw this.busyError(where, "A task is already running in this project.");
+    return this.launch(id, where, (onEvent, signal) =>
       new Runner({ repoDir: p.path, home: this.opts.home, adapters: this.adaptersFor(saved.recipe), onEvent, signal }).resume(target, { extraRounds, pick }),
     );
   }
@@ -775,15 +875,16 @@ export class AppEngine {
     const text = typeof feedback === "string" ? feedback.trim() : "";
     if (text.length > MAX_TASK) throw new AppError(`Keep it under ${MAX_TASK} characters.`);
     const p = await this.project(id);
-    if (this.busy.has(id)) throw new AppError("A task is already running in this project.", 409);
     const saved = await this.loadRun(p, run);
+    const where = await this.officeOfRun(p, saved);
+    if (this.busyIn(id, where.id)) throw this.busyError(where, "A task is already running in this project.");
     if (saved.status !== "paused" || !saved.approval) throw new AppError("That run isn't waiting for a plan to be approved.", 409);
     const conversation = await this.conversationFor(p, run);
     if (conversation) {
       const res = await this.chat(id, text || "Approved. Go ahead and make the changes.", conversation);
       return { run: res.run ?? run, conversation: res.conversation };
     }
-    const res = await this.launch(id, (onEvent, signal) =>
+    const res = await this.launch(id, where, (onEvent, signal) =>
       new Runner({ repoDir: p.path, home: this.opts.home, adapters: this.adaptersFor(saved.recipe), onEvent, signal }).resume(run, text ? { feedback: text } : { approve: true }),
     );
     return { run: res.run, conversation: null };
@@ -808,14 +909,14 @@ export class AppEngine {
    */
   async keep(id: string, run: string): Promise<{ target: string; files: number; message: string; messageBy: string | null; commit: string | null }> {
     const p = await this.project(id);
-    if (this.busy.has(id)) throw new AppError("Wait for the running task to finish first.", 409);
+    if (this.anyBusy(id)) throw new AppError("Wait for the running task to finish first.", 409);
     const saved = await this.loadRun(p, run);
     if (saved.status !== "done" || !saved.worktree) throw new AppError("That run has no finished changes to keep.", 409);
     const fallback = commitSubject(saved.task);
     let message = fallback;
     let messageBy: string | null = null;
     const helper = gitHelperFor(saved.recipe);
-    this.busy.add(id);
+    const release = await this.holdMain(id, p);
     try {
       if (helper) {
         try {
@@ -852,7 +953,7 @@ export class AppEngine {
       );
       return { target: res.target, files: res.files, message, messageBy, commit: res.commit };
     } finally {
-      this.busy.delete(id);
+      release();
     }
   }
 
@@ -868,12 +969,12 @@ export class AppEngine {
    */
   async push(id: string, confirmed: unknown): Promise<{ pushed: number; to: string }> {
     const p = await this.project(id);
-    if (this.busy.has(id)) throw new AppError("Wait for the running task to finish first.", 409);
+    if (this.anyBusy(id)) throw new AppError("Wait for the running task to finish first.", 409);
     const c = (confirmed ?? {}) as { remote?: unknown; branch?: unknown; head?: unknown };
     if (typeof c.remote !== "string" || typeof c.branch !== "string" || typeof c.head !== "string") {
       throw new AppError("Say which remote, branch and commit to push.", 400);
     }
-    this.busy.add(id);
+    const release = await this.holdMain(id, p);
     try {
       const res = await pushBranch(p.path, { remote: c.remote, branch: c.branch, head: c.head });
       const recipe = await loadRecipe(p.path).catch(() => defaultRecipe());
@@ -882,7 +983,7 @@ export class AppEngine {
     } catch (err) {
       throw new AppError((err as Error).message, err instanceof PushError ? 409 : 500);
     } finally {
-      this.busy.delete(id);
+      release();
     }
   }
 
@@ -897,7 +998,7 @@ export class AppEngine {
     confirmed: unknown,
   ): Promise<{ target: string; files: number; message: string; messageBy: string | null; pushed: number | null; to: string | null; pushError: string | null }> {
     const p = await this.project(id);
-    if (this.busy.has(id)) throw new AppError("Wait for the running task to finish first.", 409);
+    if (this.anyBusy(id)) throw new AppError("Wait for the running task to finish first.", 409);
     const c = (confirmed ?? {}) as { remote?: unknown; branch?: unknown; head?: unknown };
     if (typeof c.remote !== "string" || typeof c.branch !== "string" || typeof c.head !== "string") {
       throw new AppError("Say which remote, branch and commit to push.", 400);
@@ -943,12 +1044,12 @@ export class AppEngine {
    */
   async deploy(id: string, confirmed: unknown): Promise<DeployRecord & { summary: string }> {
     const p = await this.project(id);
-    if (this.busy.has(id)) throw new AppError("Wait for the running task to finish first.", 409);
+    if (this.anyBusy(id)) throw new AppError("Wait for the running task to finish first.", 409);
     const c = (confirmed ?? {}) as { command?: unknown; head?: unknown };
     if (typeof c.command !== "string" || !(typeof c.head === "string" || c.head === null)) {
       throw new AppError("Say which command and commit to deploy.", 400);
     }
-    this.busy.add(id);
+    const release = await this.holdMain(id, p);
     try {
       const recipe = await loadRecipe(p.path);
       const res = await runDeploy(p.path, recipe, { command: c.command, head: c.head });
@@ -958,14 +1059,14 @@ export class AppEngine {
     } catch (err) {
       throw new AppError((err as Error).message, err instanceof DeployError ? 409 : 500);
     } finally {
-      this.busy.delete(id);
+      release();
     }
   }
 
   /** Throw away a finished run's changes: delete its worktree and branch. Your own branch is untouched. */
   async discard(id: string, run: string): Promise<{ ok: true }> {
     const p = await this.project(id);
-    if (this.busy.has(id)) throw new AppError("Wait for the running task to finish first.", 409);
+    if (this.anyBusy(id)) throw new AppError("Wait for the running task to finish first.", 409);
     const saved = await this.loadRun(p, run);
     if (!saved.worktree || saved.status === "running") throw new AppError("That run has no changes to throw away.", 409);
     await discardChanges(p.path, saved.worktree);
@@ -1002,12 +1103,18 @@ export class AppEngine {
     return null;
   }
 
-  /** Stop the work going on in a project. It pauses where it was, so it can be picked back up. */
-  stop(id: string): { stopping: true } {
-    const slot = this.running.get(id);
-    if (!slot || !this.busy.has(id)) throw new AppError("Nothing is running in this project.", 409);
-    slot.stopping = true;
-    slot.stop.abort();
+  /**
+   * Stop the work going on in one office, or with no office, in every office of the project. It pauses
+   * where it was, so it can be picked back up. Each office has its own Stop, so the others keep working.
+   */
+  stop(id: string, office?: string | null): { stopping: true } {
+    const keys = (office ? [this.slotKey(id, office)] : this.keysOf(id)).filter((k) => this.busy.has(k) && this.running.has(k));
+    if (!keys.length) throw new AppError("Nothing is running in this project.", 409);
+    for (const k of keys) {
+      const slot = this.running.get(k)!;
+      slot.stopping = true;
+      slot.stop.abort();
+    }
     return { stopping: true };
   }
 
@@ -1025,7 +1132,7 @@ export class AppEngine {
         throw new AppError("That conversation isn't in this project.", 404);
       }
     }
-    const slot = this.running.get(id);
+    const slot = this.shownSlot(id, (s) => !!s.chat) ?? this.shownSlot(id);
     const recipe = await loadRecipe(p.path).catch(() => null);
     const members = recipe?.team ? recipe.team.members.map((m) => ({ name: m.name, cli: m.cli, roles: m.roles })) : null;
     return { conversations: list, current, members, pending: slot?.chat ? { ...slot.chat, stopping: slot.stopping } : null, error: slot?.error ?? null };
@@ -1037,7 +1144,7 @@ export class AppEngine {
     if (!text) throw new AppError("Type a message first.");
     if (text.length > MAX_TASK) throw new AppError(`Keep the message under ${MAX_TASK} characters.`);
     const p = await this.project(id);
-    if (this.busy.has(id)) throw new AppError("I'm still working on the last message in this project.", 409);
+    if (this.anyBusy(id)) throw new AppError("I'm still working on the last message in this project.", 409);
     if (conversation) {
       try {
         await new ConversationStore(p.path).load(conversation);
@@ -1046,28 +1153,30 @@ export class AppEngine {
       }
     }
     let recipe: Recipe;
+    let where: OfficeRef;
     try {
       recipe = await loadRecipe(p.path);
       recipe.approvePlan ??= true;
-      if (office) requireOffice(recipe, office);
+      where = this.officeIn(recipe, office);
     } catch (err) {
       throw new AppError((err as Error).message);
     }
     // "remember that ..." only writes to the shared memory, so it's done at once, with no run.
     // It works with only the brain; anything else needs an agent.
     if (!rememberRequest(text) && hasNoAgents(recipe)) throw new AppError(NO_AGENTS_MESSAGE, 409);
+    const key = this.slotKey(id, where.id);
     if (rememberRequest(text)) {
-      this.busy.add(id);
+      this.busy.set(key, where);
       try {
         const res = await chatTurn(text, { repoDir: p.path, home: this.opts.home, recipe, adapters: this.adaptersFor(recipe), conversation: conversation ?? null });
         return { conversation: res.conversation.id, run: null };
       } finally {
-        this.busy.delete(id);
+        this.busy.delete(key);
       }
     }
     this.needTools(recipe);
     let convId = conversation ?? "";
-    const result = await this.launch(id, (onEvent, signal) =>
+    const result = await this.launch(id, where, (onEvent, signal) =>
       chatTurn(text, {
         repoDir: p.path,
         home: this.opts.home,
@@ -1078,7 +1187,7 @@ export class AppEngine {
         signal,
         onEvent: (e) => {
           onEvent(e);
-          const live = this.running.get(id)?.chat;
+          const live = this.running.get(key)?.chat;
           const line = live ? liveLine(e) : null;
           if (live && line) {
             live.steps.push(line);
@@ -1087,7 +1196,7 @@ export class AppEngine {
         },
         onRoute: ({ conversation: c, route: r }) => {
           convId = c.id;
-          const slot = this.running.get(id);
+          const slot = this.running.get(key);
           if (slot) {
             slot.chat = {
               conversation: c.id,
@@ -1107,18 +1216,21 @@ export class AppEngine {
   }
 
   /**
-   * Run work in the background, one piece of work per project. `go` gets an event handler to pass on
-   * to its Runner, and the promise answers with the run id as soon as the run exists.
+   * Run work in the background, one piece of work per office: offices of one project work at the same
+   * time, each with its own slot and its own Stop. `go` gets an event handler to pass on to its Runner,
+   * and the promise answers with the run id as soon as the run exists.
    */
   private async launch(
     id: string,
+    office: OfficeRef,
     go: (onEvent: (e: RunEvent) => void, signal: AbortSignal) => Promise<unknown>,
     slotExtra: Partial<Slot> = {},
   ): Promise<{ run: string }> {
-    if (this.busy.has(id)) throw new AppError("A task is already running in this project. Wait for it to finish first.", 409);
-    this.busy.add(id);
+    const key = this.slotKey(id, office.id);
+    if (this.busy.has(key)) throw this.busyError(office, "A task is already running in this project. Wait for it to finish first.");
+    this.busy.set(key, office);
     const slot: Slot = { run: null, error: null, chat: null, stop: new AbortController(), stopping: false, ...slotExtra };
-    this.running.set(id, slot);
+    this.running.set(key, slot);
     let gotId!: (run: string) => void;
     const started = new Promise<string>((r) => (gotId = r));
     const done = Promise.resolve()
@@ -1139,17 +1251,17 @@ export class AppEngine {
       .finally(() => {
         slot.run = null;
         slot.chat = null;
-        this.busy.delete(id);
+        this.busy.delete(key);
       });
     const first = await Promise.race([started, done.then(() => null)]);
     if (!first) {
-      this.running.delete(id);
+      if (this.running.get(key) === slot) this.running.delete(key);
       throw new AppError(slot.error ?? "The run stopped before it started.");
     }
-    this.finished.set(id, done);
+    this.finished.set(key, done);
     // Once the run ends, move its ticket on (if it has one) and start the next ticket in line.
     this.flows.set(
-      id,
+      key,
       done.then(() => this.afterRun(id, slot)).catch(() => undefined),
     );
     return { run: first };
@@ -1158,16 +1270,17 @@ export class AppEngine {
   private finished = new Map<string, Promise<void>>();
   private flows = new Map<string, Promise<void>>();
 
-  /** For tests and for quitting: wait until a project's current run ends, and any ticket work it set off. */
+  /** For tests and for quitting: wait until every office's current run in a project ends, and any ticket work they set off. */
   async settle(id: string): Promise<void> {
+    const pre = this.slotKey(id, "");
+    const pending = () => [...this.finished, ...this.flows].filter(([k]) => k.startsWith(pre)).map(([, v]) => v);
     for (;;) {
-      const a = this.finished.get(id);
-      const b = this.flows.get(id);
+      const a = pending();
       const c = this.ticketWrites;
-      await a;
-      await b;
+      await Promise.all(a);
       await c;
-      if (this.finished.get(id) === a && this.flows.get(id) === b && this.ticketWrites === c) return;
+      const b = pending();
+      if (b.length === a.length && b.every((x, i) => x === a[i]) && this.ticketWrites === c) return;
     }
   }
 
@@ -1235,13 +1348,15 @@ export class AppEngine {
     const p = await this.project(id);
     const { store, t } = await this.ticketOf(p, ticket);
     if (t.status !== "needs-info" || !t.run) throw new AppError("That ticket isn't waiting on an answer.", 409);
-    if (this.busy.has(id)) throw new AppError("Another task is running in this project. Answer once it finishes.", 409);
+    if (this.anyBusy(id)) throw new AppError("Another task is running in this project. Answer once it finishes.", 409);
+    const where = await this.loadRun(p, t.run).then((s) => this.officeOfRun(p, s)).catch(() => this.officeFor(p));
     const answers = [...t.answers, text];
     await store.move(t.id, "planning", "You answered; the project manager is planning again.", { answers, questions: [] });
     const feedback = `Answers from the ticket's author:\n${text}\n\nPlan again with these answers. Ask only what is still missing.`;
     try {
       await this.launch(
         id,
+        where,
         (onEvent, signal) => this.runnerFor(p, t.run!, onEvent, signal).then((r) => r.runner.resume(t.run!, { feedback })),
         { ticket: t.id },
       );
@@ -1277,7 +1392,7 @@ export class AppEngine {
     const p = await this.project(id);
     const { store, t } = await this.ticketOf(p, ticket);
     if (t.status === "closed") return t;
-    if (this.busy.has(id) && this.running.get(id)?.ticket === t.id) throw new AppError("The team is working on this ticket. Press Stop first.", 409);
+    if (this.keysOf(id).some((k) => this.busy.has(k) && this.running.get(k)?.ticket === t.id)) throw new AppError("The team is working on this ticket. Press Stop first.", 409);
     if (t.run && !FINISHED.includes(t.status)) {
       const saved = await new RunStore(p.path).load(t.run).catch(() => null);
       if (saved?.worktree && saved.status !== "running" && !saved.changes) await this.discard(id, t.run).catch(() => undefined);
@@ -1308,7 +1423,7 @@ export class AppEngine {
    * on a branch that's about to change.
    */
   private async pumpTickets(id: string): Promise<void> {
-    if (this.busy.has(id) || this.shipping.has(id)) return;
+    if (this.anyBusy(id) || this.shipping.has(id)) return;
     const p = await this.project(id).catch(() => null);
     if (!p || !existsSync(join(p.path, RECIPE_FILE))) return;
     const store = new TicketStore(p.path);
@@ -1320,8 +1435,10 @@ export class AppEngine {
     const t = nextUpAnywhere(all);
     if (!t) return;
     let recipe: Recipe;
+    let where: OfficeRef;
     try {
       recipe = await loadRecipe(p.path);
+      where = this.officeIn(recipe, t.office);
       // Only the ticket's office takes part (and an office that was removed since fails the ticket, below).
       if (t.office || recipe.offices.length) {
         recipe = recipeForOffice(recipe, t.office);
@@ -1340,6 +1457,7 @@ export class AppEngine {
     try {
       const { run } = await this.launch(
         id,
+        where,
         (onEvent, signal) => this.begin(new Runner({ repoDir: p.path, home: this.opts.home, adapters: this.adaptersFor(recipe), onEvent, signal }), p.path, ticketTask(t), recipe, t.office),
         { ticket: t.id },
       );
@@ -1417,13 +1535,13 @@ export class AppEngine {
         return;
       }
       await store.move(t.id, "planned", "The plan is ready; the team starts building.", { questions: [] });
-      await this.launch(id, (onEvent, signal) => this.runnerFor(p, run, onEvent, signal).then((r) => r.runner.resume(run, { approve: true })), { ticket: t.id });
+      await this.launch(id, await this.officeOfRun(p, saved), (onEvent, signal) => this.runnerFor(p, run, onEvent, signal).then((r) => r.runner.resume(run, { approve: true })), { ticket: t.id });
       return;
     }
     if (saved.status === "paused" && saved.plans?.length) {
       const first = saved.plans[0]!;
       await store.move(t.id, "planning", `Plans came back from ${saved.plans.map((x) => x.name).join(" and ")}; the project manager went with ${first.name}'s.`);
-      await this.launch(id, (onEvent, signal) => this.runnerFor(p, run, onEvent, signal).then((r) => r.runner.resume(run, { pick: 1 })), { ticket: t.id });
+      await this.launch(id, await this.officeOfRun(p, saved), (onEvent, signal) => this.runnerFor(p, run, onEvent, signal).then((r) => r.runner.resume(run, { pick: 1 })), { ticket: t.id });
       return;
     }
     if (saved.status === "done" && saved.workDir) {

@@ -231,9 +231,12 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
             if (t[2] === "close") return send(200, await engine.closeTicket(id, t[1]!));
             return send(200, await engine.retryTicket(id, t[1]!));
           }
-          case "POST stop":
+          case "POST stop": {
+            // A body is optional here, as it always was: { office } stops only that office.
+            const b = (req.headers["content-type"] ?? "").startsWith("application/json") ? await readJson(req) : {};
             await engine.project(id);
-            return send(200, engine.stop(id));
+            return send(200, engine.stop(id, typeof b.office === "string" && b.office ? b.office : null));
+          }
         }
       }
       return send(404, { error: "not found" });
