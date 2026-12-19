@@ -3,7 +3,7 @@ import { OFFICE_PAGE } from "../src/office/page.js";
 
 function lastScript(): string {
   const all = [...OFFICE_PAGE.matchAll(/<script>([\s\S]*?)<\/script>/g)];
-  return all[all.length - 1][1];
+  return all[all.length - 1]![1]!;
 }
 
 describe("office toolbar", () => {
@@ -46,5 +46,20 @@ describe("office toolbar", () => {
     const s = lastScript();
     expect(s).toContain("ai-connectors:add-worker");
     expect(s).toContain("$(\"addWorkerBtn\").hidden = !inApp");
+  });
+
+  it("keeps the office hints to one short line", () => {
+    const hintMarkup = OFFICE_PAGE.match(/id="hint">([^<]*)</)![1]!;
+    const dsTipMarkup = OFFICE_PAGE.match(/id="dsTip">([^<]*)</)![1]!;
+    const s = lastScript();
+    const assigned = (id: string) => {
+      const at = s.indexOf('$("' + id + '").textContent =');
+      expect(at).toBeGreaterThan(-1);
+      const stmt = s.slice(at, s.indexOf(";\n", at));
+      return [...stmt.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1]!);
+    };
+    const all = [hintMarkup, dsTipMarkup, ...assigned("hint"), ...assigned("dsTip"), ...assigned("dsRoomTip")];
+    expect(all.length).toBeGreaterThan(5);
+    for (const t of all) expect(t.length, t).toBeLessThanOrEqual(90);
   });
 });

@@ -264,11 +264,10 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
         <h3><span>Design your office</span><button type="button" class="btn x" id="dsClose" aria-label="Done designing">&times;</button></h3>
         <h4>Theme</h4>
         <div class="themes" id="dsThemes"></div>
-        <h4>Room size</h4>
+        <h4 title="A bigger room adds space on the right and at the front, with more desks and windows.">Room size</h4>
         <div class="rooms" id="dsRooms"></div>
         <div class="tip" id="dsRoomTip"></div>
-        <h4>Your rooms</h4>
-        <div class="tip">Add rooms with dividers to split the office. Name each one, say what work happens there and pick who works in it. Agents not in a room work in the main office.</div>
+        <h4 title="Rooms split the office. Name each one, say what work happens there and pick who works in it. Agents not in a room work in the main office.">Your rooms</h4>
         <label class="fld">Main office name <input id="dsMainName" maxlength="40" placeholder="The office"></label>
         <label class="fld">What happens in the main office <textarea id="dsMainAbout" maxlength="200" rows="2" placeholder="In your own words"></textarea></label>
         <div id="dsMainLook" data-room-id="main"></div>
@@ -291,7 +290,7 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
         <div class="kinds" id="dsCorners"></div>
         <h4>Furniture</h4>
         <div class="kinds" id="dsKinds"></div>
-        <div class="tip" id="dsTip">Pick something, then click the floor to put it down. Drag furniture or a desk to move it.</div>
+        <div class="tip" id="dsTip">Pick something, then click the floor. Drag furniture or a desk to move it.</div>
         <div class="picked" id="dsPicked" hidden>
           <b id="dsPickedName"></b>
           <button type="button" class="btn" id="dsTurn">Turn</button>
@@ -315,7 +314,7 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
         <button type="button" class="btn" id="rpExit">Back to now</button>
         <div class="say" id="rpSay" aria-live="polite"></div>
       </div>
-      <div class="hint" id="hint">Drag to turn the room. Shift-drag to move it. Scroll to zoom. Click a desk to see who sits there.</div>
+      <div class="hint" id="hint">Drag to turn, Shift-drag to move, scroll to zoom. Click a desk for details.</div>
     </section>
     <section class="side">
       <div class="card">
@@ -818,8 +817,8 @@ ${OFFICE_SCENE}
     var now = scene.room ? scene.room() : null, names = {};
     window.OfficeScene.rooms.forEach(function (r) { names[r.id] = r; });
     $("dsRoomTip").textContent = d.room === "auto" && now && names[now]
-      ? "Now " + names[now].name.toLowerCase() + ", with room for " + names[now].desks + " desks. It grows when your team needs more desks."
-      : "A bigger room adds space on the right and at the front, with more desks and windows.";
+      ? "Now " + names[now].name.toLowerCase() + ", room for " + names[now].desks + " desks. Grows with your team."
+      : "A bigger room has more desks and windows.";
   }
   function showPicked(info, armed) {
     Array.prototype.forEach.call(document.querySelectorAll("#dsKinds button, #dsCorners button"), function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-kind") === armed ? "true" : "false"); });
@@ -833,7 +832,7 @@ ${OFFICE_SCENE}
     var names = {}; window.OfficeScene.kinds.forEach(function (k) { names[k.id] = k.name; });
     $("dsTip").textContent = armed ? "Click the floor to put down the " + names[armed].toLowerCase() + ". Press Escape to stop." :
       info ? "Drag it to move it, or use the arrow keys. R turns it and Delete " + (info.type === "item" ? "removes it." : "puts the desk back.") :
-      "Pick something, then click the floor to put it down. Drag furniture or a desk to move it.";
+      "Pick something, then click the floor. Drag furniture or a desk to move it.";
   }
   function setDesigning(on) {
     designing = on;
@@ -842,7 +841,7 @@ ${OFFICE_SCENE}
     $("design").hidden = !on;
     $("stage").classList.toggle("designing", on);
     $("designOpen").setAttribute("aria-pressed", on ? "true" : "false");
-    $("hint").textContent = on ? "Designing: click to pick, drag to move. Drag empty floor to turn the room." : "Drag to turn the room. Shift-drag to move it. Scroll to zoom. Click a desk to see who sits there.";
+    $("hint").textContent = on ? "Click to pick, drag to move. Drag empty floor to turn the room." : "Drag to turn, Shift-drag to move, scroll to zoom. Click a desk for details.";
     if (on) { syncDesignPanel(); savedSay(""); }
   }
   loadDesign().then(function (d) {
@@ -1311,12 +1310,12 @@ ${OFFICE_SCENE}
       idle = { agents: idleAgents(r), team: r.team };
       scene.update({ agents: idle.agents, phases: [] });
       if (designing && !$("dsRoomList").contains(document.activeElement)) renderRoomList();
-      if (r.team && !r.team.members.length) $("next").textContent = "No AI agents yet, only the brain. Add one on the Team page, then ask in the chat.";
+      if (r.team && !r.team.members.length) $("next").textContent = "No AI agents yet. Add one on the Team page, then ask in the chat.";
     }).catch(function () {});
     $("task").textContent = "No runs yet"; $("ticket").hidden = true;
     $("phaseTitle").textContent = "Nothing running";
-    $("next").innerHTML = inApp ? "Ask in the chat to start a task. You can design the office while you wait." :
-      "Start a run with <code>ai-connectors run \"your task\"</code>. You can design the office while you wait.";
+    $("next").innerHTML = inApp ? "Ask in the chat to start a task." :
+      "Start a run with <code>ai-connectors run \"your task\"</code>.";
     refreshAccountUsage();
   }
   // Desks before any run: each member (or Claude and Codex with their helpers), and none for an AI the project doesn't use.
