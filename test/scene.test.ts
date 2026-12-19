@@ -116,7 +116,7 @@ describe("office scene", () => {
     expect(d.items[0]!.r).toBe(3);
     expect(Math.abs(d.items[0]!.x)).toBeLessThan(20);
     expect(Object.keys(d.desks).sort()).toEqual(["claude", "codex#2"]);
-    expect(scene.cleanDesign(null)).toEqual({ theme: "classic", classic: true, room: "auto", items: [], desks: {} });
+    expect(scene.cleanDesign(null)).toEqual({ theme: "classic", classic: true, room: "auto", items: [], desks: {}, rooms: [], main: { name: "", about: "" } });
   });
 
   it("moves a desk to the spot you dragged it to", () => {

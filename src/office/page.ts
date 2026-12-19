@@ -191,6 +191,21 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   .design .chk { display: flex; gap: 8px; align-items: center; margin-top: 12px; font-size: 13px; }
   .design .row { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
   .design .saved { font-size: 12px; color: var(--muted); margin-top: 6px; min-height: 1em; }
+  .design .fld { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .design .fld input, .design .fld textarea { font: inherit; font-size: 13px; color: var(--ink); background: #0b151a; border: 1px solid var(--line); border-radius: 7px; padding: 5px 7px; }
+  .design .fld textarea { resize: vertical; min-height: 44px; }
+  .design .oroom { margin-top: 10px; padding: 8px; border: 1px solid var(--line); border-radius: 9px; background: #101c23; }
+  .design .oroom.break { border-color: #7a5a2c; background: #1d1a12; }
+  .design .oroom .top { display: flex; gap: 6px; align-items: center; }
+  .design .oroom .top b { flex: 1; font-size: 13px; }
+  .design .oroom .who { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 6px; font-size: 12px; font-weight: 400; color: var(--ink); }
+  .design .oroom .who label { display: flex; gap: 4px; align-items: center; }
+  .design .oroom .who .elsewhere { color: var(--muted); }
+  .lbl.sign.room { background: rgba(28, 44, 70, .92); }
+  .lbl.sign.room.break { background: rgba(84, 56, 20, .92); color: #ffe6c4; }
+  .lbl.sign.room.break small { color: #f3c98f; }
+  .lbl.agent .brk { margin-top: 3px; font-size: 11px; font-weight: 600; color: #ffd28a; white-space: normal; }
+  .labels.compact .lbl.agent .brk { display: block; }
 </style>
 </head>
 <body>
@@ -230,6 +245,13 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
         <h4>Room size</h4>
         <div class="rooms" id="dsRooms"></div>
         <div class="tip" id="dsRoomTip"></div>
+        <h4>Your rooms</h4>
+        <div class="tip">Add rooms with dividers to split the office. Name each one, say what work happens there and pick who works in it. Agents not in a room work in the main office.</div>
+        <label class="fld">Main office name <input id="dsMainName" maxlength="40" placeholder="The office"></label>
+        <label class="fld">What happens in the main office <textarea id="dsMainAbout" maxlength="200" rows="2" placeholder="In your own words"></textarea></label>
+        <div id="dsRoomList"></div>
+        <div class="row"><button type="button" class="btn" id="dsAddRoom">Add a room</button></div>
+        <div class="tip" id="dsRoomsTip"></div>
         <h4>Rooms and corners</h4>
         <div class="kinds" id="dsCorners"></div>
         <h4>Furniture</h4>
@@ -400,7 +422,7 @@ ${OFFICE_SCENE}
     $("dsRemove").addEventListener("click", function () { scene.remove(); });
     $("dsClassic").addEventListener("change", function (e) { var d = scene.design(); d.classic = e.target.checked; saveDesign(scene.setDesign(d)); });
     $("dsReset").addEventListener("click", function () {
-      if (!window.confirm("Start over with the office as it came? Your theme, room size, furniture and desk spots go back to how they were.")) return;
+      if (!window.confirm("Start over with the office as it came? Your theme, room size, rooms, furniture and desk spots go back to how they were.")) return;
       saveDesign(scene.setDesign({})); syncDesignPanel(); paintStage();
     });
     $("dsThemes").addEventListener("click", function (e) {
@@ -417,6 +439,60 @@ ${OFFICE_SCENE}
     $("dsRooms").addEventListener("click", function (e) {
       var b = e.target.closest("button[data-room]"); if (!b) return;
       var d = scene.design(); d.room = b.getAttribute("data-room"); saveDesign(scene.setDesign(d)); syncDesignPanel();
+    });
+    // Your rooms: names, what happens there, who works there and the break room. Typing saves as you go.
+    function mainField() { var d = scene.design(); d.main = { name: $("dsMainName").value, about: $("dsMainAbout").value }; saveDesign(scene.setDesign(d)); }
+    $("dsMainName").addEventListener("input", mainField);
+    $("dsMainAbout").addEventListener("input", mainField);
+    $("dsAddRoom").addEventListener("click", function () {
+      var d = scene.design();
+      if (d.rooms.length >= window.OfficeScene.maxRooms) return;
+      d.rooms.push({ name: "", about: "", kind: "work", agents: [] });
+      d = scene.setDesign(d); saveDesign(d); renderRoomList(true);
+    });
+    $("dsRoomList").addEventListener("input", function (e) {
+      var box = e.target.closest("[data-room-id]"); if (!box) return;
+      var d = scene.design(), r = d.rooms.filter(function (x) { return x.id === box.getAttribute("data-room-id"); })[0];
+      if (!r) return;
+      var f = e.target.getAttribute("data-f");
+      if (f === "name") r.name = e.target.value;
+      else if (f === "about") r.about = e.target.value;
+      else return;
+      saveDesign(scene.setDesign(d));
+      var title = box.querySelector(".top b"); if (title && f === "name") title.textContent = e.target.value.trim() || "Room " + (d.rooms.indexOf(r) + 1);
+    });
+    $("dsRoomList").addEventListener("change", function (e) {
+      var box = e.target.closest("[data-room-id]"); if (!box) return;
+      var d = scene.design(), id = box.getAttribute("data-room-id"), r = d.rooms.filter(function (x) { return x.id === id; })[0];
+      if (!r) return;
+      var f = e.target.getAttribute("data-f");
+      if (f === "break") {
+        // One break room: making this one the break room makes any other a work room again.
+        d.rooms.forEach(function (x) { if (x.kind === "break") x.kind = "work"; });
+        r.kind = e.target.checked ? "break" : "work";
+        if (r.kind === "break") r.agents = [];
+      } else if (f === "agent") {
+        var who = e.target.value, k = who.toLowerCase();
+        // An agent works in one room: ticking it here takes it out of any other.
+        d.rooms.forEach(function (x) { x.agents = x.agents.filter(function (n) { return n.toLowerCase() !== k; }); });
+        if (e.target.checked) r.agents.push(who);
+      } else return;
+      saveDesign(scene.setDesign(d)); renderRoomList();
+    });
+    $("dsRoomList").addEventListener("click", function (e) {
+      var b = e.target.closest("button[data-act]"); if (!b) return;
+      var box = b.closest("[data-room-id]"), d = scene.design(), id = box.getAttribute("data-room-id"), i = -1;
+      d.rooms.forEach(function (x, j) { if (x.id === id) i = j; });
+      if (i < 0) return;
+      var act = b.getAttribute("data-act");
+      if (act === "remove") {
+        var r = d.rooms[i];
+        if ((r.name || r.about || r.agents.length) && !window.confirm("Take out " + (r.name || "this room") + "? Its agents go back to the main office, and furniture you put in it goes too.")) return;
+        d.rooms.splice(i, 1);
+      } else if (act === "left" && i > 0) d.rooms.splice(i - 1, 0, d.rooms.splice(i, 1)[0]);
+      else if (act === "right" && i < d.rooms.length - 1) d.rooms.splice(i + 1, 0, d.rooms.splice(i, 1)[0]);
+      else return;
+      saveDesign(scene.setDesign(d)); renderRoomList();
     });
     $("expand").addEventListener("click", function () { setBig(!document.body.classList.contains("big")); });
     // A choice in the View menu closes it.
@@ -509,8 +585,49 @@ ${OFFICE_SCENE}
       }).join("");
     syncDesignPanel();
   }
+  // The agents you can put in a room: everyone at a desk in this project, by the name you gave them.
+  function teamNames() {
+    var out = [];
+    if (view && view.agents) Object.keys(view.agents).forEach(function (id) {
+      var st = view.agents[id];
+      if (st && !st.unused && st.name && out.indexOf(st.name) < 0) out.push(st.name);
+    });
+    // In the order of the Team page, when there is a team.
+    var team = view && view.data && view.data.state.recipe.team, order = team ? team.members.map(function (m) { return m.name; }) : [];
+    return out.sort(function (a, b) { var i = order.indexOf(a), j = order.indexOf(b); return (i < 0 ? 999 : i) - (j < 0 ? 999 : j); });
+  }
+  function renderRoomList(focusLast) {
+    var d = scene.design(), names = teamNames(), where = {};
+    d.rooms.forEach(function (r) { r.agents.forEach(function (n) { where[n.toLowerCase()] = r; }); });
+    // Leave a field you are typing in alone.
+    if (document.activeElement !== $("dsMainName")) $("dsMainName").value = d.main.name;
+    if (document.activeElement !== $("dsMainAbout")) $("dsMainAbout").value = d.main.about;
+    $("dsRoomList").innerHTML = d.rooms.map(function (r, i) {
+      var title = r.name || "Room " + (i + 1), who;
+      if (r.kind === "break") who = '<div class="tip">Agents that reach their 5-hour or weekly limit wait here, with a timer that shows when the limit resets.</div>';
+      else if (!names.length) who = '<div class="tip">Add agents on the Team page, then pick who works here.</div>';
+      else who = '<div class="who" role="group" aria-label="Who works in ' + esc(title) + '">' + names.map(function (n) {
+        var at = where[n.toLowerCase()], mine = at && at.id === r.id;
+        return '<label' + (at && !mine ? ' class="elsewhere" title="Works in ' + esc(at.name || "another room") + ' now"' : "") + '><input type="checkbox" data-f="agent" value="' + esc(n) + '"' + (mine ? " checked" : "") + "> " + esc(n) + "</label>";
+      }).join("") + "</div>";
+      return '<div class="oroom' + (r.kind === "break" ? " break" : "") + '" data-room-id="' + esc(r.id) + '">' +
+        '<div class="top"><b>' + esc(title) + "</b>" +
+        '<button type="button" class="btn x" data-act="left" aria-label="Move ' + esc(title) + ' left"' + (i === 0 ? " disabled" : "") + ">&lsaquo;</button>" +
+        '<button type="button" class="btn x" data-act="right" aria-label="Move ' + esc(title) + ' right"' + (i === d.rooms.length - 1 ? " disabled" : "") + ">&rsaquo;</button>" +
+        '<button type="button" class="btn x" data-act="remove" aria-label="Take out ' + esc(title) + '">&times;</button></div>' +
+        '<label class="fld">Room name <input data-f="name" maxlength="40" placeholder="Name it yourself" value="' + esc(r.name) + '"></label>' +
+        '<label class="fld">What work happens here <textarea data-f="about" maxlength="200" rows="2" placeholder="In your own words">' + esc(r.about) + "</textarea></label>" +
+        '<label class="chk"><input type="checkbox" data-f="break"' + (r.kind === "break" ? " checked" : "") + "> Break room for agents at a usage limit</label>" +
+        who + "</div>";
+    }).join("");
+    $("dsAddRoom").disabled = d.rooms.length >= window.OfficeScene.maxRooms;
+    $("dsRoomsTip").textContent = d.rooms.length >= window.OfficeScene.maxRooms ? "That's the most rooms the office holds." :
+      d.rooms.length && !d.rooms.some(function (r) { return r.kind === "break"; }) ? "Tick Break room on one room and agents at a usage limit go there to wait." : "";
+    if (focusLast) { var inputs = $("dsRoomList").querySelectorAll('input[data-f="name"]'); if (inputs.length) inputs[inputs.length - 1].focus(); }
+  }
   function syncDesignPanel() {
     var d = scene.design();
+    renderRoomList();
     Array.prototype.forEach.call($("dsThemes").querySelectorAll("button"), function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-theme") === d.theme ? "true" : "false"); });
     $("dsClassic").checked = d.classic;
     Array.prototype.forEach.call($("dsRooms").querySelectorAll("button"), function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-room") === d.room ? "true" : "false"); });
@@ -619,7 +736,8 @@ ${OFFICE_SCENE}
     var agents = {}, kind = phase ? phase.kind : "build";
     function seatState(a, id) {
       var o = open[seatFor(id)], state = "waiting", doing = id === a ? "Waiting for the baton" : "Waiting to help";
-      if (s.exhausted.indexOf(a) >= 0) { state = "out"; doing = "Out of usage for now"; }
+      var lim = window.OfficeScene.limitOf(a, s.exhausted, data.usage);
+      if (lim) { state = "out"; doing = "Out of usage for now"; }
       else if (o && s.status === "running") { state = "working"; doing = o.merge ? "Merging the plans" : o.part ? "Building " + o.part : "Busy " + roleWord(o.role, kind); }
       else if (s.recipe.team && !teamDesks[id]) { doing = "Not in the team"; }
       else if (s.status === "done") { state = "done"; doing = "Done for this task"; }
@@ -634,7 +752,8 @@ ${OFFICE_SCENE}
       if (s.recipe.team) { model = teamDesks[id] ? teamDesks[id].model : null; role = rolesOf(teamDesks[id], s.recipe.team); own = teamDesks[id] || null; title = own && own.title ? own.title : null; }
       return { name: label(a, w), state: state, doing: doing, say: say, model: prettyModel(a, model), role: role, title: title,
         skills: own && own.skills ? own.skills : [], about: own && own.about ? own.about : null, git: !!(own && own.git), percent: u && u.percent != null ? u.percent : null, level: u ? u.level : "unknown",
-        tool: u && u.tool ? u.tool : toolOf(a, s.recipe), billing: u && u.billing ? u.billing : (a === "claude" || a === "codex" ? "plan" : "api"), usd: u ? u.usd || 0 : 0 };
+        tool: u && u.tool ? u.tool : toolOf(a, s.recipe), billing: u && u.billing ? u.billing : (a === "claude" || a === "codex" ? "plan" : "api"), usd: u ? u.usd || 0 : 0,
+        limit: lim ? { until: lim.until, label: lim.label, tool: (u && u.tool) || toolOf(a, s.recipe) } : null };
     }
     // One desk per team member (or per helper without a team). An AI the project doesn't use keeps an empty desk.
     var used = usedAgents(s.recipe);
@@ -685,6 +804,8 @@ ${OFFICE_SCENE}
     renderAsk(data.waiting);
     renderDesks();
     renderDesk();
+    // A new agent shows up in the room list while you design, unless you are typing in it.
+    if (designing && !$("dsRoomList").contains(document.activeElement)) renderRoomList();
     $("replayOpen").hidden = rp.on || s.status === "running" || events.length < 2;
   }
 
@@ -754,6 +875,12 @@ ${OFFICE_SCENE}
         '<span class="st">' + esc(id === askId ? "Needs you" : (STATE_WORD[st.state] || st.state) + pct) + "</span></li>";
     }).join("");
   }
+  // The room you added that this desk is in, if any.
+  function roomOfDesk(id) {
+    var seat = view && window.OfficeScene.layout(view.agents)[id];
+    if (!seat || !seat.room) return null;
+    return scene.design().rooms.filter(function (r) { return r.id === seat.room; })[0] || null;
+  }
   function openDesk(id) {
     deskId = id && view && view.agents[id] ? id : null;
     renderDesk();
@@ -780,6 +907,9 @@ ${OFFICE_SCENE}
       '<div class="sub">' + esc([st.tool, st.model, usageWords(st)].filter(Boolean).join(" · ")) + "</div>" +
       (deskId === askId && d.waiting ? '<div class="ask">' + esc(d.waiting.text) + "</div>" : "") +
       "<h4>Now</h4><div class=\"now\">" + esc(now) + "</div>";
+    if (st.limit) html += "<h4>Usage limit</h4><div class=\"now\">" + esc(window.OfficeScene.breakText(st.limit)) + "</div>";
+    var where = roomOfDesk(deskId);
+    if (where) html += "<h4>Room</h4><div class=\"now\">" + esc(where.name || "A room you added") + (where.about ? ": " + esc(where.about) : "") + "</div>";
     if (st.title || st.role || st.git) html += "<h4>Job</h4><div class=\"now\">" + esc([st.title, st.role, st.git ? "handles git (writes the commit message when you keep changes)" : null].filter(Boolean).join("; ")) + "</div>";
     if (st.about) html += "<h4>What it does</h4><div class=\"now\">" + esc(st.about) + "</div>";
     html += "<h4>Skills</h4>" + (st.skills && st.skills.length ? '<div class="chips">' + st.skills.map(function (k) { return "<span>" + esc(k) + "</span>"; }).join("") + "</div>" : '<div class="now">None given.</div>');

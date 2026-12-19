@@ -1506,8 +1506,57 @@ export interface OfficeDesign {
   classic: boolean;
   /** "auto" grows the room with the team; otherwise a size the office knows, like "big". */
   room: string;
-  items: { k: string; x: number; z: number; r: number }[];
+  /** A piece placed in a room you added has in: that room's id, and x counted from the room's left divider. */
+  items: { k: string; x: number; z: number; r: number; in?: string }[];
   desks: Record<string, [number, number]>;
+  /** Rooms beside the main office, left to right, named and described by you. At most one is the break room. */
+  rooms: OfficeRoom[];
+  /** Your name for the main office, and what happens there. */
+  main: { name: string; about: string };
+}
+
+export interface OfficeRoom {
+  id: string;
+  name: string;
+  about: string;
+  /** work: agents work here. break: agents at a usage limit wait here. */
+  kind: "work" | "break";
+  /** Who works here, by the names on the Team page. An agent works in one room only. */
+  agents: string[];
+}
+
+/** One line of your own words: no control characters, cut to length. */
+function officeWords(v: unknown, n: number): string {
+  // eslint-disable-next-line no-control-regex
+  return typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n) : "";
+}
+
+/** The office's rooms, cleaned the same way the office page cleans them. */
+export function cleanOfficeRooms(raw: unknown): OfficeRoom[] {
+  const out: OfficeRoom[] = [];
+  const ids = new Set<string>();
+  const taken = new Set<string>();
+  let hasBreak = false;
+  const list = Array.isArray(raw) ? raw.filter((x): x is Record<string, unknown> => !!x && typeof x === "object") : [];
+  for (const r of list.slice(0, 8)) {
+    let id = typeof r.id === "string" && /^r\d{1,4}$/.test(r.id) && !ids.has(r.id) ? r.id : null;
+    for (let n = 1; !id; n++) if (!ids.has(`r${n}`)) id = `r${n}`;
+    ids.add(id);
+    const kind = r.kind === "break" && !hasBreak ? "break" : "work";
+    if (kind === "break") hasBreak = true;
+    const agents: string[] = [];
+    if (kind === "work") {
+      for (const a of Array.isArray(r.agents) ? r.agents.slice(0, 80) : []) {
+        const w = officeWords(a, 60);
+        if (w && !taken.has(w.toLowerCase())) {
+          taken.add(w.toLowerCase());
+          agents.push(w);
+        }
+      }
+    }
+    out.push({ id, name: officeWords(r.name, 40), about: officeWords(r.about, 200), kind, agents });
+  }
+  return out;
 }
 
 const finite = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && Math.abs(v) < 100 ? Math.round(v * 100) / 100 : null);
@@ -1525,13 +1574,22 @@ export function cleanOfficeDesign(raw: unknown): OfficeDesign {
     room: typeof d.room === "string" && /^[a-z]{1,20}$/.test(d.room) ? d.room : "auto",
     items: [],
     desks: {},
+    rooms: cleanOfficeRooms(d.rooms),
+    main: { name: "", about: "" },
   };
+  const main = d.main && typeof d.main === "object" ? (d.main as Record<string, unknown>) : {};
+  out.main = { name: officeWords(main.name, 40), about: officeWords(main.about, 200) };
+  const roomIds = new Set(out.rooms.map((r) => r.id));
   for (const it of Array.isArray(d.items) ? d.items.slice(0, 150) : []) {
     if (!it || typeof it !== "object") continue;
-    const { k, x, z, r } = it as Record<string, unknown>;
+    const { k, x, z, r, in: inRoom } = it as Record<string, unknown>;
     const fx = finite(x), fz = finite(z);
     if (typeof k !== "string" || !/^[a-z]{1,20}$/.test(k) || fx === null || fz === null) continue;
-    out.items.push({ k, x: fx, z: fz, r: ((Math.round(finite(r) ?? 0) % 4) + 4) % 4 });
+    // A piece in a room that's gone goes with it.
+    if (inRoom !== undefined && (typeof inRoom !== "string" || !roomIds.has(inRoom))) continue;
+    const piece: OfficeDesign["items"][number] = { k, x: fx, z: fz, r: ((Math.round(finite(r) ?? 0) % 4) + 4) % 4 };
+    if (typeof inRoom === "string") piece.in = inRoom;
+    out.items.push(piece);
   }
   const desks = d.desks && typeof d.desks === "object" && !Array.isArray(d.desks) ? (d.desks as Record<string, unknown>) : {};
   for (const id of Object.keys(desks).slice(0, 80)) {
