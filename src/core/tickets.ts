@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { MAIN_OFFICE_ID } from "./offices.js";
 import { STATE_DIR } from "./store.js";
 
 /**
@@ -60,6 +61,8 @@ export interface TicketInput {
   acceptance: string[];
   area: string;
   priority: Priority;
+  /** The office the ticket is for; missing means the main office. */
+  office?: string;
 }
 
 export interface TicketEntry {
@@ -118,7 +121,8 @@ export function checkTicket(raw: unknown): TicketInput {
   else if (acceptance.length > MAX_CRITERIA) problems.push(`Keep it to ${MAX_CRITERIA} acceptance criteria or fewer.`);
   if (!priority) problems.push("Pick a priority: low, normal, high or critical.");
   if (problems.length) throw new TicketError(problems.join("\n"));
-  return { title, type: type!, description, acceptance, area, priority: priority! };
+  const office = str(r.office);
+  return { title, type: type!, description, acceptance, area, priority: priority!, ...(office ? { office } : {}) };
 }
 
 /** The task text a ticket's run works from. The PM plans from it and the reviewers check against it. */
@@ -145,12 +149,13 @@ export function ticketTask(t: Ticket): string {
   return lines.join("\n");
 }
 
-/** Which ticket goes next: critical first, then high, normal and low, oldest first within each. */
-export function nextUp(tickets: Ticket[]): Ticket | null {
+/** Which ticket goes next in an office (the main one by default): critical first, then high, normal and low, oldest first within each. */
+export function nextUp(tickets: Ticket[], office?: string | null): Ticket | null {
+  const want = office ?? MAIN_OFFICE_ID;
   const order = (p: Priority) => PRIORITIES.indexOf(p);
   return (
     tickets
-      .filter((t) => t.status === "new")
+      .filter((t) => t.status === "new" && (t.office ?? MAIN_OFFICE_ID) === want)
       .sort((a, b) => order(b.priority) - order(a.priority) || a.createdAt.localeCompare(b.createdAt))[0] ?? null
   );
 }

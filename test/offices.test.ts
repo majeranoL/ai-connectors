@@ -3,6 +3,9 @@ import { defaultRecipe, parseRecipe, recipeToYaml } from "../src/core/recipe.js"
 import { findOffice, listOffices, mainOffice, MAIN_OFFICE_ID, officeNotes, officeOfMember, recipeForOffice } from "../src/core/offices.js";
 import { readyToRun, teamNotes } from "../src/core/team.js";
 import { stringify } from "yaml";
+import { chatTurn } from "../src/core/chat.js";
+import { checkTicket, nextUp, type Ticket } from "../src/core/tickets.js";
+import { FakeAgent, tempGitRepo } from "./helpers.js";
 
 const dev = { id: "dev", name: "Development", flow: "development" };
 const social = { id: "social", name: "Social media", purpose: "Posts for us" };
@@ -131,5 +134,50 @@ describe("recipeForOffice", () => {
     const r = two([member("Rex", { roles: ["review"] })]);
     expect(() => readyToRun(recipeForOffice(r, "social"))).toThrow("Nobody in Social media does the work yet.");
     expect(() => readyToRun(recipeForOffice(two(), "social"))).not.toThrow();
+  });
+});
+
+describe("tickets and chat know their office", () => {
+  const ticket = (id: string, priority: Ticket["priority"], office?: string): Ticket =>
+    ({ id, priority, status: "new", createdAt: "2026-01-01T00:00:00Z", ...(office ? { office } : {}) }) as Ticket;
+
+  it("picks the next ticket within one office, old tickets counting as the main office", () => {
+    const list = [ticket("T-1", "critical", "social"), ticket("T-2", "normal"), ticket("T-3", "low", "dev")];
+    expect(nextUp(list, "dev")!.id).toBe("T-2");
+    expect(nextUp(list)!.id).toBe("T-2");
+    expect(nextUp(list, "social")!.id).toBe("T-1");
+    expect(nextUp(list, "other")).toBeNull();
+  });
+
+  it("keeps the office on a checked ticket", () => {
+    const raw = { title: "T", type: "chore", description: "one two three four five six seven eight", acceptance: ["x"], priority: "low" };
+    expect(checkTicket({ ...raw, office: "social" }).office).toBe("social");
+    expect("office" in checkTicket(raw)).toBe(false);
+  });
+
+  it("routes a question to the office's own doer", async () => {
+    const r = parse({
+      offices: [dev, social],
+      team: { members: [member("Frontend", { roles: ["code", "answer"] }), { office: "social", ...member("Mia") }] },
+    });
+    const pick = async (office?: string) => {
+      let name: string | null | undefined;
+      const stop = new Error("stop");
+      await chatTurn("How does it work?", {
+        repoDir: tempGitRepo(),
+        recipe: r,
+        adapters: { claude: new FakeAgent("claude"), codex: new FakeAgent("codex") },
+        office,
+        onRoute: (i) => {
+          name = i.route.name;
+          throw stop;
+        },
+      }).catch((e) => {
+        if (e !== stop) throw e;
+      });
+      return name;
+    };
+    expect(await pick("social")).toBe("Mia");
+    expect(await pick()).toBe("Frontend");
   });
 });

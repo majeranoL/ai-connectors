@@ -5,6 +5,7 @@ import { syncAgentFiles } from "./agentfiles.js";
 import { Brain } from "./brain.js";
 import { stripSource } from "./memory.js";
 import { ConversationStore, renderContext, writeConversationNote, type Conversation, type Turn } from "./conversation.js";
+import { findOffice, officeDir, recipeForOffice } from "./offices.js";
 import type { Recipe } from "./recipe.js";
 import { recipeForRoute, route, type Route } from "./router.js";
 import { needAgents } from "./team.js";
@@ -25,6 +26,8 @@ export interface ChatOptions {
   onRoute?: (info: { conversation: Conversation; route: Route }) => void;
   /** Stops the work: the agents' programs end and the run pauses, so "go on" picks it up. */
   signal?: AbortSignal;
+  /** Send the message to this office: only its members take part. Leave out for the main office. */
+  office?: string | null;
   now?: () => Date;
   /** Where to look for the person's own skills. Defaults to the home folder. */
   home?: string;
@@ -189,6 +192,8 @@ export async function chatTurn(message: string, opts: ChatOptions): Promise<Chat
 
   // "remember that ..." works with only the brain; everything else needs an agent to do it.
   needAgents(opts.recipe);
+  // With offices, the message is routed among that office's members only.
+  const teamRecipe = opts.office || opts.recipe.offices.length ? recipeForOffice(opts.recipe, opts.office) : opts.recipe;
   const limits = await new UsageStore(join(opts.repoDir, STATE_DIR)).load();
   // "go on" after a reply that didn't finish picks that run back up.
   const last = [...conversation.turns].reverse().find((t) => t.from === "ai");
@@ -206,7 +211,7 @@ export async function chatTurn(message: string, opts: ChatOptions): Promise<Chat
         text,
         reason: answer ? (answer.approve ? "you approved the plan" : "redoing the plan with your changes") : "picking up where it stopped",
       }
-    : route(text, opts.recipe, { limits, now: now() });
+    : route(text, teamRecipe, { limits, now: now() });
   if (!r.text) throw new Error("Say what you'd like after the @name or /command.");
 
   // The agent sees the conversation before this message; the message itself is the task.
@@ -228,7 +233,16 @@ export async function chatTurn(message: string, opts: ChatOptions): Promise<Chat
       opts.onEvent?.(e);
     },
   });
-  const state = resuming ? await runner.resume(last!.run!, answer ?? {}) : await runner.start(r.text, recipeForRoute(opts.recipe, r), { conversation: context });
+  const office = opts.office ? findOffice(opts.recipe, opts.office) : null;
+  const simple = office?.flow === "simple";
+  // A simple office works in its own folder, with no branch of its own.
+  const routed = async () => {
+    const copy = recipeForRoute(teamRecipe, r);
+    if (simple) copy.phases = copy.phases.map((p) => ({ ...p, worktree: false }));
+    return copy;
+  };
+  const where = async () => (office ? { office: office.id, workDir: simple ? await officeDir(opts.repoDir, office.id) : null } : {});
+  const state = resuming ? await runner.resume(last!.run!, answer ?? {}) : await runner.start(r.text, await routed(), { conversation: context, ...(await where()) });
 
   // If a limit moved the work mid-way, credit whoever actually wrote the answer.
   const authors = events.filter((e) => e.type === "step.finished" && e.role !== "review") as Array<Extract<RunEvent, { type: "step.finished" }>>;
