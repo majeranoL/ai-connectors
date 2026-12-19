@@ -154,15 +154,13 @@ function byUrgency(list: Ticket[]): Ticket | null {
   return list.sort((a, b) => order(b.priority) - order(a.priority) || a.createdAt.localeCompare(b.createdAt))[0] ?? null;
 }
 
-/** Which ticket goes next in an office (the main one by default): critical first, then high, normal and low, oldest first within each. */
-export function nextUp(tickets: Ticket[], office?: string | null): Ticket | null {
-  const want = office ?? MAIN_OFFICE_ID;
-  return byUrgency(tickets.filter((t) => t.status === "new" && (t.office ?? MAIN_OFFICE_ID) === want));
-}
-
-/** Which ticket goes next when one task runs at a time and any office's ticket may take the turn. */
-export function nextUpAnywhere(tickets: Ticket[]): Ticket | null {
-  return byUrgency(tickets.filter((t) => t.status === "new"));
+/**
+ * Which ticket goes next in an office (the main one by default): critical first, then high, normal and
+ * low, oldest first within each. A ticket without an office belongs to the main office, `mainId`.
+ */
+export function nextUp(tickets: Ticket[], office?: string | null, mainId: string = MAIN_OFFICE_ID): Ticket | null {
+  const want = office ?? mainId;
+  return byUrgency(tickets.filter((t) => t.status === "new" && (t.office ?? mainId) === want));
 }
 
 function ticketsDir(repoDir: string): string {
@@ -212,11 +210,10 @@ export class TicketStore {
   async create(input: TicketInput, now = new Date()): Promise<Ticket> {
     await this.ready();
     const all = await this.list();
-    const id = `T-${(all.length ? Math.max(...all.map((t) => num(t.id))) : 0) + 1}`;
     const at = now.toISOString();
     const t: Ticket = {
       ...input,
-      id,
+      id: "",
       status: "new",
       run: null,
       questions: [],
@@ -226,8 +223,16 @@ export class TicketStore {
       createdAt: at,
       updatedAt: at,
     };
-    await this.save(t);
-    return t;
+    // The file is made only if it isn't there yet, so tickets submitted at the same time get their own ids.
+    for (let n = (all.length ? Math.max(...all.map((x) => num(x.id))) : 0) + 1; ; n++) {
+      t.id = `T-${n}`;
+      try {
+        await writeFile(join(this.dir, `${t.id}.json`), JSON.stringify(t, null, 2), { flag: "wx" });
+        return t;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+      }
+    }
   }
 
   async save(t: Ticket): Promise<void> {
