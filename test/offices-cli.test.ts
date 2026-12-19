@@ -1,9 +1,12 @@
+import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { chatCommand, initCommand, officesCommand, runCommand, teamCommand } from "../src/cli/commands.js";
+import { RunStore } from "../src/core/store.js";
 import { loadRecipe } from "../src/core/recipe.js";
-import { FakeAgent, tempGitRepo } from "./helpers.js";
+import { FakeAgent, ok, review, tempGitRepo, work } from "./helpers.js";
 
 async function project() {
   const dir = tempGitRepo();
@@ -62,5 +65,46 @@ describe("offices command", () => {
     await expect(runCommand(dir, "x", { office: "nope", adapters }, () => {})).rejects.toThrow(msg);
     await expect(chatCommand(dir, "hello", { office: "nope", adapters }, () => {})).rejects.toThrow(msg);
     expect(adapters.claude.calls).toHaveLength(0);
+  });
+
+  it("keeps --max-rounds for a simple office, and leaves a no-office quick ask to the main office's members", async () => {
+    const dir = await withSocial();
+    await teamCommand(dir, "add", ["Mia"], { as: "fullstack", cli: "codex", office: "social" }, () => {});
+    // Social is the only office with someone who codes.
+    for (const n of ["Claude", "Codex"]) await teamCommand(dir, "remove", [n], {}, () => {});
+    const codex = new FakeAgent("codex");
+    const claude = new FakeAgent("claude");
+    await expect(runCommand(dir, "Fix the typo", { quick: true, adapters: { claude, codex } }, () => {})).rejects.toThrow();
+    expect(codex.calls).toHaveLength(0);
+  });
+
+  it("applies --max-rounds to a simple office's steps", async () => {
+    const dir = await withSocial();
+    const claude = new FakeAgent("claude");
+    for (let i = 0; i < 6; i++) claude.then((req) => ("findings" in ((req.schema.properties as object) ?? {}) ? ok(review()) : ok(work({ plan: "1. Post" }))));
+    await teamCommand(dir, "add", ["Mia"], { as: "fullstack", cli: "claude", office: "social" }, () => {});
+    const state = await runCommand(dir, "Write a post", { office: "social", maxRounds: 3, adapters: { claude, codex: new FakeAgent("codex") } }, () => {});
+    expect(state.recipe.phases.every((p) => p.maxRounds === 3)).toBe(true);
+    expect((await new RunStore(dir).load(state.id)).office).toBe("social");
+  });
+});
+
+describe("--in and --office on the command line", () => {
+  const cli = fileURLToPath(new URL("../dist/cli/index.js", import.meta.url));
+  it("sends work to an office with --in, and fails with the list when it is unknown", async () => {
+    const dir = await withSocial();
+    const res = spawnSync(process.execPath, [cli, "run", "--in", "nope", "x"], { cwd: dir, encoding: "utf8" });
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain("No office called nope. Offices: dev, social.");
+    const chat = spawnSync(process.execPath, [cli, "chat", "--in", "nope"], { cwd: dir, encoding: "utf8", input: "hello\nexit\n" });
+    expect(chat.status).toBe(1);
+    expect(chat.stderr.match(/No office called/g)).toHaveLength(1);
+  });
+
+  it("still treats --office on run and ask as the switch that opens the view", () => {
+    const help = execFileSync(process.execPath, [cli, "run", "--help"], { encoding: "utf8" });
+    expect(help).toMatch(/--office\s+Open the AI Office view/);
+    expect(help).toMatch(/--in <office>/);
+    expect(execFileSync(process.execPath, [cli, "ask", "--help"], { encoding: "utf8" })).toMatch(/--office\s+Open the AI Office view/);
   });
 });

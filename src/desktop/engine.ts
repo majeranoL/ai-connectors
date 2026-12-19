@@ -23,7 +23,7 @@ import { FolderError, folderPlaces, listFolder, searchFolders, type FolderEntry,
 import { findTools, freshWindowsPath, type ToolStatus } from "../core/tools.js";
 import { checkModels, defaultRecipe, hasNoAgents, loadRecipe, onlyAgent, parseRecipe, Recipe, RECIPE_FILE, RecipeError, recipeToYaml } from "../core/recipe.js";
 import { chatTurn, rememberRequest } from "../core/chat.js";
-import { recipeForOffice, requireOffice, startInOffice } from "../core/offices.js";
+import { findOffice, recipeForOffice, requireOffice, startInOffice } from "../core/offices.js";
 import { ConversationStore } from "../core/conversation.js";
 import { Runner } from "../core/runner.js";
 import { AGENTS, type AgentName } from "../core/schemas.js";
@@ -730,7 +730,7 @@ export class AppEngine {
     try {
       recipe = await loadRecipe(p.path);
       // Plan with only the office's members, and say so now if there is no such office.
-      if (opts.office) recipe = recipeForOffice(recipe, opts.office);
+      if (opts.office || recipe.offices.length) recipe = recipeForOffice(recipe, opts.office);
       recipe.approvePlan ??= true;
       // With token saving, a small task runs as a quick ask unless you ask for the full run.
       const quick = !!opts.quick || (!opts.full && quickByDefault(task, recipe));
@@ -1320,7 +1320,7 @@ export class AppEngine {
     try {
       recipe = await loadRecipe(p.path);
       // Only the ticket's office takes part (and an office that was removed since fails the ticket, below).
-      if (t.office) recipe = recipeForOffice(recipe, t.office);
+      if (t.office || recipe.offices.length) recipe = recipeForOffice(recipe, t.office);
       // The PM always plans first, and the run stops after the plan so questions can come back.
       recipe.approvePlan = true;
       applyQuick(recipe, { quick: false }, ticketTask(t));
@@ -1417,6 +1417,13 @@ export class AppEngine {
       const first = saved.plans[0]!;
       await store.move(t.id, "planning", `Plans came back from ${saved.plans.map((x) => x.name).join(" and ")}; the project manager went with ${first.name}'s.`);
       await this.launch(id, (onEvent, signal) => this.runnerFor(p, run, onEvent, signal).then((r) => r.runner.resume(run, { pick: 1 })), { ticket: t.id });
+      return;
+    }
+    if (saved.status === "done" && saved.workDir) {
+      // A simple office works in its own folder: there are no changes to keep, push or deploy.
+      const full = await loadRecipe(p.path).catch(() => defaultRecipe());
+      const name = (saved.office && findOffice(full, saved.office)?.name) || saved.office || "the office";
+      await store.move(t.id, "shipped", `Done in the ${name} office; nothing to keep.`);
       return;
     }
     if (saved.status === "done") {

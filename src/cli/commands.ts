@@ -376,7 +376,7 @@ export async function runCommand(cwd: string, task: string, opts: RunCommandOpti
   // Check the office first, then plan with only its members, so a quick ask picks from them.
   if (opts.office) requireOffice(recipe, opts.office);
   needAgents(recipe);
-  if (opts.office) recipe = recipeForOffice(recipe, opts.office);
+  if (opts.office || recipe.offices.length) recipe = recipeForOffice(recipe, opts.office);
   if (opts.maxRounds) for (const p of recipe.phases) p.maxRounds = opts.maxRounds;
   if (opts.swap === false) recipe.swapOnLimit = false;
   if (opts.lean) recipe.saving.on = true;
@@ -855,6 +855,11 @@ async function editTeam(repoDir: string, change: (r: Recipe) => string): Promise
   checkModels(checked, "that change");
   await writeFile(join(repoDir, RECIPE_FILE), recipeToYaml(checked));
   return said;
+}
+
+/** Stop with the list of offices when there is no office with this id. */
+export async function needOffice(cwd: string, id: string): Promise<void> {
+  requireOffice(await loadRecipe(await repoDirFor(cwd)), id);
 }
 
 /** `ai-connectors offices`: the departments of the company, each with its own members. */

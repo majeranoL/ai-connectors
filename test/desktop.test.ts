@@ -762,6 +762,34 @@ describe("desktop app server", () => {
         expect(r.office).toBe("social");
         expect(r.worktree).toBeNull();
       }
+      // Nothing to keep: the ticket finishes at once, so the queue moves on.
+      const t = (await app!.engine.tickets(id)).tickets.find((x) => x.id === json(made).id)!;
+      expect(t.status).toBe("shipped");
+      expect(t.history.at(-1)!.note).toBe("Done in the Social media office; nothing to keep.");
+      expect(await app!.engine.projects().then((l) => l.find((p) => p.id === id)!.tickets!.waiting)).toBe(0);
+    });
+
+    it("starts a dev ticket queued behind a social ticket", async () => {
+      const { dir, id } = await withSocial();
+      const body = { title: "Weekly post", type: "feature", description: "Write the weekly post for our social accounts so followers hear from us.", acceptance: ["It is written"], priority: "normal" };
+      await call(`/api/projects/${id}/tickets`, { method: "POST", body: { ...body, office: "social" } });
+      const dev = await call(`/api/projects/${id}/tickets`, { method: "POST", body: { ...body, title: "Fix it" } });
+      expect(dev.status).toBe(200);
+      await app!.engine.settle(id);
+      const all = (await app!.engine.tickets(id)).tickets;
+      expect(all.find((x) => x.title === "Weekly post")!.status).toBe("shipped");
+      expect(all.find((x) => x.title === "Fix it")!.status).not.toBe("new");
+      const offices = (await new RunStore(dir).list()).map((r) => r.office);
+      expect(offices).toContain("dev");
+    });
+
+    it("refuses a quick ask with no office when only another office has someone who codes", async () => {
+      const { dir, id, agents } = await withSocial();
+      for (const n of ["Claude", "Codex"]) await teamCommand(dir, "remove", [n], {}, () => {});
+      const run = await call(`/api/projects/${id}/runs`, { method: "POST", body: { task: "Fix the typo", quick: true } });
+      expect(run.status).toBe(400);
+      expect(run.body).toMatch(/no AI agents|code/i);
+      expect(agents.claude.calls).toHaveLength(0);
     });
 
     it("sends a chat message to the office it names", async () => {

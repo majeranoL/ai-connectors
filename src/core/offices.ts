@@ -106,8 +106,11 @@ export async function startInOffice(
   office?: string | null,
   extra: { conversation?: string | null } = {},
 ): Promise<RunState> {
-  const copy = recipeForOffice(recipe, office);
-  const chosen = office ? findOffice(recipe, office)! : mainOffice(recipe);
+  // A copy already narrowed to this office (and maybe planned on since) is used as it is.
+  const made = officeOfCopy(recipe);
+  const narrowed = !!made && (!office || office === made.id);
+  const copy = narrowed ? recipe : recipeForOffice(recipe, office);
+  const chosen = narrowed ? made! : office ? findOffice(recipe, office)! : mainOffice(recipe);
   const workDir = chosen.flow === "simple" ? await officeDir(repoDir, chosen.id) : null;
   return runner.start(task, copy, { ...extra, office: chosen.id, workDir });
 }
