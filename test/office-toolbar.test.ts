@@ -1,0 +1,69 @@
+import { describe, expect, it } from "vitest";
+import { OFFICE_PAGE } from "../src/office/page.js";
+
+function lastScript(): string {
+  const all = [...OFFICE_PAGE.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+  return all[all.length - 1]![1]!;
+}
+
+describe("office toolbar", () => {
+  it("shows + Room and + Worker beside View in the toolbar", () => {
+    const start = OFFICE_PAGE.indexOf('class="controls"');
+    const end = OFFICE_PAGE.indexOf('id="expand"');
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const bar = OFFICE_PAGE.slice(start, end);
+    expect(bar).toContain('id="addRoomBtn"');
+    expect(bar).toContain('id="addWorkerBtn"');
+    expect(bar.indexOf('id="addRoomBtn"')).toBeLessThan(bar.indexOf('id="viewmenu"'));
+  });
+
+  it("calls the expand button Full screen", () => {
+    expect(OFFICE_PAGE).toContain(">Full screen</button>");
+    expect(OFFICE_PAGE).toContain('"Exit full screen"');
+    const btn = OFFICE_PAGE.match(/<button[^>]*id="expand"[^>]*>[^<]*<\/button>/)![0];
+    expect(btn).not.toContain("Expand");
+    const setBig = OFFICE_PAGE.slice(OFFICE_PAGE.indexOf("function setBig"), OFFICE_PAGE.indexOf("function setBig") + 700);
+    expect(setBig).not.toContain("Expand");
+    expect(setBig).not.toContain("Shrink");
+    expect(OFFICE_PAGE).not.toContain('"Shrink"');
+  });
+
+  it("serves a page whose script parses", () => {
+    expect(() => new Function(lastScript())).not.toThrow();
+  });
+
+  it("disables + Room at the room limit", () => {
+    const s = lastScript();
+    const at = s.indexOf("function syncRoomLimit");
+    expect(at).toBeGreaterThan(-1);
+    const body = s.slice(at, at + 600);
+    expect(body).toContain("maxRooms");
+    expect(body).toContain("addRoomBtn");
+  });
+
+  it("asks the app to add a worker, and hides + Worker outside the app", () => {
+    const s = lastScript();
+    expect(s).toContain("ai-connectors:add-worker");
+    expect(s).toContain("$(\"addWorkerBtn\").hidden = !inApp");
+  });
+
+  it("keeps the office hints to one short line", () => {
+    const hintMarkup = OFFICE_PAGE.match(/id="hint">([^<]*)</)![1]!;
+    const dsTipMarkup = OFFICE_PAGE.match(/id="dsTip">([^<]*)</)![1]!;
+    const s = lastScript();
+    const assigned = (id: string) => {
+      const at = s.indexOf('$("' + id + '").textContent =');
+      expect(at).toBeGreaterThan(-1);
+      const stmt = s.slice(at, s.indexOf(";\n", at));
+      return [...stmt.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1]!);
+    };
+    const all = [hintMarkup, dsTipMarkup, ...assigned("hint"), ...assigned("dsTip"), ...assigned("dsRoomTip")];
+    expect(all.length).toBeGreaterThan(5);
+    for (const t of all) expect(t.length, t).toBeLessThanOrEqual(90);
+  });
+
+  it("points the empty-office line at + Worker inside the app", () => {
+    expect(lastScript()).toContain("No AI agents yet. Press + Worker, then ask in the chat.");
+  });
+});

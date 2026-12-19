@@ -601,6 +601,42 @@ describe("desktop app server", () => {
     expect((await call(`/api/projects/${id}/resume`, { method: "POST", body: { pick: 1 } })).status).toBe(400);
   });
 
+  it("has a quick-add popup that saves through the team settings", () => {
+    expect(APP_PAGE).toContain('id="quickadd"');
+    expect(APP_PAGE).toContain("ai-connectors:add-worker");
+    const script = /<script>([\s\S]*)<\/script>/.exec(APP_PAGE)![1]!;
+    expect(() => new Function(script)).not.toThrow();
+    const at = APP_PAGE.indexOf("function quickMembers");
+    expect(at).toBeGreaterThan(-1);
+    const src = APP_PAGE.slice(at, at + 6000);
+    expect(src).toContain("function openQuickAdd");
+    expect(src).toContain("That name is taken");
+    expect(src).toContain("fromAgents");
+    expect(src).toContain("settings.recipe.team || settings.fromAgents");
+    expect(src).toContain("function (ok)");
+    expect(src).not.toContain('classList.contains("good")');
+    expect(src).toContain("closeQuickAdd();");
+    expect(APP_PAGE).toContain("function buildTeam(");
+  });
+
+  it("adds one member to an existing team with one settings save", async () => {
+    await open();
+    const { id } = await addRepo();
+    const s = json(await call(`/api/projects/${id}/settings`));
+    const recipe = s.recipe;
+    const members = [
+      { name: "Opus coder", cli: "claude", model: "opus", roles: ["code"] },
+      { name: "Opus planner", cli: "claude", model: "opus", roles: ["plan", "review"] },
+      { name: "Astra", cli: "codex", model: "astra", roles: ["plan", "review"] },
+    ];
+    recipe.team = { members, leadPlanner: null, mergePlans: "auto", maxAtOnce: 4, backups: {} };
+    expect((await call(`/api/projects/${id}/settings`, { method: "PUT", body: { recipe } })).status).toBe(200);
+    recipe.team = { ...recipe.team, members: [...members, { name: "Nova", cli: "claude", model: null, roles: ["review"] }] };
+    const saved = await call(`/api/projects/${id}/settings`, { method: "PUT", body: { recipe } });
+    expect(saved.status).toBe(200);
+    expect(json(saved).desks.map((d: { label: string }) => d.label)).toEqual(["Opus coder", "Opus planner", "Astra", "Nova"]);
+  });
+
   it("shows each step live in the chat, stops on Stop, and saves 'remember that' at once", async () => {
     let started!: () => void;
     const working = new Promise<void>((r) => (started = r));
