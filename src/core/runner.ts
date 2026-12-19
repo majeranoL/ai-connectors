@@ -438,6 +438,7 @@ export class Runner {
       state.recipe.agents[agent],
       usageSettings(state.recipe),
       this.now(),
+      state.recipe.providers,
     );
   }
 

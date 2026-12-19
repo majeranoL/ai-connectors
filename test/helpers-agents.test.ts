@@ -93,7 +93,9 @@ describe("helper agents in a run", () => {
     expect(state.workerCost?.["claude#2"]?.usd).toBeCloseTo(0.02);
     expect(state.workerCost?.["claude#1"]?.usd).toBeCloseTo(0.05);
     expect(state.cost.claude.usd).toBeCloseTo(0.07);
-    expect(describeRun(state)).toContain("Claude 2 1 step, $0.02");
+    // Claude here is on its plan, so the desks show steps and tokens, not Claude Code's dollar estimate.
+    expect(describeRun(state)).toContain("Claude 2 1 step, 0 tokens");
+    expect(describeRun(state)).not.toContain("$0.02");
   });
 
   it("keeps going when a helper fails, with the lead's review alone", async () => {

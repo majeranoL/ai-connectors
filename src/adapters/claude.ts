@@ -175,6 +175,8 @@ interface RateLimitInfo {
 
 interface ClaudeMessage extends ClaudeResult {
   rate_limit_info?: RateLimitInfo;
+  /** On the init message: where the API key came from, or "none" for a claude.ai sign-in (or a cloud provider). */
+  apiKeySource?: string;
   message?: { content?: Array<{ type?: string; name?: string }> };
 }
 
@@ -188,12 +190,25 @@ export function countClaudeSubagents(messages: ClaudeMessage[]): number {
   return n;
 }
 
-/** Fold Claude Code's rate_limit_event messages into one reading (newest value per window wins). */
+/**
+ * The init message's apiKeySource values that mean Claude Code pays per token with an API key:
+ * ANTHROPIC_API_KEY, an apiKeyHelper command, or a key stored by a Claude Console login.
+ * "none" means it signed in another way, usually a claude.ai plan.
+ */
+const API_KEY_SOURCES = new Set(["ANTHROPIC_API_KEY", "apiKeyHelper", "/login managed key"]);
+
+/**
+ * Fold Claude Code's rate_limit_event messages into one reading (newest value per window wins).
+ * The init message says whether it runs on an API key, which has no plan limits; then the reading
+ * says so, with no windows. With neither, there's nothing to read.
+ */
 export function readClaudeLimits(messages: ClaudeMessage[], at = new Date()): LimitReading | undefined {
   const windows = new Map<string, LimitWindow>();
   let warning = false;
   let seen = false;
+  let apiKey = false;
   for (const m of messages) {
+    if (m.type === "system" && m.subtype === "init" && typeof m.apiKeySource === "string" && API_KEY_SOURCES.has(m.apiKeySource)) apiKey = true;
     if (m.type !== "rate_limit_event" || !m.rate_limit_info) continue;
     seen = true;
     const info = m.rate_limit_info;
@@ -209,8 +224,9 @@ export function readClaudeLimits(messages: ClaudeMessage[], at = new Date()): Li
     if (info.status === "allowed_warning" && used === undefined) warning = true;
     if (used !== undefined) windows.set(name, { name, usedPercent: used, resetsAt, windowMinutes: null });
   }
-  if (!seen) return undefined;
-  return { at: at.toISOString(), windows: [...windows.values()], ...(warning ? { warning } : {}) };
+  if (seen) return { at: at.toISOString(), windows: [...windows.values()], billing: "plan", ...(warning ? { warning } : {}) };
+  if (apiKey) return { at: at.toISOString(), windows: [], billing: "api" };
+  return undefined;
 }
 
 function tokensOf(r: ClaudeResult): number | undefined {

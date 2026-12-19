@@ -130,7 +130,7 @@ ai-connectors app        # or open the same screens in your browser
 | `ai-connectors run "<task>"` | Runs the recipe. `--max-rounds <n>` caps review rounds, `--no-swap` pauses instead of swapping on limits, `--office` opens the office view. `--claude-model`/`--codex-model` and the helper flags pick models and helpers for this run. `--lean` saves tokens for this run, `--budget 300k` stops it before it passes 300,000 tokens, and `--full` runs the whole plan even when token saving would make it a quick ask. |
 | `ai-connectors saving [on\|off\|budget <tokens>]` | Token saving for small plans like Claude Pro, and a token budget per run. With no action it shows what it does and what a full run and a quick ask will likely use. See Saving tokens. |
 | `ai-connectors agents [list\|add\|remove\|model\|git\|only]` | Lists each desk and its model, adds or removes a helper (`add claude --model haiku`), sets a desk's model (`model "codex 2" luna`), picks who writes commit messages (`git claude`, or `none`), or uses one AI only (`only claude`, `only codex`, or `only both`). |
-| `ai-connectors status [run]` | Lists runs, or shows one: phase, round, steps, cost per desk or team member, usage, open findings, branch. |
+| `ai-connectors status [run]` | Lists runs, or shows one: phase, round, steps, usage per member (a share of the plan, or cost for members on a paid API key), open findings, branch. |
 | `ai-connectors resume [run]` | Continues a paused, failed or stopped run. `--extra-rounds <n>` gives a stopped run more review rounds; `--pick <n>` chooses one of the plans a team wrote; `--budget <tokens>` (or `none`) gives a run that stopped on its budget a new one. |
 | `ai-connectors usage` | Shows how much of Claude's and Codex's plan limits are used, as a percentage, with when each window resets. |
 | `ai-connectors app [--port <n>]` | Opens the app's screens in your browser (port 4318 by default). |
@@ -445,7 +445,7 @@ usage:
 - **Two ways to run.** A provider with an Anthropic-style address (DeepSeek, Kimi, MiMo, OpenRouter, Ollama) runs through Claude Code, so its models read files, edit, run your tests and use subagents like Claude does. `type: custom-api` uses the provider's plain OpenAI-style API instead: it plans, reviews and answers, but can't edit files, so ai-connectors puts the build's changes in its prompt. A provider with only an OpenAI-style API is always text-only, and the recipe check won't give it build or code jobs.
 - **Keys.** Save one in the app (above), or set the provider's environment variable, like `DEEPSEEK_API_KEY`, `MOONSHOT_API_KEY`, `MIMO_API_KEY` or `OPENROUTER_API_KEY`. Nothing writes a key to `ai-connectors.yaml`, the brain or the logs, and addresses must be `https://` unless they're on this computer (Ollama).
 - **Any other service.** Add it under `providers` with `baseUrl` (and `anthropicUrl` if it has one), `apiKeyEnv`, and `json: schema`, `object` or `prompt` for how it returns JSON. Once it's in `ai-connectors.yaml`, it gets its own key box in the app too.
-- **Cost.** Plan limits are Claude's and Codex's own. For a provider, set `price` and `budgetUsd`, and the usage tracker counts cost from the tokens each step used.
+- **Cost.** Plan limits are Claude's and Codex's own. For a provider, set `price` and `budgetUsd`, and the usage tracker counts cost from the tokens each step used. Cost is the only usage these members show, since a paid key has no plan limit; `status` and the office list it per member by name.
 - **Chat.** `@ds-pro` asks a particular agent. A change asked of a text-only agent goes to one that can edit files.
 - **The whole office on one provider.** `ai-connectors team preset deepseek` does what the Team page's button does. `kimi` and `mimo` work the same way.
 
@@ -512,6 +512,12 @@ Where the number comes from, in this order:
 1. **Your plan's real limits, from the agent's own CLI.** Claude Code reports them in `rate_limit_event` messages for claude.ai subscriptions (the 5-hour and weekly windows). Codex writes them to its session log (`~/.codex/sessions/…/rollout-*.jsonl`, or under `$CODEX_HOME`) for ChatGPT plans; ai-connectors reads only the rate-limit numbers from the log of the session it just ran. The highest live window is the headline number.
 2. **A budget you set.** If a CLI reports no plan limits (for example when it runs on an API key), set `budgetTokens` or `budgetUsd` for that agent and the percentage is measured against your budget for the run. It is labelled as your budget, not your plan.
 3. **Nothing.** With neither, it shows tokens used and no percentage, rather than a made-up one.
+
+**Plan or paid key.** ai-connectors is built to run on the subscriptions you already have, so usage is shown as a share of your plan, not as money. Cost is shown only for members on a paid API key:
+
+- **Claude and Codex on your own sign-in** count as a plan. The dollar figure Claude Code prints is an estimate at API prices, which a Pro or Max plan doesn't pay, so it isn't shown for them. If Claude Code's start-up message says it runs on an API key (`apiKeySource` is `ANTHROPIC_API_KEY`, `apiKeyHelper` or a Console login's key), or Codex's rate limits say `plan_type: api`, that agent is shown by cost instead. When Codex names the plan (`plus`, `pro` and so on), the office shows it, like "ChatGPT Plus".
+- **Members on a provider** (DeepSeek, Kimi, MiMo, OpenRouter and the like) pay per token, so they show what the run cost them, from the `price` you set. A provider on this computer, like Ollama, costs nothing.
+- Before a project's first run, the office still shows each plan's last reading from `usage.json`, since plan limits belong to the account.
 
 What it does with the number:
 

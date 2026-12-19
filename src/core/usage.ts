@@ -1,7 +1,8 @@
-import { AGENT_LABEL } from "./agents.js";
+import { AGENT_LABEL, labelOf, registerAgents, toolName } from "./agents.js";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { resolveProvider, type ProviderSettings } from "./providers.js";
 import { UsageSettings, type AgentSettings, type Recipe } from "./recipe.js";
 import type { AgentName, PerAgent } from "./schemas.js";
 import { agentsUsed } from "./solo.js";
@@ -27,14 +28,37 @@ export interface LimitReading {
   windows: LimitWindow[];
   /** The CLI warned that the account is close to a limit but gave no number. */
   warning?: boolean;
+  /**
+   * How the CLI said this account is paid for, when it said: plan (a claude.ai or ChatGPT
+   * subscription, with limits) or api (an API key, paid per token). Missing when it didn't say.
+   */
+  billing?: "plan" | "api";
+  /** The plan's name, when the CLI gave it, such as "ChatGPT Plus". */
+  plan?: string | null;
 }
 
-export type UsageBasis = "plan" | "budget" | "none";
+/**
+ * How a member is paid for. plan: a subscription the CLI signs in with (Claude Pro or Max, a ChatGPT
+ * plan), so usage is a share of the plan's limits. api: a paid API key, so it costs money per token.
+ * local: a model on this computer, which costs nothing.
+ */
+export type Billing = "plan" | "api" | "local";
+
+/** plan: the plan's real limit. budget: your own cap. cost: an API member with no cap, shown by what it cost. none: no number. */
+export type UsageBasis = "plan" | "budget" | "cost" | "none";
 export type UsageLevel = "ok" | "warn" | "high" | "unknown";
 
 /** What the CLI, the office and the swap logic show for one agent. */
 export interface UsageView {
   agent: AgentName;
+  /** The member's name, like "Claude" or "DeepSeek (ds-pro)". */
+  name: string;
+  /** What runs it, like "Claude Code", "Codex" or "Claude Code on DeepSeek". */
+  tool: string;
+  /** How it's paid for. Cost is only worth showing for api. */
+  billing: Billing;
+  /** The plan's name, when the CLI gave it. */
+  plan: string | null;
   /** Percentage used, or null when nothing honest can be shown. */
   percent: number | null;
   /** plan: the account's real limit from the CLI. budget: your own cap from the recipe. none: no percentage. */
@@ -101,6 +125,20 @@ function round1(n: number): number {
   return Math.round(n * 10) / 10;
 }
 
+/**
+ * How a member is paid for. An agent on a provider pays per token (nothing for one on this computer).
+ * Claude and Codex on their own sign-in are taken to be on a plan, which is what this app is built
+ * around, unless the CLI itself said it runs on an API key.
+ */
+export function billingOf(
+  settings: Partial<Pick<AgentSettings, "provider">> | undefined,
+  reading: LimitReading | undefined,
+  providers: Record<string, ProviderSettings> = {},
+): Billing {
+  if (settings?.provider) return resolveProvider(settings.provider, providers)?.local ? "local" : "api";
+  return reading?.billing === "api" ? "api" : "plan";
+}
+
 export function computeUsage(
   agent: AgentName,
   reading: LimitReading | undefined,
@@ -108,16 +146,23 @@ export function computeUsage(
   settings: Partial<AgentSettings> | undefined,
   usage: UsageSettings,
   now = new Date(),
+  providers: Record<string, ProviderSettings> = {},
 ): UsageView {
   const spent = cost ?? { usd: 0, tokens: 0, steps: 0 };
-  const windows = liveWindows(reading, now);
+  const billing = billingOf(settings, reading, providers);
+  // Plan limits belong to the plan; a member on a key or a provider has none.
+  const windows = billing === "plan" ? liveWindows(reading, now) : [];
   const base = {
     agent,
+    name: labelOf(agent),
+    tool: toolName(agent),
+    billing,
+    plan: billing === "plan" ? (reading?.plan ?? null) : null,
     windows,
     tokens: spent.tokens,
     usd: spent.usd,
     steps: spent.steps,
-    checkedAt: reading?.at ?? null,
+    checkedAt: billing === "plan" ? (reading?.at ?? null) : null,
   };
   const levelFor = (p: number): UsageLevel =>
     usage.swapAt !== null && p >= usage.swapAt ? "high" : p >= usage.warnAt ? "warn" : "ok";
@@ -152,14 +197,43 @@ export function computeUsage(
   const biggest = shares.sort((a, b) => b.share - a.share)[0];
   if (biggest) {
     const percent = round1(biggest.share);
+    const warned = billing === "plan" && reading?.warning;
     return {
       ...base,
       percent,
       basis: "budget",
       label: biggest.label,
       resetsAt: null,
-      level: reading?.warning ? (levelFor(percent) === "ok" ? "warn" : levelFor(percent)) : levelFor(percent),
-      note: `${NAME[agent]} hasn't reported its plan limits, so this is against the budget you set, not your plan.`,
+      level: warned ? (levelFor(percent) === "ok" ? "warn" : levelFor(percent)) : levelFor(percent),
+      note:
+        billing === "plan"
+          ? `${NAME[agent]} hasn't reported its plan limits, so this is against the budget you set, not your plan.`
+          : billing === "api"
+            ? "This runs on a paid API key, which has no plan limit, so this is against the budget you set."
+            : null,
+    };
+  }
+
+  if (billing === "api") {
+    return {
+      ...base,
+      percent: null,
+      basis: "cost",
+      label: "paid per token",
+      resetsAt: null,
+      level: "ok",
+      note: null,
+    };
+  }
+  if (billing === "local") {
+    return {
+      ...base,
+      percent: null,
+      basis: "none",
+      label: "runs on this computer",
+      resetsAt: null,
+      level: "ok",
+      note: null,
     };
   }
 
@@ -182,10 +256,11 @@ export function computeUsage(
     label: "no limit data",
     resetsAt: null,
     level: "unknown",
-    note:
-      agent === "claude"
-        ? "Claude Code reports plan limits for claude.ai subscriptions once it has used some of them; API keys don't have them. Set agents.claude.budgetTokens or budgetUsd for a percentage."
-        : "Codex reports plan limits for ChatGPT plans in its session log; none was found yet. Set agents.codex.budgetTokens for a percentage.",
+    note: !reading
+      ? agent === "codex"
+        ? "Codex hasn't reported how much of your ChatGPT plan is used yet. It does after its first step."
+        : `${base.tool} hasn't reported how much of your plan is used yet. It does after its first step on a claude.ai sign-in.`
+      : `The last reading from ${base.tool} is from a window that has reset, so there's no number until its next step.`,
   };
 }
 
@@ -199,8 +274,10 @@ export function usageForRun(
   now = new Date(),
 ): UsageView[] {
   const settings = usageSettings(state.recipe);
+  // A run read back from disk hasn't been through the recipe parser, so name its added agents here.
+  registerAgents(state.recipe.agents, state.recipe.providers);
   return agentsUsed(state.recipe).map((agent) =>
-    computeUsage(agent, state.limits?.[agent], state.cost[agent], state.recipe.agents[agent], settings, now),
+    computeUsage(agent, state.limits?.[agent], state.cost[agent], state.recipe.agents[agent], settings, now, state.recipe.providers),
   );
 }
 
@@ -215,10 +292,13 @@ function timeText(iso: string): string {
 /** One line for the terminal. */
 export function describeUsage(v: UsageView): string {
   const who = NAME[v.agent];
+  // Cost only means something on a paid key; on a plan, the CLI's dollar figure is an estimate nobody pays.
   const spent =
-    v.agent === "claude"
+    v.billing === "api"
       ? `${v.tokens.toLocaleString("en-US")} tokens, $${v.usd.toFixed(2)}`
       : `${v.tokens.toLocaleString("en-US")} tokens`;
+  if (v.basis === "cost") return `${who}: $${v.usd.toFixed(2)} this run on a paid API key (${v.tokens.toLocaleString("en-US")} tokens)`;
+  if (v.billing === "local") return `${who}: runs on this computer, nothing to pay (${spent} this run)`;
   if (v.percent === null) {
     return `${who}: no percentage yet (${spent} this run). ${v.note ?? ""}`.trimEnd();
   }

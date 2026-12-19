@@ -127,6 +127,26 @@ interface CodexWindow {
 interface CodexRateLimits {
   primary?: CodexWindow | null;
   secondary?: CodexWindow | null;
+  /** The account's plan, in newer Codex versions: plus, pro, team, business, enterprise, edu, free, or api for an API key. */
+  plan_type?: string | null;
+}
+
+const PLAN_NAMES: Record<string, string> = {
+  free: "ChatGPT Free",
+  go: "ChatGPT Go",
+  plus: "ChatGPT Plus",
+  pro: "ChatGPT Pro",
+  team: "ChatGPT Business",
+  business: "ChatGPT Business",
+  enterprise: "ChatGPT Enterprise",
+  edu: "ChatGPT Edu",
+};
+
+/** "plus" -> "ChatGPT Plus". An unknown plan keeps its own name; api isn't a plan. */
+export function codexPlanName(planType: string | null | undefined): string | null {
+  if (!planType || planType === "api") return null;
+  const key = planType.toLowerCase();
+  return PLAN_NAMES[key] ?? `ChatGPT ${key.charAt(0).toUpperCase()}${key.slice(1)}`;
 }
 
 interface CodexEvent {
@@ -212,11 +232,15 @@ export function limitsFromEvent(ev: CodexEvent, now = new Date()): LimitReading 
   const rl = ev.rate_limits ?? (ev.payload?.type === "token_count" ? ev.payload.rate_limits : undefined);
   if (!rl) return undefined;
   const at = ev.timestamp && !Number.isNaN(Date.parse(ev.timestamp)) ? new Date(ev.timestamp) : now;
+  const planType = typeof rl.plan_type === "string" ? rl.plan_type.toLowerCase() : null;
+  // An API key pays per token and has no plan limits, whatever windows come with it.
+  if (planType === "api") return { at: at.toISOString(), windows: [], billing: "api" };
   const windows = [toWindow("primary", rl.primary, at.getTime()), toWindow("secondary", rl.secondary, at.getTime())].filter(
     (w): w is LimitWindow => w !== null,
   );
-  if (!windows.length) return undefined;
-  return { at: at.toISOString(), windows };
+  const plan = codexPlanName(planType);
+  if (!windows.length && !plan) return undefined;
+  return { at: at.toISOString(), windows, billing: "plan", ...(plan ? { plan } : {}) };
 }
 
 /** Latest rate-limit reading in a Codex session log (rollout-*.jsonl). */
