@@ -105,3 +105,55 @@ describe("the app's check for missing programs with a DeepSeek office", () => {
     expect(err?.message).toBe("This project uses Claude Code, which isn't on this computer. Install it, then press Check again.");
   });
 });
+
+describe("the app's settings with a DeepSeek office", () => {
+  async function opened() {
+    const repoDir = await deepseekRepo();
+    const engine = new AppEngine({ configDir: tempDir(), adapters: () => ({ claude: new FakeAgent("claude"), codex: new FakeAgent("codex") }) });
+    const p = await engine.addProject(repoDir);
+    return { repoDir, engine, id: p.id };
+  }
+
+  it("lists the DeepSeek agents with what runs them, their models and the provider", async () => {
+    const { engine, id } = await opened();
+    const s = await engine.settings(id);
+    expect(s.agentList.map((a) => a.id)).toEqual(expect.arrayContaining(["claude", "codex", "ds-pro", "ds-flash"]));
+    expect(s.agentList.find((a) => a.id === "ds-pro")).toMatchObject({ tool: "Claude Code on DeepSeek", provider: "deepseek" });
+    expect(s.providers).toEqual([{ id: "deepseek", label: "DeepSeek", tool: "Claude Code" }]);
+    const proModel = s.recipe.agents["ds-pro"]!.model!;
+    expect(s.models.catalog["ds-pro"]!.map((f) => f.latest)).toContain(proModel);
+    expect(s.onlyAgent).toBe("ds-pro");
+  });
+
+  it("saves the team as the Team page reads it, members still on DeepSeek", async () => {
+    const { repoDir, engine, id } = await opened();
+    const before = readFileSync(join(repoDir, "ai-connectors.yaml"), "utf8");
+    const s = await engine.settings(id);
+    const recipe = JSON.parse(JSON.stringify(s.recipe));
+    recipe.team.members[0].title = "Project lead";
+    await engine.saveSettings(id, recipe);
+    const after = await loadRecipe(repoDir);
+    expect(after.team!.members.map((m) => m.cli)).toEqual(s.recipe.team!.members.map((m) => m.cli));
+    expect(after.team!.members[0]!.title).toBe("Project lead");
+    expect(before).not.toBe(readFileSync(join(repoDir, "ai-connectors.yaml"), "utf8"));
+  });
+
+  it("offers the software presets on DeepSeek agents, and they save", async () => {
+    const { engine, id } = await opened();
+    const s = await engine.settings(id);
+    expect(s.presets.software.team.members.every((m) => m.cli === "ds-pro")).toBe(true);
+    const recipe = JSON.parse(JSON.stringify(s.recipe));
+    recipe.team = s.presets.software.team;
+    await expect(engine.saveSettings(id, recipe)).resolves.toBeTruthy();
+  });
+
+  it("switches between only DeepSeek and both from Which AI does the work", async () => {
+    const { engine, id } = await opened();
+    const both = await engine.only(id, null);
+    expect(both.recipe.only).toBeNull();
+    const back = await engine.only(id, "deepseek");
+    expect(back.recipe.only).toBe("deepseek");
+    expect(back.onlyNote).toMatch(/^Only DeepSeek:/);
+    await expect(engine.only(id, "nobody")).rejects.toThrow(/deepseek/);
+  });
+});

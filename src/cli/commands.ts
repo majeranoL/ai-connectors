@@ -957,7 +957,7 @@ export async function teamCommand(
       }
       const leanTeam = which === "software-lean";
       return done((r) => {
-        const preset = presetFor(leanTeam ? softwareTeamLean(findSkills(repoDir)) : softwareTeam(findSkills(repoDir)), r.only);
+        const preset = presetFor(leanTeam ? softwareTeamLean(findSkills(repoDir)) : softwareTeam(findSkills(repoDir)), onlyAgent(r));
         r.team = preset.team;
         r.phases = phasesForTeam(r.phases);
         if (leanTeam) r.saving.on = true;

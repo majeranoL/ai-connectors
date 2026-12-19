@@ -1395,6 +1395,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     });
     return hit;
   }
+  function hasVersions(cli, name) { var f = famOf(cli, name); return !!(f && f.versions.length); }
   function famOf(cli, name) { return catalog(cli).filter(function (f) { return f.name === name; })[0] || null; }
   function versionOptions(cli, fam, ver) {
     var f = famOf(cli, fam);
@@ -1411,7 +1412,7 @@ export const APP_PAGE = String.raw`<!doctype html>
         '<option value=""' + (fam === "" ? " selected" : "") + ">" + esc(defLabel) + "</option>" +
         catalog(cli).map(function (f) { return '<option value="' + esc(f.name) + '"' + (fam === f.name ? " selected" : "") + ">" + esc(f.name) + "</option>"; }).join("") +
         '<option value="other"' + (other ? " selected" : "") + ">Other…</option></select>" +
-      '<select data-k="ver" aria-label="' + esc((label || "Model") + ": version") + '"' + (fam === "" || other ? " hidden" : "") + ">" + (other ? "" : versionOptions(cli, fam, hit.ver)) + "</select>" +
+      '<select data-k="ver" aria-label="' + esc((label || "Model") + ": version") + '"' + (fam === "" || other || !hasVersions(cli, fam) ? " hidden" : "") + ">" + (other ? "" : versionOptions(cli, fam, hit.ver)) + "</select>" +
       '<input data-k="custom" aria-label="' + esc((label || "Model") + ": model name") + '" placeholder="Any model name the CLI takes" value="' + esc(other ? sp.model : "") + '"' + (other ? "" : " hidden") + ">" +
       '<select data-k="eff" aria-label="' + esc((label || "Model") + ": effort") + '"><option value="">Default effort</option>' +
         efforts(cli).map(function (e) { return '<option value="' + e + '"' + (sp.effort === e ? " selected" : "") + ">" + esc(EFFORT_LABEL[e] || e) + "</option>"; }).join("") + "</select>" +
@@ -1432,7 +1433,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (!box || e.target.getAttribute("data-k") !== "fam") return;
     var cli = box.getAttribute("data-cli"), fam = e.target.value, ver = box.querySelector("[data-k=ver]"), custom = box.querySelector("[data-k=custom]");
     ver.innerHTML = fam && fam !== "other" ? versionOptions(cli, fam, "") : "";
-    ver.hidden = !fam || fam === "other";
+    ver.hidden = !fam || fam === "other" || !hasVersions(cli, fam);
     custom.hidden = fam !== "other";
     if (fam === "other") custom.focus();
   });
@@ -1445,6 +1446,14 @@ export const APP_PAGE = String.raw`<!doctype html>
     }).catch(function (err) { say(view === "agents" ? "agentsmsg" : view === "team" ? "teammsg" : "settingsmsg", err.message); });
   }
   var NAMES = { claude: "Claude", codex: "Codex" };
+  // Every agent the project has: Claude, Codex and any it adds (like ds-pro from the DeepSeek office).
+  function agentList() {
+    return (settings && settings.agentList) || [{ id: "claude", label: "Claude", tool: "Claude Code", type: "claude" }, { id: "codex", label: "Codex", tool: "Codex", type: "codex" }];
+  }
+  function agentById(id) { return agentList().filter(function (a) { return a.id === id; })[0] || null; }
+  function nameOf(id) { var a = agentById(id); return a ? a.label : NAMES[id] || id; }
+  // How a member's program reads in its menu: "Claude Code", "Codex", or "DeepSeek Pro (Claude Code on DeepSeek)".
+  function cliLabel(a) { return a.id === "claude" || a.id === "codex" ? a.tool : a.label + " (" + a.tool + ")"; }
   function renderAgents() {
     $("teamon").hidden = !settings.recipe.team;
     $("saveagents").disabled = !!settings.recipe.team;
@@ -1511,7 +1520,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   // ---- settings ----
   function agentSelect(v, nullable) {
     return "<select>" + (nullable ? '<option value=""' + (v ? "" : " selected") + ">No review</option>" : "") +
-      ["claude", "codex"].map(function (a) { return '<option value="' + a + '"' + (v === a ? " selected" : "") + ">" + NAMES[a] + "</option>"; }).join("") + "</select>";
+      agentList().map(function (a) { return '<option value="' + esc(a.id) + '"' + (v === a.id ? " selected" : "") + ">" + esc(a.label) + "</option>"; }).join("") + "</select>";
   }
   function phaseRow(p) {
     if (settings && settings.recipe.team) {
@@ -1545,10 +1554,22 @@ export const APP_PAGE = String.raw`<!doctype html>
     $("deploycmd").value = (r.deploy && r.deploy.command) || "";
     $("autoship").checked = !!(r.tickets && r.tickets.autoShip);
     $("approvePlan").checked = r.approvePlan !== false;
-    $("onlyPick").value = r.only || "both";
+    renderOnlyPick(r);
     var sv = r.saving || { on: false, runTokens: null };
     $("savingOn").checked = !!sv.on; $("runTokens").value = sv.runTokens ? String(sv.runTokens) : "";
     $("vault").value = r.brain.vault || ""; $("folder").value = r.brain.folder; $("budget").value = r.brain.memoryBudget; $("agentFiles").checked = r.brain.agentFiles;
+  }
+  // Both, only Claude, only Codex, and only each provider the project's added agents run on.
+  function renderOnlyPick(r) {
+    var opts = [["both", "Claude and Codex together"], ["claude", "Only Claude (no Codex needed)"], ["codex", "Only Codex (no Claude Code needed)"]];
+    ((settings && settings.providers) || []).forEach(function (p) { opts.push([p.id, "Only " + p.label + " (through " + p.tool + ")"]); });
+    if (r.only && !opts.some(function (o) { return o[0] === r.only; })) opts.push([r.only, "Only " + nameOf(r.only)]);
+    $("onlyPick").innerHTML = opts.map(function (o) { return '<option value="' + esc(o[0]) + '">' + esc(o[1]) + "</option>"; }).join("");
+    $("onlyPick").value = r.only || "both";
+  }
+  function onlyName(pick) {
+    var p = ((settings && settings.providers) || []).filter(function (x) { return x.id === pick; })[0];
+    return p ? p.label : nameOf(pick);
   }
   $("onlysave").addEventListener("click", function () {
     if (!settings) return;
@@ -1557,7 +1578,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     api("POST", "/api/projects/" + current + "/only", { only: pick === "both" ? null : pick }).then(function (s) {
       settings = s; renderAgents(); renderSettings(); renderTeam();
       var text = s.onlyNote || "This project uses Claude and Codex together again.";
-      if (s.moved && s.moved.length) text += " Moved to " + NAMES[pick] + ": " + s.moved.join("; ") + ".";
+      if (s.moved && s.moved.length) text += " Moved to " + onlyName(pick) + ": " + s.moved.join("; ") + ".";
       say("onlymsg", text, true);
       return loadProjects();
     }).catch(function (err) { say("onlymsg", err.message); });
@@ -1603,10 +1624,12 @@ export const APP_PAGE = String.raw`<!doctype html>
   var ROLES = ["plan", "code", "review", "answer"];
   var draft = null;
   function memberRow(m, i) {
-    var cli = m.cli === "codex" ? "codex" : "claude";
+    var cli = agentById(m.cli) ? m.cli : "claude";
     return '<tr data-i="' + i + '">' +
       '<td><input data-k="name" value="' + esc(m.name) + '" placeholder="For example: Opus planner" aria-label="Member name"></td>' +
-      '<td><select data-k="cli" aria-label="CLI"><option value="claude"' + (cli === "claude" ? " selected" : "") + '>Claude Code</option><option value="codex"' + (cli === "codex" ? " selected" : "") + ">Codex</option></select></td>" +
+      '<td><select data-k="cli" aria-label="CLI">' + agentList().map(function (a) {
+        return '<option value="' + esc(a.id) + '"' + (cli === a.id ? " selected" : "") + ">" + esc(cliLabel(a)) + "</option>";
+      }).join("") + "</select></td>" +
       '<td data-k="modelcell">' + pickerHtml(cli, m.model, "member-model-" + i, "The CLI's default", "Model for " + (m.name || "this member")) + "</td>" +
       ROLES.map(function (r) { return '<td><input type="checkbox" data-role="' + r + '"' + (m.roles.indexOf(r) >= 0 ? " checked" : "") + ' aria-label="' + r + '"></td>'; }).join("") +
       '<td><button type="button" data-drop>Remove</button></td></tr>' +
@@ -1689,7 +1712,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   $("addmember").addEventListener("click", function () {
     var n = 0;
     $("members").querySelectorAll("tr[data-i]").forEach(function (tr) { n = Math.max(n, Number(tr.getAttribute("data-i")) + 1); });
-    $("members").insertAdjacentHTML("beforeend", memberRow({ name: "", title: null, focus: [], cli: "claude", model: null, roles: [], skills: [], about: null }, n));
+    $("members").insertAdjacentHTML("beforeend", memberRow({ name: "", title: null, focus: [], cli: (settings && settings.onlyAgent) || "claude", model: null, roles: [], skills: [], about: null }, n));
   });
   // The software team preset: fills the rows, ticks the skills found on this computer, and shows what it
   // suggests for each member so you can untick anything before you save.
