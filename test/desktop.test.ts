@@ -182,11 +182,14 @@ describe("desktop app server", () => {
     const { dir, id } = await addRepo();
     const at = `/p/${id}/office/api/design`;
     expect(json(await call(at))).toBeNull();
-    const design = { theme: "night", classic: false, items: [{ k: "plant", x: 1.234, z: -2, r: 5 }, { k: "<b>", x: 0, z: 0 }], desks: { claude: [-2, 1], evil: [0, 0] } };
+    const design = { theme: "night", classic: false, room: "big", items: [{ k: "plant", x: 1.234, z: -2, r: 5 }, { k: "<b>", x: 0, z: 0 }], desks: { claude: [-2, 1], evil: [0, 0] } };
     expect((await call(at, { method: "PUT", body: design, origin: "http://evil.example" })).status).toBe(403);
     const saved = await call(at, { method: "PUT", body: design });
     expect(saved.status).toBe(200);
-    expect(json(saved)).toEqual({ theme: "night", classic: false, items: [{ k: "plant", x: 1.23, z: -2, r: 1 }], desks: { claude: [-2, 1] } });
+    expect(json(saved)).toEqual({ theme: "night", classic: false, room: "big", items: [{ k: "plant", x: 1.23, z: -2, r: 1 }], desks: { claude: [-2, 1] } });
+    // A design saved before rooms could grow comes back as one that grows with the team.
+    expect(json(await call(at, { method: "PUT", body: { theme: "night" } }))).toMatchObject({ room: "auto" });
+    await call(at, { method: "PUT", body: design });
     expect(json(await call(at))).toEqual(json(saved));
     expect(existsSync(join(dir, ".ai-connectors", "office"))).toBe(false);
     expect((await call(at, { method: "PUT", body: [1, 2] })).status).toBe(400);

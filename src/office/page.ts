@@ -182,6 +182,9 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   .themes .sw i { flex: 1; }
   .kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
   .kinds button { min-height: 32px; font-size: 12px; text-align: left; }
+  .rooms { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 6px; }
+  .rooms button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 6px 8px; min-height: 0; font-size: 12px; font-weight: 600; text-align: left; }
+  .rooms button small { font-weight: 400; color: var(--muted); font-size: 11px; }
   .design .tip { font-size: 12px; color: var(--muted); margin-top: 8px; }
   .design .picked { margin-top: 10px; padding: 8px; border-radius: 8px; background: #1b2a33; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
   .design .picked b { flex-basis: 100%; font-size: 13px; }
@@ -224,7 +227,12 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
         <h3><span>Design your office</span><button type="button" class="btn x" id="dsClose" aria-label="Done designing">&times;</button></h3>
         <h4>Theme</h4>
         <div class="themes" id="dsThemes"></div>
-        <h4>Add something</h4>
+        <h4>Room size</h4>
+        <div class="rooms" id="dsRooms"></div>
+        <div class="tip" id="dsRoomTip"></div>
+        <h4>Rooms and corners</h4>
+        <div class="kinds" id="dsCorners"></div>
+        <h4>Furniture</h4>
         <div class="kinds" id="dsKinds"></div>
         <div class="tip" id="dsTip">Pick something, then click the floor to put it down. Drag furniture or a desk to move it.</div>
         <div class="picked" id="dsPicked" hidden>
@@ -341,7 +349,7 @@ ${OFFICE_SCENE}
       LABELS[a] = c.label || a;
       for (var w = 1; w <= Math.max(1, desksOf(a, r)); w++) {
         var n = next[side]++;
-        if (n > 6) break;
+        if (n > 40) break;
         alias[w > 1 ? a + "#" + w : a] = n > 1 ? side + "#" + n : side;
       }
     });
@@ -392,17 +400,23 @@ ${OFFICE_SCENE}
     $("dsRemove").addEventListener("click", function () { scene.remove(); });
     $("dsClassic").addEventListener("change", function (e) { var d = scene.design(); d.classic = e.target.checked; saveDesign(scene.setDesign(d)); });
     $("dsReset").addEventListener("click", function () {
-      if (!window.confirm("Start over with the office as it came? Your theme, furniture and desk spots go back to how they were.")) return;
+      if (!window.confirm("Start over with the office as it came? Your theme, room size, furniture and desk spots go back to how they were.")) return;
       saveDesign(scene.setDesign({})); syncDesignPanel(); paintStage();
     });
     $("dsThemes").addEventListener("click", function (e) {
       var b = e.target.closest("button[data-theme]"); if (!b) return;
       var d = scene.design(); d.theme = b.getAttribute("data-theme"); saveDesign(scene.setDesign(d)); syncDesignPanel(); paintStage();
     });
-    $("dsKinds").addEventListener("click", function (e) {
+    function armKind(e) {
       var b = e.target.closest("button[data-kind]"); if (!b) return;
       var k = b.getAttribute("data-kind");
       scene.arm(b.getAttribute("aria-pressed") === "true" ? null : k);
+    }
+    $("dsKinds").addEventListener("click", armKind);
+    $("dsCorners").addEventListener("click", armKind);
+    $("dsRooms").addEventListener("click", function (e) {
+      var b = e.target.closest("button[data-room]"); if (!b) return;
+      var d = scene.design(); d.room = b.getAttribute("data-room"); saveDesign(scene.setDesign(d)); syncDesignPanel();
     });
     $("expand").addEventListener("click", function () { setBig(!document.body.classList.contains("big")); });
     // A choice in the View menu closes it.
@@ -482,18 +496,32 @@ ${OFFICE_SCENE}
       return '<button type="button" class="btn" data-theme="' + esc(t.id) + '" aria-pressed="false"><span class="sw">' +
         t.swatch.map(function (c) { return '<i style="background:' + esc(c) + '"></i>'; }).join("") + "</span>" + esc(t.name) + "</button>";
     }).join("");
-    $("dsKinds").innerHTML = window.OfficeScene.kinds.map(function (k) {
-      return '<button type="button" class="btn" data-kind="' + esc(k.id) + '" aria-pressed="false">' + esc(k.name) + "</button>";
-    }).join("");
+    function kindButtons(group) {
+      return window.OfficeScene.kinds.filter(function (k) { return (k.group || "furniture") === group; }).map(function (k) {
+        return '<button type="button" class="btn" data-kind="' + esc(k.id) + '" aria-pressed="false">' + esc(k.name) + "</button>";
+      }).join("");
+    }
+    $("dsKinds").innerHTML = kindButtons("furniture");
+    $("dsCorners").innerHTML = kindButtons("room");
+    $("dsRooms").innerHTML = '<button type="button" class="btn" data-room="auto" aria-pressed="false">Grows with the team<small>Picks the size for you</small></button>' +
+      window.OfficeScene.rooms.map(function (r) {
+        return '<button type="button" class="btn" data-room="' + esc(r.id) + '" aria-pressed="false">' + esc(r.name) + "<small>" + r.desks + " desks</small></button>";
+      }).join("");
     syncDesignPanel();
   }
   function syncDesignPanel() {
     var d = scene.design();
     Array.prototype.forEach.call($("dsThemes").querySelectorAll("button"), function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-theme") === d.theme ? "true" : "false"); });
     $("dsClassic").checked = d.classic;
+    Array.prototype.forEach.call($("dsRooms").querySelectorAll("button"), function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-room") === d.room ? "true" : "false"); });
+    var now = scene.room ? scene.room() : null, names = {};
+    window.OfficeScene.rooms.forEach(function (r) { names[r.id] = r; });
+    $("dsRoomTip").textContent = d.room === "auto" && now && names[now]
+      ? "Now " + names[now].name.toLowerCase() + ", with room for " + names[now].desks + " desks. It grows when your team needs more desks."
+      : "A bigger room adds space on the right and at the front, with more desks and windows.";
   }
   function showPicked(info, armed) {
-    Array.prototype.forEach.call($("dsKinds").querySelectorAll("button"), function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-kind") === armed ? "true" : "false"); });
+    Array.prototype.forEach.call(document.querySelectorAll("#dsKinds button, #dsCorners button"), function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-kind") === armed ? "true" : "false"); });
     $("dsPicked").hidden = !info;
     if (info) {
       $("dsPickedName").textContent = info.name;
@@ -615,6 +643,8 @@ ${OFFICE_SCENE}
       if (used.indexOf(a) < 0) {
         agents[a].doing = agents[a].say = "Not used in this project";
         agents[a].state = "waiting";
+        // The office leaves out the desk of an AI the project doesn't use, so a team of others, or none, has no empty desk.
+        agents[a].unused = true;
         return;
       }
       var n = s.recipe.team
@@ -714,7 +744,7 @@ ${OFFICE_SCENE}
 
   // ---- the desks list and one desk's details ----
   var STATE_WORD = { working: "Working", waiting: "Waiting", out: "Out of usage", done: "Done" };
-  function deskIds() { return view ? Object.keys(view.agents) : []; }
+  function deskIds() { return view ? Object.keys(view.agents).filter(function (id) { return !view.agents[id].unused; }) : []; }
   function renderDesks() {
     $("desks").innerHTML = deskIds().map(function (id) {
       var st = view.agents[id], pct = st.percent != null ? " · " + Math.round(st.percent) + "%" : st.billing === "api" && st.usd ? " · $" + st.usd.toFixed(2) : "";
