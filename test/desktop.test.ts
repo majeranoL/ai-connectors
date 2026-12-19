@@ -612,6 +612,10 @@ describe("desktop app server", () => {
     expect(src).toContain("function openQuickAdd");
     expect(src).toContain("That name is taken");
     expect(src).toContain("fromAgents");
+    expect(src).toContain("settings.recipe.team || settings.fromAgents");
+    expect(src).toContain("function (ok)");
+    expect(src).not.toContain('classList.contains("good")');
+    expect(src).toContain("closeQuickAdd();");
     expect(APP_PAGE).toContain("function buildTeam(");
   });
 

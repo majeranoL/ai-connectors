@@ -1310,7 +1310,7 @@ ${OFFICE_SCENE}
       idle = { agents: idleAgents(r), team: r.team };
       scene.update({ agents: idle.agents, phases: [] });
       if (designing && !$("dsRoomList").contains(document.activeElement)) renderRoomList();
-      if (r.team && !r.team.members.length) $("next").textContent = "No AI agents yet. Add one on the Team page, then ask in the chat.";
+      if (r.team && !r.team.members.length) $("next").textContent = inApp ? "No AI agents yet. Press + Worker, then ask in the chat." : "No AI agents yet. Add one on the Team page, then ask in the chat.";
     }).catch(function () {});
     $("task").textContent = "No runs yet"; $("ticket").hidden = true;
     $("phaseTitle").textContent = "Nothing running";

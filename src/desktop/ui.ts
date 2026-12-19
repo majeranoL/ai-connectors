@@ -85,7 +85,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   .card h2 { font-size: 15px; margin: 0 0 10px; }
   .card p.help { color: var(--muted); margin: -4px 0 12px; }
   .q { display: inline-block; position: relative; width: 16px; height: 16px; line-height: 16px; margin-left: 6px; border-radius: 50%; border: 1px solid var(--line); color: var(--muted); font-size: 11px; font-weight: 600; text-align: center; cursor: help; vertical-align: middle; }
-  .q:hover::after, .q:focus::after { content: attr(data-tip); position: absolute; left: 0; top: 22px; z-index: 20; width: 280px; max-width: 70vw; padding: 8px 10px; border-radius: 8px; background: #0b151b; border: 1px solid var(--line); color: var(--fg, #e6edf3); font-size: 12px; font-weight: 400; line-height: 1.4; text-align: left; white-space: normal; box-shadow: 0 6px 18px rgba(0,0,0,.4); }
+  .q:hover::after, .q:focus::after { content: attr(data-tip); position: absolute; left: 0; top: 22px; z-index: 20; width: 280px; max-width: 70vw; padding: 8px 10px; border-radius: 8px; background: #0b151b; border: 1px solid var(--line); color: var(--ink); font-size: 12px; font-weight: 400; line-height: 1.4; text-align: left; white-space: normal; box-shadow: 0 6px 18px rgba(0,0,0,.4); }
   .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
   .grid { display: grid; grid-template-columns: 190px 1fr; gap: 8px 14px; align-items: center; }
   .mpick { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; min-width: 0; }
@@ -292,7 +292,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   </nav>
   <section id="firstrun" hidden>
     <h2>Before you start</h2>
-    <p class="help">Uses the Claude Code and Codex programs on this computer, signed in to your own plan.</p>
+    <p class="help">Uses the Claude Code and Codex programs on this computer, signed in to your own plan.<span class="q" tabindex="0" role="img" aria-label="Help: Nothing is sent to Claude or Codex during the version check." data-tip="Nothing is sent to Claude or Codex during the version check.">?</span></p>
     <div id="toolsum" class="msg"></div>
     <div id="tools"></div>
     <h3 style="margin:18px 0 4px;font-size:15px">Then</h3>
@@ -311,7 +311,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     <ol>
       <li id="st-tools"><span class="num">1</span><div><b>Claude Code and Codex</b><div id="st-toolsmsg" class="help">Checking this computer...</div></div><button id="st-toolsbtn" type="button" hidden>How to install</button></li>
       <li><span class="num">2</span><div><b>Pick your project folder</b><div class="help">Search by name or browse. Pick your own project, not ai-connectors itself.</div></div><button id="st-pick" class="primary" type="button">Choose a folder</button></li>
-      <li><span class="num">3</span><div><b>Add your AI agents</b><div class="help">On the Team page, press Add an AI agent, name it and pick a job.</div></div></li>
+      <li><span class="num">3</span><div><b>Add your AI agents</b><div class="help">Press + Worker in the office, name it and pick a job. The Team page has more.</div></div></li>
       <li><span class="num">4</span><div><b>Say what to build</b><div class="help">Type a task in the chat. The office shows who is working.</div></div></li>
     </ol>
   </div>
@@ -323,7 +323,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       <button id="isapp-remove" type="button">Remove from the list</button>
     </div>
     <div id="noagents" class="banner" hidden>
-      <div style="flex:1"><b>Your office has only the brain so far.</b> Add an AI agent to start on tasks. Memory already works: say "remember that ..." in the chat.</div>
+      <div style="flex:1"><b>Your office has only the brain so far.</b> Press + Worker in the office or Add an AI agent to start on tasks. Memory already works: say "remember that ..." in the chat.</div>
       <button id="noagents-add" class="primary" type="button">Add an AI agent</button>
     </div>
     <div id="setup" class="banner" hidden>
@@ -375,7 +375,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   </section>
 
   <section id="view-agents" class="view">
-    <div id="teamon" class="banner" hidden><div style="flex:1">This project has a team, so its members and their models are set on the Team page. The settings here come back if you turn the team off.</div></div>
+    <div id="teamon" class="banner" hidden><div style="flex:1">This project has a team: set members and models on the Team page. These settings return if it is off.</div></div>
     <div class="sides" id="sides"></div>
     <div class="row"><button id="saveagents" class="primary">Save agents and models</button></div>
     <div id="agentsmsg" class="msg"></div>
@@ -383,8 +383,8 @@ export const APP_PAGE = String.raw`<!doctype html>
 
   <section id="view-team" class="view">
     <div class="card">
-      <h2>Your team<span class="q" tabindex="0" role="img" aria-label="Help" data-tip="One row per AI agent: its name, the AI that runs it, a model and its roles. Open Job, skills and what it may do under an agent to change its job title, skills and how it works.">?</span></h2>
-      <details class="more"><summary>How members share the work</summary><p class="help" style="margin:4px 0 8px">Members with a role work on its steps together. A job title steers the work to the right person.<span class="q" tabindex="0" role="img" aria-label="Help" data-tip="Planners each write a plan, then the lead planner merges them; reviewers each check the work; coders share a build that splits into parts. Frontend work goes to the frontend developer, backend work to the backend developer.">?</span></p></details>
+      <h2>Your team<span class="q" tabindex="0" role="img" aria-label="Help: One row per AI agent: its name, the AI that runs it, a model and its roles. Open Job, skills and what it may do under an agent to change its job title, skills and how it works." data-tip="One row per AI agent: its name, the AI that runs it, a model and its roles. Open Job, skills and what it may do under an agent to change its job title, skills and how it works.">?</span></h2>
+      <details class="more"><summary>How members share the work</summary><p class="help" style="margin:4px 0 8px">Members with a role work on its steps together. A job title steers the work to the right person.<span class="q" tabindex="0" role="img" aria-label="Help: Planners each write a plan, then the lead planner merges them; reviewers each check the work; coders share a build that splits into parts. Frontend work goes to the frontend developer, backend work to the backend developer." data-tip="Planners each write a plan, then the lead planner merges them; reviewers each check the work; coders share a build that splits into parts. Frontend work goes to the frontend developer, backend work to the backend developer.">?</span></p></details>
       <div id="noteam" class="help" hidden>No team yet: Claude and Codex share the work the classic way.</div>
       <div id="emptyteam" class="emptyteam" hidden><b>No AI agents yet, only the brain.</b><span class="help">Add your first agent, or start from a preset below.</span></div>
       <div id="rolepick" class="rolepick" hidden></div>
@@ -450,7 +450,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     </div>
     <div class="card">
       <h2>Who changed what</h2>
-      <p class="help">Newest first. Undo takes back one change.</p>
+      <p class="help">Newest first. Undo takes back one change.<span class="q" tabindex="0" role="img" aria-label="Help: Undo takes back one change and keeps everything added since." data-tip="Undo takes back one change and keeps everything added since.">?</span></p>
       <ul id="changes" class="changes"></ul>
       <div id="undomsg" class="msg"></div>
     </div>
@@ -487,7 +487,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   <section id="view-settings" class="view">
     <div class="card" id="keyscard">
       <h2>AI providers and keys</h2>
-      <p class="help">Paste a provider's API key. It's kept on this computer only, never in the project or git.<span class="q" tabindex="0" role="img" aria-label="Help" data-tip="Keys are kept on this computer only, in your home folder, for every project. They never go into the project, ai-connectors.yaml, the shared memory or git, and the app doesn't show them again. If the provider's environment variable is set, that one is used instead.">?</span></p>
+      <p class="help">Paste a provider's API key. It's kept on this computer only, never in the project or git.<span class="q" tabindex="0" role="img" aria-label="Help: Keys are kept on this computer only, in your home folder, for every project. They never go into the project, ai-connectors.yaml, the shared memory or git, and the app doesn't show them again. If the provider's environment variable is set, that one is used instead." data-tip="Keys are kept on this computer only, in your home folder, for every project. They never go into the project, ai-connectors.yaml, the shared memory or git, and the app doesn't show them again. If the provider's environment variable is set, that one is used instead.">?</span></p>
       <div id="keyrows"></div>
       <div id="keysmsg" class="msg"></div>
     </div>
@@ -521,7 +521,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     </div>
     <div class="card">
       <h2>Tests and deploy</h2>
-      <p class="help">QA runs your tests after every build, before review. Deploy runs when you press it.<span class="q" tabindex="0" role="img" aria-label="Help" data-tip="A failure goes straight back to the builder, so no review is spent on broken code. Running tests uses no tokens. With Ship finished tickets on their own on, deploy runs once QA and the project manager sign a ticket off.">?</span></p>
+      <p class="help">QA runs your tests after every build, before review. Deploy runs when you press it.<span class="q" tabindex="0" role="img" aria-label="Help: A failure goes straight back to the builder, so no review is spent on broken code. Running tests uses no tokens. With Ship finished tickets on their own on, deploy runs once QA and the project manager sign a ticket off." data-tip="A failure goes straight back to the builder, so no review is spent on broken code. Running tests uses no tokens. With Ship finished tickets on their own on, deploy runs once QA and the project manager sign a ticket off.">?</span></p>
       <div class="grid">
         <label for="qaTests">Run the tests after each build</label><input id="qaTests" type="checkbox">
         <label for="testcmd">Test command</label><input id="testcmd" placeholder="Found by itself, like npm test">
@@ -533,7 +533,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     </div>
     <div class="card">
       <h2>Token saving</h2>
-      <p class="help">For small plans like Claude Pro: fewer members, shorter prompts.<span class="q" tabindex="0" role="img" aria-label="Help" data-tip="One member works on each step, picked by job; helpers and subagents stay off; each prompt carries only the memory notes that fit the task; small tasks run as quick asks. A budget stops a run before it passes that many tokens; picking it up gives it the same again.">?</span></p>
+      <p class="help">For small plans like Claude Pro: fewer members, shorter prompts.<span class="q" tabindex="0" role="img" aria-label="Help: One member works on each step, picked by job; helpers and subagents stay off; each prompt carries only the memory notes that fit the task; small tasks run as quick asks. A budget stops a run before it passes that many tokens; picking it up gives it the same again." data-tip="One member works on each step, picked by job; helpers and subagents stay off; each prompt carries only the memory notes that fit the task; small tasks run as quick asks. A budget stops a run before it passes that many tokens; picking it up gives it the same again.">?</span></p>
       <div class="grid">
         <label for="savingOn">Save tokens</label><input id="savingOn" type="checkbox">
         <label for="runTokens">Token budget per run</label><input id="runTokens" placeholder="none, or like 300k">
@@ -564,7 +564,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       <p class="help">Checks that Claude Code, Codex and git are installed.</p>
       <button id="runchecks" class="primary">Run the checks</button>
       <button id="livechecks">Try the real agents</button>
-      <p class="help">Try the real agents sends two tiny prompts each. It uses a little of each plan.</p>
+      <p class="help">Try the real agents sends two tiny prompts each. It uses a little of each plan.<span class="q" tabindex="0" role="img" aria-label="Help: The real-agent check runs in an empty folder, so it doesn't touch your project." data-tip="The real-agent check runs in an empty folder, so it doesn't touch your project.">?</span></p>
       <div id="checklines" class="lines" style="margin-top:12px"></div>
     </div>
   </section>
@@ -585,10 +585,11 @@ export const APP_PAGE = String.raw`<!doctype html>
     <div class="help">Pick a job. Its skills and instructions are filled in for you.</div>
     <div id="qajobs" class="rolegrid"></div>
     <div class="qarow">
-      <label for="qaname">Name</label><input id="qaname" maxlength="40" autocomplete="off" aria-label="Worker name">
-      <label for="qacli">Runs on</label><select id="qacli" aria-label="AI that runs it"></select>
+      <label for="qaname">Name</label><input id="qaname" maxlength="40" autocomplete="off">
+      <label for="qacli">Runs on</label><select id="qacli"></select>
     </div>
     <div class="row"><button id="qaadd" class="primary" type="button">Add</button><button id="qacancel" type="button">Cancel</button></div>
+    <div id="qanote" class="help" hidden>This turns on the team: Claude and Codex join as members.</div>
     <div id="qamsg" class="msg"></div>
   </div>
 </div>
@@ -1555,8 +1556,8 @@ export const APP_PAGE = String.raw`<!doctype html>
   function save(recipe, msgId) {
     say(msgId, "");
     return api("PUT", "/api/projects/" + current + "/settings", { recipe: recipe }).then(function (s) {
-      settings = s; renderAgents(); renderSettings(); renderTeam(); say(msgId, "Saved to ai-connectors.yaml.", true); return loadProjects();
-    }).catch(function (err) { say(msgId, err.message); });
+      settings = s; renderAgents(); renderSettings(); renderTeam(); say(msgId, "Saved to ai-connectors.yaml.", true); return loadProjects().then(function () { return true; }, function () { return true; });
+    }).catch(function (err) { say(msgId, err.message); return false; });
   }
   $("saveagents").addEventListener("click", function () {
     if (!settings) return;
@@ -1986,14 +1987,22 @@ export const APP_PAGE = String.raw`<!doctype html>
     qa.guess = ""; $("qaname").value = "";
     quickPickRole(sugg ? sugg.id : null);
     say("qamsg", "");
+    $("qanote").hidden = !!settings.recipe.team;
     $("qaadd").disabled = false;
     $("quickadd").hidden = false;
     $("qaname").focus(); $("qaname").select();
   }
   function openQuickAdd() {
     if (!current) return;
-    if (settings) return showQuickAdd();
-    loadSettings().then(function () { if (settings) showQuickAdd(); });
+    // Always fresh, so the save below never writes back a stale recipe.
+    api("GET", "/api/projects/" + current + "/settings").then(function (s) {
+      settings = s;
+      renderAgents(); renderSettings(); renderTeam();
+      showQuickAdd();
+    }).catch(function (err) {
+      $("quickadd").hidden = false; $("qaadd").disabled = true;
+      say("qamsg", err.message);
+    });
   }
   function closeQuickAdd() {
     $("quickadd").hidden = true;
@@ -2016,12 +2025,12 @@ export const APP_PAGE = String.raw`<!doctype html>
           skills: (r.skills || []).filter(function (k) { return k.ticked; }).map(function (k) { return k.name; }), about: r.about, git: !!r.git }
       : { name: name, title: null, focus: [], cli: $("qacli").value, model: null, roles: [], skills: [], about: null, git: false };
     // How the team works together stays as saved; the Team page may not be on screen.
-    var t = settings.recipe.team || {};
+    var t = settings.recipe.team || settings.fromAgents || {};
     var recipe = recipeWithTeam(qa.members.concat([m]), { leadPlanner: t.leadPlanner, mergePlans: t.mergePlans || "auto", maxAtOnce: t.maxAtOnce || 4, backups: t.backups });
     $("qaadd").disabled = true;
-    save(recipe, "qamsg").then(function () {
-      if ($("qamsg").classList.contains("good")) {
-        $("quickadd").hidden = true;
+    save(recipe, "qamsg").then(function (ok) {
+      if (ok) {
+        closeQuickAdd();
         officeBig(false, false);
         $("office").src = $("office").src;
       } else $("qaadd").disabled = false;

@@ -62,4 +62,8 @@ describe("office toolbar", () => {
     expect(all.length).toBeGreaterThan(5);
     for (const t of all) expect(t.length, t).toBeLessThanOrEqual(90);
   });
+
+  it("points the empty-office line at + Worker inside the app", () => {
+    expect(lastScript()).toContain("No AI agents yet. Press + Worker, then ask in the chat.");
+  });
 });

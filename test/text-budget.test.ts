@@ -8,7 +8,7 @@ function helpLines(): { text: string }[] {
   const out: { text: string }[] = [];
   let m: RegExpExecArray | null;
   while ((m = re.exec(staticMarkup))) {
-    out.push({ text: m[2].replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim() });
+    out.push({ text: m[2]!.replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim() });
   }
   return out;
 }
@@ -29,5 +29,15 @@ describe("text budget", () => {
   it("has a ? tip pattern", () => {
     expect(APP_PAGE).toContain('class="q"');
     expect(APP_PAGE).toContain("data-tip=");
+  });
+
+  it("puts every ? tip text in its aria-label", () => {
+    const spans = [...staticMarkup.matchAll(/<span class="q"[^>]*>/g)].map((m) => m[0]);
+    expect(spans.length).toBeGreaterThan(5);
+    for (const sp of spans) {
+      const tip = /data-tip="([^"]*)"/.exec(sp)![1]!;
+      const label = /aria-label="([^"]*)"/.exec(sp)![1]!;
+      expect(label).toContain(tip);
+    }
   });
 });
