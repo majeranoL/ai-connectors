@@ -17,6 +17,7 @@ import {
 } from "./git.js";
 import { checkPage, detectTestCommand, formatMs, linkDependencies, qaFinding, runCommand, type QaResult } from "./qa.js";
 import { agentLabel, buildPrompt, type Profile, type PromptContext } from "./prompts.js";
+import { findOffice } from "./offices.js";
 import { findSkills, skillsForPrompt, type Skill } from "./skills.js";
 import { agentSettings, type Phase, type Recipe, type TeamRole } from "./recipe.js";
 import { assignParts } from "./presets.js";
@@ -226,6 +227,13 @@ export class Runner {
     return this.advance(state);
   }
 
+  /** For a run in a simple office's own folder: the office's name and purpose, and that folder. */
+  private officeOf(state: RunState): { name: string; purpose: string; folder: string } | null {
+    if (!state.workDir || !state.office) return null;
+    const office = findOffice(state.recipe, state.office);
+    return office ? { name: office.name, purpose: office.purpose, folder: state.workDir } : null;
+  }
+
   /** Where this run's agents work: its branch copy, its office folder, or the project itself. */
   private workDir(state: RunState): string {
     return state.worktree?.path ?? state.workDir ?? this.opts.repoDir;
@@ -331,6 +339,8 @@ export class Runner {
 
   /** The test command for this run: the one you set, else the one QA found in the project. */
   private testCommand(state: RunState): string | null {
+    // A simple office's work isn't code, so it has no tests.
+    if (this.officeOf(state)) return null;
     if (state.recipe.test) return state.recipe.test;
     if (state.qa?.tests?.command) return state.qa.tests.command;
     return detectTestCommand(this.workDir(state));
@@ -649,6 +659,7 @@ export class Runner {
     let schemaRetried = false;
     // The test command, set or found: the prompt names it, and Claude may run it in a build.
     const testCmd = this.testCommand(state);
+    const office = this.officeOf(state);
     const adapter = this.opts.adapters[agent];
     if (!adapter) return { kind: "error", message: `No agent called "${agent}" is set up. Add it under agents in ai-connectors.yaml.` };
     const can = capabilitiesOf(adapter);
@@ -677,6 +688,7 @@ export class Runner {
         ...(phase.kind === "plan" && !isReview && state.recipe.team ? { splitCoders: this.splitCoders(state) } : {}),
         profile: this.profileFor(state, agent, desk.name),
         ...(state.recipe.saving?.on ? { lean: true } : {}),
+        ...(office ? { office } : {}),
         ...desk.extra,
       });
       const outcome = await adapter.run({

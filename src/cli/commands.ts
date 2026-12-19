@@ -20,9 +20,9 @@ import { PROVIDER_PRESETS } from "../core/providers.js";
 import { describeEstimate, estimateRun, fitOrder, formatTokens, lean, LEAN, parseTokens, quickByDefault, tokensPerStep } from "../core/saving.js";
 import { AGENT_LABEL, agentsUsed, looksSoloDefault, moveMember, soloNote } from "../core/solo.js";
 import { parseOnly, setOnly } from "../core/useonly.js";
-import { agentSettings, checkModels, hasNoAgents, starterRecipe, onlyAgent, onlyLabelOf, usesOnly, defaultRecipe, loadRecipe, parseRecipe, RECIPE_FILE, RecipeError, recipeToYaml, type Recipe, type Team, type TeamMember, type TeamRole } from "../core/recipe.js";
+import { agentSettings, checkModels, hasNoAgents, starterRecipe, onlyAgent, onlyLabelOf, usesOnly, defaultRecipe, loadRecipe, MAX_OFFICES, OFFICE_ID, parseRecipe, RECIPE_FILE, RecipeError, recipeToYaml, type Recipe, type Team, type TeamMember, type TeamRole } from "../core/recipe.js";
 import { memberFromRole, nextRole, ROLE_TEMPLATES, roleTemplate } from "../core/roles.js";
-import { listOffices, mainOffice, officeOfMember, requireOffice, startInOffice, recipeForOffice } from "../core/offices.js";
+import { checkOfficeReady, listOffices, mainOffice, officeOfMember, requireOffice, startInOffice, recipeForOffice } from "../core/offices.js";
 import { BACKUP_WORDS, needAgents, describeTeam, deskName, membersFor, phasesForTeam, teamDesks, teamFromAgents, teamNotes, withoutTeam } from "../core/team.js";
 import { deskModel, isKnownModel, modelLabel } from "../core/models.js";
 import { chatTurn } from "../core/chat.js";
@@ -376,7 +376,10 @@ export async function runCommand(cwd: string, task: string, opts: RunCommandOpti
   // Check the office first, then plan with only its members, so a quick ask picks from them.
   if (opts.office) requireOffice(recipe, opts.office);
   needAgents(recipe);
-  if (opts.office || recipe.offices.length) recipe = recipeForOffice(recipe, opts.office);
+  if (opts.office || recipe.offices.length) {
+    recipe = recipeForOffice(recipe, opts.office);
+    checkOfficeReady(recipe);
+  }
   if (opts.maxRounds) for (const p of recipe.phases) p.maxRounds = opts.maxRounds;
   if (opts.swap === false) recipe.swapOnLimit = false;
   if (opts.lean) recipe.saving.on = true;
@@ -885,6 +888,10 @@ export async function officesCommand(
     case "add": {
       const id = (args[0] ?? "").trim();
       if (!id) throw new RecipeError('Give the office an id and a name: ai-connectors offices add social --name "Social media"');
+      if (!OFFICE_ID.test(id)) throw new RecipeError("Office ids use lowercase letters, numbers and dashes, like social.");
+      const before = await loadRecipe(repoDir);
+      if (listOffices(before).some((o) => o.id === id)) throw new RecipeError(`There is already an office called ${id}.`);
+      if (listOffices(before).length >= MAX_OFFICES) throw new RecipeError(`You can have up to ${MAX_OFFICES} offices.`);
       const name = opts.name?.trim();
       if (!name) throw new RecipeError("Give the office a name with --name, like --name \"Social media\".");
       const flow = opts.flow ?? "simple";

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { defaultRecipe, parseRecipe, recipeToYaml } from "../src/core/recipe.js";
-import { findOffice, listOffices, mainOffice, MAIN_OFFICE_ID, officeNotes, officeOfMember, recipeForOffice } from "../src/core/offices.js";
+import { checkOfficeReady, findOffice, listOffices, mainOffice, MAIN_OFFICE_ID, officeNotes, officeOfMember, recipeForOffice } from "../src/core/offices.js";
+import { applyQuick } from "../src/cli/commands.js";
 import { readyToRun, teamNotes } from "../src/core/team.js";
 import { stringify } from "yaml";
 import { chatTurn } from "../src/core/chat.js";
@@ -134,6 +135,32 @@ describe("recipeForOffice", () => {
     const r = two([member("Rex", { roles: ["review"] })]);
     expect(() => readyToRun(recipeForOffice(r, "social"))).toThrow("Nobody in Social media does the work yet.");
     expect(() => readyToRun(recipeForOffice(two(), "social"))).not.toThrow();
+  });
+
+  it("lets a quick ask in a simple office through, and checks the office where its copy is made", () => {
+    const copy = recipeForOffice(two(), "social");
+    checkOfficeReady(copy);
+    applyQuick(copy, { quick: true });
+    expect(copy.team).toBeNull();
+    expect(() => readyToRun(copy)).not.toThrow();
+    expect(() => checkOfficeReady(recipeForOffice(two([]), "social"))).toThrow("Nobody in Social media does the work yet.");
+    expect(() => checkOfficeReady(recipeForOffice(two([member("Rex", { roles: ["review"] })]), "social"))).toThrow("Nobody in Social media does the work yet.");
+    // Offices but no team: nobody is in the simple office.
+    expect(() => checkOfficeReady(recipeForOffice(parse({ offices: [dev, social] }), "social"))).toThrow("Nobody in Social media does the work yet.");
+    expect(() => checkOfficeReady(recipeForOffice(parse({ offices: [dev, social] }), "dev"))).not.toThrow();
+    expect(() => checkOfficeReady(defaultRecipe())).not.toThrow();
+  });
+
+  it("leaves the project's test command out of a simple office", () => {
+    const r = two(undefined, { test: "npm test" });
+    expect(recipeForOffice(r, "social").test).toBeNull();
+    expect(recipeForOffice(r, "dev").test).toBe("npm test");
+  });
+
+  it("keeps a member's office through a save and reload", () => {
+    const r = parse({ offices: [dev, social], team: { members: [member("Ada"), member("Mia", { office: "social" })] } });
+    const back = parseRecipe(recipeToYaml(r));
+    expect(back.team!.members.map((m) => m.office)).toEqual([undefined, "social"]);
   });
 });
 

@@ -35,6 +35,19 @@ describe("chat in an office", () => {
     expect(res.state!.office).toBe("social");
   });
 
+  it("names the office when a chat goes to a simple office with nobody in it", async () => {
+    const repoDir = tempGitRepo();
+    const empty = parseRecipe(
+      stringify({
+        offices: [{ id: "dev", name: "Development", flow: "development" }, { id: "social", name: "Social media" }],
+        team: { members: [{ name: "Dev", agent: "codex", roles: ["code", "review", "answer"] }] },
+      }),
+    );
+    const adapters = { claude: new FakeAgent("claude"), codex: new FakeAgent("codex") };
+    await expect(chatTurn("/do write the weekly post", { repoDir, recipe: empty, adapters, conversation: null, office: "social" })).rejects.toThrow("Nobody in Social media does the work yet.");
+    expect(adapters.codex.calls).toHaveLength(0);
+  });
+
   it("records the main office when none is given but the project has offices", async () => {
     const repoDir = tempGitRepo();
     const res = await chatTurn("/do fix the typo", { repoDir, recipe: recipe(), adapters: { claude: new FakeAgent("claude"), codex: everything(new FakeAgent("codex")) }, conversation: null });

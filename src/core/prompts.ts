@@ -47,6 +47,8 @@ export interface PromptContext {
   profile?: Profile | null;
   /** Token saving: a shorter baton (newest history and decisions only) and a request for short reports. */
   lean?: boolean;
+  /** For a simple office: its name, what it is for, and the folder its work goes in. Its work isn't code. */
+  office?: { name: string; purpose: string; folder: string } | null;
 }
 
 export interface Profile {
@@ -116,6 +118,17 @@ function teamHeader(ctx: PromptContext): string[] {
   return lines;
 }
 
+/** For a simple office: which office this is, what it is for, and where its work goes. */
+function officeLines(ctx: PromptContext): string[] {
+  const o = ctx.office;
+  if (!o) return [];
+  return [
+    "",
+    `You work in the ${o.name} office.` + (o.purpose ? ` What it is for: ${o.purpose}` : ""),
+    `Its work goes in the office folder, ${o.folder}, which is your working directory. This is not the project's code: there is no branch to commit to and no tests to run.`,
+  ];
+}
+
 /** Who else works on this step at the same time, for team members. */
 function togetherLines(ctx: PromptContext): string[] {
   if (!ctx.together?.length) return [];
@@ -140,6 +153,7 @@ function header(ctx: PromptContext): string {
     "",
     inlineBaton(ctx.baton, ctx.batonPath, ctx.lean),
   ];
+  lines.push(...officeLines(ctx));
   if (!ctx.name && (ctx.worker ?? 1) > 1) {
     lines.push("", `You are a helper: other ${labelOf(ctx.agent)} sessions work on this step at the same time. Stay within your own share of the work.`);
   }
@@ -170,6 +184,7 @@ function chatHeader(ctx: PromptContext, me: string, partner: string): string {
     "",
     inlineBaton(ctx.baton, ctx.batonPath, ctx.lean),
   ];
+  lines.push(...officeLines(ctx));
   lines.push(...togetherLines(ctx));
   if (ctx.subagents) {
     lines.push("", "You may hand pieces of this step to your own subagents when they can run in parallel. They share your usage limits, so use them only when it clearly saves time.");
@@ -230,7 +245,9 @@ export function buildPrompt(ctx: PromptContext): string {
   const parts = [header(ctx), ""];
   const { phase, role } = ctx;
 
-  if (phase.kind === "answer") {
+  if (ctx.office && phase.kind !== "answer") {
+    parts.push(...officeJob(ctx));
+  } else if (phase.kind === "answer") {
     parts.push(
       "Your job: reply to the person's new message. Look around the repository as much as you need to answer well, but do not edit any files or run commands that change anything.",
       "If they asked for a change, explain what you would do; they can ask for it to be done.",
@@ -357,6 +374,68 @@ export function buildPrompt(ctx: PromptContext): string {
     parts.push("", `Your previous answer could not be read (${ctx.schemaError}). Answer again with JSON only, matching the schema exactly.`);
   }
   return parts.join("\n");
+}
+
+/** A simple office's step: the task itself, done in the office folder, with no code, branch or tests. */
+function officeJob(ctx: PromptContext): string[] {
+  const { phase, role } = ctx;
+  const folder = ctx.office!.folder;
+  if (phase.kind === "plan" && role === "author" && ctx.mergePlans) {
+    const plans = ctx.mergePlans;
+    return [
+      `Your job (${phase.name}, merging): ${plans.length} people wrote plans for this task at the same time, yours included. Merge them into one plan.`,
+      "Keep the strongest ideas, settle any disagreements and drop duplicates. Don't do the work yet.",
+      "",
+      ...plans.flatMap((p) => [`<plan by="${p.who}">`, `Summary: ${p.summary}`, "", clip(p.plan, MAX_PLAN), "</plan>", ""]),
+      WORK_FORMAT + " Put the complete merged plan in the plan field. Set parts to null.",
+    ];
+  }
+  if (phase.kind === "plan" && role === "author") {
+    return [
+      `Your job (${phase.name}): write a short plan for the task: the steps in order, and what the finished work should be. Don't do the work yet.`,
+      WORK_FORMAT + " Set parts to null.",
+    ];
+  }
+  if (phase.kind === "plan" && role === "fix") {
+    return [
+      `Your job (${phase.name}, round ${ctx.round}): the reviewer found problems with your plan. Revise it to deal with every blocking finding and any minor ones you agree with. Don't do the work yet.`,
+      "",
+      "Findings:",
+      findingsList(ctx.baton),
+      "",
+      WORK_FORMAT + " Put the complete revised plan in the plan field. Set parts to null.",
+    ];
+  }
+  if (phase.kind === "plan") {
+    return [
+      `Your job (${phase.name} review, round ${ctx.round}): review the plan in the baton before anyone does the work.`,
+      "Check that it does what the task asks, fits what the office is for, and has no missing steps.",
+      ...focusNote(ctx),
+      REVIEW_FORMAT,
+    ];
+  }
+  if (role === "author") {
+    return [
+      `Your job (${phase.name}): ${ctx.baton.plan ? "do the task, following the plan in the baton" : "do the task"}. Put what you make in the office folder, ${folder}, and say in your summary what you made and where.`,
+      WORK_FORMAT + " Leave plan and parts as null.",
+    ];
+  }
+  if (role === "fix") {
+    return [
+      `Your job (${phase.name}, round ${ctx.round}): the reviewer found problems in the work. Fix every blocking finding; fix minor ones if they are quick.`,
+      "",
+      "Findings:",
+      findingsList(ctx.baton),
+      "",
+      WORK_FORMAT + " Leave plan and parts as null.",
+    ];
+  }
+  return [
+    `Your job (${phase.name} review, round ${ctx.round}): review the work done for this task, in the office folder, ${folder}, and the files listed in the baton.`,
+    "Check it against the task and what the office is for: is it right, complete, and ready to use?",
+    ...focusNote(ctx),
+    REVIEW_FORMAT,
+  ];
 }
 
 /** Token saving: read only what the step needs and keep the report short. */

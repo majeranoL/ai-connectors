@@ -78,6 +78,29 @@ describe("offices command", () => {
     expect(codex.calls).toHaveLength(0);
   });
 
+  it("runs a quick ask in a simple office, reaching its member", async () => {
+    const dir = await withSocial();
+    await teamCommand(dir, "add", ["Mia"], { as: "fullstack", cli: "claude", office: "social" }, () => {});
+    const claude = new FakeAgent("claude");
+    for (let i = 0; i < 4; i++) claude.then((req) => ("findings" in ((req.schema.properties as object) ?? {}) ? ok(review()) : ok(work())));
+    const codex = new FakeAgent("codex");
+    const state = await runCommand(dir, "Write a post", { office: "social", quick: true, adapters: { claude, codex } }, () => {});
+    expect(state.status).toBe("done");
+    expect(state.office).toBe("social");
+    expect(claude.calls.length).toBeGreaterThan(0);
+    expect(codex.calls).toHaveLength(0);
+  });
+
+  it("checks an office id, duplicates and the office cap before saving, in plain words", async () => {
+    const dir = await withSocial();
+    await expect(officesCommand(dir, "add", ["Social Media"], { name: "Bad" }, () => {})).rejects.toThrow(/^Office ids use lowercase letters, numbers and dashes, like social\.$/);
+    await expect(officesCommand(dir, "add", ["9lives"], { name: "Bad" }, () => {})).rejects.toThrow(/^Office ids use lowercase letters, numbers and dashes, like social\.$/);
+    await expect(officesCommand(dir, "add", ["social"], { name: "Again" }, () => {})).rejects.toThrow(/^There is already an office called social\.$/);
+    for (const id of ["a1", "a2", "a3", "a4", "a5", "a6"]) await officesCommand(dir, "add", [id], { name: id.toUpperCase() }, () => {});
+    await expect(officesCommand(dir, "add", ["a7"], { name: "A7" }, () => {})).rejects.toThrow(/^You can have up to 8 offices\.$/);
+    expect((await loadRecipe(dir)).offices).toHaveLength(8);
+  });
+
   it("applies --max-rounds to a simple office's steps", async () => {
     const dir = await withSocial();
     const claude = new FakeAgent("claude");

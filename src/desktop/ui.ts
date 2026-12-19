@@ -1722,7 +1722,8 @@ export const APP_PAGE = String.raw`<!doctype html>
   }
   function memberRow(m, i) {
     var cli = memberAgentById(m.cli) ? m.cli : "claude";
-    return '<tr data-i="' + i + '">' +
+    // The member's office rides along on the row, so saving the team keeps it.
+    return '<tr data-i="' + i + '"' + (m.office ? ' data-office="' + esc(m.office) + '"' : "") + ">" +
       '<td><input data-k="name" value="' + esc(m.name) + '" placeholder="Give it a name, like Nova" aria-label="Agent name"></td>' +
       '<td><select data-k="cli" aria-label="AI that runs it">' + agentOptions(cli) + "</select></td>" +
       '<td data-k="modelcell">' + pickerHtml(cli, m.model, "member-model-" + i, "The CLI's default", "Model for " + (m.name || "this member")) + "</td>" +
@@ -1753,7 +1754,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       return {
         name: q("name").value.trim(), title: title, focus: focus, cli: q("cli").value, model: pickerValue(tr.querySelector(".mpick")),
         roles: ROLES.filter(function (r) { return tr.querySelector("[data-role=" + r + "]").checked; }),
-        skills: pr.skills, about: pr.about, git: pr.git
+        skills: pr.skills, about: pr.about, git: pr.git, office: tr.getAttribute("data-office") || undefined
       };
     });
   }
@@ -1895,7 +1896,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (!r || !tr) return;
     var i = tr.getAttribute("data-i"), cur = readMembers().filter(function (_, k) { return $("members").querySelectorAll("tr[data-i]")[k] === tr; })[0];
     var m = { name: cur.name || freeName(r, readMembers().map(function (x) { return x.name; })), title: r.title, focus: cur.focus, cli: cur.cli, model: cur.model, roles: r.roles.slice(),
-      skills: (r.skills || []).filter(function (k) { return k.ticked; }).map(function (k) { return k.name; }), about: r.about, git: !!r.git };
+      skills: (r.skills || []).filter(function (k) { return k.ticked; }).map(function (k) { return k.name; }), about: r.about, git: !!r.git, office: cur.office };
     var holder = document.createElement("tbody");
     holder.innerHTML = memberRow(m, i);
     more.parentNode.insertBefore(holder.children[1], more.nextSibling);

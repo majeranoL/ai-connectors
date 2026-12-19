@@ -23,7 +23,7 @@ import { FolderError, folderPlaces, listFolder, searchFolders, type FolderEntry,
 import { findTools, freshWindowsPath, type ToolStatus } from "../core/tools.js";
 import { checkModels, defaultRecipe, hasNoAgents, loadRecipe, onlyAgent, parseRecipe, Recipe, RECIPE_FILE, RecipeError, recipeToYaml } from "../core/recipe.js";
 import { chatTurn, rememberRequest } from "../core/chat.js";
-import { findOffice, recipeForOffice, requireOffice, startInOffice } from "../core/offices.js";
+import { checkOfficeReady, findOffice, recipeForOffice, requireOffice, startInOffice } from "../core/offices.js";
 import { ConversationStore } from "../core/conversation.js";
 import { Runner } from "../core/runner.js";
 import { AGENTS, type AgentName } from "../core/schemas.js";
@@ -730,7 +730,10 @@ export class AppEngine {
     try {
       recipe = await loadRecipe(p.path);
       // Plan with only the office's members, and say so now if there is no such office.
-      if (opts.office || recipe.offices.length) recipe = recipeForOffice(recipe, opts.office);
+      if (opts.office || recipe.offices.length) {
+        recipe = recipeForOffice(recipe, opts.office);
+        checkOfficeReady(recipe);
+      }
       recipe.approvePlan ??= true;
       // With token saving, a small task runs as a quick ask unless you ask for the full run.
       const quick = !!opts.quick || (!opts.full && quickByDefault(task, recipe));
@@ -1320,14 +1323,18 @@ export class AppEngine {
     try {
       recipe = await loadRecipe(p.path);
       // Only the ticket's office takes part (and an office that was removed since fails the ticket, below).
-      if (t.office || recipe.offices.length) recipe = recipeForOffice(recipe, t.office);
+      if (t.office || recipe.offices.length) {
+        recipe = recipeForOffice(recipe, t.office);
+        checkOfficeReady(recipe);
+      }
       // The PM always plans first, and the run stops after the plan so questions can come back.
       recipe.approvePlan = true;
       applyQuick(recipe, { quick: false }, ticketTask(t));
       this.needTools(recipe);
     } catch (err) {
       await store.move(t.id, "failed", `I couldn't start it: ${(err as Error).message}`);
-      return;
+      // The failed ticket is out of line now, so the next one can go.
+      return this.pumpTickets(id);
     }
     await store.move(t.id, "planning", "The project manager picked it up and is planning it.");
     try {

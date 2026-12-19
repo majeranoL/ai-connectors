@@ -1,6 +1,6 @@
 import { toolName } from "./agents.js";
 import { deskModel, modelLabel } from "./models.js";
-import { officeNotes, officeOfCopy } from "./offices.js";
+import { checkOfficeReady, officeNotes } from "./offices.js";
 import { agentLabel } from "./prompts.js";
 import { agentSettings, hasNoAgents, RecipeError, type Phase, type Recipe, type Team, type TeamRole } from "./recipe.js";
 import type { AgentName, Role } from "./schemas.js";
@@ -213,10 +213,8 @@ export function teamGaps(recipe: Pick<Recipe, "team" | "phases">): string[] {
 
 /** Before a run: there are agents, and someone for every step. */
 export function readyToRun(recipe: Pick<Recipe, "team" | "phases">): void {
-  const office = officeOfCopy(recipe);
-  if (office?.flow === "simple" && !recipe.team?.members.some((m) => m.roles.includes("code"))) {
-    throw new RecipeError(`Nobody in ${office.name} does the work yet.`);
-  }
+  // A quick ask turns the team off in its copy; checkOfficeReady checked the office before that.
+  if (recipe.team) checkOfficeReady(recipe);
   needAgents(recipe);
   const gaps = teamGaps(recipe);
   if (gaps.length) throw new RecipeError(gaps.join("\n"));

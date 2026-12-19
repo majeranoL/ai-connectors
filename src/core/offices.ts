@@ -71,9 +71,22 @@ export function recipeForOffice(recipe: Recipe, officeId?: string | null): Recip
     ];
     copy.qa = { ...copy.qa, tests: false, start: null, url: null };
     copy.deploy = { ...copy.deploy, command: null };
+    // Office work isn't code: the project's tests don't apply to it.
+    copy.test = null;
   }
   copyOf.set(copy, office);
   return copy;
+}
+
+/**
+ * Before work goes to an office: a simple office needs someone in it who does the work. Call it on a copy from
+ * recipeForOffice before anything else (like a quick ask) changes the copy's team. Other recipes pass.
+ */
+export function checkOfficeReady(recipe: Pick<Recipe, "team">): void {
+  const office = officeOfCopy(recipe);
+  if (office?.flow === "simple" && !recipe.team?.members.some((m) => m.roles.includes("code"))) {
+    throw new RecipeError(`Nobody in ${office.name} does the work yet.`);
+  }
 }
 
 /** Things worth saying about offices: ones with nobody to do the work. */
@@ -110,6 +123,7 @@ export async function startInOffice(
   const made = officeOfCopy(recipe);
   const narrowed = !!made && (!office || office === made.id);
   const copy = narrowed ? recipe : recipeForOffice(recipe, office);
+  if (!narrowed) checkOfficeReady(copy);
   const chosen = narrowed ? made! : office ? findOffice(recipe, office)! : mainOffice(recipe);
   const workDir = chosen.flow === "simple" ? await officeDir(repoDir, chosen.id) : null;
   return runner.start(task, copy, { ...extra, office: chosen.id, workDir });

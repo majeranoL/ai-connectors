@@ -66,6 +66,47 @@ describe("runs in an office", () => {
     for (const c of claude.calls) expect(c.cwd).toBe(folder);
   });
 
+  it("tells a simple office's members the office's purpose and folder, and asks for the task, not code and tests", async () => {
+    const repo = tempGitRepo();
+    const claude = everything(new FakeAgent("claude"));
+    const recipe = parseRecipe(
+      stringify({
+        offices: [{ id: "dev", name: "Development", flow: "development" }, { id: "social", name: "Social media", purpose: "Posts for our followers" }],
+        team: {
+          members: [
+            { name: "Planner", agent: "claude", roles: ["plan"], office: "social" },
+            { name: "Writer", agent: "claude", roles: ["code"], office: "social", about: "Writes friendly posts." },
+            { name: "Checker", agent: "claude", roles: ["review"], office: "social" },
+          ],
+        },
+        test: "npm test",
+      }),
+    );
+    const state = await startInOffice(new Runner({ repoDir: repo, adapters: { claude, codex: new FakeAgent("codex") } }), repo, "Write a post", recipe, "social");
+    expect(state.status).toBe("done");
+    const folder = join(repo, ".ai-connectors", "offices", "social");
+    expect(claude.calls.length).toBeGreaterThan(2);
+    for (const c of claude.calls) {
+      expect(c.prompt).toContain("Social media");
+      expect(c.prompt).toContain("Posts for our followers");
+      expect(c.prompt).toContain(folder);
+      expect(c.prompt).not.toMatch(/Run the tests|Run the project's tests|npm test|implementation plan|name the files to change|git diff/);
+      expect(c.allowedCommands ?? []).toEqual([]);
+    }
+    expect(claude.calls.some((c) => c.prompt.includes("Writes friendly posts."))).toBe(true);
+  });
+
+  it("keeps the development office's prompts about code and tests", async () => {
+    const repo = tempGitRepo();
+    const claude = everything(new FakeAgent("claude"));
+    const codex = everything(new FakeAgent("codex"));
+    const recipe = recipeWith([{ name: "A", agent: "claude", roles: ["plan", "review"] }, { name: "B", agent: "codex", roles: ["code", "review"] }], { test: "npm test" });
+    await startInOffice(new Runner({ repoDir: repo, adapters: { claude, codex } }), repo, "Do it", recipe);
+    expect(claude.calls[0]!.prompt).toContain("write an implementation plan");
+    expect(codex.calls.some((c) => c.prompt.includes("Run the tests with `npm test`"))).toBe(true);
+    for (const c of [...claude.calls, ...codex.calls]) expect(c.prompt).not.toMatch(/office folder/);
+  });
+
   it("runs the development office as before: no office folder, a worktree for the build", async () => {
     const repo = tempGitRepo();
     const claude = everything(new FakeAgent("claude"));

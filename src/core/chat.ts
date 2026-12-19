@@ -5,7 +5,7 @@ import { syncAgentFiles } from "./agentfiles.js";
 import { Brain } from "./brain.js";
 import { stripSource } from "./memory.js";
 import { ConversationStore, renderContext, writeConversationNote, type Conversation, type Turn } from "./conversation.js";
-import { findOffice, mainOffice, officeDir, recipeForOffice } from "./offices.js";
+import { checkOfficeReady, findOffice, mainOffice, officeDir, recipeForOffice } from "./offices.js";
 import type { Recipe } from "./recipe.js";
 import { recipeForRoute, route, type Route } from "./router.js";
 import { needAgents } from "./team.js";
@@ -194,6 +194,7 @@ export async function chatTurn(message: string, opts: ChatOptions): Promise<Chat
   needAgents(opts.recipe);
   // With offices, the message is routed among that office's members only.
   const teamRecipe = opts.office || opts.recipe.offices.length ? recipeForOffice(opts.recipe, opts.office) : opts.recipe;
+  checkOfficeReady(teamRecipe);
   const limits = await new UsageStore(join(opts.repoDir, STATE_DIR)).load();
   // "go on" after a reply that didn't finish picks that run back up.
   const last = [...conversation.turns].reverse().find((t) => t.from === "ai");

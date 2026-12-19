@@ -240,7 +240,10 @@ const Backups = z
   .strict();
 
 /** The id of the implied main office, and the pattern every office id follows. */
-const OFFICE_ID = /^[a-z][a-z0-9-]{0,23}$/;
+export const OFFICE_ID = /^[a-z][a-z0-9-]{0,23}$/;
+
+/** The most offices a project can have. */
+export const MAX_OFFICES = 8;
 
 /** A department: its members do the work sent to it. development works in the repo; simple works in its own folder. */
 export const Office = z
@@ -295,7 +298,7 @@ const RecipeBase = z
     /** Your own team of agents and roles. null keeps one Claude and one Codex, set up under agents. */
     team: Team.nullable().default(null),
     /** Departments. Left out: one main development office. The first must be a development office. */
-    offices: z.array(Office).max(8).default([]),
+    offices: z.array(Office).max(MAX_OFFICES).default([]),
     /** When one agent reports a usage limit, give its work to the other agent. */
     swapOnLimit: z.boolean().default(true),
     /** Test command the author is asked to run (and that Claude is allowed to run). */
