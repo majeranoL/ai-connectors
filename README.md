@@ -385,6 +385,10 @@ Claude Code reads `CLAUDE.md` and Codex reads `AGENTS.md` whenever they start, i
 
 The copy is refreshed by `init`, at the end of every run, by `memory add`, and by `memory sync`. Turn it off with `brain.agentFiles: false`.
 
+Because Claude Code and Codex read that copy by themselves, a step whose folder already holds today's whole memory gets only the decisions in its prompt, plus a line pointing to the file, so the notes aren't sent twice. A step in a branch copy made before the memory last changed, or memory too long to copy whole, still gets the notes in the prompt, and an API-only agent (DeepSeek, Kimi and the like) always does.
+
+When the memory outgrows `memoryBudget`, your rules (`Conventions.md`) stay whole and the oldest lines of the other notes are the ones left out, never the newest lessons. The Memory page says when that's happening, so you can tidy the lines you no longer need.
+
 Both agents can add to the memory:
 
 - **In a run**, every step can hand back `lessons`: a project rule, a gotcha or a command that works. New ones go into `Memory/Lessons.md`, the log says who saved what, and both agents read them from the next step on.

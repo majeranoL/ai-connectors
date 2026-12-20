@@ -95,37 +95,72 @@ export class Brain {
   /**
    * Shared memory for prompts: your Memory notes, then the newest agent decisions.
    * With focus (token saving), rules stay whole but other notes keep only the lines that share
-   * words with the focus text, and fewer decisions come along.
+   * words with the focus text, and fewer decisions come along. With notes: false, the Memory notes
+   * are left out (the agent reads the same notes in AGENTS.md or CLAUDE.md), and only the decisions
+   * and any notes that disagree come along.
+   *
+   * When it all doesn't fit the budget, the rules (Conventions) stay whole and the oldest lines of the
+   * other notes go first, so the newest lessons are never the ones cut.
    */
-  async readMemory(opts: { focus?: string } = {}): Promise<string> {
-    const budget = this.settings.memoryBudget;
+  async readMemory(opts: { focus?: string; notes?: boolean; budget?: number } = {}): Promise<string> {
+    const budget = opts.budget ?? this.settings.memoryBudget;
     if (budget <= 0) return "";
-    const parts: string[] = [];
+    const parts: Array<{ title: string; head: string[]; lines: string[]; keep: boolean }> = [];
     const memDir = join(this.baseDir, "Memory");
     const focus = opts.focus ? focusTerms(opts.focus) : null;
-    if (existsSync(memDir)) {
+    if (opts.notes !== false && existsSync(memDir)) {
       const files = (await readdir(memDir)).filter((f) => f.endsWith(".md")).sort();
       for (const f of files) {
         let body = stripFrontmatter(await readFile(join(memDir, f), "utf8")).trim();
         if (focus && f !== CONVENTIONS_FILE) body = relevantLines(body, focus);
-        if (body) parts.push(`### ${f.replace(/\.md$/, "")}\n${body}`);
+        if (!body) continue;
+        const all = body.split("\n");
+        // Bullet lines are the notes themselves; the rest (headings, a sentence on what the file is for) stays at the top.
+        const firstBullet = all.findIndex((l) => /^\s*[-*]\s/.test(l));
+        const head = firstBullet < 0 ? all : all.slice(0, firstBullet);
+        const lines = firstBullet < 0 ? [] : all.slice(firstBullet);
+        parts.push({ title: `### ${f.replace(/\.md$/, "")}`, head, lines, keep: f === CONVENTIONS_FILE });
       }
     }
     const decisionsPath = join(this.baseDir, "Decisions.md");
     if (existsSync(decisionsPath)) {
       const lines = (await readFile(decisionsPath, "utf8")).split("\n").filter((l) => l.startsWith("- "));
       const recent = lines.slice(focus ? -10 : -30);
-      if (recent.length) parts.push(`### Recent decisions\n${recent.join("\n")}`);
+      if (recent.length) parts.push({ title: "### Recent decisions", head: [], lines: recent, keep: false });
     }
     const clash = await this.disagreements();
     if (clash.length) {
-      parts.push(
-        "### Notes that may disagree\nIf one of these matters for your step, say so in your report instead of quietly picking one.\n" +
-          clash.map((d) => `- ${describeDisagreement(d)}`).join("\n"),
-      );
+      parts.push({
+        title: "### Notes that may disagree",
+        head: ["If one of these matters for your step, say so in your report instead of quietly picking one."],
+        lines: clash.map((d) => `- ${describeDisagreement(d)}`),
+        keep: true,
+      });
     }
-    const text = parts.join("\n\n");
+    const render = () =>
+      parts
+        .map((p) => [p.title, ...p.head, ...p.lines].join("\n").trimEnd())
+        .filter((t) => t.split("\n").length > 1)
+        .join("\n\n");
+    let text = render();
+    let dropped = 0;
+    // Take the oldest line from the longest note that may lose lines, until it fits.
+    // Room for the line that says some were left out.
+    const room = text.length > budget ? budget - 80 : budget;
+    while (text.length > room) {
+      const longest = parts.filter((p) => !p.keep && p.lines.length > 1).sort((a, b) => b.lines.join("\n").length - a.lines.join("\n").length)[0];
+      if (!longest) break;
+      longest.lines.shift();
+      dropped += 1;
+      text = render();
+    }
+    if (dropped) text += `\n\n(${dropped} older line${dropped === 1 ? "" : "s"} left out to fit; they're still in the brain.)`;
     return text.length > budget ? text.slice(0, budget) + "\n…(memory cut to fit)" : text;
+  }
+
+  /** How much room the Memory notes take in a prompt, against the budget, for the Memory page. */
+  async memorySize(): Promise<{ chars: number; budget: number }> {
+    return { chars: (await this.readMemory({ budget: Number.MAX_SAFE_INTEGER })).length, budget: this.settings.memoryBudget };
   }
 
   /** Writes the step's note, its decisions and its lessons. Returns the lessons that were new. */

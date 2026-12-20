@@ -148,6 +148,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   .kst { font-size: 12px; border-radius: 999px; padding: 1px 9px; border: 1px solid var(--line); }
   .kst.ok { color: var(--ok); border-color: #275c3d; } .kst.warn { color: var(--warn); border-color: #6b5320; } .kst.bad { color: var(--bad); border-color: #6b2525; }
   .msg.bad { color: var(--bad); } .msg.good { color: var(--ok); }
+  #memwhere .warn { color: var(--warn); }
   .plans { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; max-height: 45vh; overflow: auto; }
   .plans h3 { font-size: 14px; margin: 0 0 8px; }
   .guide { display: block; } .guide .gstep { margin-top: 10px; } .guide .gstep > b { display: block; margin-bottom: 6px; }
@@ -2500,7 +2501,10 @@ export const APP_PAGE = String.raw`<!doctype html>
   function lineCount(lines) { return lines.length + " line" + (lines.length === 1 ? "" : "s"); }
   function loadMemory() {
     return api("GET", "/api/projects/" + current + "/memory").then(function (m) {
-      $("memwhere").innerHTML = "Saved in <code>" + esc(m.folder) + "</code>" + (m.agentFiles ? ", and copied into AGENTS.md and CLAUDE.md." : ". The copy in AGENTS.md is turned off in Settings.");
+      $("memwhere").innerHTML = "Saved in <code>" + esc(m.folder) + "</code>" + (m.agentFiles ? ", and copied into AGENTS.md and CLAUDE.md." : ". The copy in AGENTS.md is turned off in Settings.") +
+        (m.size && m.size.budget > 0 && m.size.chars > m.size.budget
+          ? '<br><span class="warn">The memory is ' + Math.round((m.size.chars / m.size.budget) * 100) + "% of what a step can carry, so the oldest lessons are left out of prompts. Tidy or remove lines you no longer need.</span>"
+          : "");
       $("notes").innerHTML = m.files.map(function (f) {
         var shown = noteLines(f.text);
         return '<details class="note"' + (f.name === "Conventions.md" ? " open" : "") + '><summary><b>' + esc(f.name.replace(/\.md$/, "")) + "</b><small>" + lineCount(shown) + "</small></summary>" +
