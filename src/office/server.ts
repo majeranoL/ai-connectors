@@ -107,12 +107,30 @@ export async function accountUsage(repoDir: string, now = new Date()): Promise<U
  * Shared by the standalone office and the desktop app. `shipsSoon`: whether work goes on after
  * which the tickets that wait for the checkout ship on their own. Only the app can tell.
  */
-export async function officeApi(store: RunStore, path: string, shipsSoon?: boolean): Promise<{ code: number; body: unknown }> {
+/**
+ * Words written for the terminal, as the app says them: the app picks a run up with its own button, so a
+ * message that says to run `ai-connectors resume` names the button instead.
+ */
+export function appWords(text: string): string;
+export function appWords(text: string | null): string | null;
+export function appWords(text: string | null): string | null {
+  if (!text) return text;
+  return text
+    .replace(/Pick one with `ai-connectors resume [^`]*--pick <number>`/g, "Pick one in the card above the chat")
+    .replace(/run `ai-connectors resume [^`]*`/g, "press Pick up where it stopped in the chat")
+    .replace(/Run `ai-connectors resume [^`]*`/g, "Press Pick up where it stopped in the chat");
+}
+
+function inAppWords<T extends { reason?: string | null }>(r: T): T {
+  return { ...r, reason: appWords(r.reason ?? null) };
+}
+
+export async function officeApi(store: RunStore, path: string, shipsSoon?: boolean, app = false): Promise<{ code: number; body: unknown }> {
   if (path === "api/runs") {
     // A ticket's run is answered on the Tickets page, so the app's chat doesn't offer its plan or Keep card.
     const tickets = await new TicketStore(store.repoDir).list().catch(() => []);
     const owner = new Map(tickets.filter((t) => t.run).map((t) => [t.run!, t.id]));
-    return { code: 200, body: (await store.list()).map((r) => ({ ...summary(r), ticket: owner.get(r.id) ?? null })) };
+    return { code: 200, body: (await store.list()).map((r) => ({ ...(app ? inAppWords(summary(r)) : summary(r)), ticket: owner.get(r.id) ?? null })) };
   }
   if (path === "api/usage") return { code: 200, body: await accountUsage(store.repoDir) };
   // Who sits in the office before any run: the team (or none), the agents and only, so an empty office shows just the brain.
@@ -125,7 +143,8 @@ export async function officeApi(store: RunStore, path: string, shipsSoon?: boole
   if (m?.[1]) {
     const id = decodeURIComponent(m[1]);
     if (!RUN_ID.test(id)) return { code: 400, body: { error: "bad run id" } };
-    const state = await store.load(id);
+    const loaded = await store.load(id);
+    const state = app ? { ...loaded, reason: appWords(loaded.reason), baton: { ...loaded.baton, next: appWords(loaded.baton.next) } } : loaded;
     const events = await store.events(id);
     const ticket = await ticketFor(store.repoDir, id);
     return { code: 200, body: { state, events: events.slice(-400), usage: usageForRun(state), waiting: ticket ? ticketWaiting(ticket, !!state.changes?.kept, shipsSoon) : await waitingOn(state, store.repoDir), ticket: ticket ? ticketView(ticket, shipsSoon) : null } };

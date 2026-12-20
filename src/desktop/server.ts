@@ -1,3 +1,4 @@
+import { NO_AGENTS_APP_MESSAGE, NO_AGENTS_MESSAGE } from "../core/team.js";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { RunStore } from "../core/store.js";
@@ -125,7 +126,7 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
         const rest = office[2] ?? "";
         if (rest === "") return send(301, "", { location: `/p/${p.id}/office/` });
         if (rest === "/") return send(200, OFFICE_PAGE);
-        const out = await officeApi(new RunStore(p.path), rest.slice(1), engine.shipsSoon(p.id));
+        const out = await officeApi(new RunStore(p.path), rest.slice(1), engine.shipsSoon(p.id), true);
         return send(out.code, out.body);
       }
 
@@ -253,7 +254,9 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
       return send(404, { error: "not found" });
     } catch (err) {
       const status = err instanceof AppError ? err.status : 500;
-      return send(status, { error: (err as Error).message });
+      // A message written for the terminal reads in the app's own words.
+      const message = (err as Error).message === NO_AGENTS_MESSAGE ? NO_AGENTS_APP_MESSAGE : (err as Error).message;
+      return send(status, { error: message });
     }
   });
 

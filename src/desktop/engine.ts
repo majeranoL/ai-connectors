@@ -12,7 +12,7 @@ import { applyQuick, describeEvent, deskList, doctorCommand, initCommand, makeAd
 import { syncAgentFiles } from "../core/agentfiles.js";
 import { Brain, stripFrontmatter } from "../core/brain.js";
 import { CLAUDE_ALIASES, CODEX_SHORT_NAMES, EFFORTS, MODEL_CATALOG } from "../core/models.js";
-import { NO_AGENTS_MESSAGE, readyToRun, teamFromAgents, teamNotes } from "../core/team.js";
+import { NO_AGENTS_APP_MESSAGE, readyToRun, teamFromAgents, teamNotes } from "../core/team.js";
 import { findSkills } from "../core/skills.js";
 import { applyProviderOffice, officeProviders, presetFor, providerOffice, softwareTeam, softwareTeamLean } from "../core/presets.js";
 import { agentsUsed, soloNote } from "../core/solo.js";
@@ -1458,7 +1458,7 @@ export class AppEngine {
     if (this.busyIn(id, where)) throw this.busyError(where, plain);
     // "remember that ..." only writes to the shared memory, so it's done at once, with no run.
     // It works with only the brain; anything else needs an agent.
-    if (!rememberRequest(text) && hasNoAgents(recipe)) throw new AppError(NO_AGENTS_MESSAGE, 409);
+    if (!rememberRequest(text) && hasNoAgents(recipe)) throw new AppError(NO_AGENTS_APP_MESSAGE, 409);
     const key = this.slotKey(id, where.id);
     if (rememberRequest(text)) {
       this.busy.set(key, where);
@@ -1642,7 +1642,7 @@ export class AppEngine {
   async createTicket(id: string, raw: unknown): Promise<Ticket> {
     const p = await this.project(id);
     if (!existsSync(join(p.path, RECIPE_FILE))) throw new AppError("Set this project up first, then submit tickets.", 409);
-    if (hasNoAgents(await loadRecipe(p.path).catch(() => defaultRecipe()))) throw new AppError(NO_AGENTS_MESSAGE, 409);
+    if (hasNoAgents(await loadRecipe(p.path).catch(() => defaultRecipe()))) throw new AppError(NO_AGENTS_APP_MESSAGE, 409);
     let input;
     try {
       input = checkTicket(raw);
