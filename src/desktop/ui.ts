@@ -150,6 +150,9 @@ export const APP_PAGE = String.raw`<!doctype html>
   .msg.bad { color: var(--bad); } .msg.good { color: var(--ok); }
   .plans { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; max-height: 45vh; overflow: auto; }
   .plans h3 { font-size: 14px; margin: 0 0 8px; }
+  .guide { display: block; } .guide .gstep { margin-top: 10px; } .guide .gstep > b { display: block; margin-bottom: 6px; }
+  .guide .gpick { display: flex; flex-wrap: wrap; gap: 6px; } .guide .gpick button[aria-pressed="true"] { outline: 2px solid var(--accent, #5fb3a1); }
+  .guide form { display: flex; gap: 6px; flex-wrap: wrap; } .guide input[type=password] { flex: 1; min-width: 220px; }
   .banner { background: #2a2210; border: 1px solid #5a4614; border-radius: 10px; padding: 10px 14px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
   .banner.bad { background: #2c1414; border-color: #6b2525; }
   .start { margin: auto; max-width: 620px; padding: 40px 24px; }
@@ -331,9 +334,15 @@ export const APP_PAGE = String.raw`<!doctype html>
       <button id="isapp-pick" type="button">Choose another folder</button>
       <button id="isapp-remove" type="button">Remove from the list</button>
     </div>
-    <div id="noagents" class="banner" hidden>
-      <div style="flex:1"><b>Your office has only the brain so far.</b> Press + Worker in the office or Add an AI agent to start on tasks. Memory already works: say "remember that ..." in the chat.</div>
-      <button id="noagents-add" class="primary" type="button">Add an AI agent</button>
+    <div id="noagents" class="banner guide" hidden>
+      <div><b>Set up your team.</b> Memory already works: say "remember that ..." in the chat.</div>
+      <div class="gstep"><b>1. Which AI does the work?</b><div class="gpick" id="gAI" role="group" aria-label="Which AI does the work"></div></div>
+      <div class="gstep" id="gKeyStep" hidden><b id="gKeyTitle">Paste your API key</b>
+        <form id="gKeyForm" autocomplete="off"><input type="password" id="gKey" spellcheck="false" aria-label="API key"><button type="submit">Save key</button></form>
+        <div class="help" id="gKeySay"></div></div>
+      <div class="gstep" id="gTeamStep" hidden><b id="gTeamTitle">2. Take the suggested team</b><div class="help" id="gTeamHelp"></div>
+        <div class="row"><button id="gTeam" class="primary" type="button">Use this team</button><button id="noagents-add" type="button">Pick agents myself</button></div></div>
+      <div class="msg" id="gMsg"></div>
     </div>
     <div id="setup" class="banner" hidden>
       <div style="flex:1">This project isn't set up yet. Setup adds <code>ai-connectors.yaml</code>, the memory, <code>AGENTS.md</code> and <code>CLAUDE.md</code>.</div>
@@ -735,8 +744,9 @@ export const APP_PAGE = String.raw`<!doctype html>
     document.querySelectorAll(".view").forEach(function (v) { v.classList.toggle("on", !!p && !firstrun && v.id === "view-" + view); });
     if (p) {
       $("pname").textContent = p.name; $("ppath").textContent = p.path; $("ppath").title = p.path; $("setpath").textContent = p.path;
-      $("setup").hidden = p.setUp; $("isapp").hidden = !p.isApp; $("noagents").hidden = !p.noAgents || p.isApp;
-      $("message").placeholder = "Ask about " + p.name + " or say what to change. Enter sends, Shift+Enter adds a line.";
+      $("setup").hidden = p.setUp; $("isapp").hidden = !p.isApp; $("noagents").hidden = !p.noAgents || p.isApp || !p.setUp; renderGuide();
+      // Right after the first-run guide, the box suggests a first task until you send one.
+      $("message").placeholder = firstTask === p.id ? "Try: Add a contact page" : "Ask about " + p.name + " or say what to change. Enter sends, Shift+Enter adds a line.";
     } else if (!firstrun) startStatus();
     if ($("stop")) showStop();
   }
@@ -1035,6 +1045,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     var text = $("message").value.trim(); if (!text || pending) return;
     var prefix = ($("who").value ? "@" + $("who").value + " " : "") + ($("kind").value ? "/" + $("kind").value + " " : "");
     say("chatmsg", ""); $("send").disabled = true; askToNotify();
+    firstTask = null;
     var office = officesOf().length > 1 ? $("toOffice").value || officesOf()[0].id : null;
     api("POST", "/api/projects/" + current + "/chat", { message: prefix + text, conversation: conv ? conv.id : null, office: office }).then(function (d) {
       $("message").value = ""; return loadChat(d.conversation).then(loadProjects);
@@ -1089,7 +1100,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   });
   $("dosetup").addEventListener("click", function () {
     api("POST", "/api/projects/" + current + "/setup", {}).then(function (d) {
-      say("chatmsg", d.lines.join("\n"), true); settings = null; return loadProjects();
+      say("chatmsg", "Set up. Next, pick who does the work just above.", true); settings = null; return loadProjects();
     }).catch(function (err) { say("chatmsg", err.message); });
   });
   var cardRun = null, wantOffice = null;
@@ -2084,6 +2095,81 @@ export const APP_PAGE = String.raw`<!doctype html>
     say("teammsg", r ? "Added " + m.name + ", the " + r.title + ". Rename it, pick the AI that runs it, then press Save team." : "Name the new agent, pick its roles, then press Save team.", true);
   }
   $("addmember").addEventListener("click", function () { if ($("rolepick").hidden) openRolePick(); else closeRolePick(); });
+  // ---- the first-run guide: pick the AI, paste its key if it needs one, take a starter team, then a first task ----
+  var guide = { ai: null, project: null }, firstTask = null;
+  function guideChoices() {
+    var out = [{ id: "both", label: "Claude Code and Codex" }, { id: "claude", label: "Claude Code only" }, { id: "codex", label: "Codex only" }];
+    ((settings && settings.offices) || []).forEach(function (o) { out.push({ id: o.id, label: o.label, provider: o }); });
+    return out;
+  }
+  function renderGuide() {
+    if ($("noagents").hidden) return;
+    if (!settings || guide.project !== current) {
+      var id = current;
+      guide.project = current; guide.ai = null;
+      api("GET", "/api/projects/" + id + "/settings").then(function (s) { if (id === current) { settings = s; renderGuide(); } }).catch(function () {});
+      return;
+    }
+    var list = guideChoices(), pick = list.filter(function (c) { return c.id === guide.ai; })[0] || null;
+    $("gAI").innerHTML = list.map(function (c) { return '<button type="button" data-ai="' + esc(c.id) + '" aria-pressed="' + (c.id === guide.ai ? "true" : "false") + '">' + esc(c.label) + "</button>"; }).join("");
+    var needsKey = !!(pick && pick.provider && !pick.provider.keyReady);
+    $("gKeyStep").hidden = !needsKey;
+    if (needsKey) { $("gKeyTitle").textContent = "2. Paste your " + pick.label + " API key"; $("gKey").placeholder = "Your " + pick.label + " API key, kept on this computer"; }
+    $("gTeamStep").hidden = !pick || needsKey;
+    $("gTeamTitle").textContent = (pick && pick.provider ? "3" : "2") + ". Take the suggested team";
+    $("gTeamHelp").textContent = !pick ? "" : pick.provider
+      ? "The whole office on " + pick.label + ": a project manager, developers, a designer, QA and DevOps on " + pick.provider.strong + " and " + pick.provider.fast + "."
+      : "A project manager who plans, a developer who builds and a reviewer who checks" + (pick.id === "both" ? ": planning and checks on Claude Code, building on Codex." : ", all on " + pick.label.replace(" only", "") + ".");
+  }
+  $("gAI").addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-ai]"); if (!b) return;
+    guide.ai = b.getAttribute("data-ai"); say("gMsg", ""); renderGuide();
+    var f = $("gKeyStep").hidden ? $("gTeam") : $("gKey"); if (f) f.focus();
+  });
+  $("gKeyForm").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var key = $("gKey").value.trim(); if (!key) return say("gMsg", "Paste the key first.");
+    api("PUT", "/api/projects/" + current + "/keys/" + encodeURIComponent(guide.ai), { key: key }).then(function () {
+      $("gKey").value = ""; $("gKeySay").textContent = "";
+      return api("GET", "/api/projects/" + current + "/settings").then(function (s) { settings = s; renderGuide(); say("gMsg", "Key saved on this computer.", true); $("gTeam").focus(); });
+    }).catch(function (err) { say("gMsg", err.message); });
+  });
+  // Three members the app suggests first, on the AI you picked: someone to plan, someone to build, someone to check.
+  function starterMembers(ai) {
+    var taken = [];
+    return ["pm", "fullstack", "reviewer"].map(function (id) {
+      var r = roleById(id); if (!r) return null;
+      var cli = ai === "both" ? (id === "fullstack" ? "codex" : "claude") : ai;
+      var name = freeName(r, taken); taken.push(name);
+      return { name: name, title: r.title, focus: (r.focus || []).slice(), cli: cli, model: null, roles: r.roles.slice(),
+        skills: (r.skills || []).filter(function (k) { return k.ticked; }).map(function (k) { return k.name; }), about: r.about, git: !!r.git };
+    }).filter(Boolean);
+  }
+  function teamReady(text) {
+    say("chatmsg", text + " Say what to build in the chat, like: Add a contact page.", true);
+    firstTask = current; $("message").placeholder = "Try: Add a contact page";
+    show("office"); try { $("message").focus(); } catch (err) {}
+  }
+  $("gTeam").addEventListener("click", function () {
+    if (!settings || !guide.ai) return;
+    var pick = guideChoices().filter(function (c) { return c.id === guide.ai; })[0];
+    $("gTeam").disabled = true;
+    var done = function () { $("gTeam").disabled = false; };
+    if (pick.provider) {
+      api("POST", "/api/projects/" + current + "/office", { provider: pick.id }).then(function (s) {
+        settings = s; renderAgents(); renderSettings(); renderTeam();
+        return loadProjects().then(function () { teamReady("Your " + pick.label + " office is ready."); });
+      }).catch(function (err) { say("gMsg", err.message); }).then(done);
+      return;
+    }
+    // One AI only, or both again, first; then the three members on it.
+    api("POST", "/api/projects/" + current + "/only", { only: pick.id === "both" ? null : pick.id }).then(function (s) {
+      settings = s;
+      var t = settings.recipe.team || {};
+      var r = recipeWithTeam(starterMembers(pick.id), { leadPlanner: null, mergePlans: t.mergePlans || "auto", maxAtOnce: t.maxAtOnce || 4, backups: {} });
+      return save(r, "gMsg").then(function (ok) { if (ok) teamReady("Your team is ready: " + r.team.members.map(function (m) { return m.name; }).join(", ") + "."); });
+    }).catch(function (err) { say("gMsg", err.message); }).then(done);
+  });
   $("noagents-add").addEventListener("click", function () { show("team"); setTimeout(function () { if (settings) openRolePick(); }, 400); });
   $("rolepick").addEventListener("click", function (e) {
     if (e.target.id === "rolecancel") return closeRolePick();

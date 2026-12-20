@@ -656,11 +656,21 @@ async function openMobile(autoShip = false) {
     writeFileSync(join(d, RECIPE_FILE), recipeToYaml(recipe));
   });
 }
+/** Turns off "approve the plan first", so a chat change goes straight to work as it does with that setting off. */
+async function plansOff(dir: string) {
+  const recipe = await loadRecipe(dir);
+  recipe.approvePlan = false;
+  writeFileSync(join(dir, RECIPE_FILE), recipeToYaml(recipe));
+  // Committed when the setup committed the recipe, so Keep finds nothing of yours to mix in.
+  const tracked = execFileSync("git", ["ls-files", RECIPE_FILE], { cwd: dir, encoding: "utf8" }).trim();
+  if (tracked) execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qam", "plans off"], { cwd: dir, stdio: "pipe" });
+}
 const writes = (agents: Record<string, GatedAgent>) => Object.values(agents).flatMap((a) => a.calls.filter((c) => c.access === "write").map((c) => c.cwd));
 
 describe("a second development office", () => {
   it.each(["chat", "quick ask", "command line"] as const)("makes a %s change on its own branch, never in the checkout, and keep still works meanwhile", async (how) => {
     const { dir, id, gates, agents, g } = await openMobile();
+    if (how === "chat") await plansOff(dir);
     expect((await loadRecipe(dir)).chat.here).toBe(true);
     gates.dev.open();
     const dev = json(await run(id, "dev")).run as string;
@@ -690,8 +700,9 @@ describe("a second development office", () => {
     expect(mobile.worktree).toBeTruthy();
   });
 
-  it("lets the main office's chat change the checkout in place, as before", async () => {
+  it("lets the main office's chat change the checkout in place, with plan approval off, as before", async () => {
     const { dir, id, gates, agents } = await openMobile();
+    await plansOff(dir);
     gates.dev.open();
     expect((await call(`/api/projects/${id}/chat`, { method: "POST", body: { message: "Fix the typo in the readme" } })).status).toBe(200);
     await app!.engine.settle(id);
@@ -1597,6 +1608,7 @@ describe("a message that goes on with another office's run", () => {
   it.each(["go on", "yes"])("runs in that office's slot, once: %s", async (says) => {
     const { dir, id, gates, agents } = await open(true);
     await teamCommand(dir, "add", ["Pam"], { as: "pm", cli: "claude", office: "social" }, () => {});
+    if (says === "go on") await plansOff(dir);
     if (says === "yes") gates.social.open();
     const sent = json(await chat(id, says === "yes" ? "/plan write the weekly post" : "Fix the typo in the post", undefined, "social"));
     if (says === "go on") {
@@ -1630,6 +1642,7 @@ describe("a message that goes on with another office's run", () => {
 
   it("is turned back while that office already goes on with the run", async () => {
     const { dir, id, gates, agents } = await open(true);
+    await plansOff(dir);
     const sent = json(await chat(id, "Fix the typo in the post", undefined, "social"));
     await gates.social.waiting;
     app!.engine.stop(id, "social");

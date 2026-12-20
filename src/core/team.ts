@@ -187,6 +187,10 @@ export function describeTeam(team: Team): string[] {
 export const NO_AGENTS_MESSAGE =
   "This project has no AI agents yet, only the shared brain. Add one on the Team page (or with ai-connectors team add --as frontend), give it a name and a job, then send the task again.";
 
+/** The same, in the app's own words: the app has buttons for it, so it names no terminal command. */
+export const NO_AGENTS_APP_MESSAGE =
+  "This project has no AI agents yet, only the shared brain. Pick who does the work above the chat, or press + Worker in the office, then send the task again.";
+
 /** Stops a run, a quick ask or a chat message before it starts when there's nobody to do the work. */
 export function needAgents(recipe: { team: Team | null }): void {
   if (hasNoAgents(recipe)) throw new RecipeError(NO_AGENTS_MESSAGE);

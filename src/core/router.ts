@@ -318,10 +318,17 @@ function teamRecipeFor(recipe: Recipe, team: Team, r: Route): Recipe {
   const backup = backupFor(team, role);
   if (backup) add(backup.name);
   if (r.reviewerName) members.push({ ...byName(r.reviewerName), roles: ["review"] });
-  copy.team = { members, leadPlanner: null, mergePlans: "auto", maxAtOnce: team.maxAtOnce, backups: {} };
+  // When you approve plans first (the app's default), the member who makes the change writes a short plan
+  // before it touches a file, and the change goes on its own branch for you to keep or throw away, as without a team.
+  const plansFirst = r.kind !== "question" && !!recipe.approvePlan;
+  if (plansFirst) members[0] = { ...members[0]!, roles: ["plan", role] };
+  copy.team = { members, leadPlanner: plansFirst ? members[0]!.name : null, mergePlans: "auto", maxAtOnce: team.maxAtOnce, backups: {} };
   copy.phases =
     r.kind === "question"
       ? [{ name: "answer", kind: "answer", reviewer: null, review: false, maxRounds: 1, worktree: false }]
-      : [{ name: "change", kind: "build", reviewer: null, review: !!r.reviewerName, maxRounds: 2, worktree: !recipe.chat.here }];
+      : [
+          ...(plansFirst ? [{ name: "plan", kind: "plan" as const, reviewer: null, review: false, maxRounds: 1, worktree: false }] : []),
+          { name: "change", kind: "build", reviewer: null, review: !!r.reviewerName, maxRounds: 2, worktree: !recipe.chat.here || plansFirst },
+        ];
   return copy;
 }
