@@ -274,6 +274,8 @@ export const APP_PAGE = String.raw`<!doctype html>
   .needs > .folded h3 { margin: 0; font-size: 13.5px; display: flex; gap: 10px; }
   .needs > .folded h3::after { content: "Show"; margin-left: auto; color: var(--accent); font-weight: 500; font-size: 12.5px; }
   .kp { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 8px; }
+  .safety { border: 1px solid #6b5320; border-radius: 8px; padding: 8px 10px; margin: 8px 0; color: var(--warn); }
+  .safety ul { margin: 4px 0 0; padding-left: 18px; color: var(--text, inherit); } .safety code { color: inherit; }
   .kp h4 { margin: 0 0 4px; font-size: 14px; }
   .keyhint { color: var(--muted); font-size: 12px; }
   details.more > summary { cursor: pointer; color: var(--muted); font-size: 12.5px; padding: 2px 0; }
@@ -590,6 +592,12 @@ export const APP_PAGE = String.raw`<!doctype html>
         <button id="livechecks">Try the real agents</button>
         <p class="help">Try the real agents sends two tiny prompts each. It uses a little of each plan.<span class="q" tabindex="0" role="img" aria-label="Help: The real-agent check runs in an empty folder, so it doesn't touch your project." data-tip="The real-agent check runs in an empty folder, so it doesn't touch your project.">?</span></p>
         <div id="checklines" class="lines" style="margin-top:12px"></div>
+      </div>
+      <div class="card">
+        <h2>Something not working?</h2>
+        <p class="help">Copy a report of your versions and the newest errors, then paste it into a GitHub issue.<span class="q" tabindex="0" role="img" aria-label="Help: The app keeps a short log of crashes and errors on this computer only. Keys and passwords are blanked out of it." data-tip="The app keeps a short log of crashes and errors on this computer only. Keys and passwords are blanked out of it.">?</span></p>
+        <button id="copyreport" type="button">Copy a problem report</button>
+        <div id="reportmsg" class="msg"></div>
       </div>
     </details>
     <div class="row"><button id="savesettings" class="primary">Save settings</button></div>
@@ -1202,6 +1210,13 @@ export const APP_PAGE = String.raw`<!doctype html>
   });
   // ---- the main flow: a plan to approve, then changes to keep or throw away ----
   var shownReview = "", drafts = {}, cardOffice = "";
+  // Files the safety check named for the changes on show: keeping them takes a second, plain yes.
+  var reviewWarnings = [];
+  function keepAnyway() {
+    if (!reviewWarnings.length) return null;
+    var names = reviewWarnings.slice(0, 5).map(function (w) { return w.path; }).join(", ") + (reviewWarnings.length > 5 ? " and " + (reviewWarnings.length - 5) + " more" : "");
+    return confirm("These files may hold a key or a password, or may not belong in git: " + names + ". Keep them anyway?");
+  }
   function renderReview(approving, ready) {
     var key = approving ? "plan:" + approving.id : ready ? "changes:" + ready.id : "";
     if (key === shownReview) return;
@@ -1227,13 +1242,14 @@ export const APP_PAGE = String.raw`<!doctype html>
       '<p class="help">They are on their own branch, <code>' + esc(ready.branch) + "</code>. Your own files haven't changed yet.</p>" +
       '<ul id="changefiles" class="files"><li>Reading what changed…</li></ul>' +
       '<div id="qaline"></div>' +
+      '<div id="safetywarn" class="safety" hidden></div>' +
       '<details><summary>See what changed</summary><div id="changediff" class="diff"></div></details>' +
       '<div class="row" style="margin-top:8px"><button id="keepchanges" class="primary" type="button" data-run="' + esc(ready.id) + '" title="Ctrl+Enter in this card">Keep the changes</button>' +
       '<button id="keeppush" type="button" data-run="' + esc(ready.id) + '" hidden>Keep and push</button>' +
       '<button id="dropchanges" class="stop" type="button" data-run="' + esc(ready.id) + '">Throw them away</button></div>' +
       '<div id="kpbox" class="kp" hidden></div>' +
       '<div id="reviewmsg" class="msg"></div>';
-    kp = null;
+    kp = null; reviewWarnings = [];
     api("GET", "/api/projects/" + current + "/changes?run=" + encodeURIComponent(ready.id)).then(function (c) {
       if (shownReview !== key) return;
       $("keepchanges").setAttribute("data-target", c.target || "");
@@ -1246,6 +1262,10 @@ export const APP_PAGE = String.raw`<!doctype html>
       }).join("") : "<li>No files changed.</li>";
       $("changediff").textContent = c.diff + (c.truncated ? "\n… (cut short; the rest is on the branch)" : "");
       $("qaline").innerHTML = qaHtml(c.qa);
+      reviewWarnings = c.warnings || [];
+      $("safetywarn").hidden = !reviewWarnings.length;
+      $("safetywarn").innerHTML = reviewWarnings.length ? "<b>Look at " + (reviewWarnings.length === 1 ? "this file" : "these files") + " before you keep the changes:</b><ul>" +
+        reviewWarnings.map(function (w) { return "<li><code>" + esc(w.path) + "</code> " + esc(w.why) + "</li>"; }).join("") + "</ul>" : "";
       kpFiles = c.files.length;
       // Offer to push in the same press only when a push could go now, to the branch the changes land on.
       return api("GET", "/api/projects/" + current + "/push").then(function (st) {
@@ -1326,7 +1346,9 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (b.id === "kpgo" && kp) {
       var st = kp;
       say("reviewmsg", "Keeping the changes, then pushing…", true);
-      reviewPost(b, "/keeppush", { run: run, remote: st.remote.name, branch: st.branch, head: st.head }, "Couldn't keep and push the changes", function (r, about, here) {
+      var anywayPush = keepAnyway();
+      if (anywayPush === false) return;
+      reviewPost(b, "/keeppush", { run: run, remote: st.remote.name, branch: st.branch, head: st.head, anyway: anywayPush === true }, "Couldn't keep and push the changes", function (r, about, here) {
         var kept = about + "Kept. The changes are merged into " + r.target + (r.messageBy ? ", with a commit message by " + r.messageBy : "") + ". ";
         if (r.pushed !== null) say("chatmsg", kept + "Pushed " + r.pushed + (r.pushed === 1 ? " commit" : " commits") + " to " + r.to + ".", true);
         else { say("chatmsg", kept + r.pushError); offerPush(here); }
@@ -1337,8 +1359,10 @@ export const APP_PAGE = String.raw`<!doctype html>
     }
     if (b.id === "keepchanges") {
       var target = b.getAttribute("data-target");
-      if (!confirm("Merge these changes into " + (target || "your branch") + "?")) return;
-      reviewPost(b, "/keep", { run: run }, "Couldn't keep the changes", function (r, about, here) {
+      var anyway = keepAnyway();
+      if (anyway === false) return;
+      if (anyway === null && !confirm("Merge these changes into " + (target || "your branch") + "?")) return;
+      reviewPost(b, "/keep", { run: run, anyway: anyway === true }, "Couldn't keep the changes", function (r, about, here) {
         say("chatmsg", about + "Kept. The changes are committed and merged into " + r.target + (r.messageBy ? ", with a commit message by " + r.messageBy : "") + ". Nothing has gone to GitHub; push when you're ready.", true);
         if (here) refreshRuns();
         offerPush(here);
@@ -2573,6 +2597,14 @@ export const APP_PAGE = String.raw`<!doctype html>
         (c.ok ? '<div class="ok" style="margin-top:8px">Ready to go.</div>' : '<div class="FAIL" style="margin-top:8px">Fix the lines marked FAIL, then run the checks again.</div>');
     }).catch(function (err) { $("checklines").textContent = err.message; }).then(function () { $("runchecks").disabled = false; $("livechecks").disabled = false; });
   }
+  $("copyreport").addEventListener("click", function () {
+    $("copyreport").disabled = true;
+    api("GET", "/api/report").then(function (r) {
+      return navigator.clipboard.writeText(r.text).then(function () {
+        say("reportmsg", "Copied. The log itself is at " + r.file + ".", true);
+      }, function () { say("reportmsg", "Couldn't copy it, so here it is:\n\n" + r.text, true); });
+    }).catch(function (err) { say("reportmsg", err.message); }).then(function () { $("copyreport").disabled = false; });
+  });
   $("runchecks").addEventListener("click", function () { runChecks(false); });
   $("livechecks").addEventListener("click", function () { runChecks(true); });
   loadProjects().then(function () {

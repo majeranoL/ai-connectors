@@ -24,7 +24,7 @@ To try the desktop app from a checkout, run `npm run app`. `npm run dist:app` bu
 
 ## Reporting a problem
 
-Open an issue with the "Something isn't working" form. The output of `ai-connectors doctor` (the Checks tab in the app) answers most first questions. Never paste login tokens or API keys; ai-connectors doesn't need them.
+Open an issue with the "Something isn't working" form. The output of `ai-connectors doctor` (the Checks tab in the app) answers most first questions, and in the app, **Copy a problem report** under Settings copies your versions and the newest errors to paste in. Never paste login tokens or API keys; ai-connectors doesn't need them.
 
 ## Releasing (maintainers)
 

@@ -152,6 +152,12 @@ export async function officeApi(store: RunStore, path: string, shipsSoon?: boole
   return { code: 404, body: { error: "not found" } };
 }
 
+/** The Host header of a request made to this computer on this port, by any of its usual names. */
+export function localHost(host: string | undefined, port: number): boolean {
+  if (!host) return false;
+  return [`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`].includes(host.toLowerCase());
+}
+
 /**
  * A small local web page that shows Claude and Codex as coworkers at desks,
  * passing the baton. It only reads the run files, so it can watch a run that
@@ -166,6 +172,9 @@ export async function startOffice(repoDir: string, port = 4317): Promise<OfficeS
       res.end(body);
     };
     try {
+      // Only this computer's own names for it: a web page that points a look-alike domain at 127.0.0.1
+      // (DNS rebinding) would otherwise be able to read the runs' plans and diffs.
+      if (!localHost(req.headers.host, actualPort)) return send(403, JSON.stringify({ error: "wrong host" }));
       if (req.method !== "GET") return send(405, JSON.stringify({ error: "GET only" }));
       if (url.pathname === "/" || url.pathname === "/index.html") {
         return send(200, OFFICE_PAGE, "text/html; charset=utf-8");
@@ -176,12 +185,13 @@ export async function startOffice(repoDir: string, port = 4317): Promise<OfficeS
       return send(404, JSON.stringify({ error: (err as Error).message }));
     }
   });
+  let actualPort = port;
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(port, "127.0.0.1", () => resolve());
   });
   const address = server.address();
-  const actualPort = typeof address === "object" && address ? address.port : port;
+  actualPort = typeof address === "object" && address ? address.port : port;
   return {
     server,
     url: `http://127.0.0.1:${actualPort}`,
