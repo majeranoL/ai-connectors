@@ -8,3 +8,4 @@ process.env.AI_CONNECTORS_KEYS_FILE = join(mkdtempSync(join(tmpdir(), "aic-keys-
 process.env.AI_CONNECTORS_LOG_FILE = join(mkdtempSync(join(tmpdir(), "aic-log-")), "app.log");
 // No test asks GitHub for the newest release.
 process.env.AI_CONNECTORS_NO_UPDATE_CHECK = "1";
+process.env.AI_CONNECTORS_UPDATE_FILE = join(mkdtempSync(join(tmpdir(), "aic-update-")), "update.json");

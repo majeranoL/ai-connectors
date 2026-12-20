@@ -1,9 +1,37 @@
 // Is there a newer release than the one running? One plain request to GitHub's public releases page for
 // this project, with nothing about you or your projects in it, at most once a day. Turn it off with
-// AI_CONNECTORS_NO_UPDATE_CHECK=1.
+// AI_CONNECTORS_NO_UPDATE_CHECK=1. The time and answer of the last look are kept in
+// ~/.ai-connectors/update.json, so restarting the app doesn't ask again the same day.
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+
 const RELEASES = "https://api.github.com/repos/majeranoL/ai-connectors/releases/latest";
 export const RELEASES_PAGE = "https://github.com/majeranoL/ai-connectors/releases/latest";
 const DAY = 24 * 60 * 60 * 1000;
+
+/** Where the last look is kept, so a restart doesn't ask again. AI_CONNECTORS_UPDATE_FILE moves it, for tests. */
+export function updateFile(env: NodeJS.ProcessEnv = process.env): string {
+  return env.AI_CONNECTORS_UPDATE_FILE?.trim() || join(homedir(), ".ai-connectors", "update.json");
+}
+
+function readLast(file: string): { at: number; latest: string | null } | null {
+  try {
+    const d = JSON.parse(readFileSync(file, "utf8")) as { at?: unknown; latest?: unknown };
+    return typeof d.at === "number" ? { at: d.at, latest: typeof d.latest === "string" ? d.latest : null } : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeLast(file: string, last: { at: number; latest: string | null }): void {
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify(last) + "\n");
+  } catch {
+    // Can't keep it: the next start asks again, which is harmless.
+  }
+}
 
 export interface UpdateInfo {
   current: string;
@@ -29,7 +57,6 @@ export function compareVersions(a: string, b: string): number {
   return 0;
 }
 
-let cached: { at: number; latest: string | null } | null = null;
 
 export async function checkForUpdate(
   current: string,
@@ -39,7 +66,9 @@ export async function checkForUpdate(
   const now = opts.now ?? Date.now();
   const none: UpdateInfo = { current, latest: null, newer: false, url: RELEASES_PAGE };
   if (env.AI_CONNECTORS_NO_UPDATE_CHECK === "1") return none;
-  if (!opts.fresh && cached && now - cached.at < DAY) {
+  const file = updateFile(env);
+  const cached = readLast(file);
+  if (!opts.fresh && cached && now - cached.at < DAY && now >= cached.at) {
     return { ...none, latest: cached.latest, newer: !!cached.latest && compareVersions(cached.latest, current) > 0 };
   }
   try {
@@ -49,11 +78,11 @@ export async function checkForUpdate(
     });
     const data = res.ok ? ((await res.json()) as { tag_name?: unknown; draft?: unknown; prerelease?: unknown }) : null;
     const latest = data && typeof data.tag_name === "string" && !data.draft && !data.prerelease ? data.tag_name.replace(/^v/i, "") : null;
-    cached = { at: now, latest };
+    writeLast(file, { at: now, latest });
     return { ...none, latest, newer: !!latest && compareVersions(latest, current) > 0 };
   } catch {
     // Offline or GitHub is busy: say nothing, and try again tomorrow.
-    cached = { at: now, latest: null };
+    writeLast(file, { at: now, latest: null });
     return none;
   }
 }
