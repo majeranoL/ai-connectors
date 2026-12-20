@@ -1306,7 +1306,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
   }
   function hexToRgb(h) { var c = rgb(h); return c[0] + "," + c[1] + "," + c[2]; }
 
-  function newAnim() { return { holder: null, from: null, to: null, t0: -99, beats: null, lastBy: null, pulse: -99, parts: [], trips: null, walks: [], at: {}, nextBreak: null, breaks: 0 }; }
+  function newAnim() { return { holder: null, from: null, to: null, t0: -99, beats: null, lastBy: null, pulse: -99, parts: [], trips: null, walks: [], at: {}, nextBreak: null, breaks: 0, seen: null, queue: [], carry: null, talk: {} }; }
   // A walk from a desk to the brain and back, when someone saves a lesson or a decision.
   var WALK = { speed: 1.7, stay: 1.6 };
   // to is where the walk ends, stopping r short of it: the brain, or a spot in front of the coffee corner.
@@ -1335,9 +1335,150 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     return { pts: pts, len: len };
   }
   function stayOf(w) { return w.stay != null ? w.stay : WALK.stay; }
-  function walkTime(w) { return w.path.len / WALK.speed * 2 + stayOf(w); }
+  function walkTime(w) { return w.visit ? w.total : w.path.len / WALK.speed * 2 + stayOf(w); }
+  // ---------- walking over to someone, to hand work on ----------
+  // A way over the floor between two spots, around desks, furniture and the brain and through the doorways.
+  // Every square has a price, so there is always a way: squeezing past a desk is dear, a wall far dearer.
+  var STEP = 0.25;
+  function route(from, to, home, seats) {
+    var nx = Math.ceil((R.x1 - R.x0) / STEP), nz = Math.ceil((R.z1 - R.z0) / STEP), price = new Float64Array(nx * nz).fill(1), i, j;
+    function col(x) { return clamp(Math.floor((x - R.x0) / STEP), 0, nx - 1); }
+    function row(z) { return clamp(Math.floor((z - R.z0) / STEP), 0, nz - 1); }
+    function mark(x0, z0, x1, z1, p) {
+      for (var b = 0; b < nz; b++) for (var a = 0; a < nx; a++) {
+        var x = R.x0 + (a + 0.5) * STEP, z = R.z0 + (b + 0.5) * STEP;
+        if (x > x0 && x < x1 && z > z0 && z < z1) price[b * nx + a] = Math.max(price[b * nx + a], p);
+      }
+    }
+    var WALL = 500, PIECE = 25, DESKS = 12, g = 0.15;
+    mark(R.x0, R.z0, R.x0 + 0.4, R.z1, WALL); mark(R.x1 - 0.4, R.z0, R.x1, R.z1, WALL);
+    mark(R.x0, R.z0, R.x1, R.z0 + 0.4, WALL); mark(R.x0, R.z1 - 0.4, R.x1, R.z1, WALL);
+    PLAN.rooms.forEach(function (pr) {
+      if (across(pr.side)) {
+        var z = pr.side === "back" ? pr.z1 : pr.z0;
+        mark(R.x0, z - 0.3, DOOR_X - DOOR_W / 2 + 0.15, z + 0.3, WALL); mark(DOOR_X + DOOR_W / 2 - 0.15, z - 0.3, R.x1, z + 0.3, WALL);
+      } else {
+        var x = pr.side === "left" ? pr.x1 : pr.x0, d = doorZ();
+        mark(x - 0.3, M.z0, x + 0.3, d + 0.15, WALL); mark(x - 0.3, d + DOOR_W - 0.15, x + 0.3, M.z1, WALL);
+      }
+    });
+    statics().shadows.forEach(function (s) { mark(s[0] - s[2] * 0.85 - g, s[1] - s[3] * 0.85 - g, s[0] + s[2] * 0.85 + g, s[1] + s[3] * 0.85 + g, PIECE); });
+    mark(BRAIN.x - 1.1, BRAIN.z - 1.1, BRAIN.x + 1.1, BRAIN.z + 1.1, WALL);
+    Object.keys(seats).forEach(function (id) {
+      var s = seats[id];
+      mark(s.x - s.hw - 0.05, DESK.z0 + s.dz - g, s.x + s.hw + 0.05, DESK.z1 + s.dz + g, DESKS);
+      if (id !== home) mark(s.x - 0.35, DESK.chairZ - 0.4 + s.dz, s.x + 0.35, DESK.z0 + s.dz, DESKS);
+    });
+    // The cheapest way, square by square (Dijkstra with a small heap).
+    var a0 = row(from[1]) * nx + col(from[0]), b0 = row(to[1]) * nx + col(to[0]), cost = new Float64Array(nx * nz).fill(Infinity), prev = new Int32Array(nx * nz).fill(-1), heap = [[0, a0]];
+    cost[a0] = 0;
+    function push(e) { var k = heap.length; heap.push(e); while (k) { var up = (k - 1) >> 1; if (heap[up][0] <= e[0]) break; heap[k] = heap[up]; k = up; } heap[k] = e; }
+    function pop() {
+      var top = heap[0], e = heap.pop(), k = 0;
+      if (!heap.length) return top;
+      for (;;) { var c = 2 * k + 1; if (c >= heap.length) break; if (c + 1 < heap.length && heap[c + 1][0] < heap[c][0]) c++; if (heap[c][0] >= e[0]) break; heap[k] = heap[c]; k = c; }
+      heap[k] = e; return top;
+    }
+    while (heap.length) {
+      var top = pop(), u = top[1];
+      if (u === b0) break;
+      if (top[0] > cost[u]) continue;
+      var ux = u % nx, uz = (u - ux) / nx;
+      for (j = -1; j <= 1; j++) for (i = -1; i <= 1; i++) {
+        var vx = ux + i, vz = uz + j, v = vz * nx + vx;
+        if ((!i && !j) || vx < 0 || vz < 0 || vx >= nx || vz >= nz) continue;
+        var c2 = cost[u] + (price[u] + price[v]) / 2 * (i && j ? 1.4142 : 1);
+        if (c2 < cost[v]) { cost[v] = c2; prev[v] = u; push([c2, v]); }
+      }
+    }
+    var cells = [];
+    for (var q = b0; q >= 0 && q !== a0; q = prev[q]) if (q !== b0) cells.unshift([R.x0 + (q % nx + 0.5) * STEP, R.z0 + (Math.floor(q / nx) + 0.5) * STEP]);
+    var all = [from].concat(cells, [to]), pts = [from], k0 = 0;
+    // Cut the corners the squares leave, where the straight line is clear.
+    function clear(p, r) {
+      var n = Math.ceil(Math.sqrt(Math.pow(r[0] - p[0], 2) + Math.pow(r[1] - p[1], 2)) / 0.1);
+      for (var m = 0; m <= n; m++) if (price[row(lerp(p[1], r[1], m / (n || 1))) * nx + col(lerp(p[0], r[0], m / (n || 1)))] > 1) return false;
+      return true;
+    }
+    while (k0 < all.length - 1) {
+      var far = k0 + 1;
+      for (var k1 = all.length - 1; k1 > far; k1--) if (clear(all[k0], all[k1])) { far = k1; break; }
+      pts.push(all[far]); k0 = far;
+    }
+    return pts;
+  }
+  function lengthOf(pts) { var len = 0; for (var i = 1; i < pts.length; i++) len += Math.sqrt(Math.pow(pts[i][0] - pts[i - 1][0], 2) + Math.pow(pts[i][1] - pts[i - 1][1], 2)); return len; }
+  // Where to stand to talk to someone: in front of the desk, or beside it when the front is at a wall.
+  function talkSpot(seat) {
+    var z = DESK.z1 + seat.dz + 0.5;
+    if (z < (seat.room ? planRoom(seat.room).z1 : M.z1) - 0.5) return [seat.x, z];
+    return [seat.x + (seat.x > M.x0 + 2 ? -1 : 1) * (seat.hw + 0.4), -2.55 + seat.dz];
+  }
+  var VISIT = { speed: 2.3, stay: 2.4, wait: 25 };
+  // Plans a visit from where everyone sits now: out to each stop and home again. False when nobody there can be visited.
+  function planVisit(w, seats, t) {
+    var me = seats[w.seat];
+    if (!me || me.away) return false;
+    var stops = w.stops.filter(function (s) { return w.board || (seats[s.seat] && !seats[s.seat].away); });
+    if (!stops.length) return false;
+    var home = [me.x, DESK.chairZ + me.dz], at = home, clock = 0;
+    w.a = me.a; w.t0 = t; w.legs = [];
+    function leg(to, stop) {
+      var pts = route(at, to, w.seat, seats), len = lengthOf(pts);
+      w.legs.push({ pts: pts, len: len, start: clock, reach: clock + len / VISIT.speed, stop: stop });
+      clock += len / VISIT.speed + (stop ? VISIT.stay : 0); at = to;
+    }
+    stops.forEach(function (s) { leg(w.board ? [1.4, R.z0 + 0.65] : talkSpot(seats[s.seat]), s); });
+    leg(home, null);
+    w.total = clock;
+    return true;
+  }
+  // Where a visitor is: [x, z, moving, which way it faces, what it says].
+  function visitAt(w, t) {
+    var el = clamp(t - w.t0, 0, w.total), L = w.legs[0];
+    w.legs.forEach(function (l) { if (el >= l.start) L = l; });
+    if (el >= L.reach) { var p = L.pts[L.pts.length - 1]; return [p[0], p[1], false, -1, L.stop ? L.stop.say : null]; }
+    var go = (el - L.start) * VISIT.speed;
+    for (var i = 1; i < L.pts.length; i++) {
+      var a = L.pts[i - 1], b = L.pts[i], seg = lengthOf([a, b]);
+      if (go <= seg || i === L.pts.length - 1) { var k = seg ? clamp(go / seg, 0, 1) : 1; return [lerp(a[0], b[0], k), lerp(a[1], b[1], k), true, b[1] < a[1] - 0.01 ? -1 : 1, null]; }
+      go -= seg;
+    }
+    return [L.pts[0][0], L.pts[0][1], false, 1, null];
+  }
+  // Starts the visits that are new since the last look. What happened before you looked isn't played again,
+  // unless it only just did (fresh). When many steps arrive at once, as when you drag the replay, only the last one's do.
+  function syncVisits(an, model, t, motion) {
+    var list = model.visits || [], now = {}, fresh = [], first = !an.seen;
+    list.forEach(function (v) { v.stops.forEach(function (s) { now[s.key] = true; }); });
+    if (first) an.seen = {};
+    else if (Object.keys(an.seen).some(function (k) { return !now[k]; })) {
+      // A replay went back.
+      Object.keys(an.seen).forEach(function (k) { if (!now[k]) delete an.seen[k]; });
+      an.walks = an.walks.filter(function (w) { return !w.visit; }); an.queue = []; an.carry = null;
+    }
+    list.forEach(function (v) {
+      var stops = v.stops.filter(function (s) { return !an.seen[s.key]; });
+      stops.forEach(function (s) { an.seen[s.key] = true; });
+      if (stops.length && (!first || v.fresh)) fresh.push({ visit: true, sent: true, seat: v.seat, board: !!v.board, step: v.step, stops: stops, t0: null, asked: t });
+    });
+    if (motion === false) { an.queue = []; return; }
+    var last = Math.max.apply(null, fresh.map(function (w) { return w.step; }));
+    an.queue = an.queue.concat(fresh.filter(function (w) { return w.step === last; }));
+    if (!an.queue.length) return;
+    var seats = layout(model.agents);
+    // One walk at a time each: someone on the way to the brain goes on from there, a coffee can wait.
+    an.queue = an.queue.filter(function (w) {
+      if (t - w.asked > VISIT.wait) return false;
+      if (an.walks.some(function (o) { return o.seat === w.seat && !o.brk; })) return true;
+      an.walks = an.walks.filter(function (o) { return o.seat !== w.seat; });
+      if (planVisit(w, seats, t)) an.walks.push(w);
+      return false;
+    });
+  }
   // Where a walker is at time t: [x, z, moving, k along the whole trip].
   function walkAt(w, t) {
+    if (w.visit) return visitAt(w, t);
     var go = w.path.len / WALK.speed, el = t - w.t0, dist, stay = stayOf(w);
     if (el < go) dist = el * WALK.speed;
     else if (el < go + stay) dist = w.path.len;
@@ -1356,7 +1497,9 @@ export const OFFICE_SCENE = String.raw`(function (root) {
   function syncAnim(an, model, t, motion) {
     var trips = model.trips || 0;
     // Another run: start from where it stands, with no walks or hand-offs left over from the last one.
-    if (model.run !== an.run) { an.run = model.run; an.trips = null; an.beats = null; an.walks = []; an.parts = []; an.holder = model.holder; an.from = null; }
+    if (model.run !== an.run) { an.run = model.run; an.trips = null; an.beats = null; an.walks = []; an.parts = []; an.holder = model.holder; an.from = null; an.seen = null; an.queue = []; an.carry = null; }
+    an.walks = an.walks.filter(function (w) { return t - w.t0 < walkTime(w) && t >= w.t0; });
+    syncVisits(an, model, t, motion);
     if (an.trips == null) an.trips = trips;
     else if (trips > an.trips) {
       an.trips = trips;
@@ -1374,7 +1517,11 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     an.walks = an.walks.filter(function (w) { return t - w.t0 < walkTime(w) && t >= w.t0; });
     takeBreaks(an, model, t, motion);
     if (model.holder !== an.holder) {
-      if (an.holder && model.holder) { an.from = an.holder; an.to = model.holder; an.t0 = t; }
+      if (an.holder && model.holder) {
+        an.from = an.holder; an.to = model.holder; an.t0 = t;
+        // Whoever walks over with the work carries the baton there.
+        an.carry = an.walks.concat(an.queue).filter(function (w) { return w.visit && !w.board && w.seat === an.from && w.stops.some(function (s) { return s.seat === an.to; }); })[0] || null;
+      }
       an.holder = model.holder;
     }
     var beats = model.beats || 0;
@@ -1401,7 +1548,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     an.nextBreak = t + BREAK.every;
     var spots = placedItems().filter(function (it) { return KINDS[it.k].visit; });
     if (!spots.length || an.walks.filter(function (w) { return w.brk; }).length >= BREAK.most) return;
-    var seats = layout(agents), free = Object.keys(seats).filter(function (id) { return idle(id) && !an.walks.some(function (w) { return w.seat === id; }); });
+    var seats = layout(agents), free = Object.keys(seats).filter(function (id) { return idle(id) && !an.walks.concat(an.queue).some(function (w) { return w.seat === id; }); });
     if (!free.length) return;
     an.breaks++;
     var id = free[(an.breaks * 7) % free.length];
@@ -1412,15 +1559,19 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     an.walks.push({ seat: id, a: seats[id].a, t0: t, path: walkPath(seats[id], { x: p[0], z: p[1], r: 0 }), sent: true, brk: true, stay: BREAK.stay, to: it.k });
   }
   function batonPos(an, t, motion) {
-    if (!an.holder || !AG[an.holder]) return null;
-    if (layoutMemo.seats && !layoutMemo.seats[an.holder]) return null;
-    var p1 = deskSpot(an.holder);
-    if (an.to && an.from && t - an.t0 < 1.4 && t >= an.t0) {
+    if (!an.holder || !(layoutMemo.seats ? layoutMemo.seats[an.holder] : MAIN[an.holder])) return null;
+    var p1 = deskSpot(an.holder), w = an.carry, bob = motion ? Math.sin(t * 2.2) * 0.04 : 0;
+    if (w && an.queue.indexOf(w) >= 0 && layoutMemo.seats && layoutMemo.seats[an.from]) { var ps = deskSpot(an.from); return [ps[0], ps[1] + bob, ps[2]]; }
+    if (w && an.walks.indexOf(w) >= 0) {
+      var leg = w.legs.filter(function (l) { return l.stop && l.stop.seat === an.to; })[0], since = leg ? t - w.t0 - leg.reach : 9;
+      if (since < 0) { var v = visitAt(w, t); return [v[0] + 0.36, 1.05 + bob, v[1] + 0.1]; }
+      if (since < 0.8) { var sp = leg.pts[leg.pts.length - 1], g = since / 0.8; g = g * g * (3 - 2 * g); return [lerp(sp[0] + 0.36, p1[0], g), lerp(1.05, p1[1], g) + Math.sin(Math.PI * g) * 0.4, lerp(sp[1] + 0.1, p1[2], g)]; }
+    } else if (!w && an.to && an.from && (!layoutMemo.seats || layoutMemo.seats[an.from]) && t - an.t0 < 1.4 && t >= an.t0) {
       var k = (t - an.t0) / 1.4; k = k * k * (3 - 2 * k);
       var p0 = deskSpot(an.from);
       return [lerp(p0[0], p1[0], k), lerp(p0[1], p1[1], k) + Math.sin(Math.PI * k) * 1.7, lerp(p0[2], p1[2], k) + Math.sin(Math.PI * k) * 0.8];
     }
-    return [p1[0], p1[1] + (motion ? Math.sin(t * 2.2) * 0.04 : 0), p1[2]];
+    return [p1[0], p1[1] + bob, p1[2]];
   }
 
   // Someone on their feet, walking to the brain and back.
@@ -1601,9 +1752,10 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       paint(ctx, cam, dec, false);
     });
     var list = S.items.slice(), away = {};
-    an.at = {};
+    an.at = {}; an.talk = {};
     an.walks.forEach(function (w) {
-      var p = walkAt(w, t), back = t - w.t0 > w.path.len / WALK.speed + stayOf(w);
+      var p = walkAt(w, t), back = w.visit ? p[3] < 0 : t - w.t0 > w.path.len / WALK.speed + stayOf(w);
+      if (w.visit && p[4]) an.talk[w.seat] = p[4];
       away[w.seat] = true;
       an.at[w.seat] = [p[0], 2.0, p[1]];
       ellipse(ctx, cam, p[0], 0.006, p[1], 0.32, 0.32, "rgba(18,8,24,0.22)");
@@ -2031,6 +2183,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
         Object.keys(now).forEach(function (id) { if (id.indexOf("#") > 0) ANCHORS[id] = anchorOf(now[id]); });
         // The break timers count down once a second.
         if (Math.floor(t) !== lastTick) { lastTick = Math.floor(t); tickTimers(); }
+        Object.keys(tags).forEach(function (id) { if (tags[id].classList.contains("agent")) sayAloud(tags[id], (an.talk && an.talk[id]) || ""); });
         Object.keys(ANCHORS).forEach(function (id) {
           if (!tags[id]) return;
           var p = proj(cam, (an.at && an.at[id]) || ANCHORS[id]);
@@ -2041,6 +2194,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
         unstack(desks, signs).forEach(function (d) {
           tags[d.id].style.transform = "translate(" + d.x.toFixed(1) + "px," + d.y.toFixed(1) + "px) translate(-50%,-100%)";
         });
+        fadeOver(cam, desks, signs);
       }
       raf(frame);
     }
@@ -2048,6 +2202,8 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     // Desk tags that would cover each other or a sign: the one nearer the front stays, the one behind moves up.
     function unstack(desks, signs) {
       var placed = [], gap = 4;
+      // What someone says goes where they stand; signs under it fade, and the other tags make room.
+      desks.filter(talks).forEach(function (d) { placed.push(boxOf(d)); });
       (signs || []).forEach(function (d) {
         var el = tags[d.id], bw = el.offsetWidth || 0, bh = el.offsetHeight || 0;
         if (bw && bh) placed.push({ x0: d.x - bw / 2, x1: d.x + bw / 2, y0: d.y - bh, y1: d.y });
@@ -2055,7 +2211,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       desks.sort(function (a, b) { return b.y - a.y; });
       desks.forEach(function (d) {
         var el = tags[d.id], bw = el.offsetWidth || 0, bh = el.offsetHeight || 0;
-        if (!bw || !bh) return;
+        if (!bw || !bh || talks(d)) return;
         for (var tries = 0; tries < 24; tries++) {
           var hit = null;
           for (var i = 0; i < placed.length; i++) {
@@ -2068,6 +2224,22 @@ export const OFFICE_SCENE = String.raw`(function (root) {
         placed.push({ x0: d.x - bw / 2, x1: d.x + bw / 2, y0: d.y - bh, y1: d.y });
       });
       return desks;
+    }
+    function talks(d) { return !!(an.talk && an.talk[d.id]); }
+    function boxOf(d) { var el = tags[d.id], bw = el.offsetWidth || 0, bh = el.offsetHeight || 0; return { x0: d.x - bw / 2, x1: d.x + bw / 2, y0: d.y - bh, y1: d.y }; }
+    // Labels step back (fade) where they would hide someone walking a hand-off over, or what they say.
+    function fadeOver(cam, desks, signs) {
+      var show = [];
+      (an.walks || []).forEach(function (w) {
+        var p = w.visit && an.at[w.seat]; if (!p) return;
+        var top = proj(cam, [p[0], 1.8, p[2]]), foot = proj(cam, [p[0], 0, p[2]]), r = 0.34 * cam.s;
+        show.push({ id: w.seat, x0: top[0] - r, x1: top[0] + r, y0: top[1], y1: foot[1] });
+      });
+      desks.filter(talks).forEach(function (d) { var b = boxOf(d); b.id = d.id; show.push(b); });
+      desks.concat(signs).forEach(function (d) {
+        var b = boxOf(d);
+        tags[d.id].classList.toggle("faded", !talks(d) && show.some(function (s) { return s.id !== d.id && b.x0 < s.x1 && b.x1 > s.x0 && b.y0 < s.y1 && b.y1 > s.y0; }));
+      });
     }
     function anchorOf(seat) { return seat.away ? [seat.away.x, seat.away.sit ? 1.95 : 2.2, seat.away.z] : [seat.x, 2.3, DESK.chairZ + seat.dz]; }
     var lastTick = -1;
@@ -2084,6 +2256,13 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       var br = seat && seat.away ? designRoom(seat.away.room) : null;
       return '<div class="say">' + esc(br ? "On a break in " + (br.name || "the break room") : st.doing || "Out of usage for now") + '</div><div class="brk">' + esc(breakText(st.limit)) + "</div>";
     }
+    // What someone says when they walk over to hand work on, in a bubble on their tag.
+    function sayAloud(el, text) {
+      if ((el._talk || "") === text) return;
+      var b = el.querySelector(".talk"); if (!b) return;
+      el._talk = text; b.textContent = text; b.hidden = !text; el.classList.toggle("talking", !!text);
+    }
+    var TALK = '<div class="talk" hidden></div>';
     function meta(st) {
       var bits = [st.title || st.role, st.git ? "handles git" : null, st.model].filter(Boolean), out = bits.length ? '<div class="md">' + esc(bits.join(" · ")) + "</div>" : "";
       var sk = st.skills || [];
@@ -2107,10 +2286,12 @@ export const OFFICE_SCENE = String.raw`(function (root) {
         tags[id].className = "lbl agent helper " + seat.a + " " + (st.state || "waiting") + (askId === id ? " ask" : "");
         tags[id].setAttribute("aria-label", "Open " + (st.name || "this desk") + "'s desk");
         tags[id].innerHTML = '<div class="nm"><b>' + esc(st.name || (seat.a === "claude" ? "Claude " : "Codex ") + seat.n) + "</b>" +
+          (model.holder === id ? '<span class="has">baton</span>' : "") +
           (askId === id ? '<span class="needs">needs you</span>' : "") +
           (pct == null ? "" : '<span class="pc ' + esc(st.level) + '">' + pct + "%</span>") + "</div>" +
           meta(st) +
-          sayOf(st, seat);
+          sayOf(st, seat) + TALK;
+        tags[id]._talk = "";
       });
       ["claude", "codex"].forEach(function (a) {
         var st = (model.agents && model.agents[a]) || {};
@@ -2125,7 +2306,8 @@ export const OFFICE_SCENE = String.raw`(function (root) {
           (pct == null ? "" : '<span class="pc ' + esc(st.level) + '">' + pct + "%</span>") + "</div>" +
           meta(st) +
           (pct == null ? "" : '<div class="mb"><i class="' + esc(st.level) + '" style="width:' + Math.min(100, pct) + '%"></i></div>') +
-          sayOf(st, seats[a]);
+          sayOf(st, seats[a]) + TALK;
+        tags[a]._talk = "";
       });
       tags.board.innerHTML = esc(model.phaseTitle || "");
       tags.board.hidden = !model.phaseTitle;
@@ -2183,6 +2365,6 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     floors: Object.keys(FLOORS).map(function (k) { return { id: k, name: FLOORS[k] }; }),
     desks: Object.keys(DESK_LOOKS).map(function (k) { return { id: k, name: DESK_LOOKS[k].name }; })
   };
-  root.OfficeScene = { draw: draw, mount: mount, setDesign: setDesign, cleanDesign: cleanDesign, followOffices: followOffices, kinds: KIND_LIST, themes: THEME_LIST, rooms: ROOM_LIST, room: function () { return room; }, extraSpots: extraSpots, makeCam: makeCam, project: proj, newAnim: newAnim, layout: layout, pickSeat: pickSeat, walkPath: walkPath, DEF: DEF, ANCHORS: ANCHORS, plan: plan, breakText: breakText, limitOf: limitOf, placed: placedItems, breakSpots: breakSpots, maxRooms: MAX_ROOMS, games: GAME_LIST, looks: LOOKS, sides: SIDES, sizes: { min: MIN_SIZE, max: MAX_SIZE }, freeSpot: freeSpot, roomSpots: roomSpots };
+  root.OfficeScene = { draw: draw, mount: mount, setDesign: setDesign, cleanDesign: cleanDesign, followOffices: followOffices, kinds: KIND_LIST, themes: THEME_LIST, rooms: ROOM_LIST, room: function () { return room; }, extraSpots: extraSpots, makeCam: makeCam, project: proj, newAnim: newAnim, layout: layout, pickSeat: pickSeat, walkPath: walkPath, batonPos: batonPos, DEF: DEF, ANCHORS: ANCHORS, plan: plan, breakText: breakText, limitOf: limitOf, placed: placedItems, breakSpots: breakSpots, maxRooms: MAX_ROOMS, games: GAME_LIST, looks: LOOKS, sides: SIDES, sizes: { min: MIN_SIZE, max: MAX_SIZE }, freeSpot: freeSpot, roomSpots: roomSpots };
 })(typeof window !== "undefined" ? window : globalThis);
 `;

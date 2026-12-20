@@ -61,6 +61,10 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   .lbl.agent:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .lbl.agent.picked { box-shadow: 0 0 0 2px #e7eef2; }
   .lbl.agent.ask { border-left-color: #ffb52e; box-shadow: 0 0 0 2px rgba(255, 181, 46, .75), 0 0 18px rgba(255, 181, 46, .45); }
+  .lbl.agent .talk { margin-top: 4px; padding: 4px 8px; border-radius: 8px; background: #f3f7f9; color: #10202a; font-size: 12px; font-weight: 600; white-space: normal; width: max-content; max-width: 190px; }
+  .lbl.agent.talking { z-index: 5; }
+  .lbl { transition: opacity .25s; }
+  .lbl.faded { opacity: .12; }
   .lbl.agent .needs { font-size: 10px; font-weight: 700; color: #1d1405; background: #ffb52e; border-radius: 4px; padding: 0 5px; }
   .labels.compact .lbl.agent .md, .labels.compact .lbl.agent .sk, .labels.compact .lbl.agent .ab,
   .labels.compact .lbl.agent .say, .labels.compact .lbl.agent .mb { display: none; }
@@ -431,6 +435,61 @@ ${OFFICE_SCENE}
     return m[2] ? base + " · " + EFFORT_WORD[m[2].toLowerCase()] : base;
   }
   function seatOf(e) { return seatFor(e.worker > 1 ? e.agent + "#" + e.worker : e.agent); }
+  // ---- who walks over to whom ----
+  function rawSeat(e) { return e.worker > 1 ? e.agent + "#" + e.worker : e.agent; }
+  function leads(e) { return e.lead !== undefined ? e.lead : !(e.worker > 1); }
+  // The hand-offs in a run, from its events: the first planner picks the task up at the board, planners bring
+  // their plans to the one who merges them, the planner tells each coder its part, coders bring their parts
+  // together and take the work to the reviewers, and a reviewer who found something walks back.
+  // Each is { step, at, seat, board, stops: [{ seat, say, key }] }, with the run's own desk ids.
+  function visitsOf(events, s, isTicket) {
+    var out = [], done = [], begun = false;
+    function add(e, from, say, board) {
+      var to = rawSeat(e);
+      if (!from || (from === to && !board)) return;
+      var id = [e.step, e.phase, e.role, e.round || 0, e.merge ? "merge" : "", from].join(":"), v = out.filter(function (x) { return x.id === id; })[0];
+      if (!v) { v = { id: id, step: e.step, at: e.at, seat: from, board: !!board, stops: [] }; out.push(v); }
+      if (!v.stops.some(function (x) { return x.seat === to; })) v.stops.push({ seat: to, say: say, key: id + ">" + to });
+    }
+    function last(test) { for (var i = done.length - 1; i >= 0; i--) if (test(done[i])) return done[i]; return null; }
+    function made(e) { return e.role !== "review" && leads(e); }
+    events.forEach(function (e) {
+      if (e.type === "step.finished") { done.push(e); return; }
+      if (e.type !== "step.started") return;
+      var kind = kindOf(s, e.phase), who = e.name || label(e.agent, e.worker), from, n;
+      if (kind === "answer") return;
+      if (!begun) {
+        begun = true;
+        add(e, rawSeat(e), (isTicket ? "New ticket: " : "New task: ") + clip(String(s.task).split("\n")[0], 60), true);
+        return;
+      }
+      if (!done.length) return;
+      if (e.role === "review") {
+        from = last(function (d) { return made(d) && d.phase === e.phase; });
+        add(e, from && rawSeat(from), kind === "plan" ? "Can you check the plan?" : "Ready for review");
+      } else if (e.role === "fix") {
+        // QA's own checks can send work back too; then no reviewer has anything to say.
+        if (done[done.length - 1].role !== "review") return;
+        n = function (d) { return (d.findings || []).filter(function (f) { return f.severity === "blocking"; }).length; };
+        from = last(function (d) { return d.role === "review" && d.phase === e.phase && d.round === done[done.length - 1].round && n(d) > 0; }) || done[done.length - 1];
+        add(e, rawSeat(from), n(from) > 1 ? n(from) + " things to fix" : "One thing to fix");
+      } else if (e.merge || (!e.part && done[done.length - 1].part && done[done.length - 1].phase === e.phase)) {
+        done.forEach(function (d) { if (d.phase === e.phase && d.role === "author" && (e.merge || d.part)) add(e, rawSeat(d), e.merge ? "Here's my plan" : "My part is ready"); });
+      } else {
+        from = last(made);
+        if (from && from.phase !== e.phase) add(e, rawSeat(from), e.part ? who + ": " + clip(e.part, 60) : who + ", the plan is ready. Over to you");
+      }
+    });
+    return out;
+  }
+  // end of visitsOf
+  // The same with the desks as the office shows them, without anyone who has no desk now.
+  function visitsNow(events, s, isTicket, agents) {
+    return visitsOf(events, s, isTicket).map(function (v) {
+      return { step: v.step, seat: seatFor(v.seat), board: v.board, fresh: !rp.on && Date.now() - Date.parse(v.at) < 12000,
+        stops: v.stops.map(function (x) { return { seat: seatFor(x.seat), say: x.say, key: x.key }; }).filter(function (x) { return x.seat && agents[x.seat]; }) };
+    }).filter(function (v) { return v.seat && agents[v.seat] && v.stops.length; });
+  }
   function roleWord(role, kind) {
     if (role === "review") return kind === "plan" ? "reviewing the plan" : "reviewing the code";
     if (role === "fix") return kind === "plan" ? "revising the plan" : "fixing review findings";
@@ -1106,8 +1165,11 @@ ${OFFICE_SCENE}
       if (e.type === "helper.dropped") delete open[seatOf(e)];
       if (e.type === "run.finished") { open = {}; lead = null; }
     });
-    var holder = lead ? lead.agent : s.baton.agent;
-    if (lastHolder && lastHolder !== holder) heard[holder] = { text: "Got the baton from " + label(lastHolder), until: Date.now() + 5000 };
+    // The person with the work, by desk: a team can all run on one AI, so the AI alone doesn't say who.
+    var latestLead = null;
+    events.forEach(function (e) { if (e.type === "step.finished" && leads(e)) latestLead = e; });
+    var holder = lead ? rawSeat(lead) : latestLead && latestLead.agent === s.baton.agent ? rawSeat(latestLead) : s.baton.agent;
+    if (lastHolder && lastHolder !== holder) heard[holder] = { text: "Got the baton from " + label(lastHolder.split("#")[0], Number(lastHolder.split("#")[1]) || 1), until: Date.now() + 5000 };
     lastHolder = holder;
     var lastFinished = null, beats = 0, trips = 0, tripBy = null;
     events.forEach(function (e) {
@@ -1124,7 +1186,7 @@ ${OFFICE_SCENE}
       else if (s.recipe.team && !teamDesks[id]) { doing = "Not in the team"; }
       else if (s.status === "done") { state = "done"; doing = "Done for this task"; }
       var say = doing;
-      if (state === "waiting" && id === a && holder === a && heard[a] && heard[a].until > Date.now()) say = heard[a].text;
+      if (state === "waiting" && holder === id && heard[id] && heard[id].until > Date.now()) say = heard[id].text;
       else if (state === "waiting" && lastFinished && seatOf(lastFinished) === seatFor(id)) say = clip(lastFinished.summary, id === a ? 110 : 60);
       // Helpers draw on the same plan limits as their lead, so they show the side's percentage.
       var u = (data.usage || []).filter(function (v) { return v.agent === a; })[0];
@@ -1169,7 +1231,7 @@ ${OFFICE_SCENE}
     if (data.waiting && (!askId || !agents[askId])) askId = seatFor(holder) || jobSeat(agents, data.waiting);
     scene.update({
       run: s.id, status: s.status, holder: seatFor(holder), agents: agents, beats: beats, lastBy: lastFinished ? seatOf(lastFinished) : null,
-      trips: trips, tripBy: tripBy, waiting: askId ? { seat: askId, kind: data.waiting.kind } : null,
+      trips: trips, tripBy: tripBy, visits: visitsNow(events, s, !!data.ticket, agents), waiting: askId ? { seat: askId, kind: data.waiting.kind } : null,
       phaseTitle: phase ? phase.name.charAt(0).toUpperCase() + phase.name.slice(1) + (s.round ? " · review round " + s.round : "") : "All phases done",
       phases: s.recipe.phases.map(function (p, i) { return { name: p.name, state: i < s.phaseIndex ? "past" : i === s.phaseIndex ? "now" : "next" }; })
     });
