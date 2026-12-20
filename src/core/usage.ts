@@ -261,7 +261,9 @@ export function computeUsage(
       ? agent === "codex"
         ? "Codex hasn't reported how much of your ChatGPT plan is used yet. It does after its first step."
         : `${base.tool} hasn't reported how much of your plan is used yet. It does after its first step on a claude.ai sign-in.`
-      : `The last reading from ${base.tool} is from a window that has reset, so there's no number until its next step.`,
+      : !reading.windows.length
+        ? `${base.tool} didn't say how much of your plan is used in its last step, so there's no number until it does.`
+        : `The last reading from ${base.tool} is from a window that has reset, so there's no number until its next step.`,
   };
 }
 

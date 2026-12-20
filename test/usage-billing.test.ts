@@ -104,6 +104,42 @@ describe("what the CLIs report about the plan", () => {
     expect(reading).toMatchObject({ billing: "plan", windows: [{ name: "five_hour", usedPercent: 40 }] });
   });
 
+  it("reads every window from the event newer Claude Code versions send, with no number at the top", () => {
+    // As Claude Code 2.1.351 prints it.
+    const reading = readClaudeLimits([
+      { type: "system", subtype: "init", apiKeySource: "none" },
+      {
+        type: "rate_limit_event",
+        rate_limit_info: {
+          status: "allowed", resetsAt: 4102444800, rateLimitType: "five_hour",
+          unifiedWindows: {
+            five_hour: { utilization: 0.17, resetsAt: 4102444800, status: "allowed" },
+            seven_day: { utilization: 0.45, resetsAt: 4103049600, status: "allowed" },
+          },
+        },
+      },
+    ]);
+    expect(reading!.windows.map((w) => [w.name, Math.round(w.usedPercent), w.resetsAt])).toEqual([
+      ["five_hour", 17, "2100-01-01T00:00:00.000Z"],
+      ["seven_day", 45, "2100-01-08T00:00:00.000Z"],
+    ]);
+    expect(computeUsage("claude", reading, undefined, undefined, settings, now)).toMatchObject({ basis: "plan", percent: 45, label: "weekly limit" });
+  });
+
+  it("counts a window as used up when the newer event turns the request down", () => {
+    const info = { status: "rejected", rateLimitType: "five_hour", resetsAt: 4102444800, unifiedWindows: { five_hour: { utilization: 0.99, resetsAt: 4102444800, status: "rejected" }, seven_day: { utilization: 0.45, resetsAt: 4103049600 } } };
+    const reading = readClaudeLimits([{ type: "rate_limit_event", rate_limit_info: info }]);
+    expect(reading!.windows.map((w) => [w.name, Math.round(w.usedPercent)])).toEqual([["five_hour", 100], ["seven_day", 45]]);
+  });
+
+  it("says a reading had no number, instead of that its window has reset", () => {
+    const none = computeUsage("claude", { at: now.toISOString(), windows: [], billing: "plan" }, undefined, undefined, settings, now);
+    expect(none.note).not.toContain("has reset");
+    expect(none.note).toContain("didn't say how much");
+    const old = { at: now.toISOString(), windows: [{ name: "five_hour", usedPercent: 20, resetsAt: "2001-01-01T00:00:00.000Z", windowMinutes: null }] };
+    expect(computeUsage("claude", old, undefined, undefined, settings, now).note).toContain("has reset");
+  });
+
   it("knows Claude Code runs on an API key from its init message", () => {
     for (const source of ["ANTHROPIC_API_KEY", "apiKeyHelper", "/login managed key"]) {
       expect(readClaudeLimits([{ type: "system", subtype: "init", apiKeySource: source }])).toMatchObject({ billing: "api", windows: [] });

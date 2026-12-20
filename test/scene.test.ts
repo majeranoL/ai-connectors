@@ -175,8 +175,12 @@ describe("office scene", () => {
     it("grows by itself to seat a big team, and gives everyone their own desk", () => {
       const scene = load();
       scene.setDesign({});
-      scene.layout(team(4));
+      scene.layout(team(2));
       expect(scene.room()).toBe("cozy");
+      // Past four people the room grows before anyone has to squeeze in at a narrow desk.
+      const six = Object.values(scene.layout(team(4)));
+      expect(scene.room()).toBe("roomy");
+      for (const s of six) expect(s.hw).toBeGreaterThanOrEqual(0.8);
       for (const n of [10, 11, 25, 50]) {
         const seats = scene.layout(team(n));
         expect(Object.keys(seats)).toHaveLength(n + 2);
@@ -186,6 +190,19 @@ describe("office scene", () => {
       expect(scene.room()).toBe("huge");
       scene.layout(team(2));
       expect(scene.room()).toBe("cozy");
+    });
+
+    it("spreads a team on one AI over the whole room, not just that AI's side", () => {
+      const scene = load();
+      scene.setDesign({});
+      const agents: Record<string, object> = { codex: { state: "waiting", unused: true } };
+      for (let n = 1; n <= 6; n++) agents[n > 1 ? "claude#" + n : "claude"] = { state: "waiting" };
+      const seats = Object.values(scene.layout(agents as never));
+      expect(seats).toHaveLength(6);
+      expect(seats.filter((s) => s.x < 0)).toHaveLength(3);
+      for (const s of seats) expect(s.hw).toBe(1);
+      const boxes = seats.map(box);
+      boxes.forEach((b, i) => boxes.slice(i + 1).forEach((o) => expect(overlap(b, o)).toBe(false)));
     });
 
     it("keeps the size you pick, and won't shrink past furniture you put in the new space", () => {

@@ -58,11 +58,15 @@ export const OFFICE_SCENE = String.raw`(function (root) {
   }
   // How many desks a room holds besides the two main ones.
   function capacity(k) { return POOL.claude.length + POOL.codex.length + extraSpots(k).length; }
+  // The room as it came is comfortable for this many people; a bigger team gets a bigger room.
+  var COZY_TEAM = 4;
   // The smallest room that seats everyone and still holds the furniture and desks you placed.
   // mains is how many of the two main desks are in use; a free main desk seats an extra agent.
-  function autoRoom(extra, mains) {
+  // people is how many work in the main office by choice: the ones a full room sends over don't count, as growing
+  // for them would make that room deeper too.
+  function autoRoom(extra, mains, people) {
     for (var i = 0; i < ROOM_ORDER.length - 1; i++) {
-      var k = ROOM_ORDER[i], B = roomBounds(k), fits = capacity(k) + (2 - mains) >= extra;
+      var k = ROOM_ORDER[i], B = roomBounds(k), fits = capacity(k) + (2 - mains) >= extra && (k !== "cozy" || people <= COZY_TEAM);
       DESIGN.items.forEach(function (it) { if (!it.in && (it.x > B.x1 - 0.35 || it.z > B.z1 - 0.35)) fits = false; });
       Object.keys(DESIGN.desks).forEach(function (id) { var v = DESIGN.desks[id]; if (v[0] > B.x1 - 1.1 || v[1] > B.z1 + 1.5) fits = false; });
       if (fits) return k;
@@ -288,11 +292,12 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       var r = workRoomOf(st.name);
       if (r) { inRoom[id] = r; counts[r] = (counts[r] || 0) + 1; }
     });
-    var ids, off;
+    var ids, off, people = null;
     function settle() {
       ids = all.filter(function (id) { return !inRoom[id]; });
       off = ["claude", "codex"].filter(function (a) { return isUnused(agents, a) || inRoom[a]; });
-      useRoom(DESIGN.room === "auto" ? autoRoom(ids.length, 2 - off.length) : DESIGN.room);
+      if (people == null) people = ids.length + 2 - off.length;
+      useRoom(DESIGN.room === "auto" ? autoRoom(ids.length, 2 - off.length, people) : DESIGN.room);
       fitRooms(counts);
     }
     settle();
@@ -317,6 +322,17 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       if (off.indexOf(a) < 0) seats[a] = MAIN[a];
       else free[a].unshift([MAIN[a].x, MAIN[a].dz, MAIN[a].hw]);
     });
+    // A bigger room has space for full desks, so the narrow ones squeezed in by the walls come last.
+    if (room !== "cozy") ["claude", "codex"].forEach(function (a) {
+      shared = shared.concat(free[a].filter(function (p) { return p[2] < EXTRA_HW; }));
+      free[a] = free[a].filter(function (p) { return p[2] >= EXTRA_HW; });
+    });
+    // A team all on one side spreads over the whole room: along the back wall first, from the left, then the front.
+    var sides = ids.map(function (id) { return id.split("#")[0]; }).concat(Object.keys(seats));
+    if (sides.length && sides.every(function (a) { return a === sides[0]; })) {
+      free[sides[0]] = free.claude.concat(free.codex).sort(function (p, q) { return (p[2] < EXTRA_HW) - (q[2] < EXTRA_HW) || p[1] - q[1] || p[0] - q[0]; });
+      free[sides[0] === "claude" ? "codex" : "claude"] = [];
+    }
     function sit(id, a, spot) { seats[id] = { a: a, x: spot[0], dz: spot[1], hw: spot[2], n: deskNo(id) }; }
     ids.forEach(function (id) { var a = id.split("#")[0], spot = free[a].shift(); if (spot) sit(id, a, spot); else wait.push(id); });
     wait.forEach(function (id) { var a = id.split("#")[0], spot = free[a === "claude" ? "codex" : "claude"].shift(); if (spot) sit(id, a, spot); else last.push(id); });

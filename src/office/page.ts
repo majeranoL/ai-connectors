@@ -414,7 +414,10 @@ ${OFFICE_SCENE}
       }
     });
   }
-  function seatFor(id) { return alias[id] || id; }
+  // Once a run is over, the office seats today's team. shown maps each desk of the run to the desk its
+  // member has now; a desk nobody in the team has is left out, so its work isn't put on someone else.
+  var shown = null;
+  function seatFor(id) { var seat = alias[id] || id; return shown ? shown[seat] || null : seat; }
   // "claude-opus-5-5:high" reads as "Opus 5.5 · high"; names it doesn't know stay as written.
   var MODELS = ${JSON.stringify(MODEL_CATALOG)};
   var EFFORT_WORD = { low: "low", medium: "medium", high: "high", xhigh: "extra high", max: "max" };
@@ -703,6 +706,7 @@ ${OFFICE_SCENE}
     return fetch("api/team").then(function (r) { return r.ok ? r.json() : null; }).then(function (r) {
       if (!r || !r.company) return;
       companyTeam = r.team ? r.team.members : null; companyAgents = r.agents || {};
+      if (idle && !latest) seatIdle(r);
       var key = JSON.stringify(r.company);
       if (key === companyKey) return;
       companyKey = key; company = r.company; followNow();
@@ -793,7 +797,7 @@ ${OFFICE_SCENE}
       if (st && !st.unused && st.name && out.indexOf(st.name) < 0) out.push(st.name);
     });
     // In the order of the Team page, when there is a team.
-    var team = view && view.data ? view.data.state.recipe.team : idle ? idle.team : null, order = team ? team.members.map(function (m) { return m.name; }) : [];
+    var team = companyTeam ? { members: companyTeam } : view && view.data ? view.data.state.recipe.team : idle ? idle.team : null, order = team ? team.members.map(function (m) { return m.name; }) : [];
     return out.sort(function (a, b) { var i = order.indexOf(a), j = order.indexOf(b); return (i < 0 ? 999 : i) - (j < 0 ? 999 : j); });
   }
   var FLOW_WORDS = { simple: "Work that isn't code, in its own folder", development: "Builds code on its own branch" };
@@ -1013,11 +1017,21 @@ ${OFFICE_SCENE}
     });
     return out;
   }
+  // A team member's desk when the run you look at has none for it. b is what it does in another office's run, if anything.
+  function memberDesk(m, s, usage, b) {
+    var u = usage.filter(function (v) { return v.agent === m.cli; })[0], tool = u && u.tool ? u.tool : toolOf(m.cli, { agents: companyAgents });
+    var lim = window.OfficeScene.limitOf(m.cli, s.exhausted, usage), doing = lim ? "Out of usage for now" : b ? b.doing : "Waiting for a task";
+    return { name: m.name, state: lim ? "out" : b ? b.state : "waiting", doing: doing, say: b && !lim ? b.say : doing,
+      model: prettyModel(m.cli, m.model), role: m.roles.map(function (r) { return ROLE_WORD[r] || r; }).join(", "), title: m.title || null,
+      skills: m.skills || [], about: m.about || null, git: !!m.git, percent: u && u.percent != null ? u.percent : null, level: u ? u.level : "unknown",
+      tool: tool, billing: u && u.billing ? u.billing : m.cli === "claude" || m.cli === "codex" ? "plan" : "api", usd: u ? u.usd || 0 : 0,
+      limit: lim ? { until: lim.until, label: lim.label, tool: tool } : null };
+  }
   // Adds a desk for each team member the run you look at doesn't have, so every office shows its people.
-  function addOthers(agents, s) {
-    if (!officeMode() || !companyTeam || !s.recipe.team) return;
+  function addOthers(agents, s, usage) {
+    if (!companyTeam) return;
     var inRun = {}, next = { claude: 1, codex: 1 }, busy = othersByName();
-    s.recipe.team.members.forEach(function (m) { inRun[m.name.toLowerCase()] = true; });
+    Object.keys(agents).forEach(function (id) { if (!agents[id].unused) inRun[agents[id].name.toLowerCase()] = true; });
     Object.keys(agents).forEach(function (id) {
       var side = id.split("#")[0], n = id.indexOf("#") > 0 ? Number(id.split("#")[1]) : 1;
       if (next[side] !== undefined && n >= next[side]) next[side] = n + 1;
@@ -1026,12 +1040,29 @@ ${OFFICE_SCENE}
       if (inRun[m.name.toLowerCase()]) return;
       var side = sideOf(m.cli, { agents: companyAgents });
       if (next[side] > 40) return;
-      var id = next[side] > 1 ? side + "#" + next[side] : side, b = busy[m.name.toLowerCase()];
+      var id = next[side] > 1 ? side + "#" + next[side] : side;
       next[side]++;
-      agents[id] = { name: m.name, state: b ? b.state : "waiting", doing: b ? b.doing : "Waiting for a task", say: b ? b.say : "Waiting for a task",
-        model: prettyModel(m.cli, m.model), role: m.roles.map(function (r) { return ROLE_WORD[r] || r; }).join(", "), title: m.title || null,
-        skills: m.skills || [], about: m.about || null, git: !!m.git, percent: null, level: "unknown", tool: null, billing: "plan", usd: 0, limit: null };
+      agents[id] = memberDesk(m, s, usage, busy[m.name.toLowerCase()]);
     });
+  }
+  // The desks once a run is over: today's team, each member keeping what it did in the run. Sets shown.
+  function teamNow(agents, s, usage) {
+    var was = {}, map = {}, out = {}, next = { claude: 1, codex: 1 }, busy = othersByName();
+    if (s.recipe.team) Object.keys(agents).forEach(function (id) { if (!agents[id].unused) was[agents[id].name.toLowerCase()] = id; });
+    companyTeam.forEach(function (m) {
+      var side = sideOf(m.cli, { agents: companyAgents }), n = next[side]++, k = m.name.toLowerCase(), old = was[k];
+      if (n > 40) return;
+      var id = n > 1 ? side + "#" + n : side, st = memberDesk(m, s, usage, busy[k]);
+      if (old) {
+        map[old] = id;
+        if (!busy[k] && !st.limit) { st.state = agents[old].state; st.doing = agents[old].doing; st.say = agents[old].say; }
+      }
+      out[id] = st;
+    });
+    // The room always has Claude's and Codex's desks in mind, so say which of them nobody has.
+    ["claude", "codex"].forEach(function (a) { if (!out[a]) out[a] = { name: a, state: "waiting", doing: "", say: "", level: "unknown", unused: true }; });
+    shown = map;
+    return out;
   }
   function render(data) {
     var s = data.state, events = data.events;
@@ -1065,6 +1096,7 @@ ${OFFICE_SCENE}
     }).join("");
 
     buildAlias(s.recipe);
+    shown = null;
     // Who is working right now: steps that started and have not finished, one per desk.
     var open = {}, lead = null;
     events.forEach(function (e) {
@@ -1128,10 +1160,13 @@ ${OFFICE_SCENE}
         if (alias[id]) agents[alias[id]] = seatState(a, id);
       }
     });
-    addOthers(agents, s);
+    // A run that is over shows the team as it is now, so a team you just set up is all there. Replay shows who was there.
+    if (!rp.on && s.status !== "running" && s.status !== "paused" && companyTeam && companyTeam.length) {
+      agents = teamNow(agents, s, data.usage || []);
+      tripBy = tripBy && shown[tripBy] || null;
+    } else addOthers(agents, s, data.usage || []);
     askId = askSeat(data.waiting, s, events, holder);
-    if (askId) askId = seatFor(askId);
-    if (askId && !agents[askId]) askId = seatFor(holder);
+    if (data.waiting && (!askId || !agents[askId])) askId = seatFor(holder) || jobSeat(agents, data.waiting);
     scene.update({
       run: s.id, status: s.status, holder: seatFor(holder), agents: agents, beats: beats, lastBy: lastFinished ? seatOf(lastFinished) : null,
       trips: trips, tripBy: tripBy, waiting: askId ? { seat: askId, kind: data.waiting.kind } : null,
@@ -1182,20 +1217,26 @@ ${OFFICE_SCENE}
     var p = s.recipe.phases.filter(function (x) { return x.name === phaseName; })[0];
     return p ? p.kind : null;
   }
+  // Whose job it is to hear your answer, when nobody at a desk now did the work that waits on it.
+  function jobSeat(agents, w) {
+    var ids = Object.keys(agents).filter(function (id) { return !agents[id].unused; }), role = w.kind === "keep" || w.kind === "push" || (w.kind === "ticket" && w.ticket !== "info") ? "codes" : "plans";
+    return (w.kind === "push" && ids.filter(function (id) { return agents[id].git; })[0]) ||
+      ids.filter(function (id) { return (agents[id].role || "").indexOf(role) >= 0; })[0] || ids[0] || null;
+  }
   function askSeat(w, s, events, holder) {
     if (!w) return null;
     if (w.kind === "push") {
       var git = null;
       if (s.recipe.team) Object.keys(teamDesks).forEach(function (id) { if (!git && teamDesks[id].git) git = id; });
       else ["claude", "codex"].forEach(function (a) { if (!git && s.recipe.agents[a] && s.recipe.agents[a].git) git = a; });
-      return git || holder || "claude";
+      return seatFor(git || holder || "claude");
     }
     var want = w.kind === "keep" || (w.kind === "ticket" && w.ticket !== "info") ? "build" : "plan";
     for (var i = events.length - 1; i >= 0; i--) {
       var e = events[i];
       if (e.type === "step.finished" && e.role !== "review" && e.lead !== false && kindOf(s, e.phase) === want) return seatOf(e);
     }
-    return holder || "claude";
+    return seatFor(holder || "claude");
   }
   // The runner's reasons name terminal commands; in the app the same step is a button or a "go on".
   var BT = String.fromCharCode(96);
@@ -1491,16 +1532,23 @@ ${OFFICE_SCENE}
     scene.update({ agents: { claude: { state: "waiting", say: "Waiting for a task" }, codex: { state: "waiting", say: "Waiting for a task" } }, phases: [] });
     // Seat the project's own team; a project with no agents yet shows just the brain.
     fetch("api/team").then(function (r) { return r.ok ? r.json() : null; }).then(function (r) {
-      if (!r || latest) return;
-      idle = { agents: idleAgents(r), team: r.team };
-      scene.update({ agents: idle.agents, phases: [] });
-      if (designing && !$("dsRoomList").contains(document.activeElement)) renderRoomList();
-      if (r.team && !r.team.members.length) $("next").textContent = inApp ? "No AI agents yet. Press + Worker, then ask in the chat." : "No AI agents yet. Add one on the Team page, then ask in the chat.";
+      if (r && !latest) seatIdle(r);
     }).catch(function () {});
     $("task").textContent = "No runs yet"; $("ticket").hidden = true;
     $("phaseTitle").textContent = "Nothing running";
-    $("next").innerHTML = inApp ? "Ask in the chat to start a task." :
-      "Start a run with <code>ai-connectors run \"your task\"</code>.";
+    $("next").innerHTML = NEXT_IDLE;
+    refreshAccountUsage();
+  }
+  var NEXT_IDLE = inApp ? "Ask in the chat to start a task." : "Start a run with <code>ai-connectors run \"your task\"</code>.";
+  // Seats the project's team before any run, and again whenever the team changes.
+  function seatIdle(r) {
+    var key = JSON.stringify([r.team, r.agents, r.only]);
+    if (idle && idle.key === key) return;
+    idle = { agents: idleAgents(r), team: r.team, key: key };
+    scene.update({ agents: idle.agents, phases: [] });
+    if (designing && !$("dsRoomList").contains(document.activeElement)) renderRoomList();
+    if (r.team && !r.team.members.length) $("next").textContent = inApp ? "No AI agents yet. Press + Worker, then ask in the chat." : "No AI agents yet. Add one on the Team page, then ask in the chat.";
+    else $("next").innerHTML = NEXT_IDLE;
     refreshAccountUsage();
   }
   // Desks before any run: each member (or Claude and Codex with their helpers), and none for an AI the project doesn't use.

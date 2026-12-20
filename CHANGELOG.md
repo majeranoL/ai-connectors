@@ -17,6 +17,8 @@ The whole office from the app, on any AI you bring.
 - Usage shown as a share of your plan, and cost only for members on a paid key (#4).
 - Design the office: room sizes, rooms and corners, a break room where agents wait out a usage limit, rooms on any side, colours, floors, plants and games, with + buttons right on the office (#5, #7, #9, #11).
 - Fewer, simpler tabs in the app (#12).
+- The office always seats your whole team as it is now, also when the last run was before you set the team up, and grows from five people on. A team on one AI spreads over the whole room.
+- The share of your Claude plan shows again with newer Claude Code versions, which report it in a new form.
 
 ### Steadier and safer
 - Runs ride out a dropped connection, a busy server or a CLI that falls over, with two more tries before they pause. Closing the app pauses running tasks and ends the agents' programs. A pause for usage limits says when they reset, and the app picks the task back up then. The office uses next to no CPU while it's quiet or out of sight (#19).

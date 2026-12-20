@@ -63,9 +63,9 @@ describe("every office at once in the picture", () => {
     const s = lastScript(OFFICE_PAGE);
     expect(() => new Function(s)).not.toThrow();
     expect(s).toContain("function refreshOthers(selectedId)");
-    expect(s).toContain("function addOthers(agents, s)");
+    expect(s).toContain("function addOthers(agents, s, usage)");
     // Each tick reads the run you look at and the other offices' runs together, then draws them.
     expect(s).toMatch(/Promise\.all\(\[fetch\("api\/runs\/" \+ encodeURIComponent\(id\)\)[^\n]*refreshOthers\(id\)\]\)/);
-    expect(s.indexOf("addOthers(agents, s);")).toBeLessThan(s.indexOf("askId = askSeat(data.waiting"));
+    expect(s.indexOf("addOthers(agents, s, data.usage || []);")).toBeLessThan(s.indexOf("askId = askSeat(data.waiting"));
   });
 });
