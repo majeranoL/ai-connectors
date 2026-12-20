@@ -637,6 +637,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     return api("GET", "/api/projects").then(function (list) {
       projects = list;
       var known = function (id) { return !!id && list.some(function (p) { return p.id === id; }); };
+      if (!known(current)) wantOffice = null;
       if (!known(current)) current = known(localStorage.getItem("aic.project")) ? localStorage.getItem("aic.project") : list.length ? list[0].id : null;
       renderProjects();
       noticeWaits(list);
@@ -721,7 +722,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   });
   function select(id) {
     if (firstrun) { firstrun = false; localStorage.setItem("aic.firstrun", "done"); }
-    current = id; localStorage.setItem("aic.project", id); settings = null; conv = null; pending = null;
+    current = id; localStorage.setItem("aic.project", id); settings = null; conv = null; pending = null; wantOffice = null;
     officeBig(false, false);
     renderProjects(); $("office").src = "/p/" + encodeURIComponent(id) + "/office/"; show(view);
   }
@@ -1085,6 +1086,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       var ready = last && last.status === "done" && last.branch && !last.changes && idle && !(listed && officeBusy(p.offices[0])) ? last : null;
       $("resume").hidden = !!waiting || !!approving || !last || last.status === "done" || last.status === "running" || !idle || !!last.ticket;
       renderPlans(waiting);
+      cardOffice = last && listed ? p.offices.filter(function (o) { return o.id === (last.office || p.offices[0].id); }).map(function (o) { return o.name; })[0] || last.office : "";
       renderReview(approving, ready);
       if (asked) syncNeeds($(waiting ? "plans" : "review"));
       ["fl-1", "fl-2", "fl-3", "fl-4"].forEach(function (k, i) { $(k).classList.toggle("on", i === (approving ? 1 : ready ? 2 : !$("pushcard").hidden ? 3 : 0)); });
@@ -1144,7 +1146,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     }).catch(function (err) { say("chatmsg", err.message); });
   });
   // ---- the main flow: a plan to approve, then changes to keep or throw away ----
-  var shownReview = "", drafts = {};
+  var shownReview = "", drafts = {}, cardOffice = "";
   function renderReview(approving, ready) {
     var key = approving ? "plan:" + approving.id : ready ? "changes:" + ready.id : "";
     if (key === shownReview) return;
@@ -1160,8 +1162,8 @@ export const APP_PAGE = String.raw`<!doctype html>
         '<p class="help">Nothing in your files has changed yet. Read it, then approve it or say what to change.</p>' +
         '<div class="md">' + md(approving.approval.plan) + "</div>" +
         '<textarea id="planfix" placeholder="What should change in the plan? For example: keep the old API, and add tests first." aria-label="What to change in the plan"></textarea>' +
-        '<div class="row"><button id="planok" class="primary" type="button" data-run="' + esc(approving.id) + '" title="Ctrl+Enter">Approve and make the changes</button>' +
-        '<button id="planchange" type="button" data-run="' + esc(approving.id) + '">Change the plan</button><span class="keyhint">Ctrl+Enter approves, or sends what you typed</span></div>' +
+        '<div class="row"><button id="planok" class="primary" type="button" data-run="' + esc(approving.id) + '" title="Ctrl+Enter in this card">Approve and make the changes</button>' +
+        '<button id="planchange" type="button" data-run="' + esc(approving.id) + '">Change the plan</button><span class="keyhint">In this card, Ctrl+Enter approves, or sends what you typed</span></div>' +
         '<div id="reviewmsg" class="msg"></div>';
       $("planfix").value = drafts[key] || "";
       return;
@@ -1171,7 +1173,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       '<ul id="changefiles" class="files"><li>Reading what changed…</li></ul>' +
       '<div id="qaline"></div>' +
       '<details><summary>See what changed</summary><div id="changediff" class="diff"></div></details>' +
-      '<div class="row" style="margin-top:8px"><button id="keepchanges" class="primary" type="button" data-run="' + esc(ready.id) + '" title="Ctrl+Enter">Keep the changes</button>' +
+      '<div class="row" style="margin-top:8px"><button id="keepchanges" class="primary" type="button" data-run="' + esc(ready.id) + '" title="Ctrl+Enter in this card">Keep the changes</button>' +
       '<button id="keeppush" type="button" data-run="' + esc(ready.id) + '" hidden>Keep and push</button>' +
       '<button id="dropchanges" class="stop" type="button" data-run="' + esc(ready.id) + '">Throw them away</button></div>' +
       '<div id="kpbox" class="kp" hidden></div>' +
@@ -1210,7 +1212,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       '<ul class="files"><li>' + (kpFiles ? "The changes to these " + kpFiles + (kpFiles === 1 ? " file" : " files") + ", merged in as you keep them (the commit message is written then)" : "No files changed in this run, so keeping adds nothing new") + "</li>" +
       st.commits.map(function (c) { return "<li><code>" + esc(c.sha.slice(0, 7)) + "</code> " + esc(c.subject) + " <span class=\"by\">already waiting to go</span></li>"; }).join("") +
       (st.ahead > extra ? "<li>and " + (st.ahead - extra) + " more already waiting</li>" : "") + "</ul>" +
-      '<div class="row"><button id="kpgo" class="primary" type="button" data-run="' + esc(run) + '" title="Ctrl+Enter">Keep and push to ' + esc(st.upstream) + "</button>" +
+      '<div class="row"><button id="kpgo" class="primary" type="button" data-run="' + esc(run) + '" title="Ctrl+Enter in this card">Keep and push to ' + esc(st.upstream) + "</button>" +
       '<button id="kpcancel" type="button" data-run="' + esc(run) + '">Not now</button></div>';
     $("kpgo").focus();
   }
@@ -1231,56 +1233,69 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (qa.page) out += '<p class="qa ' + (qa.page.ok ? "ok" : "bad") + '">App check: ' + esc(plain(qa.page.note)) + "</p>";
     return out;
   }
+  // Send a press on the review card. By the time it ends, another card or project may be on screen: only its own
+  // card is closed or shows the error. Anywhere else the chat's line says it, with what it is about.
+  // done(r, about, here) gets the words to put first, and whether its project is still the one on screen.
+  function reviewPost(b, act, body, failed, done) {
+    var id = current, key = shownReview, office = cardOffice, p = proj(), name = p ? p.name : "";
+    function about() { var w = [id === current ? "" : name, office].filter(Boolean).join(", "); return w ? w + ": " : ""; }
+    b.disabled = true;
+    api("POST", "/api/projects/" + id + act, body).then(function (r) {
+      var here = id === current, own = shownReview === key;
+      if (own) { shownReview = ""; $("review").hidden = true; }
+      return done(r, own && here ? "" : about(), here);
+    }, function (err) {
+      b.disabled = false;
+      if (id === current && shownReview === key) say("reviewmsg", err.message);
+      else say("chatmsg", about() + failed + ": " + err.message);
+    }).catch(function (err) { say("chatmsg", err.message); });
+  }
+  // The push card opens by itself only when it doesn't fold another card you may be answering.
+  function offerPush(here) { if (here && $("review").hidden && $("plans").hidden) openPush(); }
   $("review").addEventListener("click", function (e) {
     var b = e.target.closest("button[data-run]"); if (!b) return;
     var run = b.getAttribute("data-run");
     if (b.id === "planok" || b.id === "planchange") {
       var fix = $("planfix").value.trim();
       if (b.id === "planchange" && !fix) { say("reviewmsg", "Type what should change in the plan first."); $("planfix").focus(); return; }
-      b.disabled = true;
-      api("POST", "/api/projects/" + current + "/approve", { run: run, feedback: b.id === "planchange" ? fix : null }).then(function (r) {
+      reviewPost(b, "/approve", { run: run, feedback: b.id === "planchange" ? fix : null }, "Couldn't send your answer to the plan", function (r, about, here) {
         delete drafts["plan:" + run];
-        if (shownReview === "plan:" + run) { shownReview = ""; $("review").hidden = true; }
-        say("chatmsg", b.id === "planok" ? "Approved. The team is making the changes on their own branch." : "Sent back. The planner is redoing the plan with your changes.", true);
-        return loadProjects().then(function () { if (r.conversation) loadChat(r.conversation); });
-      }).catch(function (err) { b.disabled = false; say("reviewmsg", err.message); });
+        var id = current;
+        say("chatmsg", about + (b.id === "planok" ? "Approved. The team is making the changes on their own branch." : "Sent back. The planner is redoing the plan with your changes."), true);
+        return loadProjects().then(function () { if (r.conversation && here && id === current) loadChat(r.conversation); });
+      });
       return;
     }
     if (b.id === "keeppush" && kp) { showKeepPush(run); return; }
     if (b.id === "kpcancel") { $("kpbox").hidden = true; $("kpbox").innerHTML = ""; return; }
     if (b.id === "kpgo" && kp) {
       var st = kp;
-      b.disabled = true;
       say("reviewmsg", "Keeping the changes, then pushing…", true);
-      api("POST", "/api/projects/" + current + "/keeppush", { run: run, remote: st.remote.name, branch: st.branch, head: st.head }).then(function (r) {
-        shownReview = ""; $("review").hidden = true; kp = null;
-        var kept = "Kept. The changes are merged into " + r.target + (r.messageBy ? ", with a commit message by " + r.messageBy : "") + ". ";
+      reviewPost(b, "/keeppush", { run: run, remote: st.remote.name, branch: st.branch, head: st.head }, "Couldn't keep and push the changes", function (r, about, here) {
+        var kept = about + "Kept. The changes are merged into " + r.target + (r.messageBy ? ", with a commit message by " + r.messageBy : "") + ". ";
         if (r.pushed !== null) say("chatmsg", kept + "Pushed " + r.pushed + (r.pushed === 1 ? " commit" : " commits") + " to " + r.to + ".", true);
-        else { say("chatmsg", kept + r.pushError); openPush(); }
-        refreshRuns(); loadProjects();
-      }).catch(function (err) { b.disabled = false; say("reviewmsg", err.message); });
+        else { say("chatmsg", kept + r.pushError); offerPush(here); }
+        if (here) refreshRuns();
+        loadProjects();
+      });
       return;
     }
     if (b.id === "keepchanges") {
       var target = b.getAttribute("data-target");
       if (!confirm("Merge these changes into " + (target || "your branch") + "?")) return;
-      b.disabled = true;
-      api("POST", "/api/projects/" + current + "/keep", { run: run }).then(function (r) {
-        shownReview = ""; $("review").hidden = true;
-        say("chatmsg", "Kept. The changes are committed and merged into " + r.target + (r.messageBy ? ", with a commit message by " + r.messageBy : "") + ". Nothing has gone to GitHub; push when you're ready.", true);
-        refreshRuns();
-        openPush();
-      }).catch(function (err) { b.disabled = false; say("reviewmsg", err.message); });
+      reviewPost(b, "/keep", { run: run }, "Couldn't keep the changes", function (r, about, here) {
+        say("chatmsg", about + "Kept. The changes are committed and merged into " + r.target + (r.messageBy ? ", with a commit message by " + r.messageBy : "") + ". Nothing has gone to GitHub; push when you're ready.", true);
+        if (here) refreshRuns();
+        offerPush(here);
+      });
       return;
     }
     if (b.id === "dropchanges") {
       if (!confirm("Throw these changes away? Your own files stay as they are.")) return;
-      b.disabled = true;
-      api("POST", "/api/projects/" + current + "/discard", { run: run }).then(function () {
-        shownReview = ""; $("review").hidden = true;
-        say("chatmsg", "Thrown away. Your files are as they were.", true);
-        refreshRuns();
-      }).catch(function (err) { b.disabled = false; say("reviewmsg", err.message); });
+      reviewPost(b, "/discard", { run: run }, "Couldn't throw the changes away", function (r, about, here) {
+        say("chatmsg", about + "Thrown away. Your files are as they were.", true);
+        if (here) refreshRuns();
+      });
     }
   });
 

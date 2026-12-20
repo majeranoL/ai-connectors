@@ -11,7 +11,19 @@ interface El extends Json {
 }
 
 /** Runs the app page's own script against a bare stand-in for the browser, with the server's answers given. */
-async function page(server: { projects: Json[]; runs?: Json[]; tickets?: Json; chat?: Json }) {
+async function page(server: {
+  projects: Json[];
+  runs?: Json[];
+  tickets?: Json;
+  chat?: Json;
+  push?: Json;
+  /** The answer to a press that changes something; a promise holds the request open. */
+  post?: (path: string) => Promise<{ status: number; body: Json }>;
+  /** Holds a read open. */
+  hold?: (path: string) => Promise<void> | undefined;
+  /** Whether the person says yes when the page asks. */
+  yes?: boolean;
+}) {
   const els = new Map<string, El>();
   const sent: Array<{ method: string; path: string; body: Json | undefined }> = [];
   const asked: string[] = [];
@@ -76,10 +88,16 @@ async function page(server: { projects: Json[]; runs?: Json[]; tickets?: Json; c
   const window: Json = { addEventListener() {}, focus() {} };
   const fetch = async (path: string, init: { method: string; body?: string }) => {
     if (init.method !== "GET") sent.push({ method: init.method, path, body: init.body ? JSON.parse(init.body) : undefined });
+    if (init.method !== "GET" && server.post) {
+      const r = await server.post(path);
+      return { ok: r.status < 400, status: r.status, json: async () => r.body };
+    }
+    await server.hold?.(path);
     const answer = path === "/api/projects" ? server.projects
       : path.endsWith("/api/runs") ? server.runs ?? []
       : path.endsWith("/tickets") ? server.tickets ?? { tickets: [], labels: {} }
       : /\/chat/.test(path) ? server.chat ?? { conversations: [], current: null, pending: null, pendingByOffice: {}, error: null }
+      : path.endsWith("/push") ? server.push ?? {}
       : /\/changes/.test(path) ? { files: [], diff: "", by: {}, target: "main" }
       : {};
     return { ok: true, status: 200, json: async () => structuredClone(answer) };
@@ -94,7 +112,7 @@ async function page(server: { projects: Json[]; runs?: Json[]; tickets?: Json; c
     class { observe() {} },
     (f: () => void) => ticks.push(f),
     () => 0, () => {},
-    (text: string) => { asked.push(text); return false; },
+    (text: string) => { asked.push(text); return !!server.yes; },
     { userAgent: "" },
   );
   await settle();
@@ -106,8 +124,9 @@ async function page(server: { projects: Json[]; runs?: Json[]; tickets?: Json; c
     $(box).fire("click", { target: b });
     await settle();
   };
+  const choose = async (id: string) => { $("projects").fire("click", { target: { closest: () => ({ getAttribute: () => id }) } }); await settle(); };
   const ctrlEnter = async () => { keys.forEach((f) => f({ key: "Enter", ctrlKey: true, preventDefault() {} })); await settle(); };
-  return { $, byId, ctrlEnter, document, sent, asked, press, tick: async () => { ticks.forEach((f) => f()); await settle(); }, settle };
+  return { $, byId, choose, ctrlEnter, document, sent, asked, press, tick: async () => { ticks.forEach((f) => f()); await settle(); }, settle };
 }
 
 const office = (id: string, name: string, more: Json = {}) => ({ id, name, running: null, stopping: false, error: null, waiting: null, ...more });
@@ -277,6 +296,101 @@ describe("several offices waiting on you", () => {
     await p.ctrlEnter();
     expect(p.asked).toHaveLength(1);
     expect(p.sent).toEqual([]);
+  });
+
+  /** Both offices wait; the press on dev's card is held open until the test answers it. */
+  async function pressed(what: string) {
+    let answer!: (r: { status: number; body: Json }) => void;
+    const held = new Promise<{ status: number; body: Json }>((r) => (answer = r));
+    const list = () => offices({ waiting: keepWaits }, { waiting: planWaits });
+    const p = await page({
+      projects: [project({ waiting: keepWaits, offices: list() }), project({ id: "p2", name: "Blog", offices: [] })],
+      runs: [plan, ready],
+      push: { remote: { name: "origin", url: "u" }, branch: "main", head: "abc", upstream: "origin/main", commits: [], ahead: 0 },
+      post: () => held,
+      yes: true,
+    });
+    if (what === "keeppush") p.$("keeppush").click();
+    p.$({ keep: "keepchanges", keeppush: "kpgo", discard: "dropchanges" }[what]!).click();
+    await p.settle();
+    expect(p.sent.map((s) => s.path)).toEqual([`/api/projects/p1/${what}`]);
+    return { p, answer: async (status: number, body: Json) => { answer({ status, body }); await p.settle(); } };
+  }
+  const done: Json = { target: "main", messageBy: null, pushed: 1, to: "origin/main" };
+
+  it.each([
+    ["keep", 200, "Development: Kept. The changes are committed and merged into main."],
+    ["keep", 409, "Development: Couldn't keep the changes: It is busy."],
+    ["keeppush", 200, "Development: Kept. The changes are merged into main. Pushed 1 commit to origin/main."],
+    ["keeppush", 409, "Development: Couldn't keep and push the changes: It is busy."],
+    ["discard", 200, "Development: Thrown away."],
+    ["discard", 409, "Development: Couldn't throw the changes away: It is busy."],
+  ])("leaves another office's half-typed plan alone when %s ends with %s", async (what, status, says) => {
+    const { p, answer } = await pressed(what);
+    await p.press("offices", { "data-showoffice": "social" });
+    const field = p.$("planfix");
+    field.value = "Add a picture";
+    field.focus();
+    await answer(status, status === 200 ? done : { error: "It is busy." });
+    expect(p.$("review").hidden).toBe(false);
+    expect(p.$("planfix")).toBe(field);
+    expect(field.value).toBe("Add a picture");
+    expect(p.document.activeElement).toBe(field);
+    expect(p.$("reviewmsg").textContent).toBe("");
+    expect(p.$("chatmsg").textContent).toContain(says);
+    // The push card would fold the one being typed in.
+    expect(p.$("pushcard").hidden).toBe(true);
+  });
+
+  it("closes its own card after Keep and opens the push card, and shows an error in it", async () => {
+    const good = await pressed("keep");
+    await good.answer(200, done);
+    expect(good.p.$("chatmsg").textContent).toMatch(/^Kept\. /);
+    expect(good.p.$("pushcard").hidden).toBe(false);
+    const bad = await pressed("keep");
+    await bad.answer(409, { error: "It is busy." });
+    expect(bad.p.$("reviewmsg").textContent).toBe("It is busy.");
+    expect(bad.p.$("keepchanges").disabled).toBe(false);
+  });
+
+  it.each([200, 409])("keeps the result of a Keep (%s) out of the project you changed to", async (status) => {
+    const { p, answer } = await pressed("keep");
+    await p.choose("p2");
+    // The other project has no offices, so it shows its last run: the plan.
+    const field = p.$("planfix");
+    field.value = "Shorter";
+    field.focus();
+    await answer(status, status === 200 ? done : { error: "It is busy." });
+    expect(p.$("planfix")).toBe(field);
+    expect(p.document.activeElement).toBe(field);
+    expect(p.$("reviewmsg").textContent).toBe("");
+    expect(p.$("pushcard").hidden).toBe(true);
+    expect(p.$("chatmsg").textContent).toMatch(status === 200 ? /^Shop, Development: Kept\. / : /^Shop, Development: Couldn't keep the changes: It is busy\./);
+  });
+
+  it("doesn't carry a Show press over to another project", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let holding = false;
+    const list = () => offices({ waiting: keepWaits }, { waiting: planWaits });
+    const p = await page({
+      projects: [project({ offices: list() }), project({ id: "p2", name: "Blog", offices: list() })],
+      runs: [plan, ready],
+      hold: (path) => (holding && path === "/p/p1/office/api/runs" ? gate : undefined),
+    });
+    holding = true;
+    await p.press("offices", { "data-showoffice": "social" });
+    await p.choose("p2");
+    release();
+    await p.settle();
+    expect(p.byId("planfix")).toBeNull();
+    expect(p.$("keepchanges").getAttribute("data-run")).toBe("d1");
+  });
+
+  it("says that Ctrl+Enter works inside the card", async () => {
+    const p = await page({ projects: [project()], runs: [plan] });
+    expect(words(p.$("review").innerHTML)).toContain("In this card, Ctrl+Enter approves, or sends what you typed");
+    expect(APP_PAGE).not.toContain('title="Ctrl+Enter"');
   });
 
   const stopped = { ...plan, approval: null };
