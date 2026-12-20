@@ -1,5 +1,6 @@
 import { agentInfo, labelOf, registerAgents, toolName } from "../core/agents.js";
 import { forApp } from "../core/appwords.js";
+import { checkForUpdate, type UpdateInfo } from "../core/update.js";
 import { roleChoices } from "../core/roles.js";
 import { PROVIDER_PRESETS, resolveProvider } from "../core/providers.js";
 import { KeyError, KeyStore } from "../core/keys.js";
@@ -1183,14 +1184,23 @@ export class AppEngine {
     return { ok: claude.ok || codex.ok, platform, tools, alone };
   }
 
+  /** The version that's running, from package.json. */
+  version(): string {
+    try {
+      return (JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version?: string }).version ?? "0.0.0";
+    } catch {
+      return "0.0.0";
+    }
+  }
+
+  /** Whether a newer release is out, looked up at most once a day. */
+  update(fetchFn?: typeof fetch): Promise<UpdateInfo> {
+    return checkForUpdate(this.version(), fetchFn ? { fetch: fetchFn } : {});
+  }
+
   /** A report to paste into an issue: versions, this computer, the tools found and the newest problems. Keys are blanked out. */
   async report(): Promise<{ text: string; file: string }> {
-    let version = "unknown";
-    try {
-      version = (JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version?: string }).version ?? version;
-    } catch {
-      // a build without its package.json
-    }
+    const version = this.version();
     const found = await this.tools().catch(() => null);
     const tools = found ? found.tools.map((t) => `${t.label}: ${t.ok ? t.version ?? "found" : `not ready (${t.problem ?? "missing"})`}`) : [];
     return { text: problemReport({ version, electron: process.versions.electron, tools }), file: logFile() };

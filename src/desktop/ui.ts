@@ -333,6 +333,10 @@ export const APP_PAGE = String.raw`<!doctype html>
   </div>
 
   <section id="view-office" class="view">
+    <div id="newversion" class="banner" hidden>
+      <div style="flex:1" id="newversiontext"></div>
+      <button id="newversionlater" type="button">Later</button>
+    </div>
     <div id="isapp" class="banner bad" hidden>
       <div style="flex:1"><b>This folder is ai-connectors' own code.</b> Its package.json is named ai-connectors, so tasks here would change it. Add your own project's folder instead.</div>
       <button id="isapp-pick" type="button">Choose another folder</button>
@@ -2623,6 +2627,13 @@ export const APP_PAGE = String.raw`<!doctype html>
         (c.ok ? '<div class="ok" style="margin-top:8px">Ready to go.</div>' : '<div class="FAIL" style="margin-top:8px">Fix the lines marked FAIL, then run the checks again.</div>');
     }).catch(function (err) { $("checklines").textContent = err.message; }).then(function () { $("runchecks").disabled = false; $("livechecks").disabled = false; });
   }
+  // A newer release: say so once, with a link to the releases page. Later hides it until the next version.
+  api("GET", "/api/update").then(function (u) {
+    if (!u.newer || localStorage.getItem("aic.skipVersion") === u.latest) return;
+    $("newversiontext").innerHTML = "<b>ai-connectors " + esc(u.latest) + " is out.</b> You have " + esc(u.current) + '. <a href="' + esc(u.url) + '" target="_blank" rel="noopener">Get it from the releases page</a>.';
+    $("newversion").hidden = false;
+    $("newversionlater").onclick = function () { localStorage.setItem("aic.skipVersion", u.latest); $("newversion").hidden = true; };
+  }).catch(function () {});
   $("copyreport").addEventListener("click", function () {
     $("copyreport").disabled = true;
     api("GET", "/api/report").then(function (r) {

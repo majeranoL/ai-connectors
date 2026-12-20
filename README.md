@@ -1,48 +1,61 @@
 # ai-connectors
 
-**Plan with Claude, build with Codex, review with Claude, without being the message bus.**
+**A team of AI agents that plan, build and review your code together, while you watch them work in a 3D office.**
 
-ai-connectors is the hand-off layer between [Claude Code](https://code.claude.com/docs) and [Codex](https://developers.openai.com/codex). You give it one task. It has one agent plan, the other review the plan, one build, the other review the code, and the builder fix what the reviewer flagged. Every step writes a **baton**: a short shared record of what was decided, what changed and what is still open, so neither agent starts cold.
+ai-connectors turns [Claude Code](https://code.claude.com/docs), [Codex](https://developers.openai.com/codex) and the API AIs you bring (DeepSeek, Kimi, Xiaomi MiMo, OpenRouter, Ollama) into one team. You give it a task; one member plans, another reviews the plan, a developer builds it on its own branch, a reviewer checks the code, and the builder fixes what the reviewer found. Every step writes a short shared record, the **baton**, so nobody starts cold, and everything the team learns goes into a shared **brain**: a folder of Markdown notes you can open in [Obsidian](https://obsidian.md).
 
-You watch it happen in the **AI Office**, a local page where Claude and Codex sit at their desks and pass the baton. Everything they learn goes into a shared **brain**: a folder of Markdown notes you can open as an [Obsidian](https://obsidian.md) vault.
+Nothing lands in your project until you press **Keep the changes**, and nothing goes to GitHub until you press **Push**.
+
+![The AI Office: the team at their desks with the brain in the middle](docs/office.png)
+
+**Contents:** [Get started](#get-started-in-the-app) · [How it works](#how-it-works) · [The desktop app](#the-desktop-app) · [Chat](#one-ai-chat) · [Your team](#your-team-who-plans-codes-reviews-and-answers) · [Bring your own AI](#bring-your-own-ai-deepseek-kimi-mimo-and-more) · [The brain](#the-brain-obsidian) · [Saving tokens](#saving-tokens) · [The AI Office](#the-ai-office) · [Command line](#from-the-command-line) · [Recipe reference](#the-recipe-ai-connectorsyaml)
+
+## Get started in the app
+
+No terminal needed.
+
+1. **Install it.** Download `ai-connectors-Setup-<version>.exe` (Windows), the `.dmg` (macOS) or the `.AppImage` (Linux) from the [releases page](https://github.com/majeranoL/ai-connectors/releases). The installers aren't code-signed yet: on Windows, SmartScreen says it "protected your PC", so press **More info**, then **Run anyway**. If Edge says the file "isn't commonly downloaded", open its downloads list, press **…** next to the file, then **Keep** and **Keep anyway**. Each release lists SHA-256 checksums in `SHA256SUMS.txt`.
+2. **Let it check your computer.** The first screen looks for Claude Code, Codex and Git, and shows the install and sign-in commands for anything missing, with a Copy button. You need Claude Code or Codex (or both) to make changes; DeepSeek, Kimi and MiMo run through Claude Code with your API key.
+3. **Add your project folder** and press **Set up**. A short guide asks which AI does the work, takes a provider's key right there (kept on this computer, encrypted), sets up a suggested team (a project manager, a developer and a reviewer) in one press, and suggests a first task.
+4. **Ask for a change in the chat.** The team writes a plan first and waits for **Approve and make the changes**. Watch them in the office, then look over the diff and press **Keep the changes** (or **Throw them away**), and **Push to GitHub** when you're ready.
+
+When a newer version is out, a note at the top of the app links to it (it asks GitHub's public releases page at most once a day, with nothing about you or your projects; set `AI_CONNECTORS_NO_UPDATE_CHECK=1` to turn it off). If something goes wrong, **Copy a problem report** under Settings copies your versions and the newest errors, ready to paste into an [issue](https://github.com/majeranoL/ai-connectors/issues).
+
+## How it works
 
 ```
- you ──task──▶ Claude plans ──baton──▶ Codex reviews the plan
-                                            │ blocking findings? back to Claude (capped)
+ you ──task──▶ planner plans ──baton──▶ a reviewer checks the plan
+                                            │ blocking findings? back to the planner (capped)
                                             ▼
-               Claude reviews the code ◀──baton── Codex builds (own git worktree)
-                    │ blocking findings? back to Codex (capped)
+          a reviewer checks the code ◀──baton── developer builds (on its own branch)
+                    │ blocking findings? back to the developer (capped)
                     ▼
-                  done: changes waiting on a branch for you
+                  done: changes waiting for you to keep or throw away
 ```
-
-## Why
-
-Tools like Orca and Emdash run many agents side by side. Making two different agents work on **one** task together is still done by hand: you copy the plan from one window to the other, paste review comments back, and re-explain decisions every time. ai-connectors does that relay for you, and adds what the hand-made version lacks:
 
 - **A baton, not a chat log.** Each step ends with a structured summary (checked against a schema). The next agent gets it first, in its prompt and as `baton.md` / `baton.json` on disk.
-- **Review in both directions, plans included.** Codex can review Claude's plan, Claude can review Codex's code, or any mix you set in `ai-connectors.yaml`.
+- **Review in both directions, plans included,** with any mix of members you set.
 - **A budget on every loop.** Findings are `blocking` or `minor`. The loop stops when no blocking findings are left, or at `maxRounds` (default 2), so a review loop can't quietly use up your plan.
-- **Swap on limits.** When one agent reports a usage limit, the other picks up the baton. If both are out, the run pauses and says when the first limit resets; the app picks it back up by itself then (or `ai-connectors resume` continues it).
-- **Ride out hiccups.** A dropped connection, a busy or briefly broken server, or a CLI that falls over gets two more tries, a few seconds apart (longer if the provider asks), before the run pauses. Nothing is lost: pick it up when the service is back. Closing the app mid-run ends the agents' programs and pauses the task, ready to pick up next time.
-- **Its own worktree.** The building agent works on an `ai-connectors/<run>` branch in a separate git worktree, never in your checkout.
-- **One set of instructions.** `ai-connectors init` makes `AGENTS.md` the source and a `CLAUDE.md` that imports it, so the two agents stop drifting apart.
+- **Swap on limits.** When one agent reports a usage limit, another picks up the baton. If all are out, the run pauses and says when the first limit resets; the app picks it back up by itself then.
+- **Ride out hiccups.** A dropped connection, a busy server or a CLI that falls over gets two more tries before the run pauses, and nothing is lost. Closing the app mid-run ends the agents' programs and pauses the task, ready to pick up next time.
+- **Its own branch.** The building agent works on an `ai-connectors/<run>` branch in a separate git worktree, never in your checkout, and a safety check looks for keys, password files and huge files before anything is kept.
+- **One set of instructions.** `AGENTS.md` is the source and `CLAUDE.md` imports it, so the agents stop drifting apart.
+
+Tools like Orca and Emdash run many agents side by side. Making different agents work on **one** task together is still done by hand: you copy the plan from one window to the other, paste review comments back and re-explain decisions every time. ai-connectors does that relay for you.
 
 ## Requirements
 
-- Node.js 20 or newer
 - The official [Claude Code](https://code.claude.com/docs) CLI (`claude`), the [Codex](https://developers.openai.com/codex) CLI (`codex`), or both, installed and signed in. With only one, see [Using only Claude](#using-only-claude).
-- git (optional, but needed for the separate worktree)
+- git (optional, but needed for the separate worktree and for Keep and Push)
+- For the command line or a build from source: Node.js 20 or newer. The installers bring their own.
 
 Windows is the main platform, and every change is tested on Windows as well as Linux. Claude Code and Codex installed with npm work as they are: ai-connectors reads npm's `claude.cmd` and `codex.cmd` wrappers and runs the program behind them directly, so no shell ever sees your prompt. Native installs (`claude.exe`) work too. If yours lives somewhere unusual, set `AI_CONNECTORS_CLAUDE_BIN` or `AI_CONNECTORS_CODEX_BIN` to the program's path. Prompts go to the agents on standard input, so long ones fit Windows' command-line limit.
 
 ai-connectors only starts the official CLIs on your machine. It never reads, stores or forwards your login tokens. Check each provider's current terms for how you may use your subscription or API key with automation.
 
-## Quick start
+## From the command line
 
-**The app on Windows:** download `ai-connectors-Setup-<version>.exe` from the [releases page](https://github.com/majeranoL/ai-connectors/releases) and run it. On first launch it checks for Claude Code, Codex and Git, and shows how to install whatever is missing. The installer isn't code-signed yet, so Windows SmartScreen says it "protected your PC" the first time: press **More info**, then **Run anyway**. If Edge says the file "isn't commonly downloaded", open its downloads list, press the **…** next to the file, choose **Keep**, then **Keep anyway**. Each release lists the files' SHA-256 checksums in `SHA256SUMS.txt` if you'd like to check the download.
-
-**The command:**
+Everything in the app works from the command line too, and both use the same `ai-connectors.yaml` and brain.
 
 ```sh
 # not on npm yet: install from source (once it's published, npm install -g ai-connectors)
@@ -560,16 +573,14 @@ The readings update after each step, since that's when the CLIs report them. `ai
 - **Replay** (on any run that isn't running) plays the run back one event at a time: who started what, who passed the baton to whom, what each step found, and what went into the brain. Play, pause, step, drag the slider, or go 2x or 4x; "Back to now" returns to the live view.
 - **Big teams:** past four extra desks the tags go compact (name and usage only); **Compact desks** in the View menu switches that either way. The Desks list shows every desk with its state. Zooming follows the pointer and goes in further, and Shift-drag (or the right mouse button, or Shift and the arrow keys) moves the room.
 - **Expand** makes the office fill the window. In the app the chat and the project list step aside until you press Shrink or Escape.
-- **Design** (in the View menu, with Replay, Compact desks and Reset view) lets you make the office your own. Pick a theme (Warm wood, Night shift, Mint studio, Sakura, Deep sea), add plants, sofas, bean bags, bookshelves, rugs, an arcade machine, a water cooler or an office cat, and drag any desk or piece to a new spot. Under "Rooms and corners" you can add a restroom, a food pantry, a coffee corner, a snack machine, a meeting table and walls to make rooms of your own; agents with nothing to do now and then get up and walk over for a coffee or a snack. "Room size" picks Cozy, Roomy, Big or Huge (12 to 62 desks): a bigger room adds space on the right and at the front, with more desks and windows. The default, "Grows with the team", picks the smallest room that seats everyone and never shrinks past furniture you put in the new space. The desk of an AI your project doesn't use is left out, so a team of only DeepSeek agents, or no agents yet, has no empty desk. Under "Your offices" the picture follows your company, and every office's people sit at their desks at once, each busy with its own office's latest run while you look at another: each office in `ai-connectors.yaml` is a room, the main office is the room you start with, and every office has one break room. **Add an office** (or **+ Office** in the toolbar) asks for its name, what it does and how it works (work that isn't code, in its own folder, or building code on its own branch), then which way the office grows (on the right, on the left, at the front or at the back) and how big the new room is, from 6 m up to 20 m out from the office, or "Grows to fit" to size it by its desks. It is saved to `ai-connectors.yaml` straight away, so the CLI and the agents see the same offices. Rooms on the right or the left are as deep as the main office; rooms at the front or the back run across the whole office. Each room has a low divider and a doorway, and you can change its side and size later on its card. On an office's card you rename it, say what it does (its sign shows both) and tick who works there: ticking someone moves them into that office, and unticking sends them back to the main office. Removing an office moves its people to the main office. When a room you sized can't hold everyone in it, its card says how many desks it holds, and the agents who don't fit sit in the main office. Rooms you made before offices become offices the first time the app opens the project's office, with the people you put in them. The office you open from the terminal shows the offices but doesn't change them; add them in the app or with `ai-connectors offices add`. Without offices, rooms there stay pictures only, as before. The arrows move a room closer to the main office or further out among the rooms on its side, and furniture you put in a room stays with it. Each room, and the main office, can have its own look: a color for its floor and dividers (the main office's color goes on its walls), a floor (carpet, wood, tiles or stone) and desks (oak, walnut, white or black). "Add to" buttons put a plant, a tall plant, flowers, a carpet, a rug or a spare desk at a free spot in that room, and you can drag it from there. Nothing is set up for you: there are no ready-made offices. Pick the break room's games: a pickleball court, video games, chess, table tennis, foosball, darts and the arcade machines. A break room that grows to fit makes room for every game you pick (a court too long for a side room is turned to lie across it); at a size you picked, the card names any game that doesn't fit. Agents that reach their 5-hour or weekly limit go and wait there, playing the games first, then on the sofa or at the snacks, with a timer over each one that counts down to when the limit resets. The time comes from what Claude Code or Codex reported; when a tool didn't say, the timer says so instead of guessing. With no break room, an agent at its limit stays at its desk with the same timer. Click a piece to turn it (R) or remove it (Delete); arrow keys nudge it. "Keep the furniture the office comes with" turns the built-in decor on or off, and "Start over" goes back to how it came. The app saves the design for each project with its own settings, never in the project folder; the office you open from the terminal saves it in that browser. The office opens even before the first run, so you can set it up first.
+- **Design** (in the View menu, with Replay, Compact desks and Reset view) lets you make the office your own: themes, furniture, rooms and corners, room sizes, a break room with games where agents wait out a usage limit, and one room per office. [Designing the office](docs/office-design.md) has the whole tour.
 - **The side panel** shows where the run stands, every desk, a usage card for each agent, and every hand-off, summary, finding and usage warning.
 
 Drag to turn the room, scroll or use the buttons to zoom, and choose Reset view in the View menu to go back. Arrow keys and +/- work when the room has focus. The office is drawn on a plain canvas by about 900 lines of code in `src/office/scene.ts`, so it needs no 3D library, no download and no network beyond its own local API. The look was inspired by the 3D office in [O2San Base Install](https://github.com/elronnaranja/O2San-Base-Install); no code or assets were copied from it.
 
 ## Status
 
-This is version 0.1. What is solid:
-
-- The hand-off loop, round cap, limit swap, usage tracker, pause and resume, worktrees, helper agents and split builds, the brain and the office, shared memory and quick asks, the app's local server, the one-AI chat, and starting the agents on Windows, team roles, backups and chat by role, Stop, memory search, history and undo, the first-run check and the npm package, plan approval and keeping or throwing away a run's changes, skills and what each member does, job titles and the software team preset, token saving and run budgets, using only Claude or only Codex, QA running the tests and the app check after each build, deploy on your press, commit messages and pushing to GitHub, the office's clickable desks, notices, walks to the brain and replay, the bar of things that wait on you, notices when you're away, keep and push in one press, and tickets run by the project manager with autopilot shipping, covered by 292 tests that run on Windows and Linux, including an end-to-end run of the built CLI against stand-in `claude` and `codex` programs.
+This is version 0.2. Every change is tested on Windows and Linux, including end-to-end runs of the built CLI against stand-in `claude` and `codex` programs; [CHANGELOG.md](CHANGELOG.md) lists what's new.
 
 What to know:
 

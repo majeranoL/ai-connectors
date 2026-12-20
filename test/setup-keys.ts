@@ -6,3 +6,5 @@ import { join } from "node:path";
 process.env.AI_CONNECTORS_KEYS_FILE = join(mkdtempSync(join(tmpdir(), "aic-keys-")), "keys.json");
 // The same for the problem log.
 process.env.AI_CONNECTORS_LOG_FILE = join(mkdtempSync(join(tmpdir(), "aic-log-")), "app.log");
+// No test asks GitHub for the newest release.
+process.env.AI_CONNECTORS_NO_UPDATE_CHECK = "1";

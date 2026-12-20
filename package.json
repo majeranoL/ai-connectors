@@ -1,6 +1,6 @@
 {
   "name": "ai-connectors",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Plan with Claude, build with Codex, review with Claude, without being the message bus.",
   "license": "Apache-2.0",
   "type": "module",
