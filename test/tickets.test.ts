@@ -205,7 +205,7 @@ describe("tickets in the app", () => {
     const engine = app!.engine;
     const t = await engine.createTicket(id, good);
     await engine.settle(id);
-    let now = (await engine.tickets(id)).tickets[0]!;
+    let now: Ticket = (await engine.tickets(id)).tickets[0]!;
     expect(now.status).toBe("failed");
     expect(now.history.at(-1)!.note).toMatch(/^It (paused|stopped):/);
     await expect(engine.approveTicket(id, t.id, {})).rejects.toThrow(/isn't waiting for your approval/);

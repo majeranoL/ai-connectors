@@ -52,6 +52,19 @@ export const STATUS_LABEL: Record<TicketStatus, string> = {
 
 /** The statuses where the ticket waits on you. */
 export const WAITS_ON_YOU: TicketStatus[] = ["needs-info", "needs-approval"];
+/** Reads in place of "Needs your approval" while a signed-off ticket only waits for the checkout. */
+const WAITING_TO_SHIP = "Waiting to ship";
+
+/** Whether a ticket waits for the checkout and ships without you. `soon`: whether something is still going to ship it. */
+export function shipsItself(t: Pick<Ticket, "status" | "shipWhenFree">, soon = true): boolean {
+  return soon && t.status === "needs-approval" && !!t.shipWhenFree;
+}
+
+/** What a ticket's status reads as. */
+export function ticketLabel(t: Pick<Ticket, "status" | "shipWhenFree">, soon = true): string {
+  return shipsItself(t, soon) ? WAITING_TO_SHIP : STATUS_LABEL[t.status];
+}
+
 /** The statuses where nothing more happens unless you start it again. */
 export const FINISHED: TicketStatus[] = ["shipped", "deployed", "closed"];
 

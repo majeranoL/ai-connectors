@@ -1102,3 +1102,173 @@ describe("shipping a ticket while the checkout is busy", () => {
     expect(done.history.at(-1)!.note).toMatch(/^You approved it\. It couldn't be kept: The changes clash/);
   });
 });
+
+/** The project as the app's list shows it. */
+const listed = async (id: string) => json(await call("/api/projects")).find((p: { id: string }) => p.id === id);
+/** Start work in an office that fails once its run exists. */
+async function failIn(id: string, office: string, message: string, main = false): Promise<void> {
+  const engine = app!.engine as unknown as { launch(id: string, office: object, go: (onEvent: (e: object) => void) => Promise<unknown>): Promise<unknown> };
+  await engine.launch(id, { id: office, name: office, hasOffices: true, main }, async (onEvent) => {
+    onEvent({ type: "run.started", run: `failed-${office}` });
+    await new Promise((r) => setTimeout(r, 5));
+    throw new Error(message);
+  });
+  await app!.engine.settle(id);
+}
+
+describe("the project list shows every office's work", () => {
+  it("shows social working while dev is idle, and the dev run that waits on Keep", async () => {
+    const { id, gates } = await openBuilding();
+    gates.dev.open();
+    const dev = json(await run(id, "dev")).run as string;
+    await app!.engine.settle(id);
+    const social = json(await run(id, "social")).run as string;
+    await gates.social.waiting;
+    const p = await listed(id);
+    expect(p.offices).toEqual([
+      { id: "dev", name: "Development", running: null, stopping: false, error: null },
+      { id: "social", name: "Social media", running: social, stopping: false, error: null },
+    ]);
+    expect([p.running, p.stopping, p.error]).toEqual([null, false, null]);
+    expect(p.waiting).toMatchObject({ kind: "keep" });
+    // The page finds that run by its office.
+    const runs = json(await call(`/p/${id}/office/api/runs`)) as Array<{ id: string; office: string | null }>;
+    expect(runs.map((r) => [r.id, r.office])).toEqual([[social, "social"], [dev, "dev"]]);
+    // While git work holds the checkout, Keep would be refused.
+    const e = app!.engine as unknown as { withCheckout(id: string, work: () => Promise<unknown>): Promise<unknown> };
+    await e.withCheckout(id, async () => expect((await listed(id)).waiting).toBeNull());
+    gates.social.open();
+    await app!.engine.settle(id);
+    // Still there, though the social run is newer.
+    expect((await listed(id)).waiting).toMatchObject({ kind: "keep" });
+  });
+
+  it("shows the main office's work as running, and which office is stopping", async () => {
+    const { id, gates } = await open(true);
+    const dev = json(await run(id, "dev")).run as string;
+    await gates.dev.waiting;
+    await run(id, "social");
+    await gates.social.waiting;
+    // As right after Stop, before the run has ended.
+    (app!.engine as unknown as { running: Map<string, { stopping: boolean }> }).running.get(`${id}\u0000social`)!.stopping = true;
+    const p = await listed(id);
+    expect([p.running, p.stopping, p.waiting]).toEqual([dev, false, null]);
+    expect(p.offices.map((o: { stopping: boolean }) => o.stopping)).toEqual([false, true]);
+    gates.dev.open();
+    gates.social.open();
+    await app!.engine.settle(id);
+  });
+
+  it("lists no offices for a project without them", async () => {
+    const { id, gates } = await open(false);
+    const r = json(await run(id)).run as string;
+    await gates.dev.waiting;
+    expect(await listed(id)).toMatchObject({ offices: [], running: r, stopping: false, waiting: null });
+    gates.dev.open();
+    await app!.engine.settle(id);
+  });
+
+  it("shows a failed run's error with its own office until that office works again", async () => {
+    const { id, gates } = await open(true);
+    await failIn(id, "social", "Social broke.");
+    let p = await listed(id);
+    expect(p.error).toBeNull();
+    expect(p.offices.map((o: { error: string | null }) => o.error)).toEqual([null, "Social broke."]);
+    gates.social.open();
+    await run(id, "social");
+    await app!.engine.settle(id);
+    p = await listed(id);
+    expect(p.offices.map((o: { error: string | null }) => o.error)).toEqual([null, null]);
+  });
+
+  it("doesn't bring back an old error after a later run went well", async () => {
+    const { id, gates } = await open(false);
+    await failIn(id, "studio", "Old trouble.", true);
+    expect((await listed(id)).error).toBe("Old trouble.");
+    gates.dev.open();
+    expect((await run(id)).status).toBe(200);
+    await app!.engine.settle(id);
+    expect((await listed(id)).error).toBeNull();
+    expect(json(await call(`/api/projects/${id}/chat`)).error).toBeNull();
+  });
+});
+
+describe("what a ticket says about itself", () => {
+  const shown = async (id: string, t: string) => (await app!.engine.tickets(id)).tickets.find((x) => x.id === t)!;
+
+  it("says a ticket ships on its own, and only counts it for you when nothing will ship it", async () => {
+    const { dir, id, gates } = await openMobile(true);
+    expect((await run(id, "dev")).status).toBe(200);
+    await gates.dev.waiting;
+    gates.mobile.open();
+    const t = await app!.engine.createTicket(id, ticket("Notes MOBILE-a", "mobile"));
+    await expect.poll(async () => (await new TicketStore(dir).get(t.id))?.shipWhenFree, { timeout: 15_000 }).toBe(true);
+    expect((await shown(id, t.id)).shipsItself).toBe(true);
+    expect((await listed(id)).tickets).toMatchObject({ waiting: 0, open: 1, latest: { id: t.id, label: "Waiting to ship", shipsItself: true } });
+    const runId = (await getTicket(dir, t.id)).run;
+    const office = json(await call(`/p/${id}/office/api/runs/${runId}`));
+    expect(office.ticket.label).toBe("Waiting to ship");
+    expect(office.waiting).toBeNull();
+    // Nothing ships it now (as after the app was closed), so it is yours to approve.
+    (app!.engine as unknown as { shipWaiting(id: string): Promise<void> }).shipWaiting = async () => {};
+    gates.dev.open();
+    await app!.engine.settle(id);
+    expect((await shown(id, t.id)).shipsItself).toBe(false);
+    expect((await listed(id)).tickets).toMatchObject({ waiting: 1, latest: { label: "Needs your approval", shipsItself: false } });
+    expect(json(await call(`/p/${id}/office/api/runs/${runId}`)).ticket.label).toBe("Needs your approval");
+    expect((await app!.engine.approveTicket(id, t.id, {})).status).toBe("shipped");
+  });
+
+  it("tells the page that a ticket is already kept, and says so when you close it", async () => {
+    const { dir, id, gates, g } = await openMobile();
+    gates.mobile.open();
+    const t = await app!.engine.createTicket(id, ticket("Notes MOBILE-a", "mobile"));
+    await app!.engine.settle(id);
+    expect((await shown(id, t.id)).kept).toBeNull();
+    const runId = (await getTicket(dir, t.id)).run!;
+    await app!.engine.keep(id, runId);
+    const commit = g("rev-parse", "--short=7", "main");
+    expect((await shown(id, t.id)).kept).toMatchObject({ target: "main" });
+    const office = json(await call(`/p/${id}/office/api/runs/${runId}`));
+    expect(office.waiting).toEqual({ kind: "ticket", ticket: "finish", text: `${t.id} is signed off and its changes are already kept. It only has to be finished.` });
+    const closed = await app!.engine.closeTicket(id, t.id);
+    expect(closed.history.at(-1)!.note).toBe(`Closed. Its changes stay on main (commit ${commit}).`);
+    expect(existsSync(join(dir, "mobile-a.txt"))).toBe(true);
+  });
+
+  it("doesn't offer to finish a ticket while it is still being pushed and deployed", async () => {
+    const { dir, id, gates } = await openMobile();
+    gates.mobile.open();
+    const t = await app!.engine.createTicket(id, ticket("Notes MOBILE-a", "mobile"));
+    await app!.engine.settle(id);
+    const runId = (await getTicket(dir, t.id)).run!;
+    const engine = app!.engine as unknown as { shipSteps(...a: unknown[]): Promise<unknown> };
+    const steps = engine.shipSteps;
+    let during: unknown[] = [];
+    engine.shipSteps = async function (...a) {
+      const end = await steps.apply(this, a);
+      // Kept by now, and the ticket still says needs-approval.
+      during = [(await load(dir, runId)).changes?.kept, (await shown(id, t.id)).kept, json(await call(`/p/${id}/office/api/runs/${runId}`)).waiting];
+      return end;
+    };
+    await app!.engine.approveTicket(id, t.id, {});
+    expect(during).toEqual([true, null, null]);
+  });
+
+  it("only says the changes were thrown away when they were", async () => {
+    const { dir, id, gates, g } = await openMobile();
+    gates.mobile.open();
+    const made = [await app!.engine.createTicket(id, ticket("Notes MOBILE-a", "mobile")), await app!.engine.createTicket(id, ticket("Notes MOBILE-b", "web"))];
+    await app!.engine.settle(id);
+    const branch = (await load(dir, (await getTicket(dir, made[0]!.id)).run!)).worktree!.branch;
+    expect((await run(id, "dev")).status).toBe(200);
+    await gates.dev.waiting;
+    const busy = await app!.engine.closeTicket(id, made[0]!.id);
+    expect(busy.history.at(-1)!.note).toBe(`Closed. Its changes weren't thrown away, because your checkout was in use. They are still on ${branch}.`);
+    expect(g("branch", "--list", branch)).toContain(branch);
+    gates.dev.open();
+    await app!.engine.settle(id);
+    const free = await app!.engine.closeTicket(id, made[1]!.id);
+    expect(free.history.at(-1)!.note).toBe("Closed. Any changes it made were thrown away.");
+  });
+});

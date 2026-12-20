@@ -114,7 +114,7 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
         const rest = office[2] ?? "";
         if (rest === "") return send(301, "", { location: `/p/${p.id}/office/` });
         if (rest === "/") return send(200, OFFICE_PAGE);
-        const out = await officeApi(new RunStore(p.path), rest.slice(1));
+        const out = await officeApi(new RunStore(p.path), rest.slice(1), engine.shipsSoon(p.id));
         return send(out.code, out.body);
       }
 
