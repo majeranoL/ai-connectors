@@ -1,10 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentAdapter, StepOutcome, StepRequest } from "../src/adapters/types.js";
-import { initCommand, officesCommand, teamCommand } from "../src/cli/commands.js";
+import { initCommand, officesCommand, runCommand, teamCommand } from "../src/cli/commands.js";
 import type { AgentName } from "../src/core/schemas.js";
 import { RunStore, type RunState } from "../src/core/store.js";
 import { STOPPED_REASON } from "../src/core/runner.js";
@@ -52,7 +52,8 @@ class Gate {
 
 /**
  * An agent that answers any step, but first waits at the gate of the office the step works in:
- * a step in the social office's folder waits at the social gate, any other at the dev gate.
+ * a step in the social office's folder waits at the social gate, one whose task says MOBILE-<x> at the
+ * mobile gate, any other at the dev gate.
  * It gives up when the run is stopped.
  */
 class GatedAgent implements AgentAdapter {
@@ -61,18 +62,19 @@ class GatedAgent implements AgentAdapter {
   builds = false;
   constructor(
     readonly name: AgentName,
-    private readonly gates: { dev: Gate; social: Gate },
+    private readonly gates: { dev: Gate; social: Gate; mobile: Gate },
   ) {}
   async run(req: StepRequest): Promise<StepOutcome> {
     this.calls.push(req);
-    const gate = req.cwd.split("\\").join("/").includes("offices/social") ? this.gates.social : this.gates.dev;
+    const mobile = /MOBILE-(\w+)/.exec(req.prompt)?.[1];
+    const gate = req.cwd.split("\\").join("/").includes("offices/social") ? this.gates.social : mobile ? this.gates.mobile : this.gates.dev;
     gate.reached();
     const stopped = new Promise<"stopped">((resolve) => {
       if (req.signal?.aborted) resolve("stopped");
       req.signal?.addEventListener("abort", () => resolve("stopped"));
     });
     if ((await Promise.race([gate.opened, stopped])) === "stopped") return { kind: "error", message: "Stopped." };
-    if (this.builds && req.access === "write") writeFileSync(join(req.cwd, "notes.txt"), "notes\n");
+    if (this.builds && req.access === "write") writeFileSync(join(req.cwd, mobile ? `mobile-${mobile}.txt` : "notes.txt"), "notes\n");
     return "findings" in ((req.schema.properties as object) ?? {}) ? ok(review()) : ok(work({ plan: "1. Do it" }));
   }
   async check() {
@@ -81,7 +83,7 @@ class GatedAgent implements AgentAdapter {
 }
 
 async function open(withOffices: boolean) {
-  const gates = { dev: new Gate(), social: new Gate() };
+  const gates = { dev: new Gate(), social: new Gate(), mobile: new Gate() };
   const agents = { claude: new GatedAgent("claude", gates), codex: new GatedAgent("codex", gates) };
   app = await startApp({ configDir: tempDir(), key: KEY, adapters: () => agents });
   const dir = tempGitRepo();
@@ -326,6 +328,18 @@ const ticket = (title: string, office?: string, priority = "normal") => ({
 });
 const getTicket = async (dir: string, t: string) => (await new TicketStore(dir).get(t))!;
 const history = (t: Ticket) => t.history.map((h) => h.status);
+/** What happened to a ticket, for a failing assertion to show: its status lines, and how its run ended. */
+async function story(dir: string, id: string): Promise<string> {
+  const t = await getTicket(dir, id);
+  const r = t.run ? await load(dir, t.run).catch(() => null) : null;
+  return `${id}: ${t.history.map((h) => `[${h.status}] ${h.note}`).join(" | ")} || run ${t.run}: ${r?.status}, ${r?.reason}`;
+}
+async function expectStatus(dir: string, id: string, status: string): Promise<void> {
+  expect((await getTicket(dir, id)).status, await story(dir, id)).toBe(status);
+}
+async function expectNeverFailed(dir: string, id: string): Promise<void> {
+  expect(history(await getTicket(dir, id)), await story(dir, id)).not.toContain("failed");
+}
 
 describe("one ticket queue per office", () => {
   it("starts a dev ticket and a social ticket at the same time", async () => {
@@ -340,9 +354,9 @@ describe("one ticket queue per office", () => {
     gates.dev.open();
     gates.social.open();
     await app!.engine.settle(id);
-    expect((await getTicket(dir, dev.id)).status).toBe("needs-approval");
-    expect((await getTicket(dir, social.id)).status).toBe("shipped");
-    expect((await getTicket(dir, later.id)).status).toBe("shipped");
+    await expectStatus(dir, dev.id, "needs-approval");
+    await expectStatus(dir, social.id, "shipped");
+    await expectStatus(dir, later.id, "shipped");
   });
 
   it.each(["needs-approval", "needs-info"] as const)("holds only the social office's queue for a social ticket in %s", async (status) => {
@@ -356,8 +370,8 @@ describe("one ticket queue per office", () => {
     const dev = await app!.engine.createTicket(id, ticket("Dev notes"));
     const social = await app!.engine.createTicket(id, ticket("Another post", "social"));
     await app!.engine.settle(id);
-    expect((await getTicket(dir, dev.id)).status).toBe("needs-approval");
-    expect((await getTicket(dir, social.id)).status).toBe("new");
+    await expectStatus(dir, dev.id, "needs-approval");
+    await expectStatus(dir, social.id, "new");
   });
 
   it("answers a social ticket's questions while dev is busy", async () => {
@@ -416,7 +430,10 @@ describe("one ticket queue per office", () => {
     await app!.engine.settle(id);
     const e = app!.engine;
     const recipe = await loadRecipe(dir);
-    recipe.deploy = { command: 'node -e "setTimeout(() => {}, 1500)"', timeoutMinutes: 1 };
+    // The deploy goes on until the test makes a file, so the checkout stays held for as long as it needs.
+    const outside = tempDir();
+    writeFileSync(join(outside, "wait.cjs"), `const t = setInterval(() => { if (require("fs").existsSync(${JSON.stringify(join(outside, "go"))})) clearInterval(t); }, 20);`);
+    recipe.deploy = { command: `node "${join(outside, "wait.cjs")}"`, timeoutMinutes: 1 };
     writeFileSync(join(dir, RECIPE_FILE), recipeToYaml(recipe));
     const head = (await e.deployInfo(id)).head;
     const deploying = e.deploy(id, { command: recipe.deploy.command, head });
@@ -426,7 +443,8 @@ describe("one ticket queue per office", () => {
     expect((await run(id, "dev")).status).toBe(409);
     // A simple office doesn't touch the checkout, so it can start.
     expect((await run(id, "social")).status).toBe(200);
-    await deploying;
+    writeFileSync(join(outside, "go"), "");
+    expect((await deploying).ok).toBe(true);
     gates.dev = new Gate();
     expect((await run(id, "dev")).status).toBe(200);
     await gates.dev.waiting;
@@ -450,23 +468,104 @@ describe("one ticket queue per office", () => {
     await app!.engine.settle(id);
     for (const t of [dev!, social!]) {
       const now = await getTicket(dir, t.id);
-      expect(history(now)).not.toContain("failed");
+      await expectNeverFailed(dir, t.id);
       expect(history(now).filter((s) => s === "planned").length).toBeLessThanOrEqual(1);
     }
     expect((await new RunStore(dir).list()).length).toBe(2);
   });
 
+  it("works through several tickets submitted at once across offices, and none fails", async () => {
+    for (let round = 0; round < 3; round++) {
+      const { dir, id, gates } = await openBuilding();
+      gates.dev.open();
+      gates.social.open();
+      const made = await Promise.all([ticket("One", "social"), ticket("Two"), ticket("Three", "social")].map((t) => app!.engine.createTicket(id, t)));
+      expect(new Set(made.map((t) => t.id)).size).toBe(3);
+      await app!.engine.settle(id);
+      await expectStatus(dir, made[0]!.id, "shipped");
+      await expectStatus(dir, made[1]!.id, "needs-approval");
+      await expectStatus(dir, made[2]!.id, "shipped");
+      for (const t of made) await expectNeverFailed(dir, t.id);
+      await app!.close();
+      app = undefined;
+    }
+  });
+
   it("doesn't lose a pump asked for while another is going", async () => {
-    const { dir, id, gates } = await openBuilding();
+    const { id, gates } = await openBuilding();
+    const engine = app!.engine as unknown as { waitingFor(...a: unknown[]): Promise<unknown>; pumpTickets(id: string): Promise<void> };
+    const waitingFor = engine.waitingFor.bind(engine);
+    const pumpTickets = engine.pumpTickets.bind(engine);
+    const hold = new Gate();
+    const asked = new Gate();
+    let pumps = 0;
+    // The first pump stops here, after it read the list of tickets.
+    engine.waitingFor = async (...a) => {
+      engine.waitingFor = waitingFor;
+      hold.reached();
+      await hold.opened;
+      return waitingFor(...a);
+    };
+    engine.pumpTickets = (x) => {
+      const done = pumpTickets(x);
+      if (++pumps === 2) asked.open();
+      return done;
+    };
+    const dev = app!.engine.createTicket(id, ticket("Dev notes"));
+    await hold.waiting;
+    const social = app!.engine.createTicket(id, ticket("Weekly post", "social"));
+    await asked.opened;
+    hold.open();
+    // Every gate is still closed, so no run can end and look for tickets: the second request has to count.
+    expect((await dev).status).toBe("planning");
+    expect((await social).status).toBe("planning");
     gates.dev.open();
     gates.social.open();
-    // Several tickets at once: some are created while the first pump is already reading the list.
-    const made = await Promise.all([ticket("One", "social"), ticket("Two"), ticket("Three", "social")].map((t) => app!.engine.createTicket(id, t)));
-    expect(new Set(made.map((t) => t.id)).size).toBe(3);
     await app!.engine.settle(id);
-    expect((await getTicket(dir, made[0]!.id)).status).toBe("shipped");
-    expect((await getTicket(dir, made[1]!.id)).status).toBe("needs-approval");
-    expect((await getTicket(dir, made[2]!.id)).status).toBe("shipped");
+  });
+
+  it("still starts the other offices' tickets when one office's queue can't be read", async () => {
+    const { id, gates } = await openBuilding();
+    const engine = app!.engine as unknown as { pumpOffice(...a: unknown[]): Promise<void>; pumpTickets(id: string): Promise<void> };
+    const pumpOffice = engine.pumpOffice.bind(engine);
+    const store = new TicketStore((await app!.engine.project(id)).path);
+    const social = await store.create({ ...ticket("Weekly post", "social"), acceptance: ["it is there"] } as never);
+    await store.create({ ...ticket("Dev notes"), acceptance: ["it is there"] } as never);
+    engine.pumpOffice = async (...a) => {
+      if (a[4] === "dev") throw new Error("The disk is busy.");
+      return pumpOffice(...a);
+    };
+    await expect(engine.pumpTickets(id)).rejects.toThrow("The disk is busy.");
+    expect((await store.get(social.id))!.status).toBe("planning");
+    gates.social.open();
+    engine.pumpOffice = pumpOffice;
+    gates.dev.open();
+    await app!.engine.settle(id);
+  });
+
+  it("lets go of the checkout when git work fails while holding it", async () => {
+    const { dir, id, gates } = await openBuilding();
+    const e = app!.engine;
+    const head = (await e.deployInfo(id)).head;
+    await expect(e.keep(id, "no-such-run")).rejects.toThrow("That run isn't in this project.");
+    await expect(e.deploy(id, { command: "not the command", head })).rejects.toThrow();
+    await expect(e.push(id, { remote: "origin", branch: "main", head: "x" })).rejects.toThrow();
+    expect((await run(id, "dev")).status).toBe(200);
+    await gates.dev.waiting;
+    gates.dev.open();
+    await e.settle(id);
+    expect((await new RunStore(dir).list())[0]!.status).toBe("done");
+  });
+
+  it("goes on to the next ticket while one needs info in a project without offices, as before", async () => {
+    const { dir, id, gates } = await open(false);
+    const store = new TicketStore(dir);
+    const asking = await store.create({ ...ticket("First"), acceptance: ["it is there"] } as never);
+    await store.move(asking.id, "needs-info", "Needs one answer.", { questions: ["Which one?"] });
+    const next = await app!.engine.createTicket(id, ticket("Second"));
+    expect(next.status).toBe("planning");
+    gates.dev.open();
+    await app!.engine.settle(id);
   });
 
   it("doesn't give an office's slot away while its ticket moves from plan to build", async () => {
@@ -485,9 +584,9 @@ describe("one ticket queue per office", () => {
     const first = await app!.engine.createTicket(id, ticket("First post", "social"));
     const second = await app!.engine.createTicket(id, ticket("Second post", "social"));
     await app!.engine.settle(id);
-    expect(history(await getTicket(dir, first.id))).not.toContain("failed");
-    expect((await getTicket(dir, first.id)).status).toBe("shipped");
-    expect((await getTicket(dir, second.id)).status).toBe("shipped");
+    await expectNeverFailed(dir, first.id);
+    await expectStatus(dir, first.id, "shipped");
+    await expectStatus(dir, second.id, "shipped");
   });
 
   it("leaves a ticket in line when a task of yours takes the office first", async () => {
@@ -504,7 +603,7 @@ describe("one ticket queue per office", () => {
     gates.dev.open();
     await engine.pumpTickets(id);
     await app!.engine.settle(id);
-    expect((await getTicket(dir, t.id)).status).toBe("needs-approval");
+    await expectStatus(dir, t.id, "needs-approval");
   });
 
   it("runs office-less tickets in the real main office, whatever its id", async () => {
@@ -518,14 +617,14 @@ describe("one ticket queue per office", () => {
     const plain = await app!.engine.createTicket(id, ticket("Dev notes"));
     const named = await app!.engine.createTicket(id, ticket("More notes", "eng"));
     await gates.dev.waiting;
-    expect((await getTicket(dir, plain.id)).status).toBe("planning");
-    expect((await getTicket(dir, named.id)).status).toBe("new");
+    await expectStatus(dir, plain.id, "planning");
+    await expectStatus(dir, named.id, "new");
     expect((await load(dir, (await getTicket(dir, plain.id)).run!)).office).toBe("eng");
     gates.dev.open();
     await app!.engine.settle(id);
     // It waits for approval, and holds the other ticket of the same office.
-    expect((await getTicket(dir, plain.id)).status).toBe("needs-approval");
-    expect((await getTicket(dir, named.id)).status).toBe("new");
+    await expectStatus(dir, plain.id, "needs-approval");
+    await expectStatus(dir, named.id, "new");
   });
 
   it("approves a dev ticket while a social run is busy", async () => {
@@ -538,8 +637,198 @@ describe("one ticket queue per office", () => {
     const done = await app!.engine.approveTicket(id, t.id, {});
     expect(done.history.at(-1)!.note).toMatch(/^You approved it\. Kept on main/);
     expect(done.status).toBe("shipped");
-    expect((await getTicket(dir, t.id)).status).toBe("shipped");
+    await expectStatus(dir, t.id, "shipped");
     gates.social.open();
     await app!.engine.settle(id);
+  });
+});
+
+/** A project with a second development office (and a third), next to the main one. */
+async function openMobile(autoShip = false) {
+  return openBuilding(async (d) => {
+    for (const [office, coder] of [["mobile", "Mo"], ["web", "Wes"]] as const) {
+      await officesCommand(d, "add", [office], { name: office === "mobile" ? "Mobile" : "Web", flow: "development" }, () => {});
+      await teamCommand(d, "add", [coder], { as: "fullstack", cli: "claude", office }, () => {});
+      await teamCommand(d, "add", [`${coder} plans`], { as: "pm", cli: "claude", office }, () => {});
+    }
+    const recipe = await loadRecipe(d);
+    recipe.tickets = { autoShip };
+    writeFileSync(join(d, RECIPE_FILE), recipeToYaml(recipe));
+  });
+}
+const writes = (agents: Record<string, GatedAgent>) => Object.values(agents).flatMap((a) => a.calls.filter((c) => c.access === "write").map((c) => c.cwd));
+
+describe("a second development office", () => {
+  it.each(["chat", "quick ask", "command line"] as const)("makes a %s change on its own branch, never in the checkout, and keep still works meanwhile", async (how) => {
+    const { dir, id, gates, agents, g } = await openMobile();
+    expect((await loadRecipe(dir)).chat.here).toBe(true);
+    gates.dev.open();
+    const dev = json(await run(id, "dev")).run as string;
+    await app!.engine.settle(id);
+    for (const a of Object.values(agents)) a.calls = [];
+
+    const task = "Fix the typo MOBILE-a";
+    let cli: Promise<unknown> = Promise.resolve();
+    if (how === "chat") expect((await call(`/api/projects/${id}/chat`, { method: "POST", body: { message: task, office: "mobile" } })).status).toBe(200);
+    else if (how === "quick ask") expect((await call(`/api/projects/${id}/runs`, { method: "POST", body: { task, quick: true, here: true, office: "mobile" } })).status).toBe(200);
+    else cli = runCommand(dir, task, { quick: true, here: true, office: "mobile", adapters: agents }, () => {});
+    await gates.mobile.waiting;
+    const kept = await call(`/api/projects/${id}/keep`, { method: "POST", body: { run: dev } });
+    expect(kept.status, kept.body).toBe(200);
+    gates.mobile.open();
+    await cli;
+    await app!.engine.settle(id);
+
+    const at = writes(agents).map((c) => c.split("\\").join("/"));
+    expect(at.length).toBeGreaterThan(0);
+    for (const c of at) expect(c).toContain("/.ai-connectors/worktrees/");
+    expect(existsSync(join(dir, "mobile-a.txt"))).toBe(false);
+    expect(g("ls-files")).toContain("notes.txt");
+    expect(g("ls-files")).not.toContain("mobile-a.txt");
+    const mobile = (await new RunStore(dir).list()).find((r) => r.office === "mobile")!;
+    expect(mobile.status).toBe("done");
+    expect(mobile.worktree).toBeTruthy();
+  });
+
+  it("lets the main office's chat change the checkout in place, as before", async () => {
+    const { dir, id, gates, agents } = await openMobile();
+    gates.dev.open();
+    expect((await call(`/api/projects/${id}/chat`, { method: "POST", body: { message: "Fix the typo in the readme" } })).status).toBe(200);
+    await app!.engine.settle(id);
+    expect(new Set(writes(agents))).toEqual(new Set([dir]));
+    expect(existsSync(join(dir, "notes.txt"))).toBe(true);
+  });
+
+  it("puts a run saved before this rule on its own branch when it is picked up", async () => {
+    const { dir, id, gates, agents } = await openMobile();
+    const sent = json(await call(`/api/projects/${id}/runs`, { method: "POST", body: { task: "Fix the typo MOBILE-a", quick: true, office: "mobile" } }));
+    await gates.mobile.waiting;
+    await call(`/api/projects/${id}/stop`, { method: "POST", body: { office: "mobile" } });
+    await app!.engine.settle(id);
+    const saved = await load(dir, sent.run);
+    for (const ph of saved.recipe.phases) ph.worktree = false;
+    await new RunStore(dir).save({ ...saved, worktree: null, stage: "fix" });
+    for (const a of Object.values(agents)) a.calls = [];
+    gates.mobile.open();
+    await app!.engine.resume(id, sent.run);
+    await app!.engine.settle(id);
+    expect(writes(agents).length).toBeGreaterThan(0);
+    expect(writes(agents)).not.toContain(dir);
+  });
+
+  it("refuses a change in a project without git, saying why, but answers questions", async () => {
+    const gates = { dev: new Gate(), social: new Gate(), mobile: new Gate() };
+    gates.dev.open();
+    gates.mobile.open();
+    const agents = { claude: new GatedAgent("claude", gates), codex: new GatedAgent("codex", gates) };
+    for (const a of Object.values(agents)) a.builds = true;
+    const dir = tempDir();
+    await initCommand(dir, { classic: true }, () => {});
+    await officesCommand(dir, "add", ["mobile"], { name: "Mobile", flow: "development" }, () => {});
+    await teamCommand(dir, "add", ["Mo"], { as: "fullstack", cli: "claude", office: "mobile" }, () => {});
+    const change = runCommand(dir, "Fix the typo MOBILE-a", { quick: true, office: "mobile", adapters: agents }, () => {});
+    await expect(change).rejects.toThrow("Mobile works on its own branch, so this project needs git with at least one commit first.");
+    expect(writes(agents)).toEqual([]);
+    app = await startApp({ configDir: tempDir(), key: KEY, adapters: () => agents });
+    const p = await app.engine.addProject(dir);
+    const asked = await app.engine.chat(p.id, "What does MOBILE-a do?", null, "mobile");
+    await app.engine.settle(p.id);
+    expect((await load(dir, asked.run!)).status).toBe("done");
+    // The main office works in the folder itself, as before.
+    const main = await runCommand(dir, "Fix the typo", { quick: true, office: "dev", adapters: agents }, () => {});
+    expect(main.status).toBe("done");
+    expect(writes(agents)).toEqual([dir]);
+  });
+});
+
+describe("shipping a ticket while the checkout is busy", () => {
+  it("turns an approval back and leaves the ticket as it was, then takes it once main is done", async () => {
+    const { dir, id, gates } = await openMobile();
+    gates.mobile.open();
+    const t = await app!.engine.createTicket(id, ticket("Notes MOBILE-a", "mobile"));
+    await app!.engine.settle(id);
+    const before = await getTicket(dir, t.id);
+    expect(before.status, before.history.at(-1)!.note).toBe("needs-approval");
+    expect((await run(id, "dev")).status).toBe(200);
+    await gates.dev.waiting;
+    const refused = await call(`/api/projects/${id}/tickets/${t.id}/approve`, { method: "POST", body: {} });
+    expect(refused.status).toBe(409);
+    expect(json(refused).error).toBe("Wait for the running task to finish first.");
+    expect(await getTicket(dir, t.id)).toEqual(before);
+    gates.dev.open();
+    await app!.engine.settle(id);
+    expect((await app!.engine.approveTicket(id, t.id, {})).status).toBe("shipped");
+    expect(existsSync(join(dir, "mobile-a.txt"))).toBe(true);
+  });
+
+  it("approves a ticket once when you press twice", async () => {
+    const { dir, id, gates } = await openMobile();
+    gates.mobile.open();
+    const t = await app!.engine.createTicket(id, ticket("Notes MOBILE-a", "mobile"));
+    await app!.engine.settle(id);
+    const both = await Promise.allSettled([app!.engine.approveTicket(id, t.id, {}), app!.engine.approveTicket(id, t.id, {})]);
+    expect(both.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    const now = await getTicket(dir, t.id);
+    expect(now.status).toBe("shipped");
+    await expectNeverFailed(dir, t.id);
+  });
+
+  it("ships an autopilot ticket by itself once main is done, and says what it waits for until then", async () => {
+    const { dir, id, gates } = await openMobile(true);
+    expect((await run(id, "dev")).status).toBe(200);
+    await gates.dev.waiting;
+    gates.mobile.open();
+    const t = await app!.engine.createTicket(id, ticket("Notes MOBILE-a", "mobile"));
+    await expect.poll(async () => (await new TicketStore(dir).get(t.id))?.status, { timeout: 15_000 }).toBe("needs-approval");
+    expect((await getTicket(dir, t.id)).history.at(-1)!.note).toBe(
+      "QA and the project manager signed it off. It waits for the work on your checkout to finish (Development's task, or a keep, push or deploy), then ships on its own. You can also approve it yourself once that's done.",
+    );
+    gates.dev.open();
+    await app!.engine.settle(id);
+    const now = await getTicket(dir, t.id);
+    expect(now.status).toBe("shipped");
+    await expectNeverFailed(dir, t.id);
+    expect(existsSync(join(dir, "mobile-a.txt"))).toBe(true);
+  });
+
+  it("leaves a waiting autopilot ticket approvable when the app closes first", async () => {
+    const { dir, id, gates } = await openMobile(true);
+    const configDir = (app!.engine as unknown as { opts: { configDir: string } }).opts.configDir;
+    expect((await run(id, "dev")).status).toBe(200);
+    await gates.dev.waiting;
+    gates.mobile.open();
+    const t = await app!.engine.createTicket(id, ticket("Notes MOBILE-a", "mobile"));
+    await expect.poll(async () => (await new TicketStore(dir).get(t.id))?.status, { timeout: 15_000 }).toBe("needs-approval");
+    // The app closes before main is done: nothing ships it any more.
+    (app!.engine as unknown as { shipWaiting(id: string): Promise<void> }).shipWaiting = async () => {};
+    gates.dev.open();
+    await app!.engine.settle(id);
+    await app!.close();
+    await expectStatus(dir, t.id, "needs-approval");
+    app = await startApp({ configDir, key: KEY, adapters: () => ({}) as never });
+    expect((await app.engine.approveTicket(id, t.id, {})).status).toBe("shipped");
+  });
+
+  it.each(["main is building", "main is idle"])("ships two tickets that finish together one after the other, each pushed, while %s", async (main) => {
+    const { dir, id, gates, g } = await openMobile(true);
+    const remote = tempDir();
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main"], { cwd: remote, stdio: "pipe" });
+    g("remote", "add", "origin", remote);
+    g("push", "-q", "-u", "origin", "main");
+    if (main === "main is building") {
+      expect((await run(id, "dev")).status).toBe(200);
+      await gates.dev.waiting;
+    }
+    const made = [await app!.engine.createTicket(id, ticket("Notes MOBILE-a", "mobile")), await app!.engine.createTicket(id, ticket("Notes MOBILE-b", "web"))];
+    gates.mobile.open();
+    gates.dev.open();
+    await app!.engine.settle(id);
+    for (const t of made) {
+      const now = await getTicket(dir, t.id);
+      expect(now.status, now.history.at(-1)!.note).toBe("shipped");
+      await expectNeverFailed(dir, t.id);
+    }
+    expect(g("ls-files")).toMatch(/mobile-a\.txt[\s\S]*mobile-b\.txt/);
+    expect(execFileSync("git", ["rev-parse", "main"], { cwd: remote }).toString().trim()).toBe(g("rev-parse", "HEAD"));
   });
 });

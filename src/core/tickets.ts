@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { inTurn, readShared, writeAtomic } from "./files.js";
 import { MAIN_OFFICE_ID } from "./offices.js";
 import { STATE_DIR } from "./store.js";
 
@@ -83,6 +84,8 @@ export interface Ticket extends TicketInput {
   /** Answers you gave, in order. They go to the PM with the ticket. */
   answers: string[];
   history: TicketEntry[];
+  /** Signed off on autopilot while the checkout was busy: it ships on its own once that's free. */
+  shipWhenFree?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -190,7 +193,7 @@ export class TicketStore {
     const out: Ticket[] = [];
     for (const n of names) {
       try {
-        out.push(JSON.parse(await readFile(join(this.dir, n), "utf8")) as Ticket);
+        out.push(JSON.parse(await readShared(join(this.dir, n))) as Ticket);
       } catch {
         // A half-written or hand-edited file is skipped rather than breaking the list.
       }
@@ -201,7 +204,7 @@ export class TicketStore {
   async get(id: string): Promise<Ticket | null> {
     if (!/^T-\d+$/.test(id)) return null;
     try {
-      return JSON.parse(await readFile(join(this.dir, `${id}.json`), "utf8")) as Ticket;
+      return JSON.parse(await readShared(join(this.dir, `${id}.json`))) as Ticket;
     } catch {
       return null;
     }
@@ -237,14 +240,15 @@ export class TicketStore {
 
   async save(t: Ticket): Promise<void> {
     await this.ready();
-    const path = join(this.dir, `${t.id}.json`);
-    const tmp = `${path}.${process.pid}.tmp`;
-    await writeFile(tmp, JSON.stringify(t, null, 2));
-    await rename(tmp, path);
+    await writeAtomic(join(this.dir, `${t.id}.json`), JSON.stringify(t, null, 2));
   }
 
   /** Move a ticket on, with a line for its history. A repeat of the same status and note is skipped. */
-  async move(id: string, status: TicketStatus, note: string, change: Partial<Ticket> = {}): Promise<Ticket | null> {
+  move(id: string, status: TicketStatus, note: string, change: Partial<Ticket> = {}): Promise<Ticket | null> {
+    return inTurn(join(this.dir, id), () => this.moveNow(id, status, note, change));
+  }
+
+  private async moveNow(id: string, status: TicketStatus, note: string, change: Partial<Ticket>): Promise<Ticket | null> {
     const t = await this.get(id);
     if (!t) return null;
     Object.assign(t, change);

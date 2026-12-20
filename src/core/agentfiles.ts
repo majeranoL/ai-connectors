@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { readFile, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import type { Brain } from "./brain.js";
+import { inTurn } from "./files.js";
 
 /**
  * Claude Code reads CLAUDE.md and Codex reads AGENTS.md at the start of every session,
@@ -69,7 +70,12 @@ function importsAgents(claudeMd: string): boolean {
  * Write the shared memory into AGENTS.md, and into CLAUDE.md too unless CLAUDE.md already
  * imports AGENTS.md (then Claude Code reads the copy through the import).
  */
-export async function syncAgentFiles(repoDir: string, brain: Brain): Promise<SyncResult> {
+export function syncAgentFiles(repoDir: string, brain: Brain): Promise<SyncResult> {
+  // Every office's run does this when it ends, so one at a time: each copy then holds the newest memory.
+  return inTurn(join(repoDir, "AGENTS.md"), () => syncNow(repoDir, brain));
+}
+
+async function syncNow(repoDir: string, brain: Brain): Promise<SyncResult> {
   const block = await memoryBlock(repoDir, brain);
   const result: SyncResult = { changed: [], unchanged: [] };
   const agentsPath = join(repoDir, "AGENTS.md");

@@ -305,6 +305,13 @@ interface OfficeRef {
   main: boolean;
 }
 
+/** Something has to wait: the checkout or the office is in use right now. Never a reason to fail a ticket. */
+class BusyError extends AppError {
+  constructor(message: string) {
+    super(message, 409);
+  }
+}
+
 export class AppEngine {
   /** What each office is busy with, by slotKey. An office's slot stays after its work ends, to show its error. */
   private running = new Map<string, Slot>();
@@ -322,9 +329,9 @@ export class AppEngine {
   private held = new Set<string>();
   /**
    * Offices whose run just ended and whose ticket is still being moved on, by slotKey. The same ticket may
-   * go on in a new run there (its plan was approved, say), so the queue doesn't give the office away yet.
+   * go on in a new run there (its plan was approved, say), so nothing else takes the office yet.
    */
-  private moving = new Map<string, Slot>();
+  private moving = new Map<string, { slot: Slot; main: boolean }>();
 
   private slotKey(id: string, office: string): string {
     return `${id}\u0000${office}`;
@@ -336,8 +343,11 @@ export class AppEngine {
     return [...this.running.keys()].filter((k) => k.startsWith(pre));
   }
 
-  private busyIn(id: string, office: OfficeRef): boolean {
-    return this.busy.has(this.slotKey(id, office.id)) || (office.main && this.held.has(id));
+  /** Whether an office can't take work now. A ticket going on in the office its last run just left passes that run's slot as `own`. */
+  private busyIn(id: string, office: OfficeRef, own?: Slot): boolean {
+    const key = this.slotKey(id, office.id);
+    const moving = this.moving.get(key);
+    return this.busy.has(key) || (!!moving && moving.slot !== own) || (office.main && this.held.has(id));
   }
 
   private anyBusy(id: string): boolean {
@@ -348,10 +358,11 @@ export class AppEngine {
   }
 
   /** Whether the main office has work going, or git work runs on the checkout. */
-  private mainBusy(id: string): boolean {
+  private mainBusy(id: string, own?: Slot): boolean {
     if (this.held.has(id)) return true;
     const pre = this.slotKey(id, "");
     for (const [k, o] of this.busy) if (o.main && k.startsWith(pre)) return true;
+    for (const [k, m] of this.moving) if (m.main && m.slot !== own && k.startsWith(pre)) return true;
     return false;
   }
 
@@ -384,12 +395,12 @@ export class AppEngine {
     }
   }
 
-  /** The office a saved run works in: the one it started in, or the main office. An office removed since keeps its own slot. */
-  private async officeOfRun(p: Project, state: Pick<RunState, "office">): Promise<OfficeRef> {
+  /** The office a saved run works in: the one it started in, or the main office. An office removed since keeps its own slot. The main office when the run started may still change the checkout, so it counts as main. */
+  private async officeOfRun(p: Project, state: Pick<RunState, "office"> & Partial<Pick<RunState, "recipe">>): Promise<OfficeRef> {
     const recipe = await loadRecipe(p.path).catch(() => defaultRecipe());
     const main = mainOffice(recipe);
     const id = state.office ?? main.id;
-    return { id, name: findOffice(recipe, id)?.name ?? id, hasOffices: recipe.offices.length > 0, main: id === main.id };
+    return { id, name: findOffice(recipe, id)?.name ?? id, hasOffices: recipe.offices.length > 0, main: id === main.id || (!!state.recipe && id === mainOffice(state.recipe).id) };
   }
 
   /** Whether the project lists offices. Without offices, busy is checked first, exactly as before offices existed. */
@@ -407,15 +418,17 @@ export class AppEngine {
   /**
    * Hold your checkout while git work runs on it, so no main-office run and no other git work starts
    * meanwhile. Refuses when the main office is busy. The check and the hold are one step, with no await
-   * between them, and the hold is let go only by the work that took it.
+   * between them, and the hold is let go only by the work that took it. `own` is the run that just ended,
+   * when its own ticket ships.
    */
-  private async withCheckout<T>(id: string, work: () => Promise<T>): Promise<T> {
-    if (this.mainBusy(id)) throw new AppError("Wait for the running task to finish first.", 409);
+  private async withCheckout<T>(id: string, work: () => Promise<T>, own?: Slot): Promise<T> {
+    if (this.mainBusy(id, own)) throw new BusyError("Wait for the running task to finish first.");
     this.held.add(id);
     try {
       return await work();
     } finally {
       this.held.delete(id);
+      this.checkoutFree(id);
     }
   }
 
@@ -1253,6 +1266,7 @@ export class AppEngine {
         return { conversation: res.conversation.id, run: null };
       } finally {
         this.busy.delete(key);
+        this.checkoutFree(id);
       }
     }
     this.needTools(recipe);
@@ -1306,9 +1320,10 @@ export class AppEngine {
     office: OfficeRef,
     go: (onEvent: (e: RunEvent) => void, signal: AbortSignal) => Promise<unknown>,
     slotExtra: Partial<Slot> = {},
+    own?: Slot,
   ): Promise<{ run: string }> {
     const key = this.slotKey(id, office.id);
-    if (this.busyIn(id, office)) throw this.busyError(office, "A task is already running in this project. Wait for it to finish first.");
+    if (this.busyIn(id, office, own)) throw this.busyError(office, "A task is already running in this project. Wait for it to finish first.");
     this.busy.set(key, office);
     const slot: Slot = { run: null, error: null, chat: null, stop: new AbortController(), stopping: false, ...slotExtra };
     this.running.set(key, slot);
@@ -1332,13 +1347,14 @@ export class AppEngine {
       .finally(() => {
         slot.run = null;
         slot.chat = null;
-        // A run that started has its ticket moved on next (afterRun), and the queue waits for that.
-        if (slot.last) this.moving.set(key, slot);
+        // A ticket's run that started has its ticket moved on next (afterRun), and the office waits for that.
+        if (slot.last && slot.ticket) this.moving.set(key, { slot, main: office.main });
         this.busy.delete(key);
       });
     const first = await Promise.race([started, done.then(() => null)]);
     if (!first) {
       if (this.running.get(key) === slot) this.running.delete(key);
+      this.checkoutFree(id);
       throw new AppError(slot.error ?? "The run stopped before it started.");
     }
     this.finished.set(key, done);
@@ -1468,7 +1484,12 @@ export class AppEngine {
       const st = await pushStatus(p.path);
       if (st.remote) throw new AppError("This project has a remote now, so look again before approving.", 409);
     }
-    await this.shipTicket(id, p, store, t, push, deploy, "You approved it.");
+    await this.withCheckout(id, async () => {
+      // Looked at again now that the checkout is held: a second press, or autopilot, may have shipped it.
+      const now = await store.get(t.id);
+      if (now?.status !== "needs-approval" || !now.run) throw new AppError("That ticket isn't waiting for your approval.", 409);
+      await this.shipHeld(p, store, now, push, deploy, "You approved it.");
+    });
     await this.pumpTickets(id);
     return (await store.get(t.id))!;
   }
@@ -1512,27 +1533,33 @@ export class AppEngine {
    * look once more, so nothing is missed.
    */
   private pumpTickets(id: string): Promise<void> {
-    const going = this.pumps.get(id);
+    this.checkoutFree(id);
+    return this.oneAtATime(this.pumps, id, () => this.pumpOnce(id));
+  }
+
+  /** Do this once at a time per project. Asking while it is going on makes it go once more. */
+  private oneAtATime(all: Map<string, { again: boolean; done: Promise<void> }>, id: string, work: () => Promise<void>): Promise<void> {
+    const going = all.get(id);
     if (going) {
       going.again = true;
       return going.done;
     }
-    const pump = { again: true, done: Promise.resolve() };
-    this.pumps.set(id, pump);
-    pump.done = (async () => {
+    const mine = { again: true, done: Promise.resolve() };
+    all.set(id, mine);
+    mine.done = (async () => {
       try {
-        while (pump.again) {
-          pump.again = false;
-          await this.pumpOnce(id).catch((err: Error) => {
+        while (mine.again) {
+          mine.again = false;
+          await work().catch((err: Error) => {
             // Look again if that was asked for; otherwise whoever asked hears about it.
-            if (!pump.again) throw err;
+            if (!mine.again) throw err;
           });
         }
       } finally {
-        this.pumps.delete(id);
+        all.delete(id);
       }
     })();
-    return pump.done;
+    return mine.done;
   }
 
   private async pumpOnce(id: string): Promise<void> {
@@ -1545,7 +1572,14 @@ export class AppEngine {
     const recipe = await loadRecipe(p.path).catch(() => defaultRecipe());
     const mainId = mainOffice(recipe).id;
     // Every office with a ticket in line, also one that was removed since: its tickets fail with the reason.
-    for (const office of new Set(waiting.map((t) => t.office ?? mainId))) await this.pumpOffice(id, p, store, recipe, office);
+    let failed: Error | null = null;
+    for (const office of new Set(waiting.map((t) => t.office ?? mainId))) {
+      // One office's trouble doesn't keep the others waiting; it is passed on once they had their turn.
+      await this.pumpOffice(id, p, store, recipe, office).catch((err: Error) => {
+        failed ??= err;
+      });
+    }
+    if (failed) throw failed;
   }
 
   /**
@@ -1562,6 +1596,8 @@ export class AppEngine {
     while (free()) {
       const all = await store.list();
       if (all.some((t) => holds.includes(t.status) && (t.office ?? mainId) === office)) return;
+      // A signed-off ticket of another office that waits for the checkout ships before the main office goes on.
+      if (office === mainId && all.some((t) => t.status === "needs-approval" && t.shipWhenFree)) return;
       // A run of yours waiting on you in this office (a plan, or changes to keep) goes first too.
       const ticketRuns = new Set(all.map((t) => t.run).filter((r): r is string => !!r));
       if (await this.waitingFor(p.path, ticketRuns, recipe.offices.length ? { id: office, mainId } : undefined)) return;
@@ -1652,7 +1688,7 @@ export class AppEngine {
     try {
       await this.moveTicketOn(id, slot);
     } finally {
-      if (this.moving.get(key) === slot) this.moving.delete(key);
+      if (this.moving.get(key)?.slot === slot) this.moving.delete(key);
     }
     await this.pumpTickets(id);
   }
@@ -1666,13 +1702,13 @@ export class AppEngine {
     const t = slot.ticket ? await store.get(slot.ticket) : (await store.list()).find((x) => x.run === run && !FINISHED.includes(x.status));
     if (t && !FINISHED.includes(t.status)) {
       if (t.run !== run) await store.move(t.id, t.status, t.history[t.history.length - 1]!.note, { run });
-      await this.ticketAfterRun(id, p, store, (await store.get(t.id))!, run, slot.error).catch(async (err: Error) => {
+      await this.ticketAfterRun(id, p, store, (await store.get(t.id))!, run, slot.error, slot).catch(async (err: Error) => {
         await store.move(t.id, "failed", `Something went wrong moving it on: ${err.message}`);
       });
     }
   }
 
-  private async ticketAfterRun(id: string, p: Project, store: TicketStore, t: Ticket, run: string, error: string | null): Promise<void> {
+  private async ticketAfterRun(id: string, p: Project, store: TicketStore, t: Ticket, run: string, error: string | null, own: Slot): Promise<void> {
     const saved = await new RunStore(p.path).load(run).catch(() => null);
     if (!saved) {
       await store.move(t.id, "failed", error ? `It stopped: ${error}` : "Its run is gone.");
@@ -1689,13 +1725,13 @@ export class AppEngine {
         return;
       }
       await store.move(t.id, "planned", "The plan is ready; the team starts building.", { questions: [] });
-      await this.launch(id, await this.officeOfRun(p, saved), (onEvent, signal) => this.runnerFor(p, run, onEvent, signal).then((r) => r.runner.resume(run, { approve: true })), { ticket: t.id });
+      await this.launch(id, await this.officeOfRun(p, saved), (onEvent, signal) => this.runnerFor(p, run, onEvent, signal).then((r) => r.runner.resume(run, { approve: true })), { ticket: t.id }, own);
       return;
     }
     if (saved.status === "paused" && saved.plans?.length) {
       const first = saved.plans[0]!;
       await store.move(t.id, "planning", `Plans came back from ${saved.plans.map((x) => x.name).join(" and ")}; the project manager went with ${first.name}'s.`);
-      await this.launch(id, await this.officeOfRun(p, saved), (onEvent, signal) => this.runnerFor(p, run, onEvent, signal).then((r) => r.runner.resume(run, { pick: 1 })), { ticket: t.id });
+      await this.launch(id, await this.officeOfRun(p, saved), (onEvent, signal) => this.runnerFor(p, run, onEvent, signal).then((r) => r.runner.resume(run, { pick: 1 })), { ticket: t.id }, own);
       return;
     }
     if (saved.status === "done" && saved.workDir) {
@@ -1714,35 +1750,88 @@ export class AppEngine {
           t.priority === "critical"
             ? "QA and the project manager signed it off. It's critical, so it waits for your approval before it's kept, pushed and deployed."
             : "QA and the project manager signed it off. Autopilot shipping is off, so it waits for your approval.",
+          { shipWhenFree: false },
         );
         return;
       }
-      const st = await pushStatus(p.path);
-      const push = st.remote && st.branch && st.head ? { remote: st.remote.name, branch: st.branch, head: st.head } : null;
-      await this.shipTicket(id, p, store, t, push, recipe.deploy?.command ?? null, "QA and the project manager signed it off, so autopilot shipped it.");
+      await this.withCheckout(id, () => this.autopilot(p, store, t), own).catch(async (err: Error) => {
+        if (!(err instanceof BusyError)) throw err;
+        // It waits as a ticket you can approve, so it is never lost; shipWaiting takes it once the checkout is free.
+        await store.move(
+          t.id,
+          "needs-approval",
+          `QA and the project manager signed it off. It waits for the work on your checkout to finish (${mainOffice(recipe).name}'s task, or a keep, push or deploy), then ships on its own. You can also approve it yourself once that's done.`,
+          { shipWhenFree: true },
+        );
+      });
       return;
     }
     const why = saved.reason || error;
     await store.move(t.id, "failed", saved.status === "paused" ? `It paused: ${why ?? "the team couldn't finish it"}. Try again, or pick the run up in Chat.` : `It stopped: ${why ?? "the run didn't finish"}.`);
   }
 
-  /** Keep, push and deploy a signed-off ticket. Each step only runs if the one before it went through. */
-  private async shipTicket(
-    id: string,
-    p: Project,
-    store: TicketStore,
-    t: Ticket,
-    push: { remote: string; branch: string; head: string } | null,
-    deployCommand: string | null,
-    why: string,
-  ): Promise<void> {
-    // The checkout is held from the keep to the deploy, so nothing else gets in between.
-    await this.withCheckout(id, () => this.shipHeld(p, store, t, push, deployCommand, why)).catch(async (err: Error) => {
+  /** The projects where waiting tickets are being shipped, one after the other. */
+  private ships = new Map<string, { again: boolean; done: Promise<void> }>();
+
+  /** The checkout may be free now: ship the tickets that wait for it. Goes on in the background; settle waits for it. */
+  private checkoutFree(id: string): void {
+    const done = this.oneAtATime(this.ships, id, () => this.shipWaiting(id)).catch(() => undefined);
+    this.flows.set(this.slotKey(id, "\u0000ships"), done);
+  }
+
+  /** Ship the signed-off tickets that wait for the checkout, oldest first, as long as it stays free. */
+  private async shipWaiting(id: string): Promise<void> {
+    if (this.mainBusy(id)) return;
+    const p = await this.project(id).catch(() => null);
+    if (!p) return;
+    const store = new TicketStore(p.path);
+    const waits = (t: Ticket | null): t is Ticket => t?.status === "needs-approval" && !!t.shipWhenFree && !!t.run;
+    const waiting = (await store.list()).filter(waits).sort((a, b) => a.updatedAt.localeCompare(b.updatedAt));
+    if (!waiting.length) return;
+    const recipe = await loadRecipe(p.path).catch(() => null);
+    if (!recipe) return;
+    for (const { id: ticket } of waiting) {
+      if (!recipe.tickets?.autoShip) {
+        await store.move(ticket, "needs-approval", "QA and the project manager signed it off. Autopilot shipping is off now, so it waits for your approval.", { shipWhenFree: false });
+        continue;
+      }
+      try {
+        await this.withCheckout(id, async () => {
+          // You may have approved or closed it meanwhile.
+          const t = await store.get(ticket);
+          if (waits(t)) await this.autopilot(p, store, t);
+        });
+      } catch (err) {
+        // Taken again: the rest go when that ends.
+        if (err instanceof BusyError) return;
+        throw err;
+      }
+    }
+    // Those tickets held their offices' queues.
+    await this.pumpTickets(id);
+  }
+
+  /** Ship a ticket on autopilot: to the remote and with the deploy command as they are now, with the checkout held. */
+  private async autopilot(p: Project, store: TicketStore, t: Ticket): Promise<void> {
+    const recipe = await loadRecipe(p.path).catch(() => defaultRecipe());
+    const st = await pushStatus(p.path);
+    const push = st.remote && st.branch && st.head ? { remote: st.remote.name, branch: st.branch, head: st.head } : null;
+    await this.shipHeld(p, store, t, push, recipe.deploy?.command ?? null, "QA and the project manager signed it off, so autopilot shipped it.");
+  }
+
+  /**
+   * Keep, push and deploy a signed-off ticket. Each step only runs if the one before it went through, and
+   * a step that fails fails the ticket. The checkout is held from the keep to the deploy, so nothing else
+   * gets in between.
+   */
+  private async shipHeld(...args: Parameters<AppEngine["shipSteps"]>): Promise<void> {
+    const [, store, t, , , why] = args;
+    await this.shipSteps(...args).catch(async (err: Error) => {
       await store.move(t.id, "failed", `${why} It couldn't be kept: ${err.message}`);
     });
   }
 
-  private async shipHeld(
+  private async shipSteps(
     p: Project,
     store: TicketStore,
     t: Ticket,

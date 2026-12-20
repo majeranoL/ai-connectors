@@ -1,8 +1,9 @@
 import type { QaResult } from "./qa.js";
-import { appendFile, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { renderBatonMarkdown } from "./baton.js";
+import { readShared, writeAtomic } from "./files.js";
 import type { Recipe } from "./recipe.js";
 import type { AgentName, Baton, Finding, Part, PerAgent, Role, WorkReport } from "./schemas.js";
 import type { LimitReading, UsageLevel } from "./usage.js";
@@ -149,12 +150,6 @@ export function runDir(repoDir: string, id: string): string {
   return join(runsDir(repoDir), id);
 }
 
-async function writeAtomic(path: string, content: string): Promise<void> {
-  const tmp = `${path}.${process.pid}.tmp`;
-  await writeFile(tmp, content);
-  await rename(tmp, path);
-}
-
 export function makeRunId(task: string, now = new Date()): string {
   const stamp = now.toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
   const slug = task
@@ -171,6 +166,23 @@ export class RunStore {
 
   dir(id: string): string {
     return runDir(this.repoDir, id);
+  }
+
+  /**
+   * Take a run id nobody has: the one asked for, or that with -2, -3... added. Ids hold the second and
+   * the task, so the same task sent to two offices at once would otherwise share one run folder.
+   */
+  async claim(wanted: string): Promise<string> {
+    await mkdir(runsDir(this.repoDir), { recursive: true });
+    for (let n = 1; ; n++) {
+      const id = n === 1 ? wanted : `${wanted}-${n}`;
+      try {
+        await mkdir(this.dir(id));
+        return id;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+      }
+    }
   }
 
   async init(id: string): Promise<void> {
@@ -202,7 +214,7 @@ export class RunStore {
   async load(id: string): Promise<RunState> {
     const path = join(this.dir(id), "run.json");
     if (!existsSync(path)) throw new Error(`No run called "${id}" in ${runsDir(this.repoDir)}`);
-    return JSON.parse(await readFile(path, "utf8")) as RunState;
+    return JSON.parse(await readShared(path)) as RunState;
   }
 
   async events(id: string): Promise<RunEvent[]> {

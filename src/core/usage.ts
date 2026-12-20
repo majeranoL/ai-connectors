@@ -1,7 +1,8 @@
 import { AGENT_LABEL, labelOf, registerAgents, toolName } from "./agents.js";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import { inTurn, readShared, writeAtomic } from "./files.js";
 import { resolveProvider, type ProviderSettings } from "./providers.js";
 import { UsageSettings, type AgentSettings, type Recipe } from "./recipe.js";
 import type { AgentName, PerAgent } from "./schemas.js";
@@ -331,21 +332,24 @@ export class UsageStore {
   async load(): Promise<Partial<Record<AgentName, LimitReading>>> {
     if (!existsSync(this.path)) return {};
     try {
-      return JSON.parse(await readFile(this.path, "utf8")) as Partial<Record<AgentName, LimitReading>>;
+      return JSON.parse(await readShared(this.path)) as Partial<Record<AgentName, LimitReading>>;
     } catch {
       return {};
     }
   }
 
-  async record(agent: AgentName, reading: LimitReading): Promise<void> {
+  /** Offices report at the same time, so each reading is added in turn. */
+  record(agent: AgentName, reading: LimitReading): Promise<void> {
+    return inTurn(this.path, () => this.recordNow(agent, reading));
+  }
+
+  private async recordNow(agent: AgentName, reading: LimitReading): Promise<void> {
     const all = await this.load();
     const prev = all[agent];
     if (prev && Date.parse(prev.at) > Date.parse(reading.at)) return; // keep the newer one
     all[agent] = reading;
     await mkdir(this.stateDir, { recursive: true });
-    const tmp = `${this.path}.${process.pid}.tmp`;
-    await writeFile(tmp, JSON.stringify(all, null, 2) + "\n");
-    await rename(tmp, this.path);
+    await writeAtomic(this.path, JSON.stringify(all, null, 2) + "\n");
   }
 }
 

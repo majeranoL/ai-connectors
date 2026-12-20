@@ -177,7 +177,7 @@ chat:
   answer: claude        # who answers questions: claude, codex, or auto (whoever has more usage left)
   change: codex         # who makes changes: claude, codex, or auto
   review: true          # the other agent checks each change once
-  here: true            # changes go into your checkout; false uses a separate branch
+  here: true            # changes go into your checkout; false uses a separate branch (only the main office; other development offices always use a branch)
   bigTasks: plan        # plan: big tasks run the phases above; change: treat them as a normal change
   history: 12           # how many recent messages both agents see
 ```
