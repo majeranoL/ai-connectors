@@ -17,7 +17,7 @@ import {
   removePartWorktree,
 } from "./git.js";
 import { checkPage, detectTestCommand, formatMs, linkDependencies, qaFinding, runCommand, type QaResult } from "./qa.js";
-import { agentLabel, buildPrompt, type Profile, type PromptContext } from "./prompts.js";
+import { agentLabel, buildPrompt, type OtherWork, type Profile, type PromptContext } from "./prompts.js";
 import { findOffice, needsGit, ownBranchOffice } from "./offices.js";
 import { findSkills, skillsForPrompt, type Skill } from "./skills.js";
 import { agentSettings, type Phase, type Recipe, type TeamRole } from "./recipe.js";
@@ -54,6 +54,8 @@ export interface RunnerOptions {
   signal?: AbortSignal;
   /** Where to look for the person's own skills (~/.claude/skills and the like). Defaults to the home folder. */
   home?: string;
+  /** What the project's other offices are doing right now, for this run's prompts. The app passes it in. */
+  others?: (run: string) => Promise<OtherWork[]>;
 }
 
 /** Why a run paused when you stopped it. Chat replies say it as "I had to stop: you stopped it." */
@@ -687,6 +689,8 @@ export class Runner {
     const context = !can.readRepo ? await this.contextFor(state, desk.cwd, isReview) : "";
     for (;;) {
       if (this.stopped) return { kind: "error", message: STOPPED_REASON };
+      // A step that may change files hears what the other offices are changing right now.
+      const others = this.opts.others && !isReview && phase.kind !== "answer" ? await this.opts.others(state.id).catch(() => [] as OtherWork[]) : [];
       const prompt = buildPrompt({
         task: state.task,
         conversation: state.conversation ?? null,
@@ -709,6 +713,7 @@ export class Runner {
         profile: this.profileFor(state, agent, desk.name),
         ...(state.recipe.saving?.on ? { lean: true } : {}),
         ...(office ? { office } : {}),
+        ...(others.length ? { others } : {}),
         ...desk.extra,
       });
       const outcome = await adapter.run({

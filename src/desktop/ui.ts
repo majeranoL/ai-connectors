@@ -274,6 +274,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   .needs > .folded h3 { margin: 0; font-size: 13.5px; display: flex; gap: 10px; }
   .needs > .folded h3::after { content: "Show"; margin-left: auto; color: var(--accent); font-weight: 500; font-size: 12.5px; }
   .kp { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 8px; }
+  .clash { border: 1px solid #6b5320; border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
   .kp h4 { margin: 0 0 4px; font-size: 14px; }
   .keyhint { color: var(--muted); font-size: 12px; }
   details.more > summary { cursor: pointer; color: var(--muted); font-size: 12.5px; padding: 2px 0; }
@@ -636,7 +637,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     var init = { method: method, headers: {} };
     if (body !== undefined) { init.headers["content-type"] = "application/json"; init.body = JSON.stringify(body); }
     return fetch(path, init).then(function (r) {
-      return r.json().catch(function () { return {}; }).then(function (d) { if (!r.ok) throw new Error(d.error || ("Error " + r.status)); return d; });
+      return r.json().catch(function () { return {}; }).then(function (d) { if (!r.ok) { var e = new Error(d.error || ("Error " + r.status)); e.code = d.code; throw e; } return d; });
     });
   }
   function timeOf(iso) { try { var d = new Date(iso); return d.toLocaleDateString([], { month: "short", day: "numeric" }) + " " + d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); } catch (e) { return ""; } }
@@ -1202,6 +1203,15 @@ export const APP_PAGE = String.raw`<!doctype html>
   });
   // ---- the main flow: a plan to approve, then changes to keep or throw away ----
   var shownReview = "", drafts = {}, cardOffice = "";
+  // Changes that clash with your branch: one press merges your branch into theirs, and the member who built them sorts out the clash.
+  function showClash(target, run) {
+    var box = $("clashbox"); if (!box) return;
+    box.hidden = !target && target !== "";
+    if (box.hidden) return;
+    box.innerHTML = "<b>These changes clash with " + (target ? "what's on <code>" + esc(target) + "</code>" : "your branch") + " now.</b> " +
+      "Bring them up to date first: your branch is merged into theirs, and where both changed the same lines, the member who built them sorts it out. Your own files aren't touched." +
+      '<div class="row" style="margin-top:6px"><button id="catchup" type="button" data-run="' + esc(run) + '">Bring them up to date</button></div>';
+  }
   function renderReview(approving, ready) {
     var key = approving ? "plan:" + approving.id : ready ? "changes:" + ready.id : "";
     if (key === shownReview) return;
@@ -1227,6 +1237,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       '<p class="help">They are on their own branch, <code>' + esc(ready.branch) + "</code>. Your own files haven't changed yet.</p>" +
       '<ul id="changefiles" class="files"><li>Reading what changed…</li></ul>' +
       '<div id="qaline"></div>' +
+      '<div id="clashbox" class="clash" hidden></div>' +
       '<details><summary>See what changed</summary><div id="changediff" class="diff"></div></details>' +
       '<div class="row" style="margin-top:8px"><button id="keepchanges" class="primary" type="button" data-run="' + esc(ready.id) + '" title="Ctrl+Enter in this card">Keep the changes</button>' +
       '<button id="keeppush" type="button" data-run="' + esc(ready.id) + '" hidden>Keep and push</button>' +
@@ -1246,6 +1257,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       }).join("") : "<li>No files changed.</li>";
       $("changediff").textContent = c.diff + (c.truncated ? "\n… (cut short; the rest is on the branch)" : "");
       $("qaline").innerHTML = qaHtml(c.qa);
+      showClash(c.clash ? c.target : null, ready.id);
       kpFiles = c.files.length;
       // Offer to push in the same press only when a push could go now, to the branch the changes land on.
       return api("GET", "/api/projects/" + current + "/push").then(function (st) {
@@ -1301,6 +1313,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       return done(r, own && here ? "" : about(), here);
     }, function (err) {
       b.disabled = false;
+      if (err.code === "clash" && id === current && shownReview === key) showClash("", body.run);
       if (id === current && shownReview === key) say("reviewmsg", err.message);
       else say("chatmsg", about() + failed + ": " + err.message);
     }).catch(function (err) { say("chatmsg", err.message); });
@@ -1343,6 +1356,15 @@ export const APP_PAGE = String.raw`<!doctype html>
         if (here) refreshRuns();
         offerPush(here);
       });
+      return;
+    }
+    if (b.id === "catchup") {
+      b.disabled = true;
+      say("reviewmsg", "Bringing the changes up to date. If both sides changed the same lines, the member who built them is sorting it out, which can take a few minutes…", true);
+      api("POST", "/api/projects/" + current + "/catchup", { run: run }).then(function (r) {
+        say("chatmsg", "Brought the changes up to date with " + r.target + (r.conflicts ? "; " + r.by + " sorted out " + r.conflicts + (r.conflicts === 1 ? " clash" : " clashes") : "") + ". Look them over and keep them when you're ready.", true);
+        shownReview = ""; refreshRuns();
+      }, function (err) { b.disabled = false; say("reviewmsg", err.message); });
       return;
     }
     if (b.id === "dropchanges") {

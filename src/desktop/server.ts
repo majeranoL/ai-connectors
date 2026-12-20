@@ -216,6 +216,8 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
             return send(200, await engine.changes(id, url.searchParams.get("run") ?? ""));
           case "POST keep":
             return send(200, await engine.keep(id, String((await readJson(req)).run ?? "")));
+          case "POST catchup":
+            return send(200, await engine.catchUp(id, String((await readJson(req)).run ?? "")));
           case "POST keeppush": {
             const body = await readJson(req);
             return send(200, await engine.keepAndPush(id, String(body.run ?? ""), body));
@@ -256,7 +258,7 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
       const status = err instanceof AppError ? err.status : 500;
       // A message written for the terminal reads in the app's own words.
       const message = (err as Error).message === NO_AGENTS_MESSAGE ? NO_AGENTS_APP_MESSAGE : (err as Error).message;
-      return send(status, { error: message });
+      return send(status, { error: message, ...(err instanceof AppError && err.code ? { code: err.code } : {}) });
     }
   });
 

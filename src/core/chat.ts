@@ -1,4 +1,5 @@
 import { AGENT_LABEL } from "./agents.js";
+import type { OtherWork } from "./prompts.js";
 import { join } from "node:path";
 import type { Adapters, AgentAdapter } from "../adapters/types.js";
 import { syncAgentFiles } from "./agentfiles.js";
@@ -31,6 +32,8 @@ export interface ChatOptions {
   now?: () => Date;
   /** Where to look for the person's own skills. Defaults to the home folder. */
   home?: string;
+  /** What the project's other offices are doing right now, for the run's prompts. */
+  others?: (run: string) => Promise<OtherWork[]>;
 }
 
 export interface ChatResult {
@@ -239,6 +242,7 @@ export async function chatTurn(message: string, opts: ChatOptions): Promise<Chat
     now,
     ...(opts.home ? { home: opts.home } : {}),
     ...(opts.signal ? { signal: opts.signal } : {}),
+    ...(opts.others ? { others: opts.others } : {}),
     onEvent: (e) => {
       events.push(e);
       opts.onEvent?.(e);
