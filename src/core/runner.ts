@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, join as join_ } from "node:path";
 import type { Adapters, AgentAdapter } from "../adapters/types.js";
-import { capabilitiesOf } from "../adapters/types.js";
+import { capabilitiesOf, looksTransient } from "../adapters/types.js";
 import { applyReview, applyWork, blockingFindings, emptyBaton, type StepInfo } from "./baton.js";
 import { syncAgentFiles } from "./agentfiles.js";
 import { Brain } from "./brain.js";
@@ -43,7 +43,7 @@ import {
   workerKey,
   type JoinInfo,
   type NewRunEvent, type RunEvent, type RunState, type RunStatus } from "./store.js";
-import { computeUsage, usageSettings, UsageStore, type LimitReading, type UsageView } from "./usage.js";
+import { computeUsage, freeAgainAt, timeText, usageSettings, UsageStore, type LimitReading, type UsageView } from "./usage.js";
 
 export interface RunnerOptions {
   repoDir: string;
@@ -54,7 +54,14 @@ export interface RunnerOptions {
   signal?: AbortSignal;
   /** Where to look for the person's own skills (~/.claude/skills and the like). Defaults to the home folder. */
   home?: string;
+  /** How long to wait before each new try after a passing problem (a dropped connection, a busy server). For tests. */
+  retryWaitsMs?: number[];
 }
+
+/** Waits before the second and third try of a step that hit a passing problem. */
+const RETRY_WAITS_MS = [5_000, 20_000];
+/** The longest a provider's Retry-After may hold a step. */
+const MAX_RETRY_WAIT_MS = 60_000;
 
 /** Why a run paused when you stopped it. Chat replies say it as "I had to stop: you stopped it." */
 export const STOPPED_REASON = "you stopped it";
@@ -110,7 +117,12 @@ interface Crew {
 
 type Attempt =
   | { kind: "ok"; report: WorkReport | ReviewReport; subagents?: number }
-  | { kind: "limit" | "error" | "format"; message: string };
+  | { kind: "limit" | "error" | "format"; message: string; transient?: boolean };
+
+/** Why a run paused after a passing problem outlasted its tries. Picking the run back up tries the step again. */
+export function couldNotReach(who: string, message: string): string {
+  return `${who} kept running into a passing problem (${firstLine(message).replace(/\.$/, "")}), even after waiting and trying again. Your work so far is saved, so pick the task back up when the connection or the service is back`;
+}
 
 function firstLine(text: string): string {
   const line = text.split("\n").map((l) => l.trim()).find(Boolean) ?? "";
@@ -166,6 +178,7 @@ export class Runner {
       updatedAt: at.toISOString(),
       status: "running",
       reason: null,
+      pid: process.pid,
       recipe,
       phaseIndex: 0,
       stage: "author",
@@ -217,9 +230,11 @@ export class Runner {
     if (state.recipe.saving?.runTokens) await this.loadPerStep();
     // Limits may have reset since the run paused; try both agents again.
     state.exhausted = [];
+    state.resumeAt = null;
     state.limits = await this.newestLimits(state.limits);
     state.status = "running";
     state.reason = null;
+    state.pid = process.pid;
     await this.emit(state, { type: "run.resumed" });
     if (state.approval) await this.settleApproval(state, options.feedback);
     if (state.plans?.length) {
@@ -677,6 +692,7 @@ export class Runner {
     const key = isReview && this.wroteThis(state, phase, agent, desk.worker) ? `${sessionKey(agent, desk.worker)}:review` : sessionKey(agent, desk.worker);
     let schemaError: string | undefined;
     let schemaRetried = false;
+    let transientTries = 0;
     // The test command, set or found: the prompt names it, and Claude may run it in a build.
     const testCmd = this.testCommand(state);
     const office = this.officeOf(state);
@@ -725,6 +741,27 @@ export class Runner {
       if (lead && outcome.sessionId) state.sessions[key] = outcome.sessionId;
       if (this.stopped && outcome.kind !== "ok") return { kind: "error", message: STOPPED_REASON };
       await this.recordLimits(state, agent, outcome.limits);
+      if (outcome.kind === "error" && (outcome.transient || looksTransient(outcome.message))) {
+        // A dropped connection or a busy server usually passes: wait a little and ask again before giving up.
+        const waits = this.opts.retryWaitsMs ?? RETRY_WAITS_MS;
+        if (transientTries < waits.length) {
+          const wait = Math.min(outcome.retryAfterMs ?? waits[transientTries]!, MAX_RETRY_WAIT_MS);
+          transientTries += 1;
+          await this.emit(state, {
+            type: "retry",
+            agent,
+            reason: firstLine(outcome.message),
+            wait: Math.round(wait / 1000),
+            attempt: transientTries + 1,
+            of: waits.length + 1,
+            ...(desk.worker > 1 ? { worker: desk.worker } : {}),
+            ...(desk.name ? { name: desk.name } : {}),
+          });
+          if (!(await this.waitFor(wait))) return { kind: "error", message: STOPPED_REASON };
+          continue;
+        }
+        return { kind: "error", message: outcome.message, transient: true };
+      }
       if (outcome.kind === "limit" || outcome.kind === "error") return { kind: outcome.kind, message: outcome.message };
 
       for (const bucket of [this.costOf(state, agent), this.workerBucket(state, agent, desk.worker)]) {
@@ -858,6 +895,10 @@ export class Runner {
       break;
     }
     const helperResults = await settleHelpers();
+    if (result.kind === "error" && result.transient) {
+      await this.finish(state, "paused", couldNotReach(this.label(state, { agent, worker: 1 }), result.message));
+      return null;
+    }
     if (result.kind === "error") {
       await this.finish(state, "failed", `${agent} could not finish the ${phase.name} ${role} step: ${result.message}`);
       return null;
@@ -939,6 +980,10 @@ export class Runner {
       await started(lead, true);
     }
     const otherResults = await Promise.all(runs);
+    if (result.kind === "error" && result.transient) {
+      await this.finish(state, "paused", couldNotReach(lead.name, result.message));
+      return null;
+    }
     if (result.kind === "error") {
       await this.finish(state, "failed", `${lead.name} could not finish the ${phase.name} ${role} step: ${result.message}`);
       return null;
@@ -1340,7 +1385,17 @@ export class Runner {
       used.length === 1
         ? `${AGENT_LABEL[used[0]!]} has hit a usage limit`
         : `${used.length === 2 ? "Both agents have" : "Every agent has"} hit a usage limit${state.recipe.swapOnLimit ? "" : " (swapping is off)"}`;
-    await this.finish(state, "paused", `${who}. Run \`ai-connectors resume ${state.id}\` once a limit resets.`);
+    // The first agent free again is the one that can carry on, if its CLI said when that is.
+    const now = this.now();
+    const free = (state.exhausted.length ? state.exhausted : used)
+      .map((a) => ({ agent: a, at: freeAgainAt(state.limits?.[a], now) }))
+      .filter((x): x is { agent: AgentName; at: string } => !!x.at)
+      .sort((a, b) => a.at.localeCompare(b.at))[0];
+    state.resumeAt = free?.at ?? null;
+    const when = free
+      ? ` ${this.label(state, { agent: free.agent, worker: 1 })}'s limit resets ${timeText(free.at)}, and the app picks the task back up by itself then if it's open.`
+      : "";
+    await this.finish(state, "paused", `${who}.${when} Run \`ai-connectors resume ${state.id}\` once a limit resets.`);
   }
 
   private async handoff(state: RunState, to: AgentName, phase: string, note: string): Promise<void> {
@@ -1351,6 +1406,23 @@ export class Runner {
   /** True once the person has asked the run to stop. */
   private get stopped(): boolean {
     return !!this.opts.signal?.aborted;
+  }
+
+  /** Wait, unless the person stops the run first. True when the wait ran its course. */
+  private waitFor(ms: number): Promise<boolean> {
+    if (this.stopped) return Promise.resolve(false);
+    if (ms <= 0) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const signal = this.opts.signal;
+      const done = (ok: boolean) => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onStop);
+        resolve(ok);
+      };
+      const onStop = () => done(false);
+      const timer = setTimeout(() => done(true), ms);
+      signal?.addEventListener("abort", onStop, { once: true });
+    });
   }
 
   private async finish(state: RunState, status: RunStatus, reason: string | null): Promise<void> {

@@ -1,4 +1,5 @@
 import { AGENT_LABEL } from "./agents.js";
+import { forApp } from "./appwords.js";
 import { join } from "node:path";
 import type { Adapters, AgentAdapter } from "../adapters/types.js";
 import { syncAgentFiles } from "./agentfiles.js";
@@ -120,7 +121,7 @@ function replyText(r: Route, state: RunState, events: RunEvent[]): string {
     );
   }
   if (state.status !== "done") {
-    const why = state.reason ?? state.status;
+    const why = forApp(state.reason ?? state.status).replace(/\.$/, "");
     parts.push(
       state.reason === STOPPED_REASON
         ? `Stopped, as you asked. Say "go on" when you want me to pick it back up.`

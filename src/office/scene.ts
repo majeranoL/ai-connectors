@@ -1982,9 +1982,27 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     if (win.ResizeObserver) new win.ResizeObserver(size).observe(host); else win.addEventListener("resize", size);
     size();
     var raf = win.requestAnimationFrame ? win.requestAnimationFrame.bind(win) : function (f) { return win.setTimeout(function () { f(Date.now()); }, 33); };
+    // Draw only as often as the room needs: every frame while you turn, zoom or design it, about 30 times a
+    // second while someone works or walks, and 5 times a second when the office is quiet. Nothing at all
+    // while the office can't be seen (another page of the app, or a minimised window), so an idle office
+    // doesn't keep the computer busy.
+    var lastDraw = -1e9, lastInput = -1e9;
+    function touched() { lastInput = (win.performance && win.performance.now()) || Date.now(); }
+    ["pointerdown", "pointermove", "wheel", "keydown"].forEach(function (ev) { canvas.addEventListener(ev, touched, { passive: true }); });
+    function seen() { return !doc.hidden && host.isConnected !== false && host.getClientRects().length > 0 && w > 1 && h > 1; }
+    function quiet() {
+      var agents = model.agents || {};
+      return !Object.keys(agents).some(function (id) { return agents[id] && agents[id].state === "working"; }) && !(an.walks && an.walks.length);
+    }
+    function gapFor(now) {
+      if (drag || goal || designOn || now - lastInput < 1500) return 0;
+      return quiet() ? 200 : 33;
+    }
     function frame(now) {
       var t = now / 1000;
-      if (!doc.hidden) {
+      var due = seen() && now - lastDraw >= gapFor(now) - 4;
+      if (due) lastDraw = now;
+      if (due) {
         var cam;
         ease();
         if (ctx) { ctx.setTransform(dpr, 0, 0, dpr, 0, 0); cam = draw(ctx, w, h, view, model, t, an, motion, designOn ? { sel: sel } : null); }

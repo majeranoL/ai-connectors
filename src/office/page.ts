@@ -948,7 +948,7 @@ ${OFFICE_SCENE}
   });
   // Who works in which office can change on the Team page or in the terminal, so the picture checks now and then.
   refreshCompany();
-  setInterval(refreshCompany, 5000);
+  setInterval(function () { if (!(document.hidden || !window.innerWidth)) refreshCompany(); }, 5000);
 
   // With a team, a hand-off names only the CLI; the desks that finished before it and started after it say who.
   function annotate(events) {
@@ -1144,7 +1144,7 @@ ${OFFICE_SCENE}
       return '<div class="finding"><span class="sev ' + esc(f.severity) + '">' + esc(f.severity) + "</span> " + (f.file ? "<code>" + esc(f.file) + "</code> " : "") + esc(f.note) + "</div>";
     }).join("");
     var reason = $("reason");
-    reason.hidden = !s.reason; reason.textContent = s.reason || "";
+    reason.hidden = !s.reason; reason.textContent = appWords(s.reason) || "";
     $("steps").textContent = s.step;
 
     renderStats(data.usage || [], true);
@@ -1196,6 +1196,20 @@ ${OFFICE_SCENE}
       if (e.type === "step.finished" && e.role !== "review" && e.lead !== false && kindOf(s, e.phase) === want) return seatOf(e);
     }
     return holder || "claude";
+  }
+  // The runner's reasons name terminal commands; in the app the same step is a button or a "go on".
+  var BT = String.fromCharCode(96);
+  function appWords(text) {
+    if (!inApp || !text) return text;
+    var cmd = BT + "ai-connectors resume[^" + BT + "]*" + BT;
+    return String(text)
+      .replace(new RegExp("\\s*Run " + cmd + " once a limit resets\\.", "g"), " Pick it up once a limit resets.")
+      .replace(new RegExp("then run " + cmd + " for (one more [a-z]+)", "g"), "then pick it up for $1")
+      .replace(new RegExp("Pick one with " + cmd + ", or leave out --pick to have ([^.]+?) merge them", "g"), "Pick one, or let $1 merge them")
+      .replace(new RegExp(",? or run " + cmd, "g"), "")
+      .replace(new RegExp("[Rr]un " + cmd, "g"), "pick it up")
+      .replace(new RegExp(BT + "ai-connectors [^" + BT + "]*" + BT, "g"), "the app")
+      .replace(/\s{2,}/g, " ").trim();
   }
   var WHERE_APP = { plan: "Approve it or ask for changes in the chat beside the office.", pick: "Pick one in the chat beside the office.",
     keep: "Keep or throw them away in the chat beside the office.", push: "Press Push to GitHub above the chat when you're ready. Nothing is pushed until you do." };
@@ -1432,6 +1446,7 @@ ${OFFICE_SCENE}
     if (e.type === "qa.started") return "<li>" + t + "QA " + (e.what === "tests" ? "is running the tests: " : "is starting the app to check its page: ") + "<code>" + esc(e.command) + "</code></li>";
     if (e.type === "qa.finished") return "<li" + (e.passed === false ? ' class="bad"' : "") + ">" + t + "QA: " + esc(String(e.note || "").split(String.fromCharCode(96)).join("")) + "</li>";
     if (e.type === "usage.warning") return "<li>" + t + '<span class="who ' + esc(e.agent) + '">' + esc(label(e.agent)) + "</span> has used <b>" + esc(e.percent) + "%</b> of " + (/^your /.test(e.label) ? "" : "the ") + esc(e.label) + "</li>";
+    if (e.type === "retry" && e.wait != null) return "<li>" + t + esc(e.name || label(e.agent, e.worker)) + " ran into a passing problem (" + esc(e.reason) + "), so it tries again in " + esc(e.wait) + "s (try " + esc(e.attempt) + " of " + esc(e.of) + ")</li>";
     if (e.type === "retry") return "<li>" + t + esc(label(e.agent, e.worker)) + "'s answer was malformed; asked again</li>";
     if (e.type === "split") return "<li>" + t + '<span class="who ' + esc(e.agent) + '">' + esc(label(e.agent)) + "</span> split " + esc(e.phase) + " into " + e.parts.length + " parts: " +
       e.parts.map(function (p) { return esc(label(p.agent || e.agent, p.worker)) + " takes " + esc(p.title); }).join(", ") + "</li>";
@@ -1450,7 +1465,7 @@ ${OFFICE_SCENE}
       [(e.lessons || []).length ? (e.lessons.length === 1 ? "a lesson, " : "lessons, ") + e.lessons.map(esc).join("; ") : "",
        (e.decisions || []).length ? (e.decisions.length === 1 ? "a decision, " : "decisions, ") + e.decisions.map(esc).join("; ") : ""].filter(Boolean).join(". Also ") + "</li>";
     if (e.type === "memory.synced") return "<li>" + t + "Shared memory copied into " + e.files.map(esc).join(" and ") + "</li>";
-    if (e.type === "run.finished") return "<li>" + t + "<b>Run " + esc(e.status) + "</b>" + (e.reason ? ": " + esc(e.reason) : "") + "</li>";
+    if (e.type === "run.finished") return "<li>" + t + "<b>Run " + esc(e.status) + "</b>" + (e.reason ? ": " + esc(appWords(e.reason)) : "") + "</li>";
     return "";
   }
 
@@ -1514,7 +1529,11 @@ ${OFFICE_SCENE}
       renderUsage(views, "Usage shows here once the team has worked.");
     }).catch(function () {});
   }
+  // Nobody can see the office (another page of the app, or a minimised window): skip the look, so an
+  // idle office doesn't keep reading files. It catches up within a moment of being shown again.
+  function unseen() { return document.hidden || !window.innerWidth || !window.innerHeight; }
   function tick() {
+    if (unseen()) { setTimeout(tick, 1500); return; }
     refreshList().then(function (id) {
       if (!id) { showEmpty(); return; }
       return Promise.all([fetch("api/runs/" + encodeURIComponent(id)).then(function (r) { return r.ok ? r.json() : null; }), refreshOthers(id)]).then(function (got) {

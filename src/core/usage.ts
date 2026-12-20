@@ -282,7 +282,19 @@ export function usageForRun(
   );
 }
 
-function timeText(iso: string): string {
+/**
+ * When an agent that hit its limit can work again, from what its CLI last said: the latest reset among
+ * windows that are used up, or else the soonest reset still to come. null when the CLI said nothing.
+ */
+export function freeAgainAt(reading: LimitReading | undefined, now = new Date()): string | null {
+  const live = (reading?.windows ?? []).filter((w) => w.resetsAt && Date.parse(w.resetsAt) > now.getTime());
+  if (!live.length) return null;
+  const full = live.filter((w) => w.usedPercent >= 100);
+  const times = (full.length ? full : live).map((w) => Date.parse(w.resetsAt!));
+  return new Date(full.length ? Math.max(...times) : Math.min(...times)).toISOString();
+}
+
+export function timeText(iso: string): string {
   const d = new Date(iso);
   const sameDay = d.toDateString() === new Date().toDateString();
   return sameDay
