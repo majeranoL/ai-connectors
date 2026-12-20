@@ -28,7 +28,7 @@ import { ConversationStore } from "../core/conversation.js";
 import { Runner } from "../core/runner.js";
 import { AGENTS, type AgentName } from "../core/schemas.js";
 import { RunStore, type RunEvent, type RunState } from "../core/store.js";
-import { discardChanges, KeepError, keepChanges, runChanges, type RunChanges } from "../core/git.js";
+import { discardChanges, KeepError, KeepRefused, keepChanges, runChanges, type RunChanges } from "../core/git.js";
 import { DeployError, deployInfo, deploySummary, runDeploy, type DeployInfo, type DeployRecord } from "../core/deploy.js";
 import { gitHelperFor, isAncestor, pushBranch, PushError, pushStatus, recentSubjects, writeCommitMessage, type PushStatus } from "../core/gitops.js";
 import { waitingOn, type Waiting } from "../office/server.js";
@@ -305,11 +305,33 @@ interface OfficeRef {
   main: boolean;
 }
 
+const AUTOPILOT_OFF = "QA and the project manager signed it off. Autopilot shipping is off, so it waits for your approval.";
+
 /** Something has to wait: the checkout or the office is in use right now. Never a reason to fail a ticket. */
 class BusyError extends AppError {
   constructor(message: string) {
     super(message, 409);
   }
+}
+
+/** A keep turned back before anything changed. The ticket stays yours to approve. */
+class KeepRefusedError extends AppError {
+  constructor(message: string) {
+    super(message, 409);
+  }
+}
+
+/** The changes are merged, but the run's own record of it couldn't be written. */
+class KeptNotSavedError extends AppError {
+  constructor(target: string, why: string) {
+    super(`The changes are kept on ${target}, but I couldn't save that to the run: ${why}`, 500);
+  }
+}
+
+/** How shipping a ticket ended: what its record should say. */
+interface Shipped {
+  status: "shipped" | "deployed" | "failed";
+  note: string;
 }
 
 export class AppEngine {
@@ -419,16 +441,17 @@ export class AppEngine {
    * Hold your checkout while git work runs on it, so no main-office run and no other git work starts
    * meanwhile. Refuses when the main office is busy. The check and the hold are one step, with no await
    * between them, and the hold is let go only by the work that took it. `own` is the run that just ended,
-   * when its own ticket ships.
+   * when its own ticket ships. `quiet` is for the work that goes through the waiting tickets: it goes on to
+   * the next one by itself, so letting go doesn't ask for another look.
    */
-  private async withCheckout<T>(id: string, work: () => Promise<T>, own?: Slot): Promise<T> {
-    if (this.mainBusy(id, own)) throw new BusyError("Wait for the running task to finish first.");
+  private async withCheckout<T>(id: string, work: () => Promise<T>, opts: { own?: Slot; quiet?: boolean } = {}): Promise<T> {
+    if (this.mainBusy(id, opts.own)) throw new BusyError("Wait for the running task to finish first.");
     this.held.add(id);
     try {
       return await work();
     } finally {
       this.held.delete(id);
-      this.checkoutFree(id);
+      if (!opts.quiet) this.checkoutFree(id);
     }
   }
 
@@ -1009,6 +1032,7 @@ export class AppEngine {
     try {
       res = await keepChanges(p.path, saved.worktree, message, await this.vaultInside(p.path));
     } catch (err) {
+      if (err instanceof KeepRefused) throw new KeepRefusedError(err.message);
       throw new AppError((err as Error).message, err instanceof KeepError ? 409 : 500);
     }
     await this.closeRun(
@@ -1016,7 +1040,9 @@ export class AppEngine {
       saved,
       { kept: true, target: res.target, commit: res.commit },
       `Kept the changes from ${saved.worktree.branch}: merged into ${res.target}${messageBy ? ` (commit message by ${messageBy})` : ""}`,
-    );
+    ).catch((err: Error) => {
+      throw new KeptNotSavedError(res.target, err.message);
+    });
     return { target: res.target, files: res.files, message, messageBy, commit: res.commit };
   }
 
@@ -1069,9 +1095,9 @@ export class AppEngine {
     }
     const before = await pushStatus(p.path);
     // Nothing waiting to go yet is fine: the keep adds the commits that go.
-    if (before.blocked && !(before.remote && before.ahead === 0)) throw new AppError(`${before.blocked} Nothing was kept or pushed.`, 409);
+    if (before.blocked && !(before.remote && before.ahead === 0)) throw new KeepRefusedError(`${before.blocked} Nothing was kept or pushed.`);
     if (before.remote?.name !== c.remote || before.branch !== c.branch || before.head !== c.head) {
-      throw new AppError("Your branch changed since you looked, so nothing was kept or pushed. Look again.", 409);
+      throw new KeepRefusedError("Your branch changed since you looked, so nothing was kept or pushed. Look again.");
     }
     const kept = await this.keepHeld(p, run);
     const done = { target: kept.target, files: kept.files, message: kept.message, messageBy: kept.messageBy };
@@ -1534,6 +1560,10 @@ export class AppEngine {
    */
   private pumpTickets(id: string): Promise<void> {
     this.checkoutFree(id);
+    return this.pumpQueues(id);
+  }
+
+  private pumpQueues(id: string): Promise<void> {
     return this.oneAtATime(this.pumps, id, () => this.pumpOnce(id));
   }
 
@@ -1703,6 +1733,8 @@ export class AppEngine {
     if (t && !FINISHED.includes(t.status)) {
       if (t.run !== run) await store.move(t.id, t.status, t.history[t.history.length - 1]!.note, { run });
       await this.ticketAfterRun(id, p, store, (await store.get(t.id))!, run, slot.error, slot).catch(async (err: Error) => {
+        // It shipped, and only writing that down failed: the next look at waiting tickets writes it.
+        if (this.unsaved.has(this.shipKey(p, t))) return;
         await store.move(t.id, "failed", `Something went wrong moving it on: ${err.message}`);
       });
     }
@@ -1749,12 +1781,12 @@ export class AppEngine {
           "needs-approval",
           t.priority === "critical"
             ? "QA and the project manager signed it off. It's critical, so it waits for your approval before it's kept, pushed and deployed."
-            : "QA and the project manager signed it off. Autopilot shipping is off, so it waits for your approval.",
+            : AUTOPILOT_OFF,
           { shipWhenFree: false },
         );
         return;
       }
-      await this.withCheckout(id, () => this.autopilot(p, store, t), own).catch(async (err: Error) => {
+      await this.withCheckout(id, () => this.autopilot(p, store, t.id), { own }).catch(async (err: Error) => {
         if (!(err instanceof BusyError)) throw err;
         // It waits as a ticket you can approve, so it is never lost; shipWaiting takes it once the checkout is free.
         await store.move(
@@ -1779,59 +1811,80 @@ export class AppEngine {
     this.flows.set(this.slotKey(id, "\u0000ships"), done);
   }
 
-  /** Ship the signed-off tickets that wait for the checkout, oldest first, as long as it stays free. */
+  /**
+   * How shipping ended for tickets whose record couldn't be written, by shipKey. Their keep, push and deploy
+   * are done, so the next try only writes it down.
+   */
+  private unsaved = new Map<string, Shipped>();
+
+  private shipKey(p: Project, t: Ticket): string {
+    return [p.id, t.id, t.run].join("\u0000");
+  }
+
+  /**
+   * Ship the signed-off tickets that wait for the checkout, oldest first, as long as it stays free. Each is
+   * tried once: one that can't be written down waits for the next time work ends or a ticket changes.
+   */
   private async shipWaiting(id: string): Promise<void> {
     if (this.mainBusy(id)) return;
     const p = await this.project(id).catch(() => null);
     if (!p) return;
     const store = new TicketStore(p.path);
-    const waits = (t: Ticket | null): t is Ticket => t?.status === "needs-approval" && !!t.shipWhenFree && !!t.run;
+    const waits = (t: Ticket) => this.unsaved.has(this.shipKey(p, t)) || (t.status === "needs-approval" && !!t.shipWhenFree && !!t.run);
     const waiting = (await store.list()).filter(waits).sort((a, b) => a.updatedAt.localeCompare(b.updatedAt));
-    if (!waiting.length) return;
-    const recipe = await loadRecipe(p.path).catch(() => null);
-    if (!recipe) return;
-    for (const { id: ticket } of waiting) {
-      if (!recipe.tickets?.autoShip) {
-        await store.move(ticket, "needs-approval", "QA and the project manager signed it off. Autopilot shipping is off now, so it waits for your approval.", { shipWhenFree: false });
-        continue;
-      }
+    let moved = false;
+    for (const t of waiting) {
       try {
-        await this.withCheckout(id, async () => {
-          // You may have approved or closed it meanwhile.
-          const t = await store.get(ticket);
-          if (waits(t)) await this.autopilot(p, store, t);
-        });
+        await this.withCheckout(id, () => this.autopilot(p, store, t.id, waits), { quiet: true });
+        moved = true;
       } catch (err) {
         // Taken again: the rest go when that ends.
-        if (err instanceof BusyError) return;
-        throw err;
+        if (err instanceof BusyError) break;
       }
     }
     // Those tickets held their offices' queues.
-    await this.pumpTickets(id);
-  }
-
-  /** Ship a ticket on autopilot: to the remote and with the deploy command as they are now, with the checkout held. */
-  private async autopilot(p: Project, store: TicketStore, t: Ticket): Promise<void> {
-    const recipe = await loadRecipe(p.path).catch(() => defaultRecipe());
-    const st = await pushStatus(p.path);
-    const push = st.remote && st.branch && st.head ? { remote: st.remote.name, branch: st.branch, head: st.head } : null;
-    await this.shipHeld(p, store, t, push, recipe.deploy?.command ?? null, "QA and the project manager signed it off, so autopilot shipped it.");
+    if (moved) await this.pumpQueues(id);
   }
 
   /**
-   * Keep, push and deploy a signed-off ticket. Each step only runs if the one before it went through, and
-   * a step that fails fails the ticket. The checkout is held from the keep to the deploy, so nothing else
-   * gets in between.
+   * Ship a ticket on autopilot, with the checkout held. The ticket and the settings are read here, right before
+   * it ships: you may have closed or approved the ticket, or turned autopilot off, while it waited.
    */
-  private async shipHeld(...args: Parameters<AppEngine["shipSteps"]>): Promise<void> {
-    const [, store, t, , , why] = args;
-    await this.shipSteps(...args).catch(async (err: Error) => {
-      await store.move(t.id, "failed", `${why} It couldn't be kept: ${err.message}`);
-    });
+  private async autopilot(p: Project, store: TicketStore, ticket: string, still: (t: Ticket) => boolean = () => true): Promise<void> {
+    const t = await store.get(ticket);
+    if (!t?.run || !still(t)) return;
+    if (!this.unsaved.has(this.shipKey(p, t))) {
+      if (FINISHED.includes(t.status)) return;
+      const yours = (note: string) => store.move(t.id, "needs-approval", note, { shipWhenFree: false });
+      const recipe = await loadRecipe(p.path).catch(() => defaultRecipe());
+      if (!recipe.tickets?.autoShip) {
+        await yours(AUTOPILOT_OFF);
+        return;
+      }
+      const { changes } = await this.loadRun(p, t.run);
+      if (changes?.kept) {
+        await yours(`Its changes are already kept on ${changes.target}. Approve it to do what's left: push, and deploy if you want that.`);
+        return;
+      }
+      const st = await pushStatus(p.path);
+      const push = st.remote && st.branch && st.head ? { remote: st.remote.name, branch: st.branch, head: st.head } : null;
+      try {
+        await this.shipHeld(p, store, t, push, recipe.deploy?.command ?? null, "QA and the project manager signed it off, so autopilot shipped it.");
+      } catch (err) {
+        if (!(err instanceof KeepRefusedError)) throw err;
+        await yours(`QA and the project manager signed it off, but it couldn't be kept yet: ${err.message} Approve it once that's sorted.`);
+      }
+      return;
+    }
+    await this.shipHeld(p, store, t, null, null, "");
   }
 
-  private async shipSteps(
+  /**
+   * Keep, push and deploy a signed-off ticket, then write down how it ended. The checkout is held from the keep
+   * to the deploy, so nothing else gets in between. A keep that is refused before anything changed is thrown
+   * as a KeepRefusedError and leaves the ticket as it was.
+   */
+  private async shipHeld(
     p: Project,
     store: TicketStore,
     t: Ticket,
@@ -1839,36 +1892,65 @@ export class AppEngine {
     deployCommand: string | null,
     why: string,
   ): Promise<void> {
-    let kept: { target: string; files: number };
+    const key = this.shipKey(p, t);
+    let end = this.unsaved.get(key);
+    if (!end) {
+      end = await this.shipSteps(p, t.run!, push, deployCommand, why).catch((err: Error): Shipped => {
+        if (err instanceof KeepRefusedError) throw err;
+        return { status: "failed", note: err instanceof KeptNotSavedError ? `${why} ${err.message}` : `${why} It couldn't be kept: ${err.message}` };
+      });
+      this.unsaved.set(key, end);
+    }
+    await store.move(t.id, end.status, end.note);
+    this.unsaved.delete(key);
+  }
+
+  /** The steps of shipping, each only if the one before it went through. A step that fails fails the ticket. */
+  private async shipSteps(
+    p: Project,
+    run: string,
+    push: { remote: string; branch: string; head: string } | null,
+    deployCommand: string | null,
+    why: string,
+  ): Promise<Shipped> {
+    const { changes } = await this.loadRun(p, run);
+    let target: string;
     let pushNote: string;
-    if (push) {
-      const res = await this.keepAndPushHeld(p, t.run!, push);
-      kept = res;
-      if (res.pushError) {
-        await store.move(t.id, "failed", `${why} Kept on ${res.target}, but not pushed: ${res.pushError}`);
-        return;
+    if (changes?.kept) {
+      // Kept before, by hand or before the app closed: only what's left is done.
+      target = changes.target ?? "your branch";
+      pushNote = push ? `, and ${push.remote}/${push.branch} already has it` : ". There's no remote to push to";
+      if (push && (await pushStatus(p.path)).ahead) {
+        try {
+          const res = await this.pushHeld(p, push);
+          pushNote = ` and pushed ${res.pushed} commit${res.pushed === 1 ? "" : "s"} to ${res.to}`;
+        } catch (err) {
+          return { status: "failed", note: `${why} Kept on ${target}, but not pushed: ${(err as Error).message}` };
+        }
       }
+    } else if (push) {
+      const res = await this.keepAndPushHeld(p, run, push);
+      target = res.target;
+      if (res.pushError) return { status: "failed", note: `${why} Kept on ${target}, but not pushed: ${res.pushError}` };
       pushNote = res.pushed ? ` and pushed ${res.pushed} commit${res.pushed === 1 ? "" : "s"} to ${res.to}` : "";
     } else {
-      kept = await this.keepHeld(p, t.run!);
+      target = (await this.keepHeld(p, run)).target;
       pushNote = ". There's no remote to push to";
     }
-    const keptNote = `${why} Kept on ${kept.target}${pushNote}.`;
+    const keptNote = `${why} Kept on ${target}${pushNote}.`;
     const recipe = await loadRecipe(p.path).catch(() => defaultRecipe());
     if (!deployCommand || !recipe.deploy?.command) {
-      await store.move(t.id, "shipped", `${keptNote}${recipe.deploy?.command ? " You didn't ask for the deploy." : " No deploy command is set."}`);
-      return;
+      return { status: "shipped", note: `${keptNote}${recipe.deploy?.command ? " You didn't ask for the deploy." : " No deploy command is set."}` };
     }
     if (deployCommand !== recipe.deploy.command) {
-      await store.move(t.id, "shipped", `${keptNote} The deploy command changed since you looked, so it didn't run.`);
-      return;
+      return { status: "shipped", note: `${keptNote} The deploy command changed since you looked, so it didn't run.` };
     }
     const head = (await pushStatus(p.path)).head;
     try {
       const res = await this.deployHeld(p, { command: deployCommand, head });
-      await store.move(t.id, res.ok ? "deployed" : "failed", res.ok ? `${keptNote} ${res.summary}` : `${keptNote} The deploy failed: ${res.summary}`);
+      return res.ok ? { status: "deployed", note: `${keptNote} ${res.summary}` } : { status: "failed", note: `${keptNote} The deploy failed: ${res.summary}` };
     } catch (err) {
-      await store.move(t.id, "failed", `${keptNote} The deploy didn't run: ${(err as Error).message}`);
+      return { status: "failed", note: `${keptNote} The deploy didn't run: ${(err as Error).message}` };
     }
   }
 }

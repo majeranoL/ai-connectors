@@ -6,13 +6,14 @@ import { readFile, rename, rm, writeFile } from "node:fs/promises";
  * folder, so one office's save can meet another office reading, or saving, the same file.
  */
 
-/** Windows turns a rename or an open away while another reader or writer has the file open for a moment. */
+/** On Windows, what a rename or an open answers while another reader or writer has the file open for a moment. Elsewhere these are real refusals. */
 const IN_USE = new Set(["EPERM", "EBUSY", "EACCES"]);
 /** About a second in all; a file that is still locked after that is a real problem, and says so. */
 const WAITS = [5, 10, 20, 40, 80, 150, 250, 400];
 
-async function whenFree<T>(go: () => Promise<T>): Promise<T> {
-  for (const wait of WAITS) {
+/** Do it, and on Windows try again for a moment while the file is in use. Any other error, or platform, fails at once. */
+export async function whenFree<T>(go: () => Promise<T>, platform: NodeJS.Platform = process.platform): Promise<T> {
+  for (const wait of platform === "win32" ? WAITS : []) {
     try {
       return await go();
     } catch (err) {

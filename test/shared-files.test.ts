@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { syncAgentFiles } from "../src/core/agentfiles.js";
 import { Brain } from "../src/core/brain.js";
+import { whenFree } from "../src/core/files.js";
 import { Recipe } from "../src/core/recipe.js";
 import { Runner } from "../src/core/runner.js";
 import { RunStore } from "../src/core/store.js";
@@ -70,5 +71,23 @@ describe("offices sharing the project's files", () => {
     const [a, b] = await Promise.all([runner(dir, { now }).start("Fix the typo", recipe()), runner(dir, { now }).start("Fix the typo", recipe())]);
     expect([a.id, b.id].sort()).toEqual(["20261220-100000-fix-the-typo", "20261220-100000-fix-the-typo-2"]);
     expect((await new RunStore(dir).list()).map((r) => r.status)).toEqual(["done", "done"]);
+  });
+
+  it("tries a file in use again on Windows only, and no other error", async () => {
+    const tries = async (code: string, platform: NodeJS.Platform) => {
+      let n = 0;
+      const go = async () => {
+        if (++n < 3) throw Object.assign(new Error(code), { code });
+        return "read";
+      };
+      const result = await whenFree(go, platform).catch((err: Error) => err.message);
+      return [result, n];
+    };
+    for (const code of ["EPERM", "EBUSY", "EACCES"]) {
+      expect(await tries(code, "win32")).toEqual(["read", 3]);
+      expect(await tries(code, "linux")).toEqual([code, 1]);
+      expect(await tries(code, "darwin")).toEqual([code, 1]);
+    }
+    expect(await tries("ENOENT", "win32")).toEqual(["ENOENT", 1]);
   });
 });

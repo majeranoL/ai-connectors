@@ -831,4 +831,189 @@ describe("shipping a ticket while the checkout is busy", () => {
     expect(g("ls-files")).toMatch(/mobile-a\.txt[\s\S]*mobile-b\.txt/);
     expect(execFileSync("git", ["rev-parse", "main"], { cwd: remote }).toString().trim()).toBe(g("rev-parse", "HEAD"));
   });
+
+  it("leaves a waiting ticket to you when autopilot is turned off while another one ships", async () => {
+    const { dir, id, gates, g } = await openMobile(true);
+    const remote = tempDir();
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main"], { cwd: remote, stdio: "pipe" });
+    g("remote", "add", "origin", remote);
+    // Each deploy writes a line, then goes on until the test makes a file.
+    const outside = tempDir();
+    const log = join(outside, "deploys.txt");
+    writeFileSync(
+      join(outside, "deploy.cjs"),
+      `const fs = require("fs"); fs.appendFileSync(${JSON.stringify(log)}, "deploy\\n"); const t = setInterval(() => { if (fs.existsSync(${JSON.stringify(join(outside, "go"))})) clearInterval(t); }, 20);`,
+    );
+    const save = async (autoShip: boolean) => {
+      const recipe = await loadRecipe(dir);
+      recipe.tickets = { autoShip };
+      recipe.deploy = { command: `node "${join(outside, "deploy.cjs")}"`, timeoutMinutes: 1 };
+      writeFileSync(join(dir, RECIPE_FILE), recipeToYaml(recipe));
+      g("commit", "-q", "-am", `Autopilot ${autoShip}`);
+    };
+    await save(true);
+    g("push", "-q", "-u", "origin", "main");
+    expect((await run(id, "dev")).status).toBe(200);
+    await gates.dev.waiting;
+    const made = [await app!.engine.createTicket(id, ticket("Notes MOBILE-a", "mobile")), await app!.engine.createTicket(id, ticket("Notes MOBILE-b", "web"))];
+    gates.mobile.open();
+    for (const t of made) await expect.poll(async () => (await new TicketStore(dir).get(t.id))?.shipWhenFree, { timeout: 15_000 }).toBe(true);
+    gates.dev.open();
+    await expect.poll(() => existsSync(log), { timeout: 15_000 }).toBe(true);
+    await save(false);
+    writeFileSync(join(outside, "go"), "");
+    await app!.engine.settle(id);
+
+    const firstIsA = g("ls-files").includes("mobile-a.txt");
+    const [first, second, file] = firstIsA ? [made[0]!, made[1]!, "mobile-b.txt"] : [made[1]!, made[0]!, "mobile-a.txt"];
+    await expectStatus(dir, first.id, "deployed");
+    await expectStatus(dir, second.id, "needs-approval");
+    const left = await getTicket(dir, second.id);
+    expect(left.shipWhenFree).toBe(false);
+    expect(left.history.at(-1)!.note).toBe("QA and the project manager signed it off. Autopilot shipping is off, so it waits for your approval.");
+    expect(g("ls-files")).not.toContain(file);
+    expect(execFileSync("git", ["ls-tree", "--name-only", "main"], { cwd: remote }).toString()).not.toContain(file);
+    expect(readFileSync(log, "utf8")).toBe("deploy\n");
+    const st = await app!.engine.pushInfo(id);
+    const done = await app!.engine.approveTicket(id, second.id, { remote: "origin", branch: "main", head: st.head });
+    expect(done.status, await story(dir, second.id)).toBe("shipped");
+    expect(g("ls-files")).toContain(file);
+  });
+
+  it("checks autopilot again for a ticket that just finished, once it holds the checkout", async () => {
+    const { dir, id, gates, g } = await openMobile(true);
+    const engine = app!.engine as unknown as { withCheckout(id: string, work: () => Promise<unknown>, ...rest: unknown[]): Promise<unknown> };
+    const withCheckout = engine.withCheckout.bind(engine);
+    engine.withCheckout = (x, work, ...rest) =>
+      withCheckout(x, async () => {
+        const recipe = await loadRecipe(dir);
+        recipe.tickets = { autoShip: false };
+        writeFileSync(join(dir, RECIPE_FILE), recipeToYaml(recipe));
+        g("commit", "-q", "-am", "Autopilot off");
+        engine.withCheckout = withCheckout;
+        return work();
+      }, ...rest);
+    gates.mobile.open();
+    const t = await app!.engine.createTicket(id, ticket("Notes MOBILE-a", "mobile"));
+    await app!.engine.settle(id);
+    await expectStatus(dir, t.id, "needs-approval");
+    expect(g("ls-files")).not.toContain("mobile-a.txt");
+  });
+
+  it("doesn't ship again and again when the result can't be saved, and never forgets that it was kept", async () => {
+    const { dir, id, gates, g } = await openMobile(true);
+    expect((await run(id, "dev")).status).toBe(200);
+    await gates.dev.waiting;
+    gates.mobile.open();
+    const t = await app!.engine.createTicket(id, ticket("Notes MOBILE-a", "mobile"));
+    await expect.poll(async () => (await new TicketStore(dir).get(t.id))?.shipWhenFree, { timeout: 15_000 }).toBe(true);
+    const save = TicketStore.prototype.save;
+    let tries = 0;
+    // It works again after 50 tries, so a run-away loop ends and the test says so.
+    TicketStore.prototype.save = async function (x: Ticket) {
+      if (x.id !== t.id || ++tries > 50) return save.call(this, x);
+      throw new Error("The disk is full.");
+    };
+    try {
+      gates.dev.open();
+      await app!.engine.settle(id);
+    } finally {
+      TicketStore.prototype.save = save;
+    }
+    expect(tries).toBeGreaterThan(0);
+    expect(tries).toBeLessThanOrEqual(6);
+    expect(g("ls-files")).toContain("mobile-a.txt");
+    // The next time anything happens, it only writes down what it did.
+    const head = g("rev-parse", "HEAD");
+    await (app!.engine as unknown as { pumpTickets(id: string): Promise<void> }).pumpTickets(id);
+    await app!.engine.settle(id);
+    await expectStatus(dir, t.id, "shipped");
+    await expectNeverFailed(dir, t.id);
+    expect((await getTicket(dir, t.id)).history.at(-1)!.note).toContain("Kept on main");
+    expect(g("rev-parse", "HEAD")).toBe(head);
+  });
+
+  it("finishes a ticket whose changes were kept before the app closed, when you approve it", async () => {
+    const { dir, id, gates } = await openMobile();
+    gates.mobile.open();
+    const t = await app!.engine.createTicket(id, ticket("Notes MOBILE-a", "mobile"));
+    await app!.engine.settle(id);
+    await app!.engine.keep(id, (await getTicket(dir, t.id)).run!);
+    const done = await app!.engine.approveTicket(id, t.id, {});
+    expect(done.status, await story(dir, t.id)).toBe("shipped");
+    expect(done.history.at(-1)!.note).toMatch(/^You approved it\. Kept on main/);
+  });
+
+  it("only pushes when a ticket's changes were already kept", async () => {
+    const { dir, id, gates, g } = await openMobile();
+    const remote = tempDir();
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main"], { cwd: remote, stdio: "pipe" });
+    g("remote", "add", "origin", remote);
+    g("push", "-q", "-u", "origin", "main");
+    gates.mobile.open();
+    const t = await app!.engine.createTicket(id, ticket("Notes MOBILE-a", "mobile"));
+    await app!.engine.settle(id);
+    await app!.engine.keep(id, (await getTicket(dir, t.id)).run!);
+    const head = g("rev-parse", "HEAD");
+    const done = await app!.engine.approveTicket(id, t.id, { remote: "origin", branch: "main", head });
+    expect(done.status, await story(dir, t.id)).toBe("shipped");
+    expect(done.history.at(-1)!.note).toMatch(/^You approved it\. Kept on main and pushed \d+ commits? to origin\/main\./);
+    expect(execFileSync("git", ["rev-parse", "main"], { cwd: remote }).toString().trim()).toBe(head);
+  });
+
+  it("says the changes are kept when only the run's record of it can't be saved", async () => {
+    const { dir, id, gates, g } = await openMobile();
+    gates.mobile.open();
+    const t = await app!.engine.createTicket(id, ticket("Notes MOBILE-a", "mobile"));
+    await app!.engine.settle(id);
+    const save = RunStore.prototype.save;
+    RunStore.prototype.save = async () => {
+      throw new Error("The disk is full.");
+    };
+    try {
+      const done = await app!.engine.approveTicket(id, t.id, {});
+      expect(done.history.at(-1)!.note).toBe("You approved it. The changes are kept on main, but I couldn't save that to the run: The disk is full.");
+    } finally {
+      RunStore.prototype.save = save;
+    }
+    expect(g("ls-files")).toContain("mobile-a.txt");
+    expect((await getTicket(dir, t.id)).history.at(-1)!.note).not.toContain("couldn't be kept");
+  });
+
+  it("keeps an autopilot ticket approvable when the keep is refused, with the reason, and doesn't try again", async () => {
+    const { dir, id, gates, g } = await openMobile(true);
+    writeFileSync(join(dir, "README.md"), "my own work\n");
+    gates.mobile.open();
+    const reason = "Your project has changes that aren't committed yet. Commit or stash them first, so nothing of yours gets mixed in.";
+    const t = await app!.engine.createTicket(id, ticket("Notes MOBILE-a", "mobile"));
+    await app!.engine.settle(id);
+    await expectStatus(dir, t.id, "needs-approval");
+    const before = await getTicket(dir, t.id);
+    expect(before.shipWhenFree).toBe(false);
+    expect(before.history.at(-1)!.note).toBe(`QA and the project manager signed it off, but it couldn't be kept yet: ${reason} Approve it once that's sorted.`);
+    // By hand you get the same reason, and the ticket stays as it was.
+    const refused = await call(`/api/projects/${id}/tickets/${t.id}/approve`, { method: "POST", body: {} });
+    expect(refused.status).toBe(409);
+    expect(json(refused).error).toBe(reason);
+    await app!.engine.settle(id);
+    expect(await getTicket(dir, t.id)).toEqual(before);
+    g("checkout", "--", "README.md");
+    await (app!.engine as unknown as { pumpTickets(id: string): Promise<void> }).pumpTickets(id);
+    await app!.engine.settle(id);
+    expect(await getTicket(dir, t.id)).toEqual(before);
+    expect((await app!.engine.approveTicket(id, t.id, {})).status).toBe("shipped");
+  });
+
+  it("still fails a ticket whose merge clashes", async () => {
+    const { dir, id, gates, g } = await openMobile();
+    gates.mobile.open();
+    const t = await app!.engine.createTicket(id, ticket("Notes MOBILE-a", "mobile"));
+    await app!.engine.settle(id);
+    writeFileSync(join(dir, "mobile-a.txt"), "something else\n");
+    g("add", "mobile-a.txt");
+    g("commit", "-q", "-m", "Mine");
+    const done = await app!.engine.approveTicket(id, t.id, {});
+    expect(done.status).toBe("failed");
+    expect(done.history.at(-1)!.note).toMatch(/^You approved it\. It couldn't be kept: The changes clash/);
+  });
 });

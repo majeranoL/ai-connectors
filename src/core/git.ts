@@ -146,6 +146,8 @@ export async function currentBranch(cwd: string): Promise<string | null> {
 }
 
 export class KeepError extends Error {}
+/** The keep was turned back before anything changed, so it can simply be tried again later. */
+export class KeepRefused extends KeepError {}
 
 /**
  * Keep a run's changes: commit them on the run's branch, merge that branch into the branch your
@@ -172,12 +174,12 @@ export async function keepChanges(
   sharedDirs: string[] = [],
 ): Promise<{ target: string; commit: string | null; files: number }> {
   const target = await currentBranch(repoDir);
-  if (!target) throw new KeepError("Your project isn't on a branch right now, so there's nowhere to merge the changes. Check out a branch first.");
+  if (!target) throw new KeepRefused("Your project isn't on a branch right now, so there's nowhere to merge the changes. Check out a branch first.");
   // The shared memory writes to its own files after each run; those don't count as your work.
   const dirty = (await git(repoDir, ["status", "--porcelain", "--untracked-files=no"]))
     .split("\n")
     .filter((l) => l.trim() && !l.slice(3).split(" -> ").every((path) => isSharedMemoryPath(path, sharedDirs)));
-  if (dirty.length) throw new KeepError("Your project has changes that aren't committed yet. Commit or stash them first, so nothing of yours gets mixed in.");
+  if (dirty.length) throw new KeepRefused("Your project has changes that aren't committed yet. Commit or stash them first, so nothing of yours gets mixed in.");
   const who = await identity(repoDir);
   let files = 0;
   if (existsSync(worktree.path)) {
