@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { APP_PAGE } from "../src/desktop/ui.js";
 
+const MARKUP = APP_PAGE.slice(0, APP_PAGE.indexOf("<script>"));
 const SCRIPT = /<script>([\s\S]*)<\/script>/.exec(APP_PAGE)![1]!;
 
 type Json = Record<string, any>;
@@ -15,12 +16,28 @@ async function page(server: { projects: Json[]; runs?: Json[]; tickets?: Json; c
   const sent: Array<{ method: string; path: string; body: Json | undefined }> = [];
   const asked: string[] = [];
   const ticks: Array<() => void> = [];
-  const make = (id: string): El => {
+  const keys: Array<(e: Json) => void> = [];
+  /** An element's children are whatever its innerHTML says, and are new ones each time it is set. */
+  const make = (id: string, parent: El | null = null, tag = ""): El => {
+    let html = "";
     const on: Record<string, Array<(e: Json) => void>> = {};
     const attrs: Record<string, string> = {};
-    return {
-      id, innerHTML: "", textContent: "", value: "", className: "", title: "", placeholder: "", disabled: false, style: {}, dataset: {},
-      hidden: new RegExp(`id="${id}"[^>]*\\shidden`).test(APP_PAGE),
+    const el: El = {
+      id, parent,
+      get innerHTML() { return html; },
+      set innerHTML(v: string) {
+        html = v;
+        for (const [k, c] of els) {
+          if (c.parent !== el) continue;
+          els.delete(k);
+          if (document.activeElement === c) document.activeElement = document.body;
+        }
+      },
+      contains: (c: El | null) => { for (; c; c = c.parent) if (c === el) return true; return false; },
+      click: () => { for (let up: El | null = el; up; up = up.parent) up.fire("click", { target: el }); },
+      blur: () => { if (document.activeElement === el) document.activeElement = document.body; },
+      textContent: "", value: "", className: "", title: "", placeholder: "", disabled: false, style: {}, dataset: {},
+      hidden: new RegExp(`id="${id}"[^>]*\\shidden`).test(tag || MARKUP),
       classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
       addEventListener: (type: string, f: (e: Json) => void) => void (on[type] ??= []).push(f),
       fire: (type: string, e: Json) => (on[type] ?? []).forEach((f) => f(e)),
@@ -28,17 +45,34 @@ async function page(server: { projects: Json[]; runs?: Json[]; tickets?: Json; c
       setAttribute: (k: string, v: string) => void (attrs[k] = v),
       hasAttribute: (k: string) => k in attrs,
       removeAttribute: (k: string) => void delete attrs[k],
-      querySelector: () => null, querySelectorAll: () => [], closest: () => null, insertAdjacentHTML() {}, scrollIntoView() {}, focus() {}, appendChild() {},
+      querySelector: () => null, querySelectorAll: () => [], closest: () => null, insertAdjacentHTML() {}, scrollIntoView() {}, focus: () => { document.activeElement = el; }, appendChild() {},
       contentWindow: { postMessage() {}, focus() {} },
     };
+    for (const m of tag.matchAll(/ (data-[a-z]+)="([^"]*)"/g)) attrs[m[1]!] = m[2]!;
+    if (tag.startsWith("<button")) el.closest = (sel: string) => (/button/.test(sel) ? el : null);
+    return el;
+  };
+  const byId = (id: string): El | null => {
+    const known = els.get(id);
+    if (known) return known;
+    const tag = new RegExp(`<[a-z]+[^<>]* ?id="${id}"[^>]*>`);
+    let el = MARKUP.includes(`id="${id}"`) ? make(id) : null;
+    for (const parent of el ? [] : els.values()) {
+      const m = tag.exec(parent.innerHTML);
+      if (m) el = make(id, parent, m[0]);
+      if (m) break;
+    }
+    if (el) els.set(id, el);
+    return el;
   };
   const $ = (id: string): El => {
-    if (!els.has(id)) els.set(id, make(id));
-    return els.get(id)!;
+    const el = byId(id);
+    if (!el) throw new Error(`There is no #${id} in the page.`);
+    return el;
   };
-  const byId = (id: string) => (APP_PAGE.includes(`id="${id}"`) || els.has(id) ? (id === "tkship" ? null : $(id)) : null);
   const store: Record<string, string> = { "aic.firstrun": "done", "aic.project": server.projects[0]!.id };
-  const document = { getElementById: byId, querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, createElement: () => make("new"), body: make("body"), title: "", hidden: false, hasFocus: () => true, activeElement: null };
+  const document: Json = { getElementById: byId, querySelector: () => null, querySelectorAll: () => [], addEventListener: (type: string, f: (e: Json) => void) => void (type === "keydown" && keys.push(f)), createElement: () => make("new"), title: "", hidden: false, hasFocus: () => true, activeElement: null };
+  document.body = make("body");
   const window: Json = { addEventListener() {}, focus() {} };
   const fetch = async (path: string, init: { method: string; body?: string }) => {
     if (init.method !== "GET") sent.push({ method: init.method, path, body: init.body ? JSON.parse(init.body) : undefined });
@@ -50,7 +84,7 @@ async function page(server: { projects: Json[]; runs?: Json[]; tickets?: Json; c
       : {};
     return { ok: true, status: 200, json: async () => structuredClone(answer) };
   };
-  const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)); };
+  const settle = async () => { for (let i = 0; i < 12; i++) await new Promise((r) => setTimeout(r, 0)); };
   const names = ["window", "document", "localStorage", "location", "fetch", "MutationObserver", "setInterval", "setTimeout", "clearTimeout", "confirm", "navigator"];
   new Function(...names, SCRIPT)(
     window, document,
@@ -68,15 +102,16 @@ async function page(server: { projects: Json[]; runs?: Json[]; tickets?: Json; c
   const press = async (box: string, attrs: Record<string, string>) => {
     const b = make("button");
     for (const [k, v] of Object.entries(attrs)) b.setAttribute(k, v);
-    b.closest = (sel: string) => (/button/.test(sel) ? b : null);
+    b.closest = (sel: string) => (/button/.test(sel) && Object.keys(attrs).some((k) => sel.includes(`[${k}]`)) ? b : null);
     $(box).fire("click", { target: b });
     await settle();
   };
-  return { $, document, sent, asked, press, tick: async () => { ticks.forEach((f) => f()); await settle(); }, settle };
+  const ctrlEnter = async () => { keys.forEach((f) => f({ key: "Enter", ctrlKey: true, preventDefault() {} })); await settle(); };
+  return { $, byId, ctrlEnter, document, sent, asked, press, tick: async () => { ticks.forEach((f) => f()); await settle(); }, settle };
 }
 
-const office = (id: string, name: string, more: Json = {}) => ({ id, name, running: null, stopping: false, error: null, ...more });
-const project = (more: Json = {}): Json => ({ id: "p1", name: "Shop", path: "C:/shop", exists: true, setUp: true, noAgents: false, isApp: false, running: null, stopping: false, error: null, waiting: null, tickets: null, offices: [], ...more });
+const office = (id: string, name: string, more: Json = {}) => ({ id, name, running: null, stopping: false, error: null, waiting: null, ...more });
+const project = (more: Json = {}): Json => ({ id: "p1", name: "Shop", path: "C:/shop", exists: true, setUp: true, noAgents: false, isApp: false, running: null, stopping: false, error: null, waiting: null, tickets: null, offices: [], unlisted: null, ...more });
 const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
 
 describe("the app page with offices", () => {
@@ -123,10 +158,10 @@ describe("the app page with offices", () => {
   it("shows Keep for a dev run while social works, or after it finished", async () => {
     for (const s of [social, { ...social, status: "done" }]) {
       const running = s.status === "running" ? "r2" : null;
-      const p = await page({ projects: [project({ waiting, offices: [office("dev", "Development"), office("social", "Social media", { running })] })], runs: [s, dev] });
+      const p = await page({ projects: [project({ waiting, offices: [office("dev", "Development", { waiting }), office("social", "Social media", { running })] })], runs: [s, dev] });
       expect(p.$("review").hidden).toBe(false);
       expect(p.$("review").innerHTML).toContain('id="keepchanges" class="primary" type="button" data-run="r1"');
-      expect(words(p.$("projects").innerHTML)).toContain("Needs you: keep the changes");
+      expect(words(p.$("projects").innerHTML)).toContain("Development needs you: keep the changes");
     }
   });
 
@@ -153,19 +188,132 @@ describe("the app page with offices", () => {
   });
 });
 
+describe("several offices waiting on you", () => {
+  const plan = { id: "s1", office: "social", status: "paused", branch: null, changes: null, plans: null, approval: { plan: "1. Post" }, ticket: null };
+  const ready = { id: "d1", office: "dev", status: "done", branch: "ai/d1", changes: null, plans: null, approval: null, ticket: null };
+  const planWaits = { kind: "plan", text: "The plan is ready." };
+  const keepWaits = { kind: "keep", text: "The changes are ready." };
+  const offices = (dev: Json, social: Json = {}) => [office("dev", "Development", dev), office("social", "Social media", social)];
+
+  it("shows a social plan, and lets you approve it, while the main office works", async () => {
+    const p = await page({ projects: [project({ running: "d2", offices: offices({ running: "d2" }, { waiting: planWaits }) })], runs: [{ ...ready, id: "d2", status: "running" }, plan] });
+    expect(words(p.$("offices").innerHTML)).toBe("Development is building Stop Social media needs you: approve the plan Show");
+    expect(words(p.$("projects").innerHTML)).toContain("Development is building Social media needs you: approve the plan");
+    expect(p.document.title).toBe("(1) ai-connectors");
+    expect(p.$("planok").getAttribute("data-run")).toBe("s1");
+    p.$("planok").click();
+    await p.settle();
+    expect(p.sent[0]).toEqual({ method: "POST", path: "/api/projects/p1/approve", body: { run: "s1", feedback: null } });
+  });
+
+  it("counts each waiting office, and sends a notice that names it", async () => {
+    const projects = [project({ offices: offices({}) })];
+    const p = await page({ projects });
+    const notes: string[] = [];
+    const g = globalThis as Json;
+    const had = g.Notification;
+    g.Notification = class { static permission = "granted"; constructor(title: string) { notes.push(title); } };
+    try {
+      p.document.hidden = true;
+      Object.assign(projects[0]!, { waiting: keepWaits, offices: offices({ waiting: keepWaits }, { waiting: planWaits }) });
+      await p.tick();
+      expect(notes).toEqual(["Shop: Development needs you", "Shop: Social media needs you"]);
+      expect(p.document.title).toBe("(2) ai-connectors");
+    } finally {
+      g.Notification = had;
+    }
+  });
+
+  it("keeps a second development office's changes back while the main office works", async () => {
+    const p = await page({ projects: [project({ running: "d2", offices: [office("dev", "Development", { running: "d2" }), office("mobile", "Mobile")] })], runs: [{ ...ready, id: "d2", status: "running" }, { ...ready, id: "m1", office: "mobile" }] });
+    expect(p.$("review").hidden).toBe(true);
+  });
+
+  it.each(["the main office starts", "a dev run finishes with changes to keep"])("keeps a half-typed answer when %s, and Ctrl+Enter sends it", async (what) => {
+    const server = { projects: [project({ offices: offices({}, { waiting: planWaits }) })], runs: [plan] as Json[] };
+    const p = await page(server);
+    p.$("planfix").value = "Add a picture";
+    p.$("planfix").focus();
+    const starts = what === "the main office starts";
+    server.projects = [project({ running: starts ? "d1" : null, waiting: starts ? null : keepWaits, offices: offices(starts ? { running: "d1" } : { waiting: keepWaits }, { waiting: planWaits }) })];
+    server.runs = [{ ...ready, status: starts ? "running" : "done" }, plan];
+    await p.tick();
+    expect(p.$("planfix").value).toBe("Add a picture");
+    await p.ctrlEnter();
+    expect(p.sent).toEqual([{ method: "POST", path: "/api/projects/p1/approve", body: { run: "s1", feedback: "Add a picture" } }]);
+  });
+
+  it("shows another office's card when you press its line, and keeps what you typed for later", async () => {
+    const p = await page({ projects: [project({ waiting: keepWaits, offices: offices({ waiting: keepWaits }, { waiting: planWaits }) })], runs: [plan, ready] });
+    expect(p.$("keepchanges").getAttribute("data-run")).toBe("d1");
+    await p.press("offices", { "data-showoffice": "social" });
+    p.$("planfix").value = "Add a picture";
+    await p.tick();
+    expect(p.$("planfix").value).toBe("Add a picture");
+    await p.press("offices", { "data-showoffice": "dev" });
+    expect(p.byId("planfix")).toBeNull();
+    await p.press("offices", { "data-showoffice": "social" });
+    expect(p.$("planfix").value).toBe("Add a picture");
+  });
+
+  it.each([true, false])("never keeps changes with Ctrl+Enter once the card you typed in is gone (offices: %s)", async (withOffices) => {
+    const server = { projects: [project({ offices: withOffices ? offices({}) : [] })], runs: [{ ...plan, id: "d0", office: "dev" }] as Json[] };
+    const p = await page(server);
+    p.$("planfix").value = "Use tabs";
+    p.$("planfix").focus();
+    // The same office has a newer run, so its card is the one to show.
+    server.runs = [ready, ...server.runs];
+    await p.tick();
+    expect(p.$("keepchanges").getAttribute("data-run")).toBe("d1");
+    // Keeping asks first, so being asked is what a press of the Keep button looks like.
+    await p.ctrlEnter();
+    expect(p.asked).toEqual([]);
+    // Also when the card itself, not a field in it, had the focus.
+    p.$("review").focus();
+    await p.ctrlEnter();
+    expect(p.asked).toEqual(["Merge these changes into main?"]);
+    server.runs = [{ ...ready, id: "d3" }, ...server.runs];
+    await p.tick();
+    await p.ctrlEnter();
+    expect(p.asked).toHaveLength(1);
+    expect(p.sent).toEqual([]);
+  });
+
+  const stopped = { ...plan, approval: null };
+  it.each<[string, Json[], Json, string]>([
+    ["dev stopped, then a social ticket finished", [{ ...ready, id: "s2", office: "social", branch: null, ticket: "T-1" }, { ...stopped, id: "d0", office: "dev" }], {}, "d0"],
+    ["social stopped, then a dev run was kept", [{ ...ready, changes: { kept: true } }, stopped], {}, "s1"],
+    ["social stopped while main works", [{ ...ready, status: "running" }, stopped], { running: "d1" }, "s1"],
+  ])("offers to pick up the stopped run: %s", async (_, runs, dev, run) => {
+    const p = await page({ projects: [project({ running: dev.running ?? null, offices: offices(dev) })], runs });
+    expect(p.$("resume").hidden).toBe(false);
+    p.$("resume").fire("click", {});
+    await p.settle();
+    expect(p.sent[0]).toEqual({ method: "POST", path: "/api/projects/p1/resume", body: { run } });
+  });
+
+  it("shows the general Stop for work in an office that is no longer listed", async () => {
+    const p = await page({ projects: [project({ offices: offices({ running: "d1" }), unlisted: { id: "old", stopping: false } })] });
+    expect(p.$("stop").hidden).toBe(false);
+    p.$("stop").fire("click", {});
+    await p.settle();
+    expect(p.sent[0]).toEqual({ method: "POST", path: "/api/projects/p1/stop", body: { office: "old" } });
+  });
+});
+
 describe("the tickets page", () => {
   const ticket = (more: Json = {}): Json => ({ id: "T-1", title: "Notes", type: "feature", description: "d", acceptance: ["a"], area: "", priority: "normal", status: "needs-approval", run: "r1", questions: [], asked: [], answers: [], history: [{ at: "2026-12-20T00:00:00Z", status: "needs-approval", note: "Signed off." }], shipsItself: false, kept: null, ...more });
   const labels = { "needs-approval": "Needs your approval", failed: "Failed" };
-  async function open(t: Json) {
-    const p = await page({ projects: [project()], tickets: { tickets: [t], labels, autoShip: true } });
+  async function open(t: Json, checkoutBusy: boolean) {
+    const p = await page({ projects: [project()], tickets: { tickets: [t], labels, autoShip: true, checkoutBusy } });
     p.$("nav").fire("click", { target: { closest: () => ({ getAttribute: () => "tickets" }), getAttribute: () => "tickets" } });
     return p;
   }
   /** The tickets page is loaded by any ticket action that asks first and is turned down. */
-  async function painted(t: Json, act?: string) {
-    const p = await open(t);
+  async function painted(t: Json, checkoutBusy = false) {
+    const p = await open(t, checkoutBusy);
     await p.press("tklist", { "data-act": "cancelship", "data-id": "T-1" });
-    return { p, html: p.$("tklist").innerHTML, act };
+    return { p, html: p.$("tklist").innerHTML };
   }
 
   it("says a waiting autopilot ticket ships on its own, and still lets you approve it", async () => {
@@ -200,6 +348,11 @@ describe("the tickets page", () => {
     const two = await painted(ticket({ status: "failed" }));
     await two.p.press("tklist", { "data-act": "close", "data-id": "T-1" });
     expect(two.p.asked).toEqual(["Close T-1? Any changes it made are thrown away."]);
+    for (const [t, busy] of [[ticket(), true], [ticket({ shipsItself: true }), false]] as const) {
+      const three = await painted(t, busy);
+      await three.p.press("tklist", { "data-act": "close", "data-id": "T-1" });
+      expect(three.p.asked).toEqual(["Close T-1? Your checkout is in use, so its changes may stay on their branch."]);
+    }
   });
 
   it("doesn't send a notice for a ticket that ships on its own", async () => {

@@ -1126,8 +1126,8 @@ describe("the project list shows every office's work", () => {
     await gates.social.waiting;
     const p = await listed(id);
     expect(p.offices).toEqual([
-      { id: "dev", name: "Development", running: null, stopping: false, error: null },
-      { id: "social", name: "Social media", running: social, stopping: false, error: null },
+      { id: "dev", name: "Development", running: null, stopping: false, error: null, waiting: expect.objectContaining({ kind: "keep" }) },
+      { id: "social", name: "Social media", running: social, stopping: false, error: null, waiting: null },
     ]);
     expect([p.running, p.stopping, p.error]).toEqual([null, false, null]);
     expect(p.waiting).toMatchObject({ kind: "keep" });
@@ -1157,6 +1157,66 @@ describe("the project list shows every office's work", () => {
     gates.dev.open();
     gates.social.open();
     await app!.engine.settle(id);
+  });
+
+  it("shows a social plan that waits while the main office works, reading the runs once", async () => {
+    const { dir, id, gates } = await open(true);
+    gates.social.open();
+    const social = json(await run(id, "social")).run as string;
+    await app!.engine.settle(id);
+    const state = await load(dir, social);
+    await new RunStore(dir).save({ ...state, status: "paused", approval: { plan: "1. Post", summary: "Post" } } as unknown as RunState);
+    await run(id, "dev");
+    await gates.dev.waiting;
+    const list = RunStore.prototype.list;
+    let reads = 0;
+    RunStore.prototype.list = function () {
+      reads++;
+      return list.call(this);
+    };
+    try {
+      const p = await listed(id);
+      expect(p.waiting).toBeNull();
+      expect(p.offices.map((o: { waiting: { kind: string } | null }) => o.waiting?.kind ?? null)).toEqual([null, "plan"]);
+      expect(reads).toBe(1);
+    } finally {
+      RunStore.prototype.list = list;
+    }
+    gates.dev.open();
+    await app!.engine.settle(id);
+  });
+
+  it("only offers another office's changes to keep while the checkout is free", async () => {
+    const { dir, id, gates } = await openMobile();
+    gates.mobile.open();
+    const t = await app!.engine.createTicket(id, ticket("Notes MOBILE-a", "mobile"));
+    await app!.engine.settle(id);
+    // As a run of yours, not a ticket's.
+    await new TicketStore(dir).move(t.id, "closed", "Closed.", { run: null });
+    const waits = async () => (await listed(id)).offices.map((o: { waiting: { kind: string } | null }) => o.waiting?.kind ?? null);
+    expect(await waits()).toEqual([null, null, "keep", null]);
+    await run(id, "dev");
+    await gates.dev.waiting;
+    expect(await waits()).toEqual([null, null, null, null]);
+    expect((await app!.engine.tickets(id)).checkoutBusy).toBe(true);
+    gates.dev.open();
+    await app!.engine.settle(id);
+    expect((await app!.engine.tickets(id)).checkoutBusy).toBe(false);
+  });
+
+  it("says which office works that isn't listed any more", async () => {
+    const { dir, id, gates } = await open(true);
+    await run(id, "social");
+    await gates.social.waiting;
+    expect((await listed(id)).unlisted).toBeNull();
+    const recipe = await loadRecipe(dir);
+    recipe.offices = recipe.offices.map((o) => (o.id === "social" ? { ...o, id: "news" } : o));
+    for (const m of recipe.team!.members) if (m.office === "social") m.office = "news";
+    writeFileSync(join(dir, RECIPE_FILE), recipeToYaml(recipe));
+    expect((await listed(id)).unlisted).toEqual({ id: "social", stopping: false });
+    expect((await call(`/api/projects/${id}/stop`, { method: "POST", body: { office: "social" } })).status).toBe(200);
+    await app!.engine.settle(id);
+    expect((await listed(id)).unlisted).toBeNull();
   });
 
   it("lists no offices for a project without them", async () => {

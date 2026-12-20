@@ -255,6 +255,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   .vaultbar button { padding: 4px 10px; font-size: 12.5px; }
   .vaultbar a { color: var(--accent); }
   .review { border: 1px solid var(--accent); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; max-height: 55vh; overflow: auto; background: var(--panel2); }
+  #review:focus { outline: none; }
   .review h3 { margin: 0 0 4px; font-size: 15px; }
   .review .help { color: var(--muted); margin: 0 0 8px; }
   .review textarea { width: 100%; min-height: 56px; margin-top: 8px; box-sizing: border-box; }
@@ -364,7 +365,7 @@ export const APP_PAGE = String.raw`<!doctype html>
         <div id="messages" aria-live="polite"></div>
         <div id="needs" class="needs" hidden aria-label="Waiting on you">
           <div id="plans" class="plans" hidden></div>
-          <div id="review" class="review" hidden></div>
+          <div id="review" class="review" tabindex="-1" hidden></div>
           <div id="pushcard" class="review" hidden></div>
           <div id="deploycard" class="review" hidden></div>
         </div>
@@ -644,6 +645,12 @@ export const APP_PAGE = String.raw`<!doctype html>
   // ---- telling you when something waits: the window title, the sidebar, and a notice when you're away ----
   var WAIT_WORD = { plan: "approve the plan", pick: "pick a plan", keep: "keep the changes" };
   var seenWaits = null;
+  // What waits on you in a project: one for each office that does, or the project's own.
+  function waitsOf(p) {
+    var by = p.offices.filter(function (o) { return o.waiting; }).map(function (o) { return { office: o, kind: o.waiting.kind, text: o.waiting.text }; });
+    return by.length ? by : p.waiting && !p.running ? [{ office: null, kind: p.waiting.kind, text: p.waiting.text }] : [];
+  }
+  function needsYou(w) { return (w.office ? w.office.name + " needs you: " : "Needs you: ") + (WAIT_WORD[w.kind] || "a look"); }
   // Ticket news worth a notice: it waits on you, or it went out, or it failed.
   var TICKET_NEWS = { "needs-info": "needs you", "needs-approval": "needs your approval", shipped: "shipped", deployed: "deployed", failed: "failed" };
   function noticeWaits(list) {
@@ -656,11 +663,12 @@ export const APP_PAGE = String.raw`<!doctype html>
         if (seenWaits && !seenWaits[tk]) fresh.push({ p: p, title: p.name + ": " + t.id + " " + TICKET_NEWS[t.status], body: t.title + ". " + t.note, view: "tickets" });
       }
       if (p.tickets && p.tickets.waiting) n += p.tickets.waiting;
-      if (!p.waiting || p.running) return;
-      n++;
-      var k = p.id + ":" + p.waiting.kind + ":" + p.waiting.text;
-      keys[k] = true;
-      if (seenWaits && !seenWaits[k]) fresh.push({ p: p, title: p.name + " needs you", body: p.waiting.text, view: "office" });
+      waitsOf(p).forEach(function (w) {
+        n++;
+        var k = p.id + ":" + (w.office ? w.office.id + ":" : "") + w.kind + ":" + w.text;
+        keys[k] = true;
+        if (seenWaits && !seenWaits[k]) fresh.push({ p: p, title: p.name + (w.office ? ": " + w.office.name : "") + " needs you", body: w.text, view: "office", office: w.office ? w.office.id : null });
+      });
     });
     seenWaits = keys;
     document.title = (n ? "(" + n + ") " : "") + "ai-connectors";
@@ -672,8 +680,8 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
     fresh.forEach(function (f) {
       try {
-        var note = new Notification(f.title, { body: f.body, tag: "aic-" + f.p.id + "-" + f.view });
-        note.onclick = function () { window.focus(); if (current !== f.p.id) select(f.p.id); show(f.view); note.close(); };
+        var note = new Notification(f.title, { body: f.body, tag: "aic-" + f.p.id + "-" + f.view + (f.office ? "-" + f.office : "") });
+        note.onclick = function () { window.focus(); if (current !== f.p.id) select(f.p.id); wantOffice = f.office || null; show(f.view); note.close(); };
       } catch (e) {}
     });
   }
@@ -687,12 +695,12 @@ export const APP_PAGE = String.raw`<!doctype html>
   function officeDoes(p, o) { return o.name + (o === p.offices[0] ? " is building" : " is working"); }
   function renderProjects() {
     $("projects").innerHTML = projects.map(function (p) {
-      var listed = p.offices || [];
+      var listed = p.offices, asks = waitsOf(p);
       var work = listed.filter(function (o) { return o.running; }).map(function (o) { return '<span class="tag">' + esc(officeDoes(p, o)) + "</span>"; }).join("");
       var broke = listed.filter(function (o) { return !o.running && o.error; }).map(function (o) { return '<span class="tag bad" title="' + esc(o.error) + '">' + esc(o.name) + " failed</span>"; }).join("");
       var tag = p.running && !listed.length ? '<span class="tag">Working on a task</span>' : !p.exists ? '<span class="tag bad">Folder is missing</span>' :
         p.isApp ? '<span class="tag warn">ai-connectors\' own code</span>' : !p.setUp ? '<span class="tag warn">Not set up yet</span>' :
-        p.waiting ? '<span class="tag ask" title="' + esc(p.waiting.text) + '">Needs you: ' + esc(WAIT_WORD[p.waiting.kind] || "a look") + "</span>" :
+        asks.length ? asks.map(function (w) { return '<span class="tag ask" title="' + esc(w.text) + '">' + esc(needsYou(w)) + "</span>"; }).join("") :
         p.tickets && p.tickets.waiting ? '<span class="tag ask">Needs you: ' + p.tickets.waiting + " ticket" + (p.tickets.waiting === 1 ? "" : "s") + "</span>" : "";
       return '<li data-id="' + esc(p.id) + '" class="' + (p.id === current ? "on" : "") + '" title="' + esc(p.path) + '"><span>' + esc(p.name) + '</span><span class="path">' + esc(p.path) + "</span>" + work + tag + broke + "</li>";
     }).join("");
@@ -990,11 +998,15 @@ export const APP_PAGE = String.raw`<!doctype html>
   }
   $("composer").addEventListener("submit", function (e) { e.preventDefault(); send(); });
   var shownOffices = "";
-  // With offices, each busy one has its own line and Stop, and a failed one says why.
+  function officeBusy(o) { return !!o.running || (!!pending && pendingOffice === o.id); }
+  // With offices, each busy one has its own line and Stop. One that waits on you can be shown, and a failed one says why.
   function showOffices(p) {
     var html = ((p && p.offices) || []).map(function (o) {
       var chatting = !!pending && pendingOffice === o.id;
-      if (!o.running && !chatting) return o.error ? '<div class="oline bad"><span>' + esc(o.name) + " failed: " + esc(o.error) + "</span></div>" : "";
+      if (!officeBusy(o)) {
+        return (o.waiting ? '<div class="oline"><span>' + esc(needsYou({ office: o, kind: o.waiting.kind })) + '</span><button type="button" data-showoffice="' + esc(o.id) + '">Show</button></div>' : "") +
+          (o.error ? '<div class="oline bad"><span>' + esc(o.name) + " failed: " + esc(o.error) + "</span></div>" : "");
+      }
       var stopping = o.stopping || (chatting && pending.stopping);
       return '<div class="oline"><span>' + esc(officeDoes(p, o)) + '</span><button type="button" class="stop" data-stopoffice="' + esc(o.id) + '"' + (stopping ? " disabled>Stopping..." : ">Stop") + "</button></div>";
     }).join("");
@@ -1005,8 +1017,10 @@ export const APP_PAGE = String.raw`<!doctype html>
   function showStop() {
     var p = proj(), busy = !!pending || !!(p && p.running);
     showOffices(p);
-    $("stop").hidden = !busy || !!(p && p.offices && p.offices.length);
-    $("stop").disabled = !!(p && p.stopping) || !!(pending && pending.stopping);
+    var listed = !!(p && p.offices.length), gone = p && p.unlisted;
+    // With offices, this Stop is only for work in an office that was removed since.
+    $("stop").hidden = listed ? !gone : !busy;
+    $("stop").disabled = listed ? !!(gone && gone.stopping) : !!(p && p.stopping) || !!(pending && pending.stopping);
     $("stop").textContent = $("stop").disabled ? "Stopping..." : "Stop";
   }
   function stopWork(b, office) {
@@ -1016,10 +1030,12 @@ export const APP_PAGE = String.raw`<!doctype html>
       return loadProjects().then(function () { return loadChat(conv ? conv.id : null); });
     }).catch(function (err) { say("chatmsg", err.message); shownOffices = null; showStop(); });
   }
-  $("stop").addEventListener("click", function () { stopWork($("stop"), null); });
+  $("stop").addEventListener("click", function () { var p = proj(); stopWork($("stop"), p && p.unlisted ? p.unlisted.id : null); });
   $("offices").addEventListener("click", function (e) {
     var b = e.target.closest("button[data-stopoffice]");
-    if (b) stopWork(b, b.getAttribute("data-stopoffice"));
+    if (b) return stopWork(b, b.getAttribute("data-stopoffice"));
+    b = e.target.closest("button[data-showoffice]");
+    if (b) { wantOffice = b.getAttribute("data-showoffice"); refreshRuns(); }
   });
   var resumeRun = null;
   $("resume").addEventListener("click", function () {
@@ -1031,34 +1047,46 @@ export const APP_PAGE = String.raw`<!doctype html>
       say("chatmsg", d.lines.join("\n"), true); settings = null; return loadProjects();
     }).catch(function (err) { say("chatmsg", err.message); });
   });
+  var cardRun = null, wantOffice = null;
   function waitsHere(r) { return !r.ticket && (r.status === "paused" ? !!r.approval || !!(r.plans && r.plans.length) : r.status === "done" && !!r.branch && !r.changes); }
-  // The run the cards are about: the last one. With offices, the last one of an office that isn't working;
-  // one that waits on you goes first, and the main office before the others.
+  function canResume(r) { return !r.ticket && r.status !== "done" && r.status !== "running"; }
+  // The run the cards are about: the last one. With offices, it is one of the last runs of the offices that
+  // aren't working: the one you asked for, the one already shown while it still waits on you, another that
+  // waits on you (the main office first), or one to pick up. Changes to keep wait for the main office.
   function runToShow(runs, p) {
-    if (!p || !p.offices || !p.offices.length) return runs[0];
-    var main = p.offices[0].id, seen = {}, last = [];
+    if (!p || !p.offices.length) return runs[0];
+    var main = p.offices[0].id, mainBusy = officeBusy(p.offices[0]), seen = {}, last = [];
     runs.forEach(function (r) {
       var id = r.office || main;
       if (seen[id]) return;
       seen[id] = true;
-      if (p.offices.some(function (o) { return o.id === id && o.running; })) return;
+      if (p.offices.some(function (o) { return o.id === id && officeBusy(o); }) || (p.unlisted && p.unlisted.id === id)) return;
       if (id === main) last.unshift(r); else last.push(r);
     });
-    return last.filter(waitsHere)[0] || runs.filter(function (r) { return last.indexOf(r) >= 0; })[0];
+    var asks = last.filter(function (r) { return waitsHere(r) && (r.status === "paused" || !mainBusy); });
+    var pick = asks.filter(function (r) { return (r.office || main) === wantOffice; })[0] || asks.filter(function (r) { return r.id === cardRun; })[0] || asks[0];
+    if (pick) { cardRun = pick.id; return pick; }
+    var rest = runs.filter(function (r) { return last.indexOf(r) >= 0; });
+    return rest.filter(canResume)[0] || rest[0];
   }
   function refreshRuns() {
     if (!current) return;
-    api("GET", "/p/" + current + "/office/api/runs").then(function (runs) {
-      var p = proj(), last = runToShow(runs, p);
-      resumeRun = last && p && p.offices && p.offices.length ? last.id : null;
+    var id = current;
+    api("GET", "/p/" + id + "/office/api/runs").then(function (runs) {
+      if (id !== current) return;
+      var p = proj(), last = runToShow(runs, p), listed = !!(p && p.offices.length), asked = wantOffice;
+      wantOffice = null;
+      resumeRun = last && listed ? last.id : null;
       // A ticket's run is answered on the Tickets page, not with the chat's plan or Keep card.
-      var idle = !(p && p.running) && !(last && last.ticket);
+      // With offices, runToShow only picks a run whose own office is free.
+      var idle = (listed || !(p && p.running)) && !(last && last.ticket);
       var waiting = last && last.status === "paused" && last.plans && last.plans.length && idle ? last : null;
       var approving = last && last.status === "paused" && last.approval && idle ? last : null;
-      var ready = last && last.status === "done" && last.branch && !last.changes && idle ? last : null;
+      var ready = last && last.status === "done" && last.branch && !last.changes && idle && !(listed && officeBusy(p.offices[0])) ? last : null;
       $("resume").hidden = !!waiting || !!approving || !last || last.status === "done" || last.status === "running" || !idle || !!last.ticket;
       renderPlans(waiting);
       renderReview(approving, ready);
+      if (asked) syncNeeds($(waiting ? "plans" : "review"));
       ["fl-1", "fl-2", "fl-3", "fl-4"].forEach(function (k, i) { $(k).classList.toggle("on", i === (approving ? 1 : ready ? 2 : !$("pushcard").hidden ? 3 : 0)); });
       paintVault();
     }).catch(function () {});
@@ -1083,10 +1111,11 @@ export const APP_PAGE = String.raw`<!doctype html>
     var card = e.target.closest(".folded");
     if (card && card.parentNode === $("needs")) { e.stopPropagation(); syncNeeds(card); }
   }, true);
-  // Ctrl+Enter approves the plan you're reading (or sends your changes to it), or keeps the changes.
+  // Ctrl+Enter approves the plan you're reading (or sends your changes to it), or keeps the changes. Only
+  // from inside the card (a click on it is enough), as the card may have changed since you last looked.
   document.addEventListener("keydown", function (e) {
     if (e.key !== "Enter" || !(e.ctrlKey || e.metaKey) || e.isComposing) return;
-    if (document.activeElement === $("message") || $("review").hidden || $("review").classList.contains("folded")) return;
+    if (!$("review").contains(document.activeElement) || $("review").hidden || $("review").classList.contains("folded")) return;
     var b = $("planok") ? ($("planfix").value.trim() ? $("planchange") : $("planok")) : $("kpgo") || $("keepchanges");
     if (b && !b.disabled) { e.preventDefault(); b.click(); }
   });
@@ -1115,12 +1144,15 @@ export const APP_PAGE = String.raw`<!doctype html>
     }).catch(function (err) { say("chatmsg", err.message); });
   });
   // ---- the main flow: a plan to approve, then changes to keep or throw away ----
-  var shownReview = "";
+  var shownReview = "", drafts = {};
   function renderReview(approving, ready) {
     var key = approving ? "plan:" + approving.id : ready ? "changes:" + ready.id : "";
     if (key === shownReview) return;
-    shownReview = key;
     var box = $("review");
+    // What you typed about a plan is there again when its card comes back.
+    if (shownReview.indexOf("plan:") === 0 && $("planfix")) drafts[shownReview] = $("planfix").value;
+    shownReview = key;
+    if (document.activeElement === box) box.blur();
     box.hidden = !key;
     if (!key) { box.innerHTML = ""; return; }
     if (approving) {
@@ -1131,6 +1163,7 @@ export const APP_PAGE = String.raw`<!doctype html>
         '<div class="row"><button id="planok" class="primary" type="button" data-run="' + esc(approving.id) + '" title="Ctrl+Enter">Approve and make the changes</button>' +
         '<button id="planchange" type="button" data-run="' + esc(approving.id) + '">Change the plan</button><span class="keyhint">Ctrl+Enter approves, or sends what you typed</span></div>' +
         '<div id="reviewmsg" class="msg"></div>';
+      $("planfix").value = drafts[key] || "";
       return;
     }
     box.innerHTML = "<h3>The changes are ready</h3>" +
@@ -1206,7 +1239,8 @@ export const APP_PAGE = String.raw`<!doctype html>
       if (b.id === "planchange" && !fix) { say("reviewmsg", "Type what should change in the plan first."); $("planfix").focus(); return; }
       b.disabled = true;
       api("POST", "/api/projects/" + current + "/approve", { run: run, feedback: b.id === "planchange" ? fix : null }).then(function (r) {
-        shownReview = ""; $("review").hidden = true;
+        delete drafts["plan:" + run];
+        if (shownReview === "plan:" + run) { shownReview = ""; $("review").hidden = true; }
         say("chatmsg", b.id === "planok" ? "Approved. The team is making the changes on their own branch." : "Sent back. The planner is redoing the plan with your changes.", true);
         return loadProjects().then(function () { if (r.conversation) loadChat(r.conversation); });
       }).catch(function (err) { b.disabled = false; say("reviewmsg", err.message); });
@@ -1480,7 +1514,8 @@ export const APP_PAGE = String.raw`<!doctype html>
       if (box.getAttribute("data-remote")) { body.remote = box.getAttribute("data-remote"); body.branch = box.getAttribute("data-branch"); body.head = box.getAttribute("data-head"); }
       if (box.getAttribute("data-command") && $("tkdeploy") && $("tkdeploy").checked) body.deploy = box.getAttribute("data-command");
     }
-    if (act === "close" && !confirm("Close " + id + "? " + (kept ? tkKept(tk) + " and stay there." : "Any changes it made are thrown away."))) return;
+    if (act === "close" && !confirm("Close " + id + "? " + (kept ? tkKept(tk) + " and stay there." :
+      tk && tk.run && (tk.shipsItself || tkData.checkoutBusy) ? "Your checkout is in use, so its changes may stay on their branch." : "Any changes it made are thrown away."))) return;
     b.disabled = true;
     tkSay(id, act !== "approve" ? "" : kept ? "Finishing the ticket..." : "Keeping, pushing and deploying...", true);
     tkPost(id, act, body).then(function () { var sb = $("tkship"); if (sb && act === "approve" && !kept) sb.removeAttribute("id"); tkSeen = ""; paintTickets(); })

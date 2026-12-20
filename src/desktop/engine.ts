@@ -122,6 +122,8 @@ export interface OfficeGlance {
   stopping: boolean;
   /** Why its last run failed. Gone once the office works again. */
   error: string | null;
+  /** What its newest run waits on you for, when you can answer it now. */
+  waiting: Waiting | null;
 }
 
 /** Events worth a line in the chat while it works. */
@@ -515,7 +517,7 @@ export class AppEngine {
 
   async projects(): Promise<
     Array<
-      Project & { exists: boolean; setUp: boolean; noAgents: boolean; isApp: boolean; running: string | null; stopping: boolean; error: string | null; waiting: Waiting | null; tickets: TicketGlance | null; offices: OfficeGlance[] }
+      Project & { exists: boolean; setUp: boolean; noAgents: boolean; isApp: boolean; running: string | null; stopping: boolean; error: string | null; waiting: Waiting | null; tickets: TicketGlance | null; offices: OfficeGlance[]; unlisted: { id: string; stopping: boolean } | null }
     >
   > {
     return Promise.all(
@@ -526,11 +528,14 @@ export class AppEngine {
         const recipe = setUp ? await loadRecipe(p.path).catch(() => defaultRecipe()) : null;
         // Set up with no AI agents yet: the office has only the brain, so the app says to add one.
         const noAgents = !!recipe && hasNoAgents(recipe);
+        const waits = recipe?.offices.length ? await this.officesWaiting(p, recipe, tickets?.runs) : null;
         const offices = (recipe?.offices ?? []).map((o): OfficeGlance => {
           const key = this.slotKey(p.id, o.id);
           const s = this.running.get(key);
-          return { id: o.id, name: o.name, running: s?.run ?? null, stopping: !!s?.stopping && this.busy.has(key), error: s?.error ?? null };
+          return { id: o.id, name: o.name, running: s?.run ?? null, stopping: !!s?.stopping && this.busy.has(key), error: s?.error ?? null, waiting: waits?.get(o.id) ?? null };
         });
+        // Work in an office that was removed since: it has no line of its own, but can still be stopped.
+        const gone = offices.length ? this.keysOf(p.id).find((k) => this.busy.has(k) && !offices.some((o) => k === this.slotKey(p.id, o.id))) : undefined;
         // With offices, the project's own fields are the main office's.
         const slot = this.shownSlot(p.id);
         const main = offices[0] ?? { running: slot?.run ?? null, stopping: !!slot?.stopping && this.anyBusy(p.id), error: slot?.error ?? null };
@@ -544,8 +549,9 @@ export class AppEngine {
           running: main.running,
           stopping: main.stopping,
           error: main.error,
-          waiting: !setUp || !idle ? null : offices.length ? await this.officesWaiting(p, offices[0]!.id, tickets?.runs) : await this.waitingFor(p.path, tickets?.runs),
+          waiting: !setUp || !idle ? null : waits ? ([...waits.values()].find((w) => w) ?? null) : await this.waitingFor(p.path, tickets?.runs),
           offices,
+          unlisted: gone ? { id: gone.slice(this.slotKey(p.id, "").length), stopping: this.running.get(gone)!.stopping } : null,
           tickets: tickets ? { waiting: tickets.waiting, open: tickets.open, latest: tickets.latest } : null,
         };
       }),
@@ -557,26 +563,37 @@ export class AppEngine {
     try {
       const store = new RunStore(dir);
       const last = office ? (await store.list()).find((r) => (r.office ?? office.mainId) === office.id) : await store.latest();
-      if (!last) return null;
-      // A ticket's run is the ticket's business: it says itself when it waits on you.
-      if (ticketRuns?.has(last.id)) return null;
-      const w = await waitingOn(last, dir);
-      return w && w.kind !== "push" ? w : null;
+      return last ? await this.runWaiting(last, dir, ticketRuns) : null;
     } catch {
       return null;
     }
   }
 
-  /** With offices: what the newest run of an office that isn't working waits on you for, the main office's first. */
-  private async officesWaiting(p: Project, mainId: string, ticketRuns?: Set<string>): Promise<Waiting | null> {
-    const runs = await new RunStore(p.path).list().catch(() => [] as RunState[]);
-    const ids = new Set([mainId, ...runs.map((r) => r.office ?? mainId)]);
-    for (const office of ids) {
-      if (this.busy.has(this.slotKey(p.id, office))) continue;
-      const w = await this.waitingFor(p.path, ticketRuns, { id: office, mainId });
-      if (w) return w;
+  private async runWaiting(run: RunState, dir: string, ticketRuns?: Set<string>): Promise<Waiting | null> {
+    // A ticket's run is the ticket's business: it says itself when it waits on you.
+    if (ticketRuns?.has(run.id)) return null;
+    const w = await waitingOn(run, dir).catch(() => null);
+    return w && w.kind !== "push" ? w : null;
+  }
+
+  /**
+   * With offices: what the newest run of each office waits on you for, the main office's first. Nothing
+   * while that office works, and no changes to keep while the main office or git work uses the checkout.
+   */
+  private async officesWaiting(p: Project, recipe: Recipe, ticketRuns?: Set<string>): Promise<Map<string, Waiting | null>> {
+    const mainId = mainOffice(recipe).id;
+    const newest = new Map<string, RunState | null>([[mainId, null]]);
+    for (const r of await new RunStore(p.path).list().catch(() => [] as RunState[])) {
+      const office = r.office ?? mainId;
+      if (!newest.get(office)) newest.set(office, r);
     }
-    return null;
+    const out = new Map<string, Waiting | null>();
+    for (const [office, run] of newest) {
+      const w = run ? await this.runWaiting(run, p.path, ticketRuns) : null;
+      const busy = this.busyIn(p.id, { id: office, name: office, hasOffices: true, main: office === mainId });
+      out.set(office, busy || (w?.kind === "keep" && this.mainBusy(p.id)) ? null : w);
+    }
+    return out;
   }
 
   async addProject(path: string): Promise<Project> {
@@ -1498,7 +1515,7 @@ export class AppEngine {
   }
 
   /** Your tickets, newest first, and whether finished tickets ship on their own. */
-  async tickets(id: string): Promise<{ tickets: ShownTicket[]; autoShip: boolean; labels: typeof STATUS_LABEL }> {
+  async tickets(id: string): Promise<{ tickets: ShownTicket[]; autoShip: boolean; labels: typeof STATUS_LABEL; checkoutBusy: boolean }> {
     const p = await this.project(id);
     const recipe = await loadRecipe(p.path).catch(() => defaultRecipe());
     const runs = new RunStore(p.path);
@@ -1510,7 +1527,7 @@ export class AppEngine {
         return { ...t, shipsItself: shipsItself(t, soon), kept: changes?.kept ? { target: changes.target, commit: changes.commit } : null };
       }),
     );
-    return { tickets, autoShip: !!recipe.tickets?.autoShip, labels: STATUS_LABEL };
+    return { tickets, autoShip: !!recipe.tickets?.autoShip, labels: STATUS_LABEL, checkoutBusy: this.mainBusy(id) };
   }
 
   private async ticketOf(p: Project, ticket: string): Promise<{ store: TicketStore; t: Ticket }> {
