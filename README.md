@@ -23,7 +23,8 @@ Tools like Orca and Emdash run many agents side by side. Making two different ag
 - **A baton, not a chat log.** Each step ends with a structured summary (checked against a schema). The next agent gets it first, in its prompt and as `baton.md` / `baton.json` on disk.
 - **Review in both directions, plans included.** Codex can review Claude's plan, Claude can review Codex's code, or any mix you set in `ai-connectors.yaml`.
 - **A budget on every loop.** Findings are `blocking` or `minor`. The loop stops when no blocking findings are left, or at `maxRounds` (default 2), so a review loop can't quietly use up your plan.
-- **Swap on limits.** When one agent reports a usage limit, the other picks up the baton. If both are out, the run pauses and `ai-connectors resume` continues it later.
+- **Swap on limits.** When one agent reports a usage limit, the other picks up the baton. If both are out, the run pauses and says when the first limit resets; the app picks it back up by itself then (or `ai-connectors resume` continues it).
+- **Ride out hiccups.** A dropped connection, a busy or briefly broken server, or a CLI that falls over gets two more tries, a few seconds apart (longer if the provider asks), before the run pauses. Nothing is lost: pick it up when the service is back. Closing the app mid-run ends the agents' programs and pauses the task, ready to pick up next time.
 - **Its own worktree.** The building agent works on an `ai-connectors/<run>` branch in a separate git worktree, never in your checkout.
 - **One set of instructions.** `ai-connectors init` makes `AGENTS.md` the source and a `CLAUDE.md` that imports it, so the two agents stop drifting apart.
 

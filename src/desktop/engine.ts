@@ -1,4 +1,5 @@
 import { agentInfo, labelOf, registerAgents, toolName } from "../core/agents.js";
+import { forApp } from "../core/appwords.js";
 import { roleChoices } from "../core/roles.js";
 import { PROVIDER_PRESETS, resolveProvider } from "../core/providers.js";
 import { KeyError, KeyStore } from "../core/keys.js";
@@ -174,6 +175,26 @@ export interface EngineOptions {
   platform?: NodeJS.Platform;
   /** The folder the project finder starts from; a stand-in for tests. */
   home?: string;
+  /** How long after a usage limit resets the app picks a paused task back up. A stand-in for tests. */
+  limitGraceMs?: number;
+}
+
+/** Wait this long after a limit's reset time before picking a task back up, so the CLI sees the new window. */
+const LIMIT_GRACE_MS = 60_000;
+/** What a run left "running" by a closed app or a crash says once the app finds it. */
+export const INTERRUPTED_REASON = "The app or the computer closed while this task was running. Your work so far is saved, so pick it up to carry on";
+
+/** True when a program with this id is still running on this computer. */
+function alive(pid: number | undefined): boolean {
+  if (!pid) return false;
+  if (pid === process.pid) return true;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    // EPERM: it's there, it just belongs to someone else.
+    return (err as NodeJS.ErrnoException).code === "EPERM";
+  }
 }
 
 const MEMORY_FILE = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,80}\.md$/;
@@ -534,6 +555,97 @@ export class AppEngine {
 
   constructor(private readonly opts: EngineOptions) {}
 
+  /** Tasks waiting out a usage limit, by project and run: the timer that picks each back up. */
+  private wakes = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Projects whose saved runs this app has looked over once since it started. */
+  private looked = new Set<string>();
+
+  /**
+   * Once per project after the app starts: a run still marked running that no program is driving was
+   * cut off by a closed app or a crash, so it becomes a paused run you can pick up; a run waiting out a
+   * usage limit gets its timer back.
+   */
+  private async lookOver(p: Project): Promise<void> {
+    if (this.looked.has(p.id)) return;
+    this.looked.add(p.id);
+    const store = new RunStore(p.path);
+    const live = new Set(this.keysOf(p.id).map((k) => this.running.get(k)?.run).filter((r): r is string => !!r));
+    for (const runId of await store.ids().catch(() => [] as string[])) {
+      const r = await store.load(runId).catch(() => null);
+      if (!r) continue;
+      if (r.status === "running" && !live.has(r.id) && !alive(r.pid)) {
+        const fresh = await store.load(r.id).catch(() => null);
+        if (fresh?.status !== "running") continue;
+        fresh.status = "paused";
+        fresh.reason = INTERRUPTED_REASON;
+        fresh.updatedAt = new Date().toISOString();
+        await store.save(fresh).catch(() => undefined);
+        await store.event(r.id, { type: "run.finished", status: "paused", reason: INTERRUPTED_REASON }).catch(() => undefined);
+      } else if (r.status === "paused" && r.resumeAt) {
+        this.wakeAt(p.id, r.id, r.resumeAt);
+      }
+    }
+  }
+
+  /** After a run ends: if it paused to wait out a usage limit, pick it back up once the limit resets. */
+  private async afterPause(id: string, run: string): Promise<void> {
+    const p = await this.project(id).catch(() => null);
+    if (!p) return;
+    const saved = await new RunStore(p.path).load(run).catch(() => null);
+    if (saved?.status === "paused" && saved.resumeAt) this.wakeAt(id, run, saved.resumeAt);
+  }
+
+  private wakeAt(id: string, run: string, at: string, extraMs = 0): void {
+    const key = `${id}\u0000${run}`;
+    const old = this.wakes.get(key);
+    if (old) clearTimeout(old);
+    const grace = this.opts.limitGraceMs ?? LIMIT_GRACE_MS;
+    const ms = Math.min(Math.max(0, Date.parse(at) - Date.now()) + grace + extraMs, 2 ** 31 - 1);
+    const timer = setTimeout(() => {
+      this.wakes.delete(key);
+      void this.wake(id, run, at);
+    }, ms);
+    timer.unref?.();
+    this.wakes.set(key, timer);
+  }
+
+  private async wake(id: string, run: string, at: string): Promise<void> {
+    const p = await this.project(id).catch(() => null);
+    if (!p) return;
+    const saved = await new RunStore(p.path).load(run).catch(() => null);
+    // Picked up by hand, thrown away, or paused again for another reason: nothing to do.
+    if (saved?.status !== "paused" || saved.resumeAt !== at) return;
+    try {
+      await this.resume(id, run);
+    } catch {
+      // The office is busy with something else: look again in a few minutes.
+      this.wakeAt(id, run, at, 5 * 60_000);
+    }
+  }
+
+  /**
+   * Stop everything before the app closes: each running task's agents are ended and the task pauses
+   * where it was, so it can be picked up next time instead of running on with nobody watching.
+   */
+  async stopAll(timeoutMs = 8_000): Promise<void> {
+    for (const t of this.wakes.values()) clearTimeout(t);
+    this.wakes.clear();
+    const ids = new Set<string>();
+    for (const [k, slot] of this.running) {
+      if (!this.busy.has(k)) continue;
+      slot.stopping = true;
+      slot.stop.abort();
+      ids.add(k.split("\u0000")[0]!);
+    }
+    if (!ids.size) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      Promise.all([...ids].map((id) => this.settle(id).catch(() => undefined))),
+      new Promise((r) => (timer = setTimeout(r, timeoutMs))),
+    ]);
+    if (timer) clearTimeout(timer);
+  }
+
   private get listFile(): string {
     return join(this.opts.configDir, "projects.json");
   }
@@ -562,6 +674,7 @@ export class AppEngine {
       (await this.load()).map(async (p) => {
         const exists = existsSync(p.path);
         const setUp = exists && existsSync(join(p.path, RECIPE_FILE));
+        if (setUp) await this.lookOver(p).catch(() => undefined);
         const tickets = setUp ? await this.ticketGlance(p.id, p.path) : null;
         const recipe = setUp ? await loadRecipe(p.path).catch(() => defaultRecipe()) : null;
         // Set up with no AI agents yet: the office has only the brain, so the app says to add one.
@@ -1660,6 +1773,7 @@ export class AppEngine {
         if (slot.last && slot.ticket) this.moving.set(key, { slot, main: office.main });
         if (slot.last) this.ending.add(key);
         this.busy.delete(key);
+        if (slot.last && !slot.stopping) void this.afterPause(id, slot.last).catch(() => undefined);
       });
     const first = await Promise.race([started, done.then(() => null)]);
     if (!first) {
@@ -2117,7 +2231,7 @@ export class AppEngine {
       });
       return;
     }
-    const why = saved.reason || error;
+    const why = forApp(saved.reason || error);
     await store.move(t.id, "failed", saved.status === "paused" ? `It paused: ${why ?? "the team couldn't finish it"}. Try again, or pick the run up in Chat.` : `It stopped: ${why ?? "the run didn't finish"}.`);
   }
 

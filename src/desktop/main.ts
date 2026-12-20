@@ -103,7 +103,20 @@ async function main(): Promise<void> {
     win.focus();
   });
   app.on("window-all-closed", () => app.quit());
-  app.on("before-quit", () => void server.close());
+  // Closing the window ends the agents' programs first, so none of them runs on in the background
+  // (on Windows, a program that the app started keeps going after the app is gone). Each running task
+  // pauses where it was and can be picked up next time.
+  let quitting = false;
+  app.on("before-quit", (event) => {
+    if (quitting) return;
+    quitting = true;
+    event.preventDefault();
+    void server.engine
+      .stopAll()
+      .catch(() => undefined)
+      .then(() => server.close())
+      .finally(() => app.exit(0));
+  });
   await win.loadURL(server.launchUrl);
 }
 

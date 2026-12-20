@@ -410,6 +410,15 @@ program
     const app = await startApp({ configDir: join(homedir(), ".ai-connectors", "app"), port: opts.port });
     print(`ai-connectors app: ${app.launchUrl}`);
     print("Open that link once in your browser (it carries a one-time key). Ctrl+C to close.");
+    // Ctrl+C pauses any running task and ends its agents' programs before the app goes away.
+    process.once("SIGINT", () => {
+      print("Stopping any running task, so it can be picked up next time...");
+      void app.engine
+        .stopAll()
+        .catch(() => undefined)
+        .then(() => app.close())
+        .finally(() => process.exit(0));
+    });
   });
 
 program

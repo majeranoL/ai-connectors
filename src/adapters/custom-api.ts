@@ -8,6 +8,7 @@ import { resolveModel, resolveEffort } from "../core/models.js";
 import {
   extractJson,
   looksLikeLimit,
+  retryAfterMs,
   type AgentAdapter,
   type AgentCheck,
   type Capabilities,
@@ -165,7 +166,8 @@ export class CustomApiAdapter implements AgentAdapter {
       if (req.signal?.aborted) return { kind: "error", message: "Stopped." };
       const e = err as Error;
       if (e.name === "TimeoutError") return { kind: "error", message: `${this.label} took too long and was stopped.` };
-      return { kind: "error", message: `Could not reach ${this.label} at ${this.provider.baseUrl}: ${shortError(e.message, key)}` };
+      // A dropped connection or a name lookup that failed for a moment: worth another try.
+      return { kind: "error", message: `Could not reach ${this.label} at ${this.provider.baseUrl}: ${shortError(e.message, key)}`, transient: true };
     }
     const text = await res.text().catch(() => "");
     if (!res.ok) {
@@ -173,7 +175,24 @@ export class CustomApiAdapter implements AgentAdapter {
       if (res.status === 401 || res.status === 403) {
         return { kind: "error", message: `${this.label} turned the key down (${res.status}). Check the key saved in the app, or in ${this.provider.apiKeyEnv ?? "its environment variable"}.${said ? ` ${this.label} said: ${said}` : ""}` };
       }
-      if (res.status === 429 || res.status === 402 || looksLikeLimit(said) || /insufficient (?:balance|credit|quota)/i.test(said)) {
+      // Out of money or quota is a limit: the run moves to someone else or waits. A plain 429 is
+      // "too many requests right now" (DeepSeek, Kimi and others send it for a busy minute), which
+      // passes in seconds, so the runner waits and asks again.
+      const outOfCredit = /insufficient|balance|credit|quota|billing|payment|exceeded_current_quota/i.test(said);
+      if (res.status === 402 || outOfCredit) {
+        return { kind: "limit", message: `${this.label} is out of usage or credit (${res.status}).${said ? ` ${said}` : ""}` };
+      }
+      if (res.status === 429 || res.status === 408 || res.status >= 500) {
+        const wait = retryAfterMs(res.headers?.get?.("retry-after"));
+        const why = res.status === 429 ? "is busy right now" : res.status === 408 ? "timed out" : "had a problem on its side";
+        return {
+          kind: "error",
+          message: `${this.label} ${why} (${res.status}).${said ? ` ${said}` : ""}`,
+          transient: true,
+          ...(wait !== undefined ? { retryAfterMs: wait } : {}),
+        };
+      }
+      if (looksLikeLimit(said)) {
         return { kind: "limit", message: `${this.label} is out of usage or credit (${res.status}).${said ? ` ${said}` : ""}` };
       }
       return { kind: "error", message: `${this.label} answered ${res.status}.${said ? ` ${said}` : ""}` };

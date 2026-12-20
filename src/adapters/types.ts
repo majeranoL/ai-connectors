@@ -36,7 +36,15 @@ export type StepOutcome =
       subagents?: number | undefined;
     } & WithLimits)
   | ({ kind: "limit"; message: string; sessionId?: string | undefined } & WithLimits)
-  | ({ kind: "error"; message: string; sessionId?: string | undefined } & WithLimits);
+  | ({
+      kind: "error";
+      message: string;
+      sessionId?: string | undefined;
+      /** A passing problem (the network, a busy server, a crash) that is worth one or two more tries. */
+      transient?: boolean | undefined;
+      /** How long the provider asked us to wait before the next try, when it said. */
+      retryAfterMs?: number | undefined;
+    } & WithLimits);
 
 export interface AgentCheck {
   ok: boolean;
@@ -110,6 +118,32 @@ const LIMIT_PATTERNS = [
 export function looksLikeLimit(text: string | undefined | null): boolean {
   if (!text) return false;
   return LIMIT_PATTERNS.some((p) => p.test(text));
+}
+
+const TRANSIENT_PATTERNS = [
+  /\boverloaded\b/i,
+  /\b(?:internal server error|bad gateway|service unavailable|gateway time-?out|temporarily unavailable)\b/i,
+  /\b(?:api error|status|http|error)[:\s]*(?:500|502|503|504|520|522|524|529)\b/i,
+  /\b(?:ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|EAI_AGAIN|ENOTFOUND|ENETUNREACH|UND_ERR_\w+)\b/,
+  /socket hang up|fetch failed|network (?:error|is unreachable)|connection (?:reset|closed|error|refused)|stream (?:ended|closed) unexpectedly|stream disconnected|error sending request/i,
+];
+
+/**
+ * Best-effort check for a problem that tends to go away by itself: a dropped connection, a busy or
+ * briefly broken server. These are worth another try before the run stops.
+ */
+export function looksTransient(text: string | undefined | null): boolean {
+  if (!text) return false;
+  return TRANSIENT_PATTERNS.some((p) => p.test(text));
+}
+
+/** A Retry-After header (seconds, or an HTTP date) in milliseconds, or undefined when it says nothing useful. */
+export function retryAfterMs(header: string | null | undefined, now = Date.now()): number | undefined {
+  if (!header) return undefined;
+  const secs = Number(header.trim());
+  if (Number.isFinite(secs) && secs >= 0) return Math.round(secs * 1000);
+  const at = Date.parse(header);
+  return Number.isFinite(at) ? Math.max(0, at - now) : undefined;
 }
 
 /** Pull a JSON object out of an agent's final message (bare, or inside a ```json fence). */

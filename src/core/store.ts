@@ -1,5 +1,5 @@
 import type { QaResult } from "./qa.js";
-import { appendFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { renderBatonMarkdown } from "./baton.js";
@@ -35,6 +35,10 @@ export interface RunState {
   sessions: Partial<Record<string, string>>;
   /** Agents that reported a usage limit during this run. */
   exhausted: AgentName[];
+  /** The program driving the run while it's running, so one left "running" by a closed app or a crash can be told apart from one still going. */
+  pid?: number;
+  /** Set when the run paused because every agent hit a limit: the first time one of them resets, if their CLIs said. */
+  resumeAt?: string | null;
   cost: PerAgent<{ usd: number; tokens: number; steps: number }>;
   /** Newest plan-limit reading per agent (from this run, or carried over from earlier runs). */
   limits?: Partial<Record<AgentName, LimitReading>>;
@@ -127,7 +131,17 @@ export type RunEvent = { at: string; run: string } & (
   | { type: "parts.merged"; agent: AgentName; applied: string[]; left: string[] }
   | { type: "handoff"; from: AgentName; to: AgentName; phase: string; note: string }
   | { type: "swap"; from: AgentName; to: AgentName; reason: string; early?: boolean; fromName?: string; toName?: string }
-  | { type: "retry"; agent: AgentName; reason: string; worker?: number; name?: string }
+  | {
+      type: "retry";
+      agent: AgentName;
+      reason: string;
+      worker?: number;
+      name?: string;
+      /** Set for a passing problem: seconds waited before trying again, and which try comes next of how many. */
+      wait?: number;
+      attempt?: number;
+      of?: number;
+    }
   | { type: "usage.warning"; agent: AgentName; percent: number; label: string; level: "warn" | "high" }
   | { type: "memory.saved"; agent: AgentName; lessons: string[]; decisions?: string[]; worker?: number; name?: string }
   | { type: "memory.synced"; files: string[] }
@@ -160,6 +174,10 @@ export function makeRunId(task: string, now = new Date()): string {
     .replace(/-+$/g, "");
   return slug ? `${stamp}-${slug}` : stamp;
 }
+
+/** Runs list() has read, by file, with the file's time and size then. */
+const SEEN = new Map<string, { mtimeMs: number; size: number; state: RunState }>();
+const MAX_SEEN = 2000;
 
 export class RunStore {
   constructor(readonly repoDir: string) {}
@@ -251,7 +269,10 @@ export class RunStore {
     return best;
   }
 
-  /** All runs, newest first. */
+  /**
+   * All runs, newest first. The app asks for this every few seconds, so a run whose file hasn't changed
+   * since the last look is taken from memory instead of being read and parsed again.
+   */
   async list(): Promise<RunState[]> {
     const dir = runsDir(this.repoDir);
     if (!existsSync(dir)) return [];
@@ -259,11 +280,30 @@ export class RunStore {
     const states: RunState[] = [];
     for (const id of ids) {
       try {
-        states.push(await this.load(id));
+        states.push(await this.loadSeen(id));
       } catch {
         // half-written run; skip
       }
     }
     return states.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  /** Every run's id, without reading the runs. */
+  async ids(): Promise<string[]> {
+    const dir = runsDir(this.repoDir);
+    if (!existsSync(dir)) return [];
+    return (await readdir(dir, { withFileTypes: true })).filter((d) => d.isDirectory()).map((d) => d.name);
+  }
+
+  /** One run for list(): from memory when its file is just as it was at the last look. */
+  private async loadSeen(id: string): Promise<RunState> {
+    const path = join(this.dir(id), "run.json");
+    const info = await stat(path);
+    const seen = SEEN.get(path);
+    if (seen && seen.mtimeMs === info.mtimeMs && seen.size === info.size) return structuredClone(seen.state);
+    const state = await this.load(id);
+    SEEN.set(path, { mtimeMs: info.mtimeMs, size: info.size, state: structuredClone(state) });
+    if (SEEN.size > MAX_SEEN) SEEN.delete(SEEN.keys().next().value!);
+    return state;
   }
 }

@@ -28,7 +28,7 @@ interface Seen {
 }
 
 /** A stand-in provider on this computer that answers with whatever the test hands it. */
-async function fakeProvider(answer: (seen: Seen) => { status?: number; body: unknown }) {
+async function fakeProvider(answer: (seen: Seen) => { status?: number; body: unknown; headers?: Record<string, string> }) {
   const seen: Seen[] = [];
   const server = createServer((rq: IncomingMessage, rs: ServerResponse) => {
     let raw = "";
@@ -37,7 +37,7 @@ async function fakeProvider(answer: (seen: Seen) => { status?: number; body: unk
       const s: Seen = { method: rq.method ?? "", url: rq.url ?? "", headers: rq.headers, body: raw ? (JSON.parse(raw) as Record<string, unknown>) : null };
       seen.push(s);
       const a = answer(s);
-      rs.writeHead(a.status ?? 200, { "Content-Type": "application/json" });
+      rs.writeHead(a.status ?? 200, { "Content-Type": "application/json", ...(a.headers ?? {}) });
       rs.end(typeof a.body === "string" ? a.body : JSON.stringify(a.body));
     });
   });
@@ -116,11 +116,25 @@ describe("custom provider adapter (OpenAI-style API)", () => {
     expect(JSON.stringify(out)).not.toContain("sk-secret-123");
   });
 
-  it("treats 429 and an empty balance as a usage limit", async () => {
-    const busy = await fakeProvider(() => ({ status: 429, body: { error: { message: "Rate limit reached" } } }));
-    expect((await new CustomApiAdapter({ id: "rev", provider: provider(busy.url), env }).run(req())).kind).toBe("limit");
+  it("treats an empty balance or quota as a usage limit, and a busy 429 or a 5xx as worth another try", async () => {
+    const busy = await fakeProvider(() => ({ status: 429, body: { error: { message: "Rate limit reached" } }, headers: { "Retry-After": "7" } }));
+    const b = await new CustomApiAdapter({ id: "rev", provider: provider(busy.url), env }).run(req());
+    expect(b.kind).toBe("error");
+    expect(b.kind === "error" && b.transient).toBe(true);
+    expect(b.kind === "error" && b.retryAfterMs).toBe(7000);
     const broke = await fakeProvider(() => ({ status: 402, body: { error: { message: "Insufficient Balance" } } }));
     expect((await new CustomApiAdapter({ id: "rev", provider: provider(broke.url), env }).run(req())).kind).toBe("limit");
+    // Kimi says it's out of quota with a 429.
+    const quota = await fakeProvider(() => ({ status: 429, body: { error: { message: "exceeded_current_quota_error: your account is suspended" } } }));
+    expect((await new CustomApiAdapter({ id: "rev", provider: provider(quota.url), env }).run(req())).kind).toBe("limit");
+    const down = await fakeProvider(() => ({ status: 503, body: "upstream unavailable" }));
+    const d = await new CustomApiAdapter({ id: "rev", provider: provider(down.url), env }).run(req());
+    expect(d.kind === "error" && d.transient).toBe(true);
+    const nobody = await new CustomApiAdapter({ id: "rev", provider: provider("http://127.0.0.1:9"), env }).run(req());
+    expect(nobody.kind === "error" && nobody.transient).toBe(true);
+    const wrong = await fakeProvider(() => ({ status: 400, body: { error: { message: "bad model" } } }));
+    const w = await new CustomApiAdapter({ id: "rev", provider: provider(wrong.url), env }).run(req());
+    expect(w.kind === "error" && !w.transient).toBe(true);
   });
 
   it("asks for the key before calling, and refuses to edit files", async () => {
