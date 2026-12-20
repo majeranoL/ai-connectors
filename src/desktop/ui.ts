@@ -148,6 +148,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   .kst { font-size: 12px; border-radius: 999px; padding: 1px 9px; border: 1px solid var(--line); }
   .kst.ok { color: var(--ok); border-color: #275c3d; } .kst.warn { color: var(--warn); border-color: #6b5320; } .kst.bad { color: var(--bad); border-color: #6b2525; }
   .msg.bad { color: var(--bad); } .msg.good { color: var(--ok); }
+  #memwhere .warn { color: var(--warn); }
   .plans { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; max-height: 45vh; overflow: auto; }
   .plans h3 { font-size: 14px; margin: 0 0 8px; }
   .guide { display: block; } .guide .gstep { margin-top: 10px; } .guide .gstep > b { display: block; margin-bottom: 6px; }
@@ -274,6 +275,9 @@ export const APP_PAGE = String.raw`<!doctype html>
   .needs > .folded h3 { margin: 0; font-size: 13.5px; display: flex; gap: 10px; }
   .needs > .folded h3::after { content: "Show"; margin-left: auto; color: var(--accent); font-weight: 500; font-size: 12.5px; }
   .kp { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 8px; }
+  .safety { border: 1px solid #6b5320; border-radius: 8px; padding: 8px 10px; margin: 8px 0; color: var(--warn); }
+  .safety ul { margin: 4px 0 0; padding-left: 18px; color: var(--text, inherit); } .safety code { color: inherit; }
+  .clash { border: 1px solid #6b5320; border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
   .kp h4 { margin: 0 0 4px; font-size: 14px; }
   .keyhint { color: var(--muted); font-size: 12px; }
   details.more > summary { cursor: pointer; color: var(--muted); font-size: 12.5px; padding: 2px 0; }
@@ -595,6 +599,12 @@ export const APP_PAGE = String.raw`<!doctype html>
         <p class="help">Try the real agents sends two tiny prompts each. It uses a little of each plan.<span class="q" tabindex="0" role="img" aria-label="Help: The real-agent check runs in an empty folder, so it doesn't touch your project." data-tip="The real-agent check runs in an empty folder, so it doesn't touch your project.">?</span></p>
         <div id="checklines" class="lines" style="margin-top:12px"></div>
       </div>
+      <div class="card">
+        <h2>Something not working?</h2>
+        <p class="help">Copy a report of your versions and the newest errors, then paste it into a GitHub issue.<span class="q" tabindex="0" role="img" aria-label="Help: The app keeps a short log of crashes and errors on this computer only. Keys and passwords are blanked out of it." data-tip="The app keeps a short log of crashes and errors on this computer only. Keys and passwords are blanked out of it.">?</span></p>
+        <button id="copyreport" type="button">Copy a problem report</button>
+        <div id="reportmsg" class="msg"></div>
+      </div>
     </details>
     <div class="row"><button id="savesettings" class="primary">Save settings</button></div>
     <div class="card" style="margin-top:18px">
@@ -640,7 +650,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     var init = { method: method, headers: {} };
     if (body !== undefined) { init.headers["content-type"] = "application/json"; init.body = JSON.stringify(body); }
     return fetch(path, init).then(function (r) {
-      return r.json().catch(function () { return {}; }).then(function (d) { if (!r.ok) throw new Error(d.error || ("Error " + r.status)); return d; });
+      return r.json().catch(function () { return {}; }).then(function (d) { if (!r.ok) { var e = new Error(d.error || ("Error " + r.status)); e.code = d.code; throw e; } return d; });
     });
   }
   function timeOf(iso) { try { var d = new Date(iso); return d.toLocaleDateString([], { month: "short", day: "numeric" }) + " " + d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); } catch (e) { return ""; } }
@@ -1206,6 +1216,22 @@ export const APP_PAGE = String.raw`<!doctype html>
   });
   // ---- the main flow: a plan to approve, then changes to keep or throw away ----
   var shownReview = "", drafts = {}, cardOffice = "";
+  // Files the safety check named for the changes on show: keeping them takes a second, plain yes.
+  var reviewWarnings = [];
+  function keepAnyway() {
+    if (!reviewWarnings.length) return null;
+    var names = reviewWarnings.slice(0, 5).map(function (w) { return w.path; }).join(", ") + (reviewWarnings.length > 5 ? " and " + (reviewWarnings.length - 5) + " more" : "");
+    return confirm("These files may hold a key or a password, or may not belong in git: " + names + ". Keep them anyway?");
+  }
+  // Changes that clash with your branch: one press merges your branch into theirs, and the member who built them sorts out the clash.
+  function showClash(target, run) {
+    var box = $("clashbox"); if (!box) return;
+    box.hidden = !target && target !== "";
+    if (box.hidden) return;
+    box.innerHTML = "<b>These changes clash with " + (target ? "what's on <code>" + esc(target) + "</code>" : "your branch") + " now.</b> " +
+      "Bring them up to date first: your branch is merged into theirs, and where both changed the same lines, the member who built them sorts it out. Your own files aren't touched." +
+      '<div class="row" style="margin-top:6px"><button id="catchup" type="button" data-run="' + esc(run) + '">Bring them up to date</button></div>';
+  }
   function renderReview(approving, ready) {
     var key = approving ? "plan:" + approving.id : ready ? "changes:" + ready.id : "";
     if (key === shownReview) return;
@@ -1231,13 +1257,15 @@ export const APP_PAGE = String.raw`<!doctype html>
       '<p class="help">They are on their own branch, <code>' + esc(ready.branch) + "</code>. Your own files haven't changed yet.</p>" +
       '<ul id="changefiles" class="files"><li>Reading what changed…</li></ul>' +
       '<div id="qaline"></div>' +
+      '<div id="safetywarn" class="safety" hidden></div>' +
+      '<div id="clashbox" class="clash" hidden></div>' +
       '<details><summary>See what changed</summary><div id="changediff" class="diff"></div></details>' +
       '<div class="row" style="margin-top:8px"><button id="keepchanges" class="primary" type="button" data-run="' + esc(ready.id) + '" title="Ctrl+Enter in this card">Keep the changes</button>' +
       '<button id="keeppush" type="button" data-run="' + esc(ready.id) + '" hidden>Keep and push</button>' +
       '<button id="dropchanges" class="stop" type="button" data-run="' + esc(ready.id) + '">Throw them away</button></div>' +
       '<div id="kpbox" class="kp" hidden></div>' +
       '<div id="reviewmsg" class="msg"></div>';
-    kp = null;
+    kp = null; reviewWarnings = [];
     api("GET", "/api/projects/" + current + "/changes?run=" + encodeURIComponent(ready.id)).then(function (c) {
       if (shownReview !== key) return;
       $("keepchanges").setAttribute("data-target", c.target || "");
@@ -1250,6 +1278,11 @@ export const APP_PAGE = String.raw`<!doctype html>
       }).join("") : "<li>No files changed.</li>";
       $("changediff").textContent = c.diff + (c.truncated ? "\n… (cut short; the rest is on the branch)" : "");
       $("qaline").innerHTML = qaHtml(c.qa);
+      reviewWarnings = c.warnings || [];
+      $("safetywarn").hidden = !reviewWarnings.length;
+      $("safetywarn").innerHTML = reviewWarnings.length ? "<b>Look at " + (reviewWarnings.length === 1 ? "this file" : "these files") + " before you keep the changes:</b><ul>" +
+        reviewWarnings.map(function (w) { return "<li><code>" + esc(w.path) + "</code> " + esc(w.why) + "</li>"; }).join("") + "</ul>" : "";
+      showClash(c.clash ? c.target : null, ready.id);
       kpFiles = c.files.length;
       // Offer to push in the same press only when a push could go now, to the branch the changes land on.
       return api("GET", "/api/projects/" + current + "/push").then(function (st) {
@@ -1305,6 +1338,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       return done(r, own && here ? "" : about(), here);
     }, function (err) {
       b.disabled = false;
+      if (err.code === "clash" && id === current && shownReview === key) showClash("", body.run);
       if (id === current && shownReview === key) say("reviewmsg", err.message);
       else say("chatmsg", about() + failed + ": " + err.message);
     }).catch(function (err) { say("chatmsg", err.message); });
@@ -1330,7 +1364,9 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (b.id === "kpgo" && kp) {
       var st = kp;
       say("reviewmsg", "Keeping the changes, then pushing…", true);
-      reviewPost(b, "/keeppush", { run: run, remote: st.remote.name, branch: st.branch, head: st.head }, "Couldn't keep and push the changes", function (r, about, here) {
+      var anywayPush = keepAnyway();
+      if (anywayPush === false) return;
+      reviewPost(b, "/keeppush", { run: run, remote: st.remote.name, branch: st.branch, head: st.head, anyway: anywayPush === true }, "Couldn't keep and push the changes", function (r, about, here) {
         var kept = about + "Kept. The changes are merged into " + r.target + (r.messageBy ? ", with a commit message by " + r.messageBy : "") + ". ";
         if (r.pushed !== null) say("chatmsg", kept + "Pushed " + r.pushed + (r.pushed === 1 ? " commit" : " commits") + " to " + r.to + ".", true);
         else { say("chatmsg", kept + r.pushError); offerPush(here); }
@@ -1341,12 +1377,23 @@ export const APP_PAGE = String.raw`<!doctype html>
     }
     if (b.id === "keepchanges") {
       var target = b.getAttribute("data-target");
-      if (!confirm("Merge these changes into " + (target || "your branch") + "?")) return;
-      reviewPost(b, "/keep", { run: run }, "Couldn't keep the changes", function (r, about, here) {
+      var anyway = keepAnyway();
+      if (anyway === false) return;
+      if (anyway === null && !confirm("Merge these changes into " + (target || "your branch") + "?")) return;
+      reviewPost(b, "/keep", { run: run, anyway: anyway === true }, "Couldn't keep the changes", function (r, about, here) {
         say("chatmsg", about + "Kept. The changes are committed and merged into " + r.target + (r.messageBy ? ", with a commit message by " + r.messageBy : "") + ". Nothing has gone to GitHub; push when you're ready.", true);
         if (here) refreshRuns();
         offerPush(here);
       });
+      return;
+    }
+    if (b.id === "catchup") {
+      b.disabled = true;
+      say("reviewmsg", "Bringing the changes up to date. If both sides changed the same lines, the member who built them is sorting it out, which can take a few minutes…", true);
+      api("POST", "/api/projects/" + current + "/catchup", { run: run }).then(function (r) {
+        say("chatmsg", "Brought the changes up to date with " + r.target + (r.conflicts ? "; " + r.by + " sorted out " + r.conflicts + (r.conflicts === 1 ? " clash" : " clashes") : "") + ". Look them over and keep them when you're ready.", true);
+        shownReview = ""; refreshRuns();
+      }, function (err) { b.disabled = false; say("reviewmsg", err.message); });
       return;
     }
     if (b.id === "dropchanges") {
@@ -2504,7 +2551,10 @@ export const APP_PAGE = String.raw`<!doctype html>
   function lineCount(lines) { return lines.length + " line" + (lines.length === 1 ? "" : "s"); }
   function loadMemory() {
     return api("GET", "/api/projects/" + current + "/memory").then(function (m) {
-      $("memwhere").innerHTML = "Saved in <code>" + esc(m.folder) + "</code>" + (m.agentFiles ? ", and copied into AGENTS.md and CLAUDE.md." : ". The copy in AGENTS.md is turned off in Settings.");
+      $("memwhere").innerHTML = "Saved in <code>" + esc(m.folder) + "</code>" + (m.agentFiles ? ", and copied into AGENTS.md and CLAUDE.md." : ". The copy in AGENTS.md is turned off in Settings.") +
+        (m.size && m.size.budget > 0 && m.size.chars > m.size.budget
+          ? '<br><span class="warn">The memory is ' + Math.round((m.size.chars / m.size.budget) * 100) + "% of what a step can carry, so the oldest lessons are left out of prompts. Tidy or remove lines you no longer need.</span>"
+          : "");
       $("notes").innerHTML = m.files.map(function (f) {
         var shown = noteLines(f.text);
         return '<details class="note"' + (f.name === "Conventions.md" ? " open" : "") + '><summary><b>' + esc(f.name.replace(/\.md$/, "")) + "</b><small>" + lineCount(shown) + "</small></summary>" +
@@ -2584,6 +2634,14 @@ export const APP_PAGE = String.raw`<!doctype html>
     $("newversion").hidden = false;
     $("newversionlater").onclick = function () { localStorage.setItem("aic.skipVersion", u.latest); $("newversion").hidden = true; };
   }).catch(function () {});
+  $("copyreport").addEventListener("click", function () {
+    $("copyreport").disabled = true;
+    api("GET", "/api/report").then(function (r) {
+      return navigator.clipboard.writeText(r.text).then(function () {
+        say("reportmsg", "Copied. The log itself is at " + r.file + ".", true);
+      }, function () { say("reportmsg", "Couldn't copy it, so here it is:\n\n" + r.text, true); });
+    }).catch(function (err) { say("reportmsg", err.message); }).then(function () { $("copyreport").disabled = false; });
+  });
   $("runchecks").addEventListener("click", function () { runChecks(false); });
   $("livechecks").addEventListener("click", function () { runChecks(true); });
   loadProjects().then(function () {

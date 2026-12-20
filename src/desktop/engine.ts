@@ -31,7 +31,13 @@ import { ConversationStore } from "../core/conversation.js";
 import { Runner } from "../core/runner.js";
 import { AGENTS, type AgentName } from "../core/schemas.js";
 import { RunStore, type RunEvent, type RunState } from "../core/store.js";
-import { discardChanges, KeepError, KeepRefused, keepChanges, runChanges, type RunChanges } from "../core/git.js";
+import { checkChanges, describeWarnings, type SafetyWarning } from "../core/safety.js";
+import { logFile, logProblem, problemReport } from "../core/applog.js";
+import { abortCatchUp, catchUp, changedFiles, conflictsLeft, discardChanges, finishCatchUp, KeepError, KeepRefused, keepChanges, runChanges, wouldClash, type RunChanges } from "../core/git.js";
+import { jsonSchemaFor } from "../core/schemas.js";
+import { WorkReport } from "../core/schemas.js";
+import type { OtherWork } from "../core/prompts.js";
+import { deskModelFor } from "../core/team.js";
 import { DeployError, deployInfo, deploySummary, runDeploy, type DeployInfo, type DeployRecord } from "../core/deploy.js";
 import { gitHelperFor, isAncestor, pushBranch, PushError, pushStatus, recentSubjects, writeCommitMessage, type PushStatus } from "../core/gitops.js";
 import { waitingOn, type Waiting } from "../office/server.js";
@@ -53,6 +59,8 @@ export class AppError extends Error {
   constructor(
     message: string,
     readonly status = 400,
+    /** A word the app's page can act on, like "clash" for changes that need bringing up to date. */
+    readonly code?: string,
   ) {
     super(message);
   }
@@ -365,6 +373,32 @@ class BusyError extends AppError {
 }
 
 /** A keep turned back before anything changed. The ticket stays yours to approve. */
+/** The changes hold a file that looks like a key or a password, or a huge one: they wait for you to look. */
+export class SafetyHoldError extends AppError {
+  constructor(
+    message: string,
+    readonly warnings: SafetyWarning[],
+  ) {
+    super(message, 409);
+  }
+}
+
+const CATCH_UP_SCHEMA = jsonSchemaFor(WorkReport);
+
+/** What the builder is asked when bringing its changes up to date left conflicts. */
+export function catchUpPrompt(task: string, target: string, conflicts: string[], plan: string | null): string {
+  return [
+    "You built changes for this task on your own branch. Since then, the person's branch moved on, and merging it into yours left conflicts.",
+    `<task>${task}</task>`,
+    ...(plan ? [`<plan>${plan}</plan>`] : []),
+    `The merge of ${target} into your branch is open in this folder. These files have conflict markers (<<<<<<<, =======, >>>>>>>):`,
+    ...conflicts.map((f) => `- ${f}`),
+    "Sort out every conflict: keep what both sides meant, so the person's newer work and your task's changes both stay. Remove every marker.",
+    "Change only what the conflicts need. Don't commit or run git merge, git rebase or git reset: ai-connectors finishes the merge.",
+    "Report what you did in the summary, and list the files you changed.",
+  ].join("\n");
+}
+
 class KeepRefusedError extends AppError {
   constructor(message: string) {
     super(message, 409);
@@ -1040,6 +1074,7 @@ export class AppEngine {
       files: files.map((f) => ({ ...f, lines: countLines(f.text) })),
       disagree: (await brain.disagreements()).map(describeDisagreement),
       history: await brain.history(30),
+      size: await brain.memorySize(),
     };
   }
 
@@ -1163,6 +1198,14 @@ export class AppEngine {
     return checkForUpdate(this.version(), fetchFn ? { fetch: fetchFn } : {});
   }
 
+  /** A report to paste into an issue: versions, this computer, the tools found and the newest problems. Keys are blanked out. */
+  async report(): Promise<{ text: string; file: string }> {
+    const version = this.version();
+    const found = await this.tools().catch(() => null);
+    const tools = found ? found.tools.map((t) => `${t.label}: ${t.ok ? t.version ?? "found" : `not ready (${t.problem ?? "missing"})`}`) : [];
+    return { text: problemReport({ version, electron: process.versions.electron, tools }), file: logFile() };
+  }
+
   /** Stop before a run that needs an AI the last check didn't find, and say how to go on. */
   private needTools(recipe: Recipe): void {
     if (!this.toolsSeen) return;
@@ -1216,7 +1259,7 @@ export class AppEngine {
       throw new AppError((err as Error).message);
     }
     this.needTools(recipe);
-    return this.launch(id, where, (onEvent, signal) => this.begin(new Runner({ repoDir: p.path, home: this.opts.home, adapters: this.adaptersFor(recipe), onEvent, signal }), p.path, task, recipe, opts.office));
+    return this.launch(id, where, (onEvent, signal) => this.begin(new Runner({ repoDir: p.path, home: this.opts.home, others: (r: string) => this.othersAt(p, r), adapters: this.adaptersFor(recipe), onEvent, signal }), p.path, task, recipe, opts.office));
   }
 
   /** Start a run: in the office's own copy of the recipe when the project has offices, as before when it has none. */
@@ -1239,7 +1282,7 @@ export class AppEngine {
     const where = await this.officeOfRun(p, saved);
     if (this.busyIn(id, where)) throw this.busyError(where, "A task is already running in this project.");
     return this.launch(id, where, (onEvent, signal) =>
-      new Runner({ repoDir: p.path, home: this.opts.home, adapters: this.adaptersFor(saved.recipe), onEvent, signal }).resume(target, { extraRounds, pick }),
+      new Runner({ repoDir: p.path, home: this.opts.home, others: (r: string) => this.othersAt(p, r), adapters: this.adaptersFor(saved.recipe), onEvent, signal }).resume(target, { extraRounds, pick }),
     );
   }
 
@@ -1263,19 +1306,26 @@ export class AppEngine {
       return { run: res.run ?? run, conversation: res.conversation };
     }
     const res = await this.launch(id, where, (onEvent, signal) =>
-      new Runner({ repoDir: p.path, home: this.opts.home, adapters: this.adaptersFor(saved.recipe), onEvent, signal }).resume(run, text ? { feedback: text } : { approve: true }),
+      new Runner({ repoDir: p.path, home: this.opts.home, others: (r: string) => this.othersAt(p, r), adapters: this.adaptersFor(saved.recipe), onEvent, signal }).resume(run, text ? { feedback: text } : { approve: true }),
     );
     return { run: res.run, conversation: null };
   }
 
   /** What a finished run changed, file by file, with the diff. */
-  async changes(id: string, run: string): Promise<RunChanges & { branch: string | null; kept: RunState["changes"]; by: Record<string, string[]>; qa: RunState["qa"] }> {
+  async changes(
+    id: string,
+    run: string,
+  ): Promise<RunChanges & { branch: string | null; kept: RunState["changes"]; by: Record<string, string[]>; qa: RunState["qa"]; warnings: SafetyWarning[]; clash: boolean | null }> {
     const p = await this.project(id);
     const saved = await this.loadRun(p, run);
     const qa = saved.qa ?? null;
-    if (!saved.worktree) return { files: [], diff: "", truncated: false, target: null, branch: null, kept: saved.changes ?? null, by: {}, qa };
+    if (!saved.worktree) return { files: [], diff: "", truncated: false, target: null, branch: null, kept: saved.changes ?? null, by: {}, qa, warnings: [], clash: null };
     try {
-      return { ...(await runChanges(saved.worktree, p.path)), branch: saved.worktree.branch, kept: saved.changes ?? null, by: await whoChanged(new RunStore(p.path), run, saved), qa };
+      const changes = await runChanges(saved.worktree, p.path);
+      const warnings = await checkChanges(saved.worktree.path, changes).catch(() => []);
+      // Would Keep clash with what's on your branch now? Then the card offers to bring the changes up to date first.
+      const clash = saved.changes ? null : await wouldClash(p.path, saved.worktree).catch(() => null);
+      return { ...changes, branch: saved.worktree.branch, kept: saved.changes ?? null, by: await whoChanged(new RunStore(p.path), run, saved), qa, warnings, clash };
     } catch (err) {
       throw new AppError(`I couldn't read the changes: ${(err as Error).message}`, 500);
     }
@@ -1284,16 +1334,97 @@ export class AppEngine {
   /**
    * Keep a finished run's changes: commit them under your own git name and merge the branch into
    * the branch your project is on. The agent or member that handles git writes the commit message.
+   * anyway: you looked at the files the safety check named and keep them all the same.
    */
-  async keep(id: string, run: string): Promise<Kept> {
+  async keep(id: string, run: string, anyway = false): Promise<Kept> {
     const p = await this.project(id);
-    return this.withCheckout(id, () => this.keepHeld(p, run));
+    return this.withCheckout(id, () => this.keepHeld(p, run, anyway));
+  }
+
+  /**
+   * Bring a finished run's changes up to date with your branch, so Keep can go through: your branch is
+   * merged into the run's own branch (your checkout isn't touched). Where both changed the same lines,
+   * the member who built it sorts the conflicts out; if any are left, nothing changes.
+   */
+  async catchUp(id: string, run: string): Promise<{ target: string; conflicts: number; by: string | null }> {
+    const p = await this.project(id);
+    return this.withCheckout(id, async () => {
+      const saved = await this.loadRun(p, run);
+      if (saved.status !== "done" || !saved.worktree || saved.changes) throw new AppError("That run has no finished changes to bring up to date.", 409);
+      const wt = saved.worktree;
+      let res;
+      try {
+        res = await catchUp(p.path, wt, commitSubject(saved.task));
+      } catch (err) {
+        throw new AppError((err as Error).message, 409);
+      }
+      let by: string | null = null;
+      if (res.conflicts.length) {
+        const coder = await this.coderOf(p, saved);
+        by = coder.name;
+        const adapter = this.adaptersFor(saved.recipe)[coder.agent];
+        const prompt = catchUpPrompt(saved.task, res.target, res.conflicts, saved.baton.plan ?? null);
+        const outcome = adapter
+          ? await adapter.run({ prompt, cwd: wt.path, access: "write", schema: CATCH_UP_SCHEMA, model: deskModelFor(saved.recipe, coder.agent, 1) }).catch((e: Error) => ({ kind: "error" as const, message: e.message }))
+          : { kind: "error" as const, message: `${coder.name} isn't set up` };
+        const left = await conflictsLeft(wt.path, res.conflicts);
+        if (outcome.kind !== "ok" || left.length) {
+          await abortCatchUp(wt.path);
+          const why = outcome.kind !== "ok" ? `${coder.name} couldn't finish: ${outcome.message}` : `${left.length === 1 ? `${left[0]} still has` : `${left.length} files still have`} conflicts in it`;
+          throw new AppError(`I couldn't bring the changes up to date with ${res.target} (${why}). Nothing changed: the run's branch is as it was.`, 409);
+        }
+        await finishCatchUp(p.path, wt.path, res.target);
+      }
+      // From now on the changes are what the run adds on top of your branch as it is now.
+      saved.worktree = { ...wt, base: res.base };
+      await new RunStore(p.path).save(saved);
+      await new Brain(p.path, saved.recipe.brain)
+        .logDecision(saved, `Brought the changes up to date with ${res.target}${res.conflicts.length ? `; ${by} sorted out ${res.conflicts.length} conflict${res.conflicts.length === 1 ? "" : "s"}` : ""}.`)
+        .catch(() => undefined);
+      return { target: res.target, conflicts: res.conflicts.length, by };
+    });
+  }
+
+  /**
+   * What the project's other offices are working on right now, for a run's prompts: each running task,
+   * its office and the files it has changed so far. The run asking is left out.
+   */
+  private async othersAt(p: Project, run: string): Promise<OtherWork[]> {
+    const out: OtherWork[] = [];
+    const store = new RunStore(p.path);
+    for (const k of this.keysOf(p.id)) {
+      const other = this.running.get(k)?.run;
+      if (!other || other === run || !this.busy.has(k)) continue;
+      const st = await store.load(other).catch(() => null);
+      if (!st || st.status !== "running") continue;
+      const files = st.worktree ? await changedFiles(st.worktree.path, st.worktree.base).catch(() => [] as string[]) : [];
+      const office = this.busy.get(k);
+      out.push({ office: office?.name ?? "Another office", task: st.task, files: files.slice(0, 12) });
+    }
+    return out;
+  }
+
+  /** Who built a run: the lead of its last build step, or the recipe's builder. */
+  private async coderOf(p: Project, saved: RunState): Promise<{ agent: AgentName; name: string }> {
+    const buildPhases = new Set(saved.recipe.phases.filter((ph) => ph.kind === "build").map((ph) => ph.name));
+    const events = await new RunStore(p.path).events(saved.id).catch(() => [] as RunEvent[]);
+    for (let i = events.length - 1; i >= 0; i--) {
+      const e = events[i]!;
+      if (e.type === "step.finished" && e.role === "author" && buildPhases.has(e.phase) && e.lead !== false) return { agent: e.agent, name: e.name ?? labelOf(e.agent) };
+    }
+    const author = saved.recipe.phases.find((ph) => ph.kind === "build")?.author ?? "codex";
+    return { agent: author, name: labelOf(author) };
   }
 
   /** Keep, for work that already holds the checkout. */
-  private async keepHeld(p: Project, run: string): Promise<Kept> {
+  private async keepHeld(p: Project, run: string, anyway = false): Promise<Kept> {
     const saved = await this.loadRun(p, run);
     if (saved.status !== "done" || !saved.worktree) throw new AppError("That run has no finished changes to keep.", 409);
+    if (!anyway) {
+      // A key, a password file or a huge file in the changes waits for you to look before it lands in your branch.
+      const warnings = await checkChanges(saved.worktree.path, await runChanges(saved.worktree, p.path)).catch(() => []);
+      if (warnings.length) throw new SafetyHoldError(describeWarnings(warnings), warnings);
+    }
     const fallback = commitSubject(saved.task);
     let message = fallback;
     let messageBy: string | null = null;
@@ -1324,7 +1455,8 @@ export class AppEngine {
       res = await keepChanges(p.path, saved.worktree, message, await this.vaultInside(p.path));
     } catch (err) {
       if (err instanceof KeepRefused) throw new KeepRefusedError(err.message);
-      throw new AppError((err as Error).message, err instanceof KeepError ? 409 : 500);
+      if (err instanceof KeepError) throw new AppError((err as Error).message, 409, "clash");
+      throw new AppError((err as Error).message, 500);
     }
     await this.closeRun(
       p,
@@ -1354,7 +1486,7 @@ export class AppEngine {
 
   /** Push, for work that already holds the checkout. */
   private async pushHeld(p: Project, confirmed: unknown): Promise<{ pushed: number; to: string }> {
-    const c = (confirmed ?? {}) as { remote?: unknown; branch?: unknown; head?: unknown };
+    const c = (confirmed ?? {}) as { remote?: unknown; branch?: unknown; head?: unknown; anyway?: unknown };
     if (typeof c.remote !== "string" || typeof c.branch !== "string" || typeof c.head !== "string") {
       throw new AppError("Say which remote, branch and commit to push.", 400);
     }
@@ -1380,7 +1512,7 @@ export class AppEngine {
 
   /** Keep and push, for work that already holds the checkout. */
   private async keepAndPushHeld(p: Project, run: string, confirmed: unknown): Promise<KeptAndPushed> {
-    const c = (confirmed ?? {}) as { remote?: unknown; branch?: unknown; head?: unknown };
+    const c = (confirmed ?? {}) as { remote?: unknown; branch?: unknown; head?: unknown; anyway?: unknown };
     if (typeof c.remote !== "string" || typeof c.branch !== "string" || typeof c.head !== "string") {
       throw new AppError("Say which remote, branch and commit to push.", 400);
     }
@@ -1390,7 +1522,7 @@ export class AppEngine {
     if (before.remote?.name !== c.remote || before.branch !== c.branch || before.head !== c.head) {
       throw new KeepRefusedError("Your branch changed since you looked, so nothing was kept or pushed. Look again.");
     }
-    const kept = await this.keepHeld(p, run);
+    const kept = await this.keepHeld(p, run, c.anyway === true);
     const done = { target: kept.target, files: kept.files, message: kept.message, messageBy: kept.messageBy };
     const after = await pushStatus(p.path);
     const movedByKeep =
@@ -1608,6 +1740,7 @@ export class AppEngine {
         adapters: this.adaptersFor(recipe),
         conversation: conversation ?? null,
         ...(office && !ownOffice ? { office } : {}),
+        others: (r: string) => this.othersAt(p, r),
         signal,
         onEvent: (e) => {
           onEvent(e);
@@ -1675,6 +1808,7 @@ export class AppEngine {
       .then(() => undefined)
       .catch((err: Error) => {
         slot.error = err.message;
+        logProblem("task", err);
       })
       .finally(() => {
         slot.run = null;
@@ -1845,7 +1979,7 @@ export class AppEngine {
       // Looked at again now that the checkout is held.
       const now = await store.get(t.id);
       if (now?.status !== "needs-approval" || !now.run) throw new AppError("That ticket isn't waiting for your approval.", 409);
-      await this.shipHeld(p, store, now, push, deploy, "You approved it.");
+      await this.shipHeld(p, store, now, push, deploy, "You approved it.", true);
     });
   }
 
@@ -1890,7 +2024,7 @@ export class AppEngine {
 
   private async runnerFor(p: Project, run: string, onEvent: (e: RunEvent) => void, signal: AbortSignal) {
     const saved = await this.loadRun(p, run);
-    return { saved, runner: new Runner({ repoDir: p.path, home: this.opts.home, adapters: this.adaptersFor(saved.recipe), onEvent, signal }) };
+    return { saved, runner: new Runner({ repoDir: p.path, home: this.opts.home, others: (r: string) => this.othersAt(p, r), adapters: this.adaptersFor(saved.recipe), onEvent, signal }) };
   }
 
   /** The pump going on in each project, and whether another was asked for since it last looked. */
@@ -2010,7 +2144,7 @@ export class AppEngine {
         where,
         async (onEvent, signal) => {
           if ((await store.move(t.id, "planning", note))?.status === "closed") throw new Error("You closed it.");
-          return this.begin(new Runner({ repoDir: p.path, home: this.opts.home, adapters: this.adaptersFor(recipe), onEvent, signal }), p.path, ticketTask(t), recipe, t.office);
+          return this.begin(new Runner({ repoDir: p.path, home: this.opts.home, others: (r: string) => this.othersAt(p, r), adapters: this.adaptersFor(recipe), onEvent, signal }), p.path, ticketTask(t), recipe, t.office);
         },
         { ticket: t.id },
       );
@@ -2284,14 +2418,23 @@ export class AppEngine {
     push: { remote: string; branch: string; head: string } | null,
     deployCommand: string | null,
     why: string,
+    anyway = false,
   ): Promise<void> {
     const key = this.shipKey(p, t);
     let end = this.unsaved.get(key);
     if (!end) {
-      end = await this.shipSteps(p, t.run!, push, deployCommand, why).catch((err: Error): Shipped => {
+      try {
+        end = await this.shipSteps(p, t.run!, push, deployCommand, why, anyway);
+      } catch (err) {
+        if (err instanceof SafetyHoldError) {
+          // Never shipped on its own with a key or a password file in it: it waits for you.
+          await store.move(t.id, "needs-approval", `${err.message} Approve it to keep it anyway, or throw it away.`);
+          return;
+        }
         if (err instanceof KeepRefusedError) throw err;
-        return { status: "failed", note: err instanceof KeptNotSavedError ? `${why} ${err.message}` : `${why} It couldn't be kept: ${err.message}` };
-      });
+        const e = err as Error;
+        end = { status: "failed", note: err instanceof KeptNotSavedError ? `${why} ${e.message}` : `${why} It couldn't be kept: ${e.message}` };
+      }
       this.unsaved.set(key, end);
     }
     await store.move(t.id, end.status, end.note);
@@ -2305,6 +2448,7 @@ export class AppEngine {
     push: { remote: string; branch: string; head: string } | null,
     deployCommand: string | null,
     why: string,
+    anyway = false,
   ): Promise<Shipped> {
     const { changes } = await this.loadRun(p, run);
     // Kept before, by you or before the app closed. Your checkout may be anywhere by now, so nothing is pushed or deployed from it.
@@ -2312,12 +2456,12 @@ export class AppEngine {
     let target: string;
     let pushNote: string;
     if (push) {
-      const res = await this.keepAndPushHeld(p, run, push);
+      const res = await this.keepAndPushHeld(p, run, { ...push, anyway });
       target = res.target;
       if (res.pushError) return { status: "failed", note: `${why} Kept on ${target}, but not pushed: ${res.pushError}` };
       pushNote = res.pushed ? ` and pushed ${res.pushed} commit${res.pushed === 1 ? "" : "s"} to ${res.to}` : "";
     } else {
-      target = (await this.keepHeld(p, run)).target;
+      target = (await this.keepHeld(p, run, anyway)).target;
       pushNote = ". There's no remote to push to";
     }
     const keptNote = `${why} Kept on ${target}${pushNote}.`;

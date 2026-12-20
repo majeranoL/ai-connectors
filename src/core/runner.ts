@@ -3,7 +3,7 @@ import { join, join as join_ } from "node:path";
 import type { Adapters, AgentAdapter } from "../adapters/types.js";
 import { capabilitiesOf, looksTransient } from "../adapters/types.js";
 import { applyReview, applyWork, blockingFindings, emptyBaton, type StepInfo } from "./baton.js";
-import { syncAgentFiles } from "./agentfiles.js";
+import { agentFilesCurrent, syncAgentFiles } from "./agentfiles.js";
 import { Brain } from "./brain.js";
 import { inTurn } from "./files.js";
 import {
@@ -17,7 +17,7 @@ import {
   removePartWorktree,
 } from "./git.js";
 import { checkPage, detectTestCommand, formatMs, linkDependencies, qaFinding, runCommand, type QaResult } from "./qa.js";
-import { agentLabel, buildPrompt, type Profile, type PromptContext } from "./prompts.js";
+import { agentLabel, buildPrompt, type OtherWork, type Profile, type PromptContext } from "./prompts.js";
 import { findOffice, needsGit, ownBranchOffice } from "./offices.js";
 import { findSkills, skillsForPrompt, type Skill } from "./skills.js";
 import { agentSettings, type Phase, type Recipe, type TeamRole } from "./recipe.js";
@@ -54,6 +54,8 @@ export interface RunnerOptions {
   signal?: AbortSignal;
   /** Where to look for the person's own skills (~/.claude/skills and the like). Defaults to the home folder. */
   home?: string;
+  /** What the project's other offices are doing right now, for this run's prompts. The app passes it in. */
+  others?: (run: string) => Promise<OtherWork[]>;
   /** How long to wait before each new try after a passing problem (a dropped connection, a busy server). For tests. */
   retryWaitsMs?: number[];
 }
@@ -654,6 +656,24 @@ export class Runner {
     return brain.readMemory(state.recipe.saving?.on ? { focus: this.workText(state) } : {});
   }
 
+  /**
+   * The memory for one desk's prompt. Claude Code and Codex read CLAUDE.md and AGENTS.md by themselves,
+   * so when the copy there is today's whole memory, the prompt carries only the decisions and a pointer:
+   * the notes aren't sent twice.
+   */
+  private async memoryFor(state: RunState, adapter: AgentAdapter, cwd: string, shared: { memory: string; lean?: string }): Promise<string> {
+    const type = adapter.type ?? "claude";
+    if (!state.recipe.brain.agentFiles || !capabilitiesOf(adapter).readRepo || type === "custom-api") return shared.memory;
+    const brain = new Brain(this.opts.repoDir, state.recipe.brain);
+    if (!(await agentFilesCurrent(cwd, this.opts.repoDir, brain, type === "codex" ? "codex" : "claude"))) return shared.memory;
+    if (shared.lean === undefined) {
+      const rest = await brain.readMemory({ ...(state.recipe.saving?.on ? { focus: this.workText(state) } : {}), notes: false });
+      const where = type === "codex" ? "AGENTS.md" : "CLAUDE.md";
+      shared.lean = [`The team's memory notes (rules and lessons) are in ${where} in this folder, which you've already read. Follow them.`, rest].filter(Boolean).join("\n\n");
+    }
+    return shared.lean;
+  }
+
   private skillCache: Skill[] | null = null;
 
   /** What the person said this member or agent does, and the text of the skills they picked for it. */
@@ -683,7 +703,7 @@ export class Runner {
     round: number,
     agent: AgentName,
     desk: Desk,
-    shared: { memory: string; batonPath: string },
+    shared: { memory: string; batonPath: string; lean?: string },
   ): Promise<Attempt> {
     const isReview = role === "review";
     const access = isReview || phase.kind !== "build" ? "read" : "write";
@@ -703,6 +723,8 @@ export class Runner {
     const context = !can.readRepo ? await this.contextFor(state, desk.cwd, isReview) : "";
     for (;;) {
       if (this.stopped) return { kind: "error", message: STOPPED_REASON };
+      // A step that may change files hears what the other offices are changing right now.
+      const others = this.opts.others && !isReview && phase.kind !== "answer" ? await this.opts.others(state.id).catch(() => [] as OtherWork[]) : [];
       const prompt = buildPrompt({
         task: state.task,
         conversation: state.conversation ?? null,
@@ -713,7 +735,7 @@ export class Runner {
         partner: this.partnerOf(phase, isReview, agent),
         baton: state.baton,
         batonPath: shared.batonPath,
-        memory: shared.memory,
+        memory: await this.memoryFor(state, adapter, desk.cwd, shared),
         testCommand: testCmd,
         checked: state.qa?.tests && !state.qa.tests.missing ? { command: state.qa.tests.command, passed: state.qa.tests.passed } : null,
         reviewBase: state.worktree?.base ?? null,
@@ -725,6 +747,7 @@ export class Runner {
         profile: this.profileFor(state, agent, desk.name),
         ...(state.recipe.saving?.on ? { lean: true } : {}),
         ...(office ? { office } : {}),
+        ...(others.length ? { others } : {}),
         ...desk.extra,
       });
       const outcome = await adapter.run({

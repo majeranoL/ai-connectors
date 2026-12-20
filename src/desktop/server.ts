@@ -2,6 +2,7 @@ import { NO_AGENTS_APP_MESSAGE, NO_AGENTS_MESSAGE } from "../core/team.js";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { RunStore } from "../core/store.js";
+import { logProblem } from "../core/applog.js";
 import { officeApi } from "../office/server.js";
 import { OFFICE_PAGE } from "../office/page.js";
 import { AppEngine, AppError, type EngineOptions } from "./engine.js";
@@ -132,6 +133,7 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
 
       // The first-run check. ?again=1 re-reads PATH on Windows first.
       if (url.pathname === "/api/update" && method === "GET") return send(200, await engine.update());
+      if (url.pathname === "/api/report" && method === "GET") return send(200, await engine.report());
       if (url.pathname === "/api/tools" && method === "GET") return send(200, await engine.tools(url.searchParams.get("again") === "1"));
 
       // The project finder: browse folders, or search them by name. Read-only.
@@ -216,7 +218,12 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
           case "GET changes":
             return send(200, await engine.changes(id, url.searchParams.get("run") ?? ""));
           case "POST keep":
-            return send(200, await engine.keep(id, String((await readJson(req)).run ?? "")));
+          {
+            const b = await readJson(req);
+            return send(200, await engine.keep(id, String(b.run ?? ""), b.anyway === true));
+          }
+          case "POST catchup":
+            return send(200, await engine.catchUp(id, String((await readJson(req)).run ?? "")));
           case "POST keeppush": {
             const body = await readJson(req);
             return send(200, await engine.keepAndPush(id, String(body.run ?? ""), body));
@@ -255,9 +262,10 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
       return send(404, { error: "not found" });
     } catch (err) {
       const status = err instanceof AppError ? err.status : 500;
+      if (status >= 500) logProblem(`app ${req.method ?? ""} ${(req.url ?? "").split("?")[0]}`, err);
       // A message written for the terminal reads in the app's own words.
       const message = (err as Error).message === NO_AGENTS_MESSAGE ? NO_AGENTS_APP_MESSAGE : (err as Error).message;
-      return send(status, { error: message });
+      return send(status, { error: message, ...(err instanceof AppError && err.code ? { code: err.code } : {}) });
     }
   });
 

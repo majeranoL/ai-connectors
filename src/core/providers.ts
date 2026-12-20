@@ -3,7 +3,7 @@
 // header and the JSON mode for known providers; any other service works by filling the same fields by hand.
 // Addresses and models were checked against each provider's docs on 2026-12-18.
 import { z } from "zod";
-import { lookupKey } from "./keys.js";
+import { KeyStore, keysFile, lookupKey } from "./keys.js";
 
 /** How a provider returns JSON: it enforces the schema, it promises valid JSON, or neither (the schema goes in the prompt). */
 export const JsonMode = z.enum(["schema", "object", "prompt"]);
@@ -186,7 +186,11 @@ export function providerKey(p: Provider, env: NodeJS.ProcessEnv = process.env): 
 
 /** How a provider needing a key can get one, for messages: the app's form or the environment variable. */
 export function keyHint(p: Provider): string {
-  return p.apiKeyEnv ? `Add the key in the app (Settings, AI providers and keys), or set the ${p.apiKeyEnv} environment variable` : "It needs no key";
+  if (!p.apiKeyEnv) return "It needs no key";
+  if (new KeyStore(keysFile()).locked(p.apiKeyEnv)) {
+    return `The key saved in the app is encrypted for the app, so the command line can't use it: run this from the app, or set the ${p.apiKeyEnv} environment variable`;
+  }
+  return `Add the key in the app (Settings, AI providers and keys), or set the ${p.apiKeyEnv} environment variable`;
 }
 
 /** The header that carries the key, for the OpenAI-style API. */
