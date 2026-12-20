@@ -100,3 +100,35 @@ async function syncNow(repoDir: string, brain: Brain): Promise<SyncResult> {
   }
   return result;
 }
+
+/** The memory block in a file, or null when it has none. */
+function blockIn(text: string): string | null {
+  const start = text.indexOf(START);
+  const end = text.indexOf(END);
+  return start >= 0 && end > start ? text.slice(start, end + END.length) : null;
+}
+
+/**
+ * True when the instructions file an agent reads by itself in `cwd` (CLAUDE.md for Claude Code,
+ * AGENTS.md for Codex) already holds today's whole memory, so a prompt needn't carry the notes again.
+ * A branch copy made before the memory last changed, or notes too long to copy whole, say false.
+ */
+export async function agentFilesCurrent(cwd: string, repoDir: string, brain: Brain, reads: "claude" | "codex"): Promise<boolean> {
+  try {
+    const notes = await brain.memoryNotes(NOTES_BUDGET);
+    if (notes.endsWith("(more in the brain)")) return false;
+    const want = await memoryBlock(repoDir, brain);
+    const agents = join(cwd, "AGENTS.md");
+    const claude = join(cwd, "CLAUDE.md");
+    const file = agents;
+    if (reads === "claude") {
+      if (!existsSync(claude)) return false;
+      const text = await readFile(claude, "utf8");
+      if (!importsAgents(text)) return blockIn(text) === want;
+    }
+    if (!existsSync(file)) return false;
+    return blockIn(await readFile(file, "utf8")) === want;
+  } catch {
+    return false;
+  }
+}

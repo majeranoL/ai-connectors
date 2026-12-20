@@ -82,9 +82,28 @@ describe("lessons", () => {
     expect(read(dir, "AGENTS.md")).toContain("- Migrations live in db/migrate (codex, ");
 
     await runCommand(dir, "Add another thing", { adapters: { claude, codex } }, () => undefined);
-    expect(claude.calls[2]!.prompt).toContain("Migrations live in db/migrate");
-    expect(claude.calls[2]!.prompt).toContain("Run npm run lint before tests");
-    expect(claude.calls[2]!.prompt).toContain("lessons go into the project's shared memory");
+    // The planner works in the project, whose CLAUDE.md (through AGENTS.md) holds today's memory, so the
+    // notes aren't sent a second time in the prompt: it points there instead.
+    const plan = claude.calls[2]!;
+    expect(plan.cwd).toBe(dir);
+    expect(plan.prompt).toContain("memory notes (rules and lessons) are in CLAUDE.md");
+    expect(plan.prompt).not.toContain("Migrations live in db/migrate");
+    expect(read(dir, "AGENTS.md")).toContain("Run npm run lint before tests");
+    expect(plan.prompt).toContain("lessons go into the project's shared memory");
+  });
+
+  it("still sends the notes when the agent's folder has an older copy, like a branch made before a lesson", async () => {
+    const dir = tempGitRepo();
+    const claude = new FakeAgent("claude").then(ok(work({ plan: "Plan" })), ok(review()));
+    const codex = new FakeAgent("codex").then(ok(review()), ok(work({ lessons: ["Migrations live in db/migrate"] })));
+    await runCommand(dir, "Add a thing", { adapters: { claude, codex } }, () => undefined);
+    // The build of the next run works on a branch copy made from the last commit, which has no AGENTS.md.
+    claude.then(ok(work({ plan: "Plan 2" })), ok(review()));
+    codex.then(ok(review()), ok(work()));
+    await runCommand(dir, "Add another thing", { adapters: { claude, codex } }, () => undefined);
+    const build = codex.calls[3]!;
+    expect(build.cwd).not.toBe(dir);
+    expect(build.prompt).toContain("Migrations live in db/migrate");
   });
 
   it("leaves AGENTS.md alone when agentFiles is off", async () => {

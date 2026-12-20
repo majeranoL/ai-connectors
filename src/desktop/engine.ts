@@ -1051,6 +1051,7 @@ export class AppEngine {
       files: files.map((f) => ({ ...f, lines: countLines(f.text) })),
       disagree: (await brain.disagreements()).map(describeDisagreement),
       history: await brain.history(30),
+      size: await brain.memorySize(),
     };
   }
 
