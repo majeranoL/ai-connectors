@@ -21,9 +21,10 @@ import { quickByDefault } from "../core/saving.js";
 import { describeDisagreement } from "../core/memory.js";
 import { FolderError, folderPlaces, listFolder, searchFolders, type FolderEntry, type FolderListing, type FolderPlace } from "../core/folders.js";
 import { findTools, freshWindowsPath, type ToolStatus } from "../core/tools.js";
-import { checkModels, defaultRecipe, hasNoAgents, loadRecipe, onlyAgent, parseRecipe, Recipe, RECIPE_FILE, RecipeError, recipeToYaml } from "../core/recipe.js";
+import { checkModels, defaultRecipe, hasNoAgents, loadRecipe, OFFICE_ID, onlyAgent, parseRecipe, Recipe, RECIPE_FILE, RecipeError, recipeToYaml } from "../core/recipe.js";
 import { chatTurn, rememberRequest, runToResume } from "../core/chat.js";
 import { checkOfficeReady, findOffice, mainOffice, recipeForOffice, requireOffice, startInOffice } from "../core/offices.js";
+import { addOffice, companyOf, officesFromRooms, putInOffice, removeOffice, updateOffice } from "../core/company.js";
 import { ConversationStore } from "../core/conversation.js";
 import { Runner } from "../core/runner.js";
 import { AGENTS, type AgentName } from "../core/schemas.js";
@@ -654,11 +655,83 @@ export class AppEngine {
 
   async officeDesign(id: string): Promise<OfficeDesign | null> {
     const p = await this.project(id);
+    let design: OfficeDesign;
     try {
-      return cleanOfficeDesign(JSON.parse(await readFile(this.designFile(p.id), "utf8")));
+      design = cleanOfficeDesign(JSON.parse(await readFile(this.designFile(p.id), "utf8")));
     } catch {
       return null;
     }
+    return this.roomsToOffices(p, design).catch(() => design);
+  }
+
+  /**
+   * Once, for a design made before offices: rooms you made and named, or put agents in, become the company's
+   * offices, and the people you put in them work there. The rooms keep their looks, linked to their offices.
+   * Nothing happens when the project already lists offices, or the design has no work rooms.
+   */
+  private async roomsToOffices(p: Project, design: OfficeDesign): Promise<OfficeDesign> {
+    const rooms = design.rooms.filter((r) => r.kind === "work" && !r.office);
+    if (!rooms.length || !existsSync(join(p.path, RECIPE_FILE))) return design;
+    const recipe = await loadRecipe(p.path);
+    if (recipe.offices.length) return design;
+    const links = officesFromRooms(recipe, rooms, design.main);
+    if (!links.length) return design;
+    await this.saveRecipe(p, recipe, "Those offices");
+    for (const r of design.rooms) {
+      const office = links.find((l) => l.room === r.id)?.office;
+      if (office) {
+        r.office = office;
+        r.agents = [];
+      }
+    }
+    // The main office's name and what happens there now live with the company.
+    design.main = { ...design.main, name: "", about: "" };
+    return this.saveOfficeDesign(p.id, design);
+  }
+
+  /** Checks a changed recipe like Save does, then writes it and the brain's Team.md. */
+  private async saveRecipe(p: Project, recipe: Recipe, what: string): Promise<Recipe> {
+    let checked: Recipe;
+    try {
+      checked = parseRecipe(recipeToYaml(recipe));
+      checkModels(checked, what);
+    } catch (err) {
+      throw new AppError((err as Error).message);
+    }
+    await writeFile(join(p.path, RECIPE_FILE), recipeToYaml(checked));
+    await new Brain(p.path, checked.brain).writeTeam(checked).catch(() => undefined);
+    return checked;
+  }
+
+  /** The company as the office picture shows it: the offices and who works in each. */
+  async company(id: string) {
+    const p = await this.project(id);
+    return companyOf(await loadRecipe(p.path));
+  }
+
+  /**
+   * A change to the company from the office picture: add an office, rename one or say what it does, remove one,
+   * or put a team member in an office. Saved straight away, like the Team page's Save.
+   */
+  async changeCompany(id: string, office: string | null, action: "add" | "update" | "remove" | "member", raw: unknown) {
+    const p = await this.project(id);
+    const recipe = await loadRecipe(p.path);
+    const b = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+    const text = (v: unknown) => (typeof v === "string" ? v : undefined);
+    let added: string | null = null;
+    try {
+      if (action === "add") {
+        const main = b.main && typeof b.main === "object" ? (b.main as Record<string, unknown>) : {};
+        added = addOffice(recipe, { name: text(b.name) ?? "", purpose: text(b.purpose), flow: text(b.flow), main: { name: text(main.name), purpose: text(main.purpose) } }).id;
+      } else if (action === "update") updateOffice(recipe, office ?? "", { name: text(b.name), purpose: text(b.purpose) });
+      else if (action === "remove") removeOffice(recipe, office ?? "");
+      else putInOffice(recipe, text(b.name) ?? "", office ?? "");
+    } catch (err) {
+      if (err instanceof RecipeError) throw new AppError(err.message);
+      throw err;
+    }
+    const saved = await this.saveRecipe(p, recipe, "That change");
+    return { ...companyOf(saved), added };
   }
 
   async saveOfficeDesign(id: string, body: unknown): Promise<OfficeDesign> {
@@ -2233,6 +2306,8 @@ export interface OfficeRoom {
   look?: OfficeLook;
   /** The break room's games. Left off when it's only the arcade machines. */
   games?: string[];
+  /** The company's office this room is, by its id in ai-connectors.yaml. Its name, purpose and people come from there. */
+  office?: string;
 }
 
 /** One line of your own words: no control characters, cut to length. */
@@ -2246,6 +2321,7 @@ export function cleanOfficeRooms(raw: unknown): OfficeRoom[] {
   const out: OfficeRoom[] = [];
   const ids = new Set<string>();
   const taken = new Set<string>();
+  const offices = new Set<string>();
   let hasBreak = false;
   const list = Array.isArray(raw) ? raw.filter((x): x is Record<string, unknown> => !!x && typeof x === "object") : [];
   for (const r of list.slice(0, 8)) {
@@ -2265,6 +2341,11 @@ export function cleanOfficeRooms(raw: unknown): OfficeRoom[] {
       }
     }
     const room: OfficeRoom = { id, name: officeWords(r.name, 40), about: officeWords(r.about, 200), kind, agents };
+    // One room for each office: a second room naming the same office is an ordinary room.
+    if (kind === "work" && typeof r.office === "string" && OFFICE_ID.test(r.office) && !offices.has(r.office)) {
+      offices.add(r.office);
+      room.office = r.office;
+    }
     if (typeof r.side === "string" && OFFICE_SIDES.indexOf(r.side) > 0) room.side = r.side as OfficeRoom["side"];
     const size = officeSize(r.size), look = officeLook(r.look), games = kind === "break" ? officeGames(r.games) : null;
     if (size) room.size = size;

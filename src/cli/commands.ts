@@ -1,3 +1,4 @@
+import { addOffice, removeOffice } from "../core/company.js";
 import { checkPage, detectTestCommand, formatMs, runCommand as runShell } from "../core/qa.js";
 import { deployInfo, deploySummary, runDeploy } from "../core/deploy.js";
 import { existsSync } from "node:fs";
@@ -897,14 +898,7 @@ export async function officesCommand(
       const flow = opts.flow ?? "simple";
       if (flow !== "simple" && flow !== "development") throw new RecipeError(`--flow is simple or development, not "${flow}".`);
       const said = await editTeam(repoDir, (r) => {
-        if (listOffices(r).some((o) => o.id === id)) throw new RecipeError(`There is already an office called ${id}.`);
-        if (!r.offices.length) r.offices = listOffices(r);
-        r.offices.push({ id, name, flow, purpose: opts.purpose?.trim() ?? "", leadPlanner: null, backups: {} });
-        // Offices hold team members, so the team comes on from today's agents when there isn't one.
-        if (!r.team && !hasNoAgents(r)) {
-          r.team = teamFromAgents(r);
-          r.phases = phasesForTeam(r.phases);
-        }
+        addOffice(r, { id, name, flow, purpose: opts.purpose });
         return `Added the ${name} office (${flow === "simple" ? "simple flow" : "development flow"}). Put members in it with: ai-connectors team add "<name>" --as <job> --office ${id}`;
       });
       print(said);
@@ -912,17 +906,8 @@ export async function officesCommand(
     }
     case "remove": {
       const id = (args[0] ?? "").trim();
-      const moved: string[] = [];
       const said = await editTeam(repoDir, (r) => {
-        const office = requireOffice(r, id);
-        if (office.id === mainOffice(r).id) throw new RecipeError(`${office.name} is the main office, so it can't be removed.`);
-        for (const m of r.team?.members ?? []) {
-          if (m.office === office.id) {
-            delete m.office;
-            moved.push(m.name);
-          }
-        }
-        r.offices = r.offices.filter((o) => o.id !== office.id);
+        const { office, moved } = removeOffice(r, id);
         const home = mainOffice(r).name;
         return `Removed the ${office.name} office. ${moved.length ? `Moved to ${home}: ${moved.join(", ")}.` : "Nobody was in it."}`;
       });

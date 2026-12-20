@@ -1,3 +1,4 @@
+import { companyOf } from "../core/company.js";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { defaultRecipe, loadRecipe } from "../core/recipe.js";
@@ -118,7 +119,7 @@ export async function officeApi(store: RunStore, path: string, shipsSoon?: boole
   if (path === "api/team") {
     const r = await loadRecipe(store.repoDir).catch(() => defaultRecipe());
     const agents = Object.fromEntries(Object.entries(r.agents).map(([id, a]) => [id, { type: a.type ?? null, provider: a.provider ?? null, label: a.label ?? null, helpers: a.helpers }]));
-    return { code: 200, body: { team: r.team, agents, only: r.only } };
+    return { code: 200, body: { team: r.team, agents, only: r.only, company: companyOf(r) } };
   }
   const m = /^api\/runs\/([^/]+)$/.exec(path);
   if (m?.[1]) {
