@@ -3,7 +3,13 @@ import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from "electron";
+import { KeyStore, useKeyCipher } from "../core/keys.js";
+import { logProblem } from "../core/applog.js";
+
+// Anything that slips through is written to the problem log, so a crash leaves something to read or send.
+process.on("uncaughtException", (err) => logProblem("crash", err));
+process.on("unhandledRejection", (err) => logProblem("crash", err));
 import { startApp, type AppServer } from "./server.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -43,6 +49,18 @@ async function main(): Promise<void> {
   if (process.platform === "win32") app.setAppUserModelId("io.github.majeranol.ai-connectors");
   await app.whenReady();
   await loginPath();
+  // Keep provider keys encrypted with the system's own key store (DPAPI on Windows, the Keychain on macOS).
+  try {
+    if (safeStorage.isEncryptionAvailable()) {
+      useKeyCipher({
+        encrypt: (plain) => safeStorage.encryptString(plain).toString("base64"),
+        decrypt: (sealed) => safeStorage.decryptString(Buffer.from(sealed, "base64")),
+      });
+      new KeyStore().sealAll();
+    }
+  } catch {
+    // No system key store (a bare Linux desktop): keys stay in the private file as before.
+  }
 
   let server: AppServer;
   try {
@@ -98,6 +116,7 @@ async function main(): Promise<void> {
     if (!fromApp(url)) event.preventDefault();
   });
   win.on("focus", () => win.flashFrame(false));
+  win.webContents.on("render-process-gone", (_e, details) => logProblem("window", `The window's page stopped: ${details.reason} (exit code ${details.exitCode}).`));
   app.on("second-instance", () => {
     if (win.isMinimized()) win.restore();
     win.focus();
