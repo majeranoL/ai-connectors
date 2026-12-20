@@ -18,6 +18,7 @@ import {
   type MemoryLine,
   type SearchHit,
 } from "./memory.js";
+import { inTurn } from "./files.js";
 import { agentSettings, type BrainSettings, type Recipe } from "./recipe.js";
 import { labelOf, toolName } from "./agents.js";
 import { agentsUsed } from "./solo.js";
@@ -62,7 +63,7 @@ export class Brain {
     await mkdir(join(this.baseDir, "Runs"), { recursive: true });
     const conventions = join(this.baseDir, "Memory", "Conventions.md");
     if (!existsSync(conventions)) {
-      await writeFile(
+      await writeNew(
         conventions,
         note(
           { tags: ["ai-office", "memory"] },
@@ -74,7 +75,7 @@ export class Brain {
     }
     const lessons = join(this.baseDir, "Memory", LESSONS_FILE);
     if (!existsSync(lessons)) {
-      await writeFile(
+      await writeNew(
         lessons,
         note(
           { tags: ["ai-office", "memory"] },
@@ -84,7 +85,7 @@ export class Brain {
     }
     const decisions = join(this.baseDir, "Decisions.md");
     if (!existsSync(decisions)) {
-      await writeFile(
+      await writeNew(
         decisions,
         note({ tags: ["ai-office", "decisions"] }, "# Decisions\n\nDecisions the agents made, newest last.\n\n"),
       );
@@ -179,7 +180,16 @@ export class Brain {
     return this.saveLines(kind, [text], `${from}, ${at.toISOString().slice(0, 10)}`, from);
   }
 
-  private async saveLines(kind: "lesson" | "rule", texts: string[], source: string, who: string): Promise<string[]> {
+  /** Changes to the Memory folder go one at a time, so offices that learn something together keep both lines. */
+  private changing<T>(work: () => Promise<T>): Promise<T> {
+    return inTurn(join(this.baseDir, "Memory"), work);
+  }
+
+  private saveLines(kind: "lesson" | "rule", texts: string[], source: string, who: string): Promise<string[]> {
+    return this.changing(() => this.saveLinesNow(kind, texts, source, who));
+  }
+
+  private async saveLinesNow(kind: "lesson" | "rule", texts: string[], source: string, who: string): Promise<string[]> {
     const clean = [...new Set(texts.map(cleanLine).filter((t): t is string => !!t))].slice(0, MAX_LESSONS_PER_STEP);
     if (!clean.length) return [];
     await this.ensure();
@@ -194,7 +204,7 @@ export class Brain {
     const lines = fresh.map((t) => `- ${t} (${source})`).join("\n") + "\n";
     const what =
       fresh.length === 1 ? `Added a ${kind}: "${fresh[0]}"` : `Added ${fresh.length} ${kind}s: ${fresh.map((t) => `"${t}"`).join("; ")}`;
-    await this.writeMemoryFile(name, (kept.endsWith("\n") ? kept : kept + "\n") + lines, who, what);
+    await this.writeMemoryNow(name, (kept.endsWith("\n") ? kept : kept + "\n") + lines, who, what);
     return fresh;
   }
 
@@ -246,7 +256,11 @@ export class Brain {
    * If the file was edited elsewhere since our last record, like in Obsidian, that edit is
    * recorded first so it can be undone on its own.
    */
-  async writeMemoryFile(name: string, text: string | null, who: string, what?: string, undoOf?: number): Promise<MemoryChange | null> {
+  writeMemoryFile(name: string, text: string | null, who: string, what?: string, undoOf?: number): Promise<MemoryChange | null> {
+    return this.changing(() => this.writeMemoryNow(name, text, who, what, undoOf));
+  }
+
+  private async writeMemoryNow(name: string, text: string | null, who: string, what?: string, undoOf?: number): Promise<MemoryChange | null> {
     const path = join(this.baseDir, "Memory", name);
     const current = existsSync(path) ? await readFile(path, "utf8") : null;
     if (current === text) return null;
@@ -268,7 +282,11 @@ export class Brain {
   }
 
   /** Takes back one change, keeping any edits made since. The undo is itself a change you can undo. */
-  async undo(id: number, who = "you"): Promise<MemoryChange> {
+  undo(id: number, who = "you"): Promise<MemoryChange> {
+    return this.changing(() => this.undoNow(id, who));
+  }
+
+  private async undoNow(id: number, who: string): Promise<MemoryChange> {
     const all = await this.changes();
     const change = all.find((c) => c.id === id);
     if (!change) throw new Error(`There's no memory change #${id}. Run "ai-connectors memory history" to see them.`);
@@ -278,7 +296,7 @@ export class Brain {
     const text = undoText(change, current);
     if (text === undefined) throw new Error(`Nothing to undo: later edits already took back change #${id}.`);
     if (text === current) throw new Error(`Nothing to undo: ${change.file} already reads as it did before change #${id}.`);
-    const done = await this.writeMemoryFile(change.file, text, who, `Undid #${id}: ${change.what}`, id);
+    const done = await this.writeMemoryNow(change.file, text, who, `Undid #${id}: ${change.what}`, id);
     if (!done) throw new Error(`Nothing to undo for change #${id}.`);
     return done;
   }
@@ -427,6 +445,13 @@ export class Brain {
     ].join("\n");
     await writeFile(join(this.baseDir, "Office.md"), note({ tags: ["ai-office", "dashboard"] }, body));
   }
+}
+
+/** Write a starter file unless it's there: another office may have just made it, and added to it. */
+async function writeNew(path: string, text: string): Promise<void> {
+  await writeFile(path, text, { flag: "wx" }).catch((err: NodeJS.ErrnoException) => {
+    if (err.code !== "EEXIST") throw err;
+  });
 }
 
 export const LESSONS_FILE = "Lessons.md";

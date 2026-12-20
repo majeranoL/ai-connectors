@@ -875,6 +875,7 @@ ${OFFICE_SCENE}
     tk.hidden = !t;
     if (t) {
       var tone = { "needs-info": "ask", "needs-approval": "ask", shipped: "ok", deployed: "ok", failed: "bad", closed: "off" }[t.status] || "";
+      if (t.label === "Waiting to ship") tone = "";
       tk.className = "tkpill " + tone; tk.textContent = t.id + " · " + t.label; tk.title = t.note;
     }
     var pill = $("status");
@@ -1019,7 +1020,7 @@ ${OFFICE_SCENE}
       else ["claude", "codex"].forEach(function (a) { if (!git && s.recipe.agents[a] && s.recipe.agents[a].git) git = a; });
       return git || holder || "claude";
     }
-    var want = w.kind === "keep" || (w.kind === "ticket" && w.ticket === "approval") ? "build" : "plan";
+    var want = w.kind === "keep" || (w.kind === "ticket" && w.ticket !== "info") ? "build" : "plan";
     for (var i = events.length - 1; i >= 0; i--) {
       var e = events[i];
       if (e.type === "step.finished" && e.role !== "review" && e.lead !== false && kindOf(s, e.phase) === want) return seatOf(e);
@@ -1038,7 +1039,7 @@ ${OFFICE_SCENE}
     if (!w) return;
     $("askText").textContent = w.text;
     $("askWhere").textContent = w.kind === "ticket"
-      ? (w.ticket === "info" ? "Answer the questions" : "Approve it or throw it away") + (inApp ? " on the Tickets page, next to Office above." : " on the Tickets page in the ai-connectors app.")
+      ? (w.ticket === "info" ? "Answer the questions" : w.ticket === "finish" ? "Finish it" : "Approve it or throw it away") + (inApp ? " on the Tickets page, next to Office above." : " on the Tickets page in the ai-connectors app.")
       : (inApp ? WHERE_APP : WHERE_CLI)[w.kind] || "";
     $("askShow").hidden = !askId;
   }

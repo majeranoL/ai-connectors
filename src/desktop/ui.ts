@@ -171,6 +171,10 @@ export const APP_PAGE = String.raw`<!doctype html>
   #chat { display: flex; flex-direction: column; min-height: 460px; margin: 0; padding: 0; overflow: hidden; }
   .chathead { display: flex; gap: 8px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--line); }
   .chathead select { flex: 1; min-width: 0; }
+  #offices { border-bottom: 1px solid var(--line); padding: 4px 12px; font-size: 13px; }
+  .oline { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 3px 0; }
+  .oline.bad { color: var(--bad); }
+  .oline button { padding: 3px 10px; }
   #messages { flex: 1; overflow: auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
   .bubble { max-width: 88%; padding: 10px 13px; border-radius: 12px; white-space: normal; overflow-wrap: anywhere; }
   .bubble.you { align-self: flex-end; background: #233746; border-bottom-right-radius: 4px; white-space: pre-wrap; }
@@ -251,6 +255,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   .vaultbar button { padding: 4px 10px; font-size: 12.5px; }
   .vaultbar a { color: var(--accent); }
   .review { border: 1px solid var(--accent); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; max-height: 55vh; overflow: auto; background: var(--panel2); }
+  #review:focus { outline: none; }
   .review h3 { margin: 0 0 4px; font-size: 15px; }
   .review .help { color: var(--muted); margin: 0 0 8px; }
   .review textarea { width: 100%; min-height: 56px; margin-top: 8px; box-sizing: border-box; }
@@ -356,10 +361,11 @@ export const APP_PAGE = String.raw`<!doctype html>
           <button id="resume" type="button" hidden>Pick up where it stopped</button>
           <button id="stop" type="button" class="stop" hidden>Stop</button>
         </div>
+        <div id="offices" hidden></div>
         <div id="messages" aria-live="polite"></div>
         <div id="needs" class="needs" hidden aria-label="Waiting on you">
           <div id="plans" class="plans" hidden></div>
-          <div id="review" class="review" hidden></div>
+          <div id="review" class="review" tabindex="-1" hidden></div>
           <div id="pushcard" class="review" hidden></div>
           <div id="deploycard" class="review" hidden></div>
         </div>
@@ -631,7 +637,8 @@ export const APP_PAGE = String.raw`<!doctype html>
     return api("GET", "/api/projects").then(function (list) {
       projects = list;
       var known = function (id) { return !!id && list.some(function (p) { return p.id === id; }); };
-      if (!known(current)) current = known(localStorage.getItem("aic.project")) ? localStorage.getItem("aic.project") : list.length ? list[0].id : null;
+      if (!known(current)) wantOffice = null;
+      if (!known(current)) setCurrent(known(localStorage.getItem("aic.project")) ? localStorage.getItem("aic.project") : list.length ? list[0].id : null);
       renderProjects();
       noticeWaits(list);
     });
@@ -639,23 +646,30 @@ export const APP_PAGE = String.raw`<!doctype html>
   // ---- telling you when something waits: the window title, the sidebar, and a notice when you're away ----
   var WAIT_WORD = { plan: "approve the plan", pick: "pick a plan", keep: "keep the changes" };
   var seenWaits = null;
+  // What waits on you in a project: one for each office that does, or the project's own.
+  function waitsOf(p) {
+    var by = p.offices.filter(function (o) { return o.waiting; }).map(function (o) { return { office: o, kind: o.waiting.kind, text: o.waiting.text }; });
+    return by.length ? by : p.waiting && !p.running ? [{ office: null, kind: p.waiting.kind, text: p.waiting.text }] : [];
+  }
+  function needsYou(w) { return (w.office ? w.office.name + " needs you: " : "Needs you: ") + (WAIT_WORD[w.kind] || "a look"); }
   // Ticket news worth a notice: it waits on you, or it went out, or it failed.
   var TICKET_NEWS = { "needs-info": "needs you", "needs-approval": "needs your approval", shipped: "shipped", deployed: "deployed", failed: "failed" };
   function noticeWaits(list) {
     var keys = {}, n = 0, fresh = [];
     list.forEach(function (p) {
       var t = p.tickets && p.tickets.latest;
-      if (t && TICKET_NEWS[t.status]) {
+      if (t && TICKET_NEWS[t.status] && !t.shipsItself) {
         var tk = p.id + ":" + t.id + ":" + t.status;
         keys[tk] = true;
         if (seenWaits && !seenWaits[tk]) fresh.push({ p: p, title: p.name + ": " + t.id + " " + TICKET_NEWS[t.status], body: t.title + ". " + t.note, view: "tickets" });
       }
       if (p.tickets && p.tickets.waiting) n += p.tickets.waiting;
-      if (!p.waiting || p.running) return;
-      n++;
-      var k = p.id + ":" + p.waiting.kind + ":" + p.waiting.text;
-      keys[k] = true;
-      if (seenWaits && !seenWaits[k]) fresh.push({ p: p, title: p.name + " needs you", body: p.waiting.text, view: "office" });
+      waitsOf(p).forEach(function (w) {
+        n++;
+        var k = p.id + ":" + (w.office ? w.office.id + ":" : "") + w.kind + ":" + w.text;
+        keys[k] = true;
+        if (seenWaits && !seenWaits[k]) fresh.push({ p: p, title: p.name + (w.office ? ": " + w.office.name : "") + " needs you", body: w.text, view: "office", office: w.office ? w.office.id : null });
+      });
     });
     seenWaits = keys;
     document.title = (n ? "(" + n + ") " : "") + "ai-connectors";
@@ -667,8 +681,8 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
     fresh.forEach(function (f) {
       try {
-        var note = new Notification(f.title, { body: f.body, tag: "aic-" + f.p.id + "-" + f.view });
-        note.onclick = function () { window.focus(); if (current !== f.p.id) select(f.p.id); show(f.view); note.close(); };
+        var note = new Notification(f.title, { body: f.body, tag: "aic-" + f.p.id + "-" + f.view + (f.office ? "-" + f.office : "") });
+        note.onclick = function () { window.focus(); if (current !== f.p.id) select(f.p.id); wantOffice = f.office || null; show(f.view); note.close(); };
       } catch (e) {}
     });
   }
@@ -678,13 +692,18 @@ export const APP_PAGE = String.raw`<!doctype html>
     }
   }
   function proj() { return projects.filter(function (p) { return p.id === current; })[0] || null; }
+  // What a busy office is doing. The main office comes first in the list, and it builds.
+  function officeDoes(p, o) { return o.name + (o === p.offices[0] ? " is building" : " is working"); }
   function renderProjects() {
     $("projects").innerHTML = projects.map(function (p) {
-      var tag = p.running ? '<span class="tag">Working on a task</span>' : !p.exists ? '<span class="tag bad">Folder is missing</span>' :
+      var listed = p.offices, asks = waitsOf(p);
+      var work = listed.filter(function (o) { return o.running; }).map(function (o) { return '<span class="tag">' + esc(officeDoes(p, o)) + "</span>"; }).join("");
+      var broke = listed.filter(function (o) { return !o.running && o.error; }).map(function (o) { return '<span class="tag bad" title="' + esc(o.error) + '">' + esc(o.name) + " failed</span>"; }).join("");
+      var tag = p.running && !listed.length ? '<span class="tag">Working on a task</span>' : !p.exists ? '<span class="tag bad">Folder is missing</span>' :
         p.isApp ? '<span class="tag warn">ai-connectors\' own code</span>' : !p.setUp ? '<span class="tag warn">Not set up yet</span>' :
-        p.waiting ? '<span class="tag ask" title="' + esc(p.waiting.text) + '">Needs you: ' + esc(WAIT_WORD[p.waiting.kind] || "a look") + "</span>" :
+        asks.length ? asks.map(function (w) { return '<span class="tag ask" title="' + esc(w.text) + '">' + esc(needsYou(w)) + "</span>"; }).join("") :
         p.tickets && p.tickets.waiting ? '<span class="tag ask">Needs you: ' + p.tickets.waiting + " ticket" + (p.tickets.waiting === 1 ? "" : "s") + "</span>" : "";
-      return '<li data-id="' + esc(p.id) + '" class="' + (p.id === current ? "on" : "") + '" title="' + esc(p.path) + '"><span>' + esc(p.name) + '</span><span class="path">' + esc(p.path) + "</span>" + tag + "</li>";
+      return '<li data-id="' + esc(p.id) + '" class="' + (p.id === current ? "on" : "") + '" title="' + esc(p.path) + '"><span>' + esc(p.name) + '</span><span class="path">' + esc(p.path) + "</span>" + work + tag + broke + "</li>";
     }).join("");
     var p = proj();
     $("firstrun").hidden = !firstrun;
@@ -701,9 +720,23 @@ export const APP_PAGE = String.raw`<!doctype html>
     var li = e.target.closest("li"); if (!li) return;
     select(li.getAttribute("data-id"));
   });
+  // Another project on screen: nothing drawn for the one before may stay, as two projects can have the same
+  // ticket ids, branch and deploy command. Answers still on their way check for themselves that they aren't late.
+  function setCurrent(id) {
+    if (id === current) return;
+    current = id;
+    ["pushcard", "deploycard"].forEach(function (c) { $(c).hidden = true; $(c).innerHTML = ""; });
+    pushShown = null; deployShown = null;
+    renderPlans(null); renderReview(null, null);
+    resumeRun = null; $("resume").hidden = true;
+    tkData = null; tkSeen = ""; tkOpen = null; $("tklist").innerHTML = "";
+    say("chatmsg", "");
+  }
+  // What to put before a line about a project that isn't the one on screen any more.
+  function elsewhere(id, name) { return id === current ? "" : name + ": "; }
   function select(id) {
     if (firstrun) { firstrun = false; localStorage.setItem("aic.firstrun", "done"); }
-    current = id; localStorage.setItem("aic.project", id); settings = null; conv = null; pending = null;
+    setCurrent(id); localStorage.setItem("aic.project", id); settings = null; conv = null; pending = null; wantOffice = null;
     officeBig(false, false);
     renderProjects(); $("office").src = "/p/" + encodeURIComponent(id) + "/office/"; show(view);
   }
@@ -725,7 +758,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (!confirm("Remove " + p.name + " from the list? Its files stay where they are.")) return;
     api("DELETE", "/api/projects/" + id).then(function () {
       if (localStorage.getItem("aic.project") === id) localStorage.removeItem("aic.project");
-      current = null;
+      setCurrent(null);
       return loadProjects().then(function () { if (current) select(current); else { view = "office"; renderProjects(); } });
     }).catch(function (e) { say("addmsg", e.message); });
   }
@@ -904,7 +937,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   }
 
   // ---- chat ----
-  var conv = null, pending = null, chatTimer = null;
+  var conv = null, pending = null, pendingOffice = null, chatTimer = null;
   var AG = { claude: "Claude", codex: "Codex" };
   function md(text) {
     // Small, safe Markdown: escape first, then code blocks, inline code, bold and paragraphs.
@@ -955,6 +988,8 @@ export const APP_PAGE = String.raw`<!doctype html>
     var q = which ? "?conversation=" + encodeURIComponent(which) : "";
     return api("GET", "/api/projects/" + current + "/chat" + q).then(function (d) {
       conv = d.current; pending = d.pending;
+      var by = d.pendingByOffice || {};
+      pendingOffice = pending ? Object.keys(by).filter(function (o) { return by[o].conversation === pending.conversation; })[0] || null : null;
       setWho(d.members);
       $("convs").innerHTML = (d.conversations.length ? "" : '<option value="">New conversation</option>') + d.conversations.map(function (c) {
         return '<option value="' + esc(c.id) + '"' + (conv && conv.id === c.id ? " selected" : "") + ">" + esc(c.title) + "</option>";
@@ -977,21 +1012,49 @@ export const APP_PAGE = String.raw`<!doctype html>
     }).catch(function (err) { say("chatmsg", err.message); $("send").disabled = false; });
   }
   $("composer").addEventListener("submit", function (e) { e.preventDefault(); send(); });
+  var shownOffices = "";
+  function officeBusy(o) { return !!o.running || (!!pending && pendingOffice === o.id); }
+  // With offices, each busy one has its own line and Stop. One that waits on you can be shown, and a failed one says why.
+  function showOffices(p) {
+    var html = ((p && p.offices) || []).map(function (o) {
+      var chatting = !!pending && pendingOffice === o.id;
+      if (!officeBusy(o)) {
+        return (o.waiting ? '<div class="oline"><span>' + esc(needsYou({ office: o, kind: o.waiting.kind })) + '</span><button type="button" data-showoffice="' + esc(o.id) + '">Show</button></div>' : "") +
+          (o.error ? '<div class="oline bad"><span>' + esc(o.name) + " failed: " + esc(o.error) + "</span></div>" : "");
+      }
+      var stopping = o.stopping || (chatting && pending.stopping);
+      return '<div class="oline"><span>' + esc(officeDoes(p, o)) + '</span><button type="button" class="stop" data-stopoffice="' + esc(o.id) + '"' + (stopping ? " disabled>Stopping..." : ">Stop") + "</button></div>";
+    }).join("");
+    if (html === shownOffices) return;
+    shownOffices = html;
+    $("offices").innerHTML = html; $("offices").hidden = !html;
+  }
   function showStop() {
     var p = proj(), busy = !!pending || !!(p && p.running);
-    $("stop").hidden = !busy;
-    $("stop").disabled = !!(p && p.stopping) || !!(pending && pending.stopping);
+    showOffices(p);
+    var listed = !!(p && p.offices.length), gone = p && p.unlisted;
+    // With offices, this Stop is only for work in an office that was removed since.
+    $("stop").hidden = listed ? !gone : !busy;
+    $("stop").disabled = listed ? !!(gone && gone.stopping) : !!(p && p.stopping) || !!(pending && pending.stopping);
     $("stop").textContent = $("stop").disabled ? "Stopping..." : "Stop";
   }
-  $("stop").addEventListener("click", function () {
-    $("stop").disabled = true; $("stop").textContent = "Stopping...";
-    api("POST", "/api/projects/" + current + "/stop", {}).then(function () {
+  function stopWork(b, office) {
+    b.disabled = true; b.textContent = "Stopping...";
+    api("POST", "/api/projects/" + current + "/stop", office ? { office: office } : {}).then(function () {
       say("chatmsg", "Stopping. The work pauses where it was; say \"go on\" or press Pick up where it stopped to carry on.", true);
       return loadProjects().then(function () { return loadChat(conv ? conv.id : null); });
-    }).catch(function (err) { say("chatmsg", err.message); showStop(); });
+    }).catch(function (err) { say("chatmsg", err.message); shownOffices = null; showStop(); });
+  }
+  $("stop").addEventListener("click", function () { var p = proj(); stopWork($("stop"), p && p.unlisted ? p.unlisted.id : null); });
+  $("offices").addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-stopoffice]");
+    if (b) return stopWork(b, b.getAttribute("data-stopoffice"));
+    b = e.target.closest("button[data-showoffice]");
+    if (b) { wantOffice = b.getAttribute("data-showoffice"); refreshRuns(); }
   });
+  var resumeRun = null;
   $("resume").addEventListener("click", function () {
-    api("POST", "/api/projects/" + current + "/resume", {}).then(function () { say("chatmsg", "Picked the last task back up. Watch it in the office.", true); return loadProjects(); })
+    api("POST", "/api/projects/" + current + "/resume", resumeRun ? { run: resumeRun } : {}).then(function () { say("chatmsg", "Picked the last task back up. Watch it in the office.", true); return loadProjects(); })
       .catch(function (err) { say("chatmsg", err.message); });
   });
   $("dosetup").addEventListener("click", function () {
@@ -999,18 +1062,47 @@ export const APP_PAGE = String.raw`<!doctype html>
       say("chatmsg", d.lines.join("\n"), true); settings = null; return loadProjects();
     }).catch(function (err) { say("chatmsg", err.message); });
   });
+  var cardRun = null, wantOffice = null;
+  function waitsHere(r) { return !r.ticket && (r.status === "paused" ? !!r.approval || !!(r.plans && r.plans.length) : r.status === "done" && !!r.branch && !r.changes); }
+  function canResume(r) { return !r.ticket && r.status !== "done" && r.status !== "running"; }
+  // The run the cards are about: the last one. With offices, it is one of the last runs of the offices that
+  // aren't working: the one you asked for, the one already shown while it still waits on you, another that
+  // waits on you (the main office first), or one to pick up. Changes to keep wait for the main office.
+  function runToShow(runs, p) {
+    if (!p || !p.offices.length) return runs[0];
+    var main = p.offices[0].id, mainBusy = officeBusy(p.offices[0]), seen = {}, last = [];
+    runs.forEach(function (r) {
+      var id = r.office || main;
+      if (seen[id]) return;
+      seen[id] = true;
+      if (p.offices.some(function (o) { return o.id === id && officeBusy(o); }) || (p.unlisted && p.unlisted.id === id)) return;
+      if (id === main) last.unshift(r); else last.push(r);
+    });
+    var asks = last.filter(function (r) { return waitsHere(r) && (r.status === "paused" || !mainBusy); });
+    var pick = asks.filter(function (r) { return (r.office || main) === wantOffice; })[0] || asks.filter(function (r) { return r.id === cardRun; })[0] || asks[0];
+    if (pick) { cardRun = pick.id; return pick; }
+    var rest = runs.filter(function (r) { return last.indexOf(r) >= 0; });
+    return rest.filter(canResume)[0] || rest[0];
+  }
   function refreshRuns() {
     if (!current) return;
-    api("GET", "/p/" + current + "/office/api/runs").then(function (runs) {
-      var p = proj(), last = runs[0];
+    var id = current;
+    api("GET", "/p/" + id + "/office/api/runs").then(function (runs) {
+      if (id !== current) return;
+      var p = proj(), last = runToShow(runs, p), listed = !!(p && p.offices.length), asked = wantOffice;
+      wantOffice = null;
+      resumeRun = last && listed ? last.id : null;
       // A ticket's run is answered on the Tickets page, not with the chat's plan or Keep card.
-      var idle = !(p && p.running) && !(last && last.ticket);
+      // With offices, runToShow only picks a run whose own office is free.
+      var idle = (listed || !(p && p.running)) && !(last && last.ticket);
       var waiting = last && last.status === "paused" && last.plans && last.plans.length && idle ? last : null;
       var approving = last && last.status === "paused" && last.approval && idle ? last : null;
-      var ready = last && last.status === "done" && last.branch && !last.changes && idle ? last : null;
+      var ready = last && last.status === "done" && last.branch && !last.changes && idle && !(listed && officeBusy(p.offices[0])) ? last : null;
       $("resume").hidden = !!waiting || !!approving || !last || last.status === "done" || last.status === "running" || !idle || !!last.ticket;
       renderPlans(waiting);
+      cardOffice = last && listed ? p.offices.filter(function (o) { return o.id === (last.office || p.offices[0].id); }).map(function (o) { return o.name; })[0] || last.office : "";
       renderReview(approving, ready);
+      if (asked) syncNeeds($(waiting ? "plans" : "review"));
       ["fl-1", "fl-2", "fl-3", "fl-4"].forEach(function (k, i) { $(k).classList.toggle("on", i === (approving ? 1 : ready ? 2 : !$("pushcard").hidden ? 3 : 0)); });
       paintVault();
     }).catch(function () {});
@@ -1035,10 +1127,11 @@ export const APP_PAGE = String.raw`<!doctype html>
     var card = e.target.closest(".folded");
     if (card && card.parentNode === $("needs")) { e.stopPropagation(); syncNeeds(card); }
   }, true);
-  // Ctrl+Enter approves the plan you're reading (or sends your changes to it), or keeps the changes.
+  // Ctrl+Enter approves the plan you're reading (or sends your changes to it), or keeps the changes. Only
+  // from inside the card (a click on it is enough), as the card may have changed since you last looked.
   document.addEventListener("keydown", function (e) {
     if (e.key !== "Enter" || !(e.ctrlKey || e.metaKey) || e.isComposing) return;
-    if (document.activeElement === $("message") || $("review").hidden || $("review").classList.contains("folded")) return;
+    if (!$("review").contains(document.activeElement) || $("review").hidden || $("review").classList.contains("folded")) return;
     var b = $("planok") ? ($("planfix").value.trim() ? $("planchange") : $("planok")) : $("kpgo") || $("keepchanges");
     if (b && !b.disabled) { e.preventDefault(); b.click(); }
   });
@@ -1067,12 +1160,15 @@ export const APP_PAGE = String.raw`<!doctype html>
     }).catch(function (err) { say("chatmsg", err.message); });
   });
   // ---- the main flow: a plan to approve, then changes to keep or throw away ----
-  var shownReview = "";
+  var shownReview = "", drafts = {}, cardOffice = "";
   function renderReview(approving, ready) {
     var key = approving ? "plan:" + approving.id : ready ? "changes:" + ready.id : "";
     if (key === shownReview) return;
-    shownReview = key;
     var box = $("review");
+    // What you typed about a plan is there again when its card comes back.
+    if (shownReview.indexOf("plan:") === 0 && $("planfix")) drafts[shownReview] = $("planfix").value;
+    shownReview = key;
+    if (document.activeElement === box) box.blur();
     box.hidden = !key;
     if (!key) { box.innerHTML = ""; return; }
     if (approving) {
@@ -1080,9 +1176,10 @@ export const APP_PAGE = String.raw`<!doctype html>
         '<p class="help">Nothing in your files has changed yet. Read it, then approve it or say what to change.</p>' +
         '<div class="md">' + md(approving.approval.plan) + "</div>" +
         '<textarea id="planfix" placeholder="What should change in the plan? For example: keep the old API, and add tests first." aria-label="What to change in the plan"></textarea>' +
-        '<div class="row"><button id="planok" class="primary" type="button" data-run="' + esc(approving.id) + '" title="Ctrl+Enter">Approve and make the changes</button>' +
-        '<button id="planchange" type="button" data-run="' + esc(approving.id) + '">Change the plan</button><span class="keyhint">Ctrl+Enter approves, or sends what you typed</span></div>' +
+        '<div class="row"><button id="planok" class="primary" type="button" data-run="' + esc(approving.id) + '" title="Ctrl+Enter in this card">Approve and make the changes</button>' +
+        '<button id="planchange" type="button" data-run="' + esc(approving.id) + '">Change the plan</button><span class="keyhint">In this card, Ctrl+Enter approves, or sends what you typed</span></div>' +
         '<div id="reviewmsg" class="msg"></div>';
+      $("planfix").value = drafts[key] || "";
       return;
     }
     box.innerHTML = "<h3>The changes are ready</h3>" +
@@ -1090,7 +1187,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       '<ul id="changefiles" class="files"><li>Reading what changed…</li></ul>' +
       '<div id="qaline"></div>' +
       '<details><summary>See what changed</summary><div id="changediff" class="diff"></div></details>' +
-      '<div class="row" style="margin-top:8px"><button id="keepchanges" class="primary" type="button" data-run="' + esc(ready.id) + '" title="Ctrl+Enter">Keep the changes</button>' +
+      '<div class="row" style="margin-top:8px"><button id="keepchanges" class="primary" type="button" data-run="' + esc(ready.id) + '" title="Ctrl+Enter in this card">Keep the changes</button>' +
       '<button id="keeppush" type="button" data-run="' + esc(ready.id) + '" hidden>Keep and push</button>' +
       '<button id="dropchanges" class="stop" type="button" data-run="' + esc(ready.id) + '">Throw them away</button></div>' +
       '<div id="kpbox" class="kp" hidden></div>' +
@@ -1129,7 +1226,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       '<ul class="files"><li>' + (kpFiles ? "The changes to these " + kpFiles + (kpFiles === 1 ? " file" : " files") + ", merged in as you keep them (the commit message is written then)" : "No files changed in this run, so keeping adds nothing new") + "</li>" +
       st.commits.map(function (c) { return "<li><code>" + esc(c.sha.slice(0, 7)) + "</code> " + esc(c.subject) + " <span class=\"by\">already waiting to go</span></li>"; }).join("") +
       (st.ahead > extra ? "<li>and " + (st.ahead - extra) + " more already waiting</li>" : "") + "</ul>" +
-      '<div class="row"><button id="kpgo" class="primary" type="button" data-run="' + esc(run) + '" title="Ctrl+Enter">Keep and push to ' + esc(st.upstream) + "</button>" +
+      '<div class="row"><button id="kpgo" class="primary" type="button" data-run="' + esc(run) + '" title="Ctrl+Enter in this card">Keep and push to ' + esc(st.upstream) + "</button>" +
       '<button id="kpcancel" type="button" data-run="' + esc(run) + '">Not now</button></div>';
     $("kpgo").focus();
   }
@@ -1150,66 +1247,82 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (qa.page) out += '<p class="qa ' + (qa.page.ok ? "ok" : "bad") + '">App check: ' + esc(plain(qa.page.note)) + "</p>";
     return out;
   }
+  // Send a press on the review card. By the time it ends, another card or project may be on screen: only its own
+  // card is closed or shows the error. Anywhere else the chat's line says it, with what it is about.
+  // done(r, about, here) gets the words to put first, and whether its project is still the one on screen.
+  function reviewPost(b, act, body, failed, done) {
+    var id = current, key = shownReview, office = cardOffice, p = proj(), name = p ? p.name : "";
+    function about() { var w = [id === current ? "" : name, office].filter(Boolean).join(", "); return w ? w + ": " : ""; }
+    b.disabled = true;
+    api("POST", "/api/projects/" + id + act, body).then(function (r) {
+      var here = id === current, own = shownReview === key;
+      if (own) { shownReview = ""; $("review").hidden = true; }
+      return done(r, own && here ? "" : about(), here);
+    }, function (err) {
+      b.disabled = false;
+      if (id === current && shownReview === key) say("reviewmsg", err.message);
+      else say("chatmsg", about() + failed + ": " + err.message);
+    }).catch(function (err) { say("chatmsg", err.message); });
+  }
+  // The push card opens by itself only when it doesn't fold another card you may be answering.
+  function offerPush(here) { if (here && $("review").hidden && $("plans").hidden) openPush(); }
   $("review").addEventListener("click", function (e) {
     var b = e.target.closest("button[data-run]"); if (!b) return;
     var run = b.getAttribute("data-run");
     if (b.id === "planok" || b.id === "planchange") {
       var fix = $("planfix").value.trim();
       if (b.id === "planchange" && !fix) { say("reviewmsg", "Type what should change in the plan first."); $("planfix").focus(); return; }
-      b.disabled = true;
-      api("POST", "/api/projects/" + current + "/approve", { run: run, feedback: b.id === "planchange" ? fix : null }).then(function (r) {
-        shownReview = ""; $("review").hidden = true;
-        say("chatmsg", b.id === "planok" ? "Approved. The team is making the changes on their own branch." : "Sent back. The planner is redoing the plan with your changes.", true);
-        return loadProjects().then(function () { if (r.conversation) loadChat(r.conversation); });
-      }).catch(function (err) { b.disabled = false; say("reviewmsg", err.message); });
+      reviewPost(b, "/approve", { run: run, feedback: b.id === "planchange" ? fix : null }, "Couldn't send your answer to the plan", function (r, about, here) {
+        delete drafts["plan:" + run];
+        var id = current;
+        say("chatmsg", about + (b.id === "planok" ? "Approved. The team is making the changes on their own branch." : "Sent back. The planner is redoing the plan with your changes."), true);
+        return loadProjects().then(function () { if (r.conversation && here && id === current) loadChat(r.conversation); });
+      });
       return;
     }
     if (b.id === "keeppush" && kp) { showKeepPush(run); return; }
     if (b.id === "kpcancel") { $("kpbox").hidden = true; $("kpbox").innerHTML = ""; return; }
     if (b.id === "kpgo" && kp) {
       var st = kp;
-      b.disabled = true;
       say("reviewmsg", "Keeping the changes, then pushing…", true);
-      api("POST", "/api/projects/" + current + "/keeppush", { run: run, remote: st.remote.name, branch: st.branch, head: st.head }).then(function (r) {
-        shownReview = ""; $("review").hidden = true; kp = null;
-        var kept = "Kept. The changes are merged into " + r.target + (r.messageBy ? ", with a commit message by " + r.messageBy : "") + ". ";
+      reviewPost(b, "/keeppush", { run: run, remote: st.remote.name, branch: st.branch, head: st.head }, "Couldn't keep and push the changes", function (r, about, here) {
+        var kept = about + "Kept. The changes are merged into " + r.target + (r.messageBy ? ", with a commit message by " + r.messageBy : "") + ". ";
         if (r.pushed !== null) say("chatmsg", kept + "Pushed " + r.pushed + (r.pushed === 1 ? " commit" : " commits") + " to " + r.to + ".", true);
-        else { say("chatmsg", kept + r.pushError); openPush(); }
-        refreshRuns(); loadProjects();
-      }).catch(function (err) { b.disabled = false; say("reviewmsg", err.message); });
+        else { say("chatmsg", kept + r.pushError); offerPush(here); }
+        if (here) refreshRuns();
+        loadProjects();
+      });
       return;
     }
     if (b.id === "keepchanges") {
       var target = b.getAttribute("data-target");
       if (!confirm("Merge these changes into " + (target || "your branch") + "?")) return;
-      b.disabled = true;
-      api("POST", "/api/projects/" + current + "/keep", { run: run }).then(function (r) {
-        shownReview = ""; $("review").hidden = true;
-        say("chatmsg", "Kept. The changes are committed and merged into " + r.target + (r.messageBy ? ", with a commit message by " + r.messageBy : "") + ". Nothing has gone to GitHub; push when you're ready.", true);
-        refreshRuns();
-        openPush();
-      }).catch(function (err) { b.disabled = false; say("reviewmsg", err.message); });
+      reviewPost(b, "/keep", { run: run }, "Couldn't keep the changes", function (r, about, here) {
+        say("chatmsg", about + "Kept. The changes are committed and merged into " + r.target + (r.messageBy ? ", with a commit message by " + r.messageBy : "") + ". Nothing has gone to GitHub; push when you're ready.", true);
+        if (here) refreshRuns();
+        offerPush(here);
+      });
       return;
     }
     if (b.id === "dropchanges") {
       if (!confirm("Throw these changes away? Your own files stay as they are.")) return;
-      b.disabled = true;
-      api("POST", "/api/projects/" + current + "/discard", { run: run }).then(function () {
-        shownReview = ""; $("review").hidden = true;
-        say("chatmsg", "Thrown away. Your files are as they were.", true);
-        refreshRuns();
-      }).catch(function (err) { b.disabled = false; say("reviewmsg", err.message); });
+      reviewPost(b, "/discard", { run: run }, "Couldn't throw the changes away", function (r, about, here) {
+        say("chatmsg", about + "Thrown away. Your files are as they were.", true);
+        if (here) refreshRuns();
+      });
     }
   });
 
   // ---- pushing to GitHub: only ever on your press, showing exactly what goes where ----
+  // What the card shows: its project and what would go. The press posts to that project.
   var pushShown = null;
   function openPush() {
-    var box = $("pushcard");
+    var box = $("pushcard"), id = current;
     box.hidden = false;
     box.innerHTML = "<h3>Push to GitHub</h3><p class=\"help\">Checking what would be pushed…</p>";
-    api("GET", "/api/projects/" + current + "/push").then(function (st) {
-      pushShown = st;
+    api("GET", "/api/projects/" + id + "/push").then(function (st) {
+      if (id !== current) return;
+      pushShown = { id: id, name: (proj() || {}).name, st: st };
       var where = st.remote ? esc(st.remote.name) + " (" + esc(st.remote.url) + ")" : "";
       if (st.blocked) {
         box.innerHTML = "<h3>Push to GitHub</h3><p class=\"help\">" + esc(st.blocked) + "</p>" +
@@ -1225,6 +1338,7 @@ export const APP_PAGE = String.raw`<!doctype html>
         '<div class="row"><button id="pushgo" class="primary" type="button">Push ' + n + " " + word + " to " + esc(st.upstream) + "</button>" +
         '<button id="pushcancel" type="button">Not now</button></div><div id="pushmsg" class="msg"></div>';
     }).catch(function (err) {
+      if (id !== current) return;
       box.innerHTML = "<h3>Push to GitHub</h3><p class=\"help\">" + esc(err.message) + '</p><div class="row"><button id="pushcancel" type="button">Close</button></div>';
     });
   }
@@ -1235,22 +1349,27 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (b.id === "pushgo" && pushShown) {
       b.disabled = true;
       say("pushmsg", "Pushing…", true);
-      var st = pushShown;
-      api("POST", "/api/projects/" + current + "/push", { remote: st.remote.name, branch: st.branch, head: st.head }).then(function (r) {
-        $("pushcard").hidden = true; pushShown = null;
-        say("chatmsg", "Pushed " + r.pushed + (r.pushed === 1 ? " commit" : " commits") + " to " + r.to + ".", true);
-      }).catch(function (err) { b.disabled = false; say("pushmsg", err.message); });
+      var c = pushShown, st = c.st;
+      api("POST", "/api/projects/" + c.id + "/push", { remote: st.remote.name, branch: st.branch, head: st.head }).then(function (r) {
+        if (pushShown === c) { $("pushcard").hidden = true; pushShown = null; }
+        say("chatmsg", elsewhere(c.id, c.name) + "Pushed " + r.pushed + (r.pushed === 1 ? " commit" : " commits") + " to " + r.to + ".", true);
+      }).catch(function (err) {
+        if (pushShown !== c) return say("chatmsg", elsewhere(c.id, c.name) + "Couldn't push: " + err.message);
+        b.disabled = false; say("pushmsg", err.message);
+      });
     }
   });
 
   // ---- deploying: only ever on your press, showing exactly what runs where ----
+  // What the card shows: its project and what would run. The press posts to that project.
   var deployShown = null;
   function openDeploy() {
-    var box = $("deploycard");
+    var box = $("deploycard"), id = current;
     box.hidden = false;
     box.innerHTML = "<h3>Deploy</h3><p class=\"help\">Checking what would run…</p>";
-    api("GET", "/api/projects/" + current + "/deploy").then(function (d) {
-      deployShown = d;
+    api("GET", "/api/projects/" + id + "/deploy").then(function (d) {
+      if (id !== current) return;
+      deployShown = { id: id, name: (proj() || {}).name, d: d };
       if (!d.command) {
         box.innerHTML = "<h3>Deploy</h3><p class=\"help\">No deploy command yet. Add one in Settings, under Tests and deploy.</p>" +
           '<div class="row"><button id="deploycancel" type="button">Close</button></div>';
@@ -1265,6 +1384,7 @@ export const APP_PAGE = String.raw`<!doctype html>
         (d.last ? '<p class="help">Last deploy: ' + (d.last.ok ? "worked" : "failed") + ", " + esc(new Date(d.last.at).toLocaleString()) + ".</p>" : "") +
         '<div class="row"><button id="deploygo" class="primary" type="button">Deploy</button><button id="deploycancel" type="button">Not now</button></div><div id="deploymsg" class="msg"></div>';
     }).catch(function (err) {
+      if (id !== current) return;
       box.innerHTML = "<h3>Deploy</h3><p class=\"help\">" + esc(err.message) + '</p><div class="row"><button id="deploycancel" type="button">Close</button></div>';
     });
   }
@@ -1275,13 +1395,17 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (b.id === "deploygo" && deployShown) {
       b.disabled = true;
       say("deploymsg", "Deploying… this can take a few minutes.", true);
-      var d = deployShown;
-      api("POST", "/api/projects/" + current + "/deploy", { command: d.command, head: d.head }).then(function (r) {
+      var c = deployShown;
+      api("POST", "/api/projects/" + c.id + "/deploy", { command: c.d.command, head: c.d.head }).then(function (r) {
+        if (deployShown !== c) return say("chatmsg", elsewhere(c.id, c.name) + plain(r.summary), r.ok);
         deployShown = null;
         $("deploycard").innerHTML = "<h3>" + (r.ok ? "Deployed" : "The deploy didn't work") + '</h3><p class="qa ' + (r.ok ? "ok" : "bad") + '">' + esc(plain(r.summary)) + "</p>" +
           (r.output ? "<details" + (r.ok ? "" : " open") + "><summary>What it printed</summary><div class=\"diff\">" + esc(r.output) + "</div></details>" : "") +
           '<div class="row"><button id="deploycancel" type="button">Close</button></div>';
-      }).catch(function (err) { b.disabled = false; say("deploymsg", err.message); });
+      }).catch(function (err) {
+        if (deployShown !== c) return say("chatmsg", elsewhere(c.id, c.name) + "Couldn't deploy: " + err.message);
+        b.disabled = false; say("deploymsg", err.message);
+      });
     }
   });
 
@@ -1330,7 +1454,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     var id = current;
     return api("GET", "/api/projects/" + id + "/tickets").then(function (d) {
       if (id !== current) return;
-      tkData = d;
+      tkData = d; tkData.project = id;
       $("tkauto").innerHTML = d.autoShip
         ? "Autopilot shipping is on: once QA and the project manager sign a ticket off, it's kept, pushed and deployed on its own. <b>Critical</b> tickets still wait for you."
         : "Autopilot shipping is off, so every finished ticket waits for your approval before it's kept, pushed or deployed. You can turn it on in Settings, under Tests and deploy.";
@@ -1338,9 +1462,10 @@ export const APP_PAGE = String.raw`<!doctype html>
       if (sig === tkSeen) return;
       tkSeen = sig;
       paintTickets();
-    }).catch(function (e) { $("tklist").innerHTML = '<div class="empty">' + esc(e.message) + "</div>"; });
+    }).catch(function (e) { if (id === current) $("tklist").innerHTML = '<div class="empty">' + esc(e.message) + "</div>"; });
   }
-  function tkWaits(t) { return t.status === "needs-info" || t.status === "needs-approval"; }
+  function tkWaits(t) { return t.status === "needs-info" || (t.status === "needs-approval" && !t.shipsItself); }
+  function tkKept(t) { return "Its changes are already kept on " + (t.kept.target || "your branch"); }
   function paintTickets() {
     var list = tkData ? tkData.tickets : [];
     // Typing in an answer box survives a refresh.
@@ -1356,7 +1481,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       var h = '<div class="tk' + (tkWaits(t) ? " wait" : "") + '" data-tk="' + esc(t.id) + '">' +
         '<div class="head" data-toggle="' + esc(t.id) + '"><span class="id">' + esc(t.id) + '</span><span class="ttl">' + esc(t.title) + "</span>" +
         (t.priority !== "normal" ? '<span class="pr ' + esc(t.priority) + '">' + esc(t.priority === "critical" ? "Critical" : t.priority === "high" ? "High" : "Low") + "</span>" : "") +
-        '<span class="st ' + (TK_TONE[t.status] || "") + '">' + esc(tkData.labels[t.status] || t.status) + "</span></div>" +
+        '<span class="st ' + (t.shipsItself ? "st-go" : TK_TONE[t.status] || "") + '">' + esc(t.shipsItself ? "Waiting to ship" : tkData.labels[t.status] || t.status) + "</span></div>" +
         '<div class="tknote">' + esc(last.note) + "</div>";
       if (open) {
         h += '<div class="body">';
@@ -1365,9 +1490,12 @@ export const APP_PAGE = String.raw`<!doctype html>
             '<textarea data-answer="' + esc(t.id) + '" placeholder="Your answer">' + esc(kept[t.id] || "") + "</textarea>" +
             '<div class="row" style="margin-top:8px"><button class="primary" data-act="answer" data-id="' + esc(t.id) + '">Send answer</button><span class="msg" data-msg="' + esc(t.id) + '"></span></div></div>';
         }
-        if (t.status === "needs-approval") {
+        if (t.status === "needs-approval" && t.kept) {
+          h += '<div class="tkbox ship"><b>' + esc(tkKept(t)) + ".</b> Finishing the ticket pushes and deploys nothing." +
+            '<div class="row" style="margin-top:8px"><button class="primary" data-act="approve" data-id="' + esc(t.id) + '">Finish the ticket</button><span class="msg" data-msg="' + esc(t.id) + '"></span></div></div>';
+        } else if (t.status === "needs-approval") {
           h += shipFor === t.id && shipHtml ? shipHtml :
-            '<div class="tkbox ship"><b>QA and the project manager signed this off.</b> Nothing has left the run yet.' +
+            '<div class="tkbox ship"><b>QA and the project manager signed this off.</b> ' + (t.shipsItself ? "It ships on its own once the work on your checkout is done." : "Nothing has left the run yet.") +
             '<div class="row" style="margin-top:8px"><button class="primary" data-act="preview" data-id="' + esc(t.id) + '">Approve and ship</button><button data-act="close" data-id="' + esc(t.id) + '">Throw it away</button><span class="msg" data-msg="' + esc(t.id) + '"></span></div></div>';
         }
         h += "<h4>" + esc(t.type.charAt(0).toUpperCase() + t.type.slice(1)) + (t.area ? " · " + esc(t.area) : "") + '</h4><div class="desc">' + esc(t.description) + "</div>" +
@@ -1380,18 +1508,18 @@ export const APP_PAGE = String.raw`<!doctype html>
           (t.status === "failed" ? '<button data-act="retry" data-id="' + esc(t.id) + '">Try again</button>' : "") +
           (t.status !== "closed" && t.status !== "shipped" && t.status !== "deployed" && t.status !== "needs-approval" ? '<button data-act="close" data-id="' + esc(t.id) + '">Close ticket</button>' : "") +
           (t.run ? '<button data-act="run" data-id="' + esc(t.id) + '">See the work in the office</button>' : "") +
+          // The boxes above have a line of their own for what went wrong.
+          (t.status !== "needs-info" && t.status !== "needs-approval" ? '<span class="msg" data-msg="' + esc(t.id) + '"></span>' : "") +
           "</div></div>";
       }
       return h + "</div>";
     }).join("");
   }
   function tkSay(id, text, good) { var el = document.querySelector('#tklist [data-msg="' + id + '"]'); if (el) { el.textContent = text || ""; el.className = "msg " + (good ? "good" : text ? "bad" : ""); } }
-  function tkPost(id, act, body) {
-    return api("POST", "/api/projects/" + current + "/tickets/" + id + "/" + act, body || {}).then(function () { tkSeen = ""; return Promise.all([loadTickets(), loadProjects()]); });
-  }
-  function tkPreview(id) {
+  function tkPreview(pid, id) {
     tkSay(id, "Looking at what would go out...", true);
-    Promise.all([api("GET", "/api/projects/" + current + "/push"), api("GET", "/api/projects/" + current + "/deploy")]).then(function (r) {
+    Promise.all([api("GET", "/api/projects/" + pid + "/push"), api("GET", "/api/projects/" + pid + "/deploy")]).then(function (r) {
+      if (pid !== current) return;
       var st = r[0], dp = r[1];
       var canPush = st.remote && st.head && (!st.blocked || st.ahead === 0);
       if (st.remote && !canPush) return tkSay(id, st.blocked + " Fix that, then approve again.");
@@ -1406,33 +1534,46 @@ export const APP_PAGE = String.raw`<!doctype html>
         '<div class="row"><button class="primary" data-act="approve" data-id="' + esc(id) + '">Approve and ship</button><button data-act="cancelship" data-id="' + esc(id) + '">Cancel</button><span class="msg" data-msg="' + esc(id) + '"></span></div></div>';
       var old = document.querySelector('#tklist [data-tk="' + id + '"] .ship');
       if (old) old.outerHTML = box;
-    }).catch(function (e) { tkSay(id, e.message); });
+    }).catch(function (e) { if (pid === current) tkSay(id, e.message); });
   }
   $("tklist").addEventListener("click", function (e) {
     var tg = e.target.closest("[data-toggle]");
     if (tg && !e.target.closest("button")) { var tid = tg.getAttribute("data-toggle"); tkOpen = tkOpen === tid ? "" : tid; tkSeen = ""; paintTickets(); return; }
     var b = e.target.closest("button[data-act]"); if (!b) return;
+    // The project these tickets were drawn for.
+    var pid = tkData ? tkData.project : current, name = (proj() || {}).name;
     var id = b.getAttribute("data-id"), act = b.getAttribute("data-act");
     tkOpen = id;
-    if (act === "preview") return tkPreview(id);
+    if (act === "preview") return tkPreview(pid, id);
     if (act === "cancelship") { var sb = $("tkship"); if (sb) sb.removeAttribute("id"); tkSeen = ""; paintTickets(); return; }
     if (act === "run") { show("office"); return; }
-    var body = {};
+    var body = {}, tk = ((tkData && tkData.tickets) || []).filter(function (t) { return t.id === id; })[0], kept = !!(tk && tk.kept);
     if (act === "answer") {
       var a = document.querySelector('#tklist textarea[data-answer="' + id + '"]');
       body.answer = a ? a.value : "";
       if (!body.answer.trim()) return tkSay(id, "Write your answer first.");
     }
-    if (act === "approve") {
+    if (act === "approve" && !kept) {
       var box = $("tkship");
       if (box.getAttribute("data-remote")) { body.remote = box.getAttribute("data-remote"); body.branch = box.getAttribute("data-branch"); body.head = box.getAttribute("data-head"); }
       if (box.getAttribute("data-command") && $("tkdeploy") && $("tkdeploy").checked) body.deploy = box.getAttribute("data-command");
     }
-    if (act === "close" && !confirm("Close " + id + "? Any changes it made are thrown away.")) return;
+    if (act === "close" && !confirm("Close " + id + "? " + (kept ? tkKept(tk) + " and stay there." :
+      tk && tk.run && (tk.shipsItself || tkData.checkoutBusy) ? "Your checkout is in use, so its changes may stay on their branch." : "Any changes it made are thrown away."))) return;
     b.disabled = true;
-    tkSay(id, act === "approve" ? "Keeping, pushing and deploying..." : "", true);
-    tkPost(id, act, body).then(function () { var sb = $("tkship"); if (sb && act === "approve") sb.removeAttribute("id"); tkSeen = ""; paintTickets(); })
-      .catch(function (err) { b.disabled = false; tkSay(id, err.message); });
+    tkSay(id, act !== "approve" ? "" : kept ? "Finishing the ticket..." : "Keeping, pushing and deploying...", true);
+    api("POST", "/api/projects/" + pid + "/tickets/" + id + "/" + act, body).then(function () {
+      if (pid !== current) return loadProjects();
+      tkSeen = "";
+      return Promise.all([loadTickets(), loadProjects()]).then(function () {
+        if (pid !== current) return;
+        var sb = $("tkship"); if (sb && act === "approve" && !kept) sb.removeAttribute("id");
+        tkSeen = ""; paintTickets();
+      });
+    }).catch(function (err) {
+      if (pid !== current) return say("chatmsg", name + ", " + id + ": " + err.message);
+      b.disabled = false; tkSay(id, err.message);
+    });
   });
   $("tkform").addEventListener("submit", function (e) {
     e.preventDefault();

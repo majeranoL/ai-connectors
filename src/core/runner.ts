@@ -5,6 +5,7 @@ import { capabilitiesOf } from "../adapters/types.js";
 import { applyReview, applyWork, blockingFindings, emptyBaton, type StepInfo } from "./baton.js";
 import { syncAgentFiles } from "./agentfiles.js";
 import { Brain } from "./brain.js";
+import { inTurn } from "./files.js";
 import {
   applyPatch,
   changedFiles,
@@ -17,7 +18,7 @@ import {
 } from "./git.js";
 import { checkPage, detectTestCommand, formatMs, linkDependencies, qaFinding, runCommand, type QaResult } from "./qa.js";
 import { agentLabel, buildPrompt, type Profile, type PromptContext } from "./prompts.js";
-import { findOffice } from "./offices.js";
+import { findOffice, needsGit, ownBranchOffice } from "./offices.js";
 import { findSkills, skillsForPrompt, type Skill } from "./skills.js";
 import { agentSettings, type Phase, type Recipe, type TeamRole } from "./recipe.js";
 import { assignParts } from "./presets.js";
@@ -146,8 +147,14 @@ export class Runner {
   async start(task: string, given: Recipe, extra: { conversation?: string | null; office?: string; workDir?: string | null } = {}): Promise<RunState> {
     readyToRun(given);
     const recipe = solo(lean(given));
+    // An office that may not touch the checkout gets a branch for every build step, or doesn't start.
+    const ownBranch = ownBranchOffice(recipe, extra.office);
+    if (ownBranch && recipe.phases.some((p) => p.kind === "build")) {
+      if (!(await this.canBranch())) throw new Error(needsGit(ownBranch));
+      recipe.phases = recipe.phases.map((p) => (p.kind === "build" ? { ...p, worktree: true } : p));
+    }
     const at = this.now();
-    const id = makeRunId(task, at);
+    const id = await this.store.claim(makeRunId(task, at));
     await this.store.init(id);
     const brain = new Brain(this.opts.repoDir, recipe.brain);
     await brain.ensure();
@@ -262,6 +269,15 @@ export class Runner {
       if (state.stage === "author" || state.stage === "fix") {
         if (state.stage === "author" && phase.kind === "build" && phase.worktree && !state.worktree) {
           await this.setUpWorktree(state);
+        }
+        // Checked again before every build step, so a run saved earlier or a repository that went away can't slip through.
+        const ownBranch = phase.kind === "build" && !state.worktree ? ownBranchOffice(state.recipe, state.office) : null;
+        if (ownBranch) {
+          await this.setUpWorktree(state);
+          if (!state.worktree) {
+            await this.finish(state, "paused", needsGit(ownBranch));
+            break;
+          }
         }
         let extra: Partial<PromptContext> = {};
         if (state.stage === "author" && phase.kind === "build") {
@@ -440,9 +456,13 @@ export class Runner {
     }
   }
 
-  private async setUpWorktree(state: RunState): Promise<void> {
+  private async canBranch(): Promise<boolean> {
     const root = await gitRoot(this.opts.repoDir);
-    if (!root || !(await hasCommits(root))) return;
+    return !!root && (await hasCommits(root));
+  }
+
+  private async setUpWorktree(state: RunState): Promise<void> {
+    if (!(await this.canBranch())) return;
     state.worktree = await createWorktree(this.opts.repoDir, state.id);
   }
 
@@ -1369,7 +1389,8 @@ export class Runner {
     await this.store.save(state);
     const brain = new Brain(this.opts.repoDir, state.recipe.brain);
     await brain.writeRun(state);
-    await brain.writeOffice(await this.store.list());
+    // The dashboard lists every office's runs, so one run at a time reads them and writes it.
+    await inTurn(join(brain.baseDir, "Office.md"), async () => brain.writeOffice(await this.store.list()));
     await brain.writeTeam(state.recipe).catch(() => undefined);
   }
 

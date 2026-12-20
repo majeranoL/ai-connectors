@@ -1,9 +1,10 @@
 import { labelOf } from "./agents.js";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Brain } from "./brain.js";
+import { readShared, writeAtomic } from "./files.js";
 import type { MessageKind } from "./router.js";
 import type { AgentName } from "./schemas.js";
 import { STATE_DIR } from "./store.js";
@@ -65,15 +66,12 @@ export class ConversationStore {
     if (!ID.test(id)) throw new Error(`"${id}" isn't a conversation id.`);
     const path = join(this.dir, `${id}.json`);
     if (!existsSync(path)) throw new Error(`No conversation called "${id}".`);
-    return JSON.parse(await readFile(path, "utf8")) as Conversation;
+    return JSON.parse(await readShared(path)) as Conversation;
   }
 
   async save(c: Conversation): Promise<void> {
     await mkdir(this.dir, { recursive: true });
-    const path = join(this.dir, `${c.id}.json`);
-    const tmp = `${path}.${process.pid}.tmp`;
-    await writeFile(tmp, JSON.stringify(c, null, 2) + "\n");
-    await rename(tmp, path);
+    await writeAtomic(join(this.dir, `${c.id}.json`), JSON.stringify(c, null, 2) + "\n");
   }
 
   /** All conversations, newest activity first. */

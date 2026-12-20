@@ -25,6 +25,8 @@ export interface DeployRecord {
   ms: number;
   /** The end of what the command printed. */
   output: string;
+  /** Why the deploy log couldn't be written, if it couldn't. The command ran all the same. */
+  notLogged?: string;
 }
 
 /** What pressing Deploy would run, and where. It changes nothing. */
@@ -91,9 +93,9 @@ export async function deployInfo(repoDir: string, recipe: Recipe): Promise<Deplo
 }
 
 /**
- * Run your deploy command in your project folder. Only ever called from your own press (or your
- * yes on the command line), with the command and commit you were shown; if either changed since,
- * nothing runs.
+ * Run your deploy command in your project folder: on your own press or your yes on the command line, when you
+ * approve a ticket with its deploy, and for a signed-off ticket while autopilot shipping is on. It gets the
+ * command and commit that were looked at; if either changed since, nothing runs. It only throws when the command didn't run.
  */
 export async function runDeploy(repoDir: string, recipe: Recipe, confirmed: { command: string; head: string | null }, now = new Date()): Promise<DeployRecord> {
   const command = recipe.deploy?.command;
@@ -113,15 +115,24 @@ export async function runDeploy(repoDir: string, recipe: Recipe, confirmed: { co
     ms: res.ms,
     output: res.output.length > SHOW_CHARS ? "…" + res.output.slice(-SHOW_CHARS) : res.output,
   };
-  const log = [record, ...(await deployLog(repoDir))].slice(0, KEEP);
-  await mkdir(localDir(repoDir), { recursive: true });
-  const ignore = join(localDir(repoDir), ".gitignore");
-  if (!existsSync(ignore)) await writeFile(ignore, "*\n");
-  await writeFile(logPath(repoDir), JSON.stringify(log, null, 2));
+  try {
+    const log = [record, ...(await deployLog(repoDir))].slice(0, KEEP);
+    await mkdir(localDir(repoDir), { recursive: true });
+    const ignore = join(localDir(repoDir), ".gitignore");
+    if (!existsSync(ignore)) await writeFile(ignore, "*\n");
+    await writeFile(logPath(repoDir), JSON.stringify(log, null, 2));
+  } catch (err) {
+    // It ran. Saying anything else would have you deploy again.
+    record.notLogged = (err as Error).message;
+  }
   return record;
 }
 
 export function deploySummary(r: DeployRecord): string {
+  return outcome(r) + (r.notLogged ? ` It ran, but I couldn't save it to the deploy log: ${r.notLogged}` : "");
+}
+
+function outcome(r: DeployRecord): string {
   const short = r.head ? r.head.slice(0, 7) : "no commit";
   if (r.ok) return `Deployed ${r.branch ?? "this folder"} at ${short} with \`${r.command}\`.`;
   if (r.timedOut) return `\`${r.command}\` took too long and was stopped. Nothing may have been deployed.`;

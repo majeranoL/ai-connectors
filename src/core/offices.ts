@@ -32,6 +32,19 @@ export function requireOffice(recipe: Recipe, id: string): Office {
   return office;
 }
 
+/**
+ * The name of the office when it must never change your checkout itself: a development office that isn't
+ * the main one. Its changes always go on a branch of their own, whatever chat.here, --here or a step says,
+ * so it can work while you keep, push or deploy the main office's work. null for any other office.
+ */
+export function ownBranchOffice(recipe: Recipe, officeId?: string | null): string | null {
+  if (!officeId || officeId === mainOffice(recipe).id) return null;
+  const office = findOffice(recipe, officeId);
+  return office && office.flow === "development" ? office.name : null;
+}
+
+export const needsGit = (office: string): string => `${office} works on its own branch, so this project needs git with at least one commit first.`;
+
 /** The id of the office a member works in: its own, or the main office. */
 export function officeOfMember(recipe: Recipe, m: TeamMember): string {
   return m.office ?? mainOffice(recipe).id;

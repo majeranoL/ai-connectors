@@ -133,6 +133,18 @@ function replyText(r: Route, state: RunState, events: RunEvent[]): string {
 }
 
 /**
+ * The run this message goes on with, if any: "go on" after a reply that didn't finish picks that run back up,
+ * and while a plan waits for your answer, a yes approves it and anything else is what to change.
+ */
+export async function runToResume(conversation: Conversation, text: string, repoDir: string): Promise<{ last: Turn; run: string; answer: ResumeOptions | null } | null> {
+  const last = [...conversation.turns].reverse().find((t) => t.from === "ai");
+  if (!last?.run || !last.status || last.status === "done") return null;
+  const waiting = last.status === "paused" ? await new RunStore(repoDir).load(last.run).catch(() => null) : null;
+  const answer: ResumeOptions | null = waiting?.status === "paused" && waiting.approval ? (approvesPlan(text) ? { approve: true } : { feedback: text }) : null;
+  return answer || CONTINUE.test(text) ? { last, run: last.run, answer } : null;
+}
+
+/**
  * One message in the one-AI chat: route it to Claude or Codex, run it with the
  * conversation and the shared memory, and add the answer to the conversation.
  */
@@ -195,23 +207,18 @@ export async function chatTurn(message: string, opts: ChatOptions): Promise<Chat
   // With offices, the message is routed among that office's members only.
   const teamRecipe = opts.office || opts.recipe.offices.length ? recipeForOffice(opts.recipe, opts.office) : opts.recipe;
   const limits = await new UsageStore(join(opts.repoDir, STATE_DIR)).load();
-  // "go on" after a reply that didn't finish picks that run back up.
-  const last = [...conversation.turns].reverse().find((t) => t.from === "ai");
-  // A plan waiting for your answer: a yes approves it, anything else is what to change.
-  const waiting = last?.run && last.status === "paused" ? await new RunStore(opts.repoDir).load(last.run).catch(() => null) : null;
-  const answer: ResumeOptions | null = waiting?.status === "paused" && waiting.approval ? (approvesPlan(text) ? { approve: true } : { feedback: text }) : null;
-  const resuming = !!last?.run && !!last.status && last.status !== "done" && (!!answer || CONTINUE.test(text));
+  const resuming = await runToResume(conversation, text, opts.repoDir);
   // A simple office with nobody in it can't take any message; resuming a run skips the office checks.
   if (!resuming) checkOfficeReady(teamRecipe, "anyone");
   const r: Route = resuming
     ? {
-        kind: last!.kind === "memory" || !last!.kind ? "change" : last!.kind,
-        agent: last!.agent ?? "claude",
-        reviewer: last!.reviewer ?? null,
-        name: last!.name ?? null,
-        reviewerName: last!.reviewerName ?? null,
+        kind: resuming.last.kind === "memory" || !resuming.last.kind ? "change" : resuming.last.kind,
+        agent: resuming.last.agent ?? "claude",
+        reviewer: resuming.last.reviewer ?? null,
+        name: resuming.last.name ?? null,
+        reviewerName: resuming.last.reviewerName ?? null,
         text,
-        reason: answer ? (answer.approve ? "you approved the plan" : "redoing the plan with your changes") : "picking up where it stopped",
+        reason: resuming.answer ? (resuming.answer.approve ? "you approved the plan" : "redoing the plan with your changes") : "picking up where it stopped",
       }
     : route(text, teamRecipe, { limits, now: now() });
   // A question needs only someone who answers; a change or a bigger task needs someone in the office who does the work.
@@ -247,7 +254,7 @@ export async function chatTurn(message: string, opts: ChatOptions): Promise<Chat
     return copy;
   };
   const where = async () => (office ? { office: office.id, workDir: simple ? await officeDir(opts.repoDir, office.id) : null } : {});
-  const state = resuming ? await runner.resume(last!.run!, answer ?? {}) : await runner.start(r.text, await routed(), { conversation: context, ...(await where()) });
+  const state = resuming ? await runner.resume(resuming.run, resuming.answer ?? {}) : await runner.start(r.text, await routed(), { conversation: context, ...(await where()) });
 
   // If a limit moved the work mid-way, credit whoever actually wrote the answer.
   const authors = events.filter((e) => e.type === "step.finished" && e.role !== "review") as Array<Extract<RunEvent, { type: "step.finished" }>>;

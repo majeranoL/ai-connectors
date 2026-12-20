@@ -5,7 +5,7 @@ import { RunStore, STATE_DIR, type RunState } from "../core/store.js";
 import { usageForRun, UsageStore, type UsageView } from "../core/usage.js";
 import { pushStatus } from "../core/gitops.js";
 import { OFFICE_PAGE } from "./page.js";
-import { STATUS_LABEL, TicketStore } from "../core/tickets.js";
+import { shipsItself, ticketLabel, TicketStore, type Ticket } from "../core/tickets.js";
 
 const RUN_ID = /^[A-Za-z0-9._-]+$/;
 
@@ -19,6 +19,8 @@ function summary(r: RunState) {
   return {
     id: r.id,
     task: r.task,
+    /** The office it works in; null means the main office. */
+    office: r.office ?? null,
     status: r.status,
     reason: r.reason,
     createdAt: r.createdAt,
@@ -32,18 +34,23 @@ function summary(r: RunState) {
 }
 
 /** The ticket a run works on, if it has one, with where it stands now. */
-async function ticketFor(repoDir: string, run: string): Promise<{ id: string; title: string; status: string; label: string; note: string } | null> {
-  const t = (await new TicketStore(repoDir).list().catch(() => [])).find((x) => x.run === run);
-  if (!t) return null;
-  return { id: t.id, title: t.title, status: t.status, label: STATUS_LABEL[t.status], note: t.history[t.history.length - 1]?.note ?? "" };
+async function ticketFor(repoDir: string, run: string): Promise<Ticket | null> {
+  return (await new TicketStore(repoDir).list().catch(() => [])).find((x) => x.run === run) ?? null;
+}
+
+function ticketView(t: Ticket, soon?: boolean): { id: string; title: string; status: string; label: string; note: string } {
+  return { id: t.id, title: t.title, status: t.status, label: ticketLabel(t, soon), note: t.history[t.history.length - 1]?.note ?? "" };
 }
 
 /**
  * A ticket's run waits on you only where the ticket does. Its plan is approved and its changes are
  * kept by the ticket's own flow, so the office points you to the Tickets page, not to Keep in the chat.
  */
-function ticketWaiting(t: { id: string; status: string }): Waiting | null {
+function ticketWaiting(t: Ticket, kept: boolean, soon?: boolean): Waiting | null {
+  // Also while work goes on in the checkout: it may be this very ticket being pushed, and it can't be finished then.
+  if (shipsItself(t, soon) || (t.status === "needs-approval" && kept && soon)) return null;
   if (t.status === "needs-info") return { kind: "ticket", ticket: "info", text: `${t.id} needs info: the project manager has questions before the team starts.` };
+  if (t.status === "needs-approval" && kept) return { kind: "ticket", ticket: "finish", text: `${t.id} is signed off and its changes are already kept. It only has to be finished.` };
   if (t.status === "needs-approval") return { kind: "ticket", ticket: "approval", text: `${t.id} needs your approval: QA and the project manager signed it off. Nothing has left the run yet.` };
   return null;
 }
@@ -52,8 +59,8 @@ function ticketWaiting(t: { id: string; status: string }): Waiting | null {
 export interface Waiting {
   kind: "plan" | "pick" | "keep" | "push" | "ticket";
   text: string;
-  /** For a ticket's run: whether the PM waits on your answers or the work on your approval. */
-  ticket?: "info" | "approval";
+  /** For a ticket's run: whether the PM waits on your answers, the work on your approval, or the kept ticket on being finished. */
+  ticket?: "info" | "approval" | "finish";
 }
 
 const PUSH_TTL = 15_000;
@@ -96,9 +103,10 @@ export async function accountUsage(repoDir: string, now = new Date()): Promise<U
 
 /**
  * Answers the office's read-only API (api/runs, api/runs/<id>, api/usage and api/team) for one repo.
- * Shared by the standalone office and the desktop app.
+ * Shared by the standalone office and the desktop app. `shipsSoon`: whether work goes on after
+ * which the tickets that wait for the checkout ship on their own. Only the app can tell.
  */
-export async function officeApi(store: RunStore, path: string): Promise<{ code: number; body: unknown }> {
+export async function officeApi(store: RunStore, path: string, shipsSoon?: boolean): Promise<{ code: number; body: unknown }> {
   if (path === "api/runs") {
     // A ticket's run is answered on the Tickets page, so the app's chat doesn't offer its plan or Keep card.
     const tickets = await new TicketStore(store.repoDir).list().catch(() => []);
@@ -119,7 +127,7 @@ export async function officeApi(store: RunStore, path: string): Promise<{ code: 
     const state = await store.load(id);
     const events = await store.events(id);
     const ticket = await ticketFor(store.repoDir, id);
-    return { code: 200, body: { state, events: events.slice(-400), usage: usageForRun(state), waiting: ticket ? ticketWaiting(ticket) : await waitingOn(state, store.repoDir), ticket } };
+    return { code: 200, body: { state, events: events.slice(-400), usage: usageForRun(state), waiting: ticket ? ticketWaiting(ticket, !!state.changes?.kept, shipsSoon) : await waitingOn(state, store.repoDir), ticket: ticket ? ticketView(ticket, shipsSoon) : null } };
   }
   return { code: 404, body: { error: "not found" } };
 }

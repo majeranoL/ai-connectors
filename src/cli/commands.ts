@@ -22,7 +22,7 @@ import { AGENT_LABEL, agentsUsed, looksSoloDefault, moveMember, soloNote } from 
 import { parseOnly, setOnly } from "../core/useonly.js";
 import { agentSettings, checkModels, hasNoAgents, starterRecipe, onlyAgent, onlyLabelOf, usesOnly, defaultRecipe, loadRecipe, MAX_OFFICES, OFFICE_ID, parseRecipe, RECIPE_FILE, RecipeError, recipeToYaml, type Recipe, type Team, type TeamMember, type TeamRole } from "../core/recipe.js";
 import { memberFromRole, nextRole, ROLE_TEMPLATES, roleTemplate } from "../core/roles.js";
-import { checkOfficeReady, listOffices, mainOffice, officeOfMember, requireOffice, startInOffice, recipeForOffice } from "../core/offices.js";
+import { checkOfficeReady, listOffices, ownBranchOffice, mainOffice, officeOfMember, requireOffice, startInOffice, recipeForOffice } from "../core/offices.js";
 import { BACKUP_WORDS, needAgents, describeTeam, deskName, membersFor, phasesForTeam, teamDesks, teamFromAgents, teamNotes, withoutTeam } from "../core/team.js";
 import { deskModel, isKnownModel, modelLabel } from "../core/models.js";
 import { chatTurn } from "../core/chat.js";
@@ -396,7 +396,7 @@ export async function runCommand(cwd: string, task: string, opts: RunCommandOpti
       print(`Note: ${d.label}'s model "${d.model}" isn't one ai-connectors knows; ${toolName(d.agent)} will say if it can't use it.`);
     }
   }
-  if (!(await gitRoot(repoDir)) || !(await hasCommits(repoDir))) {
+  if (!ownBranchOffice(recipe, opts.office) && (!(await gitRoot(repoDir)) || !(await hasCommits(repoDir)))) {
     print("Note: not a git repository with commits, so the build runs in this folder instead of its own worktree.");
   }
   const runner = new Runner({
