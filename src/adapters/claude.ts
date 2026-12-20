@@ -171,6 +171,14 @@ interface RateLimitInfo {
   utilization?: number;
   rateLimitType?: string;
   rate_limit_type?: string;
+  /** Newer versions put every window's share here, by name, and leave out the one at the top. */
+  unifiedWindows?: Record<string, { utilization?: number; resetsAt?: number; status?: string } | null>;
+}
+
+/** Claude Code gives a share as a fraction from 0 to 1. */
+function shareOf(utilization: unknown): number | undefined {
+  if (typeof utilization !== "number" || !Number.isFinite(utilization)) return undefined;
+  return utilization <= 1.5 ? utilization * 100 : utilization;
 }
 
 interface ClaudeMessage extends ClaudeResult {
@@ -214,14 +222,12 @@ export function readClaudeLimits(messages: ClaudeMessage[], at = new Date()): Li
     const info = m.rate_limit_info;
     const name = info.rateLimitType ?? info.rate_limit_type ?? "plan";
     const resetsAt = epochToIso(info.resetsAt ?? info.resets_at);
-    let used: number | undefined;
-    if (typeof info.utilization === "number" && Number.isFinite(info.utilization)) {
-      // The SDK documents utilization as a fraction from 0 to 1.
-      used = info.utilization <= 1.5 ? info.utilization * 100 : info.utilization;
-    } else if (info.status === "rejected") {
-      used = 100;
+    for (const [key, w] of Object.entries(info.unifiedWindows ?? {})) {
+      const share = shareOf(w?.utilization);
+      if (share !== undefined) windows.set(key, { name: key, usedPercent: share, resetsAt: epochToIso(w?.resetsAt), windowMinutes: null });
     }
-    if (info.status === "allowed_warning" && used === undefined) warning = true;
+    const used = shareOf(info.utilization) ?? (info.status === "rejected" ? 100 : undefined);
+    if (info.status === "allowed_warning" && used === undefined && !windows.has(name)) warning = true;
     if (used !== undefined) windows.set(name, { name, usedPercent: used, resetsAt, windowMinutes: null });
   }
   if (seen) return { at: at.toISOString(), windows: [...windows.values()], billing: "plan", ...(warning ? { warning } : {}) };

@@ -195,7 +195,7 @@ describe("memory from the terminal and the chat", () => {
 describe("one desk per team member in the office", () => {
   type Seat = { a: string; x: number; dz: number; hw: number };
   function scene() {
-    const root: { OfficeScene?: { layout: (agents: object) => Record<string, Seat>; draw: (...a: unknown[]) => unknown; newAnim: () => object; DEF: object } } = {};
+    const root: { OfficeScene?: { setDesign: (d: object) => unknown; layout: (agents: object) => Record<string, Seat>; draw: (...a: unknown[]) => unknown; newAnim: () => object; DEF: object } } = {};
     new Function("window", OFFICE_SCENE)(root);
     return root.OfficeScene!;
   }
@@ -214,7 +214,9 @@ describe("one desk per team member in the office", () => {
       const agents: Record<string, object> = { claude: {}, codex: {} };
       for (let n = 2; n <= split; n++) agents[`claude#${n}`] = {};
       for (let n = 2; n <= 12 - split + (split === 11 ? 0 : 0); n++) agents[`codex#${n}`] = {};
-      const seats = scene().layout(agents);
+      const office = scene();
+      office.setDesign({ room: "cozy" });
+      const seats = office.layout(agents);
       const ids = Object.keys(seats);
       expect(ids.length).toBe(Math.min(12, Object.keys(agents).length));
       for (let i = 0; i < ids.length; i++) {

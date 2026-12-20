@@ -61,6 +61,10 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   .lbl.agent:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .lbl.agent.picked { box-shadow: 0 0 0 2px #e7eef2; }
   .lbl.agent.ask { border-left-color: #ffb52e; box-shadow: 0 0 0 2px rgba(255, 181, 46, .75), 0 0 18px rgba(255, 181, 46, .45); }
+  .lbl.agent .talk { margin-top: 4px; padding: 4px 8px; border-radius: 8px; background: #f3f7f9; color: #10202a; font-size: 12px; font-weight: 600; white-space: normal; width: max-content; max-width: 190px; }
+  .lbl.agent.talking { z-index: 5; }
+  .lbl { transition: opacity .25s; }
+  .lbl.faded { opacity: .12; }
   .lbl.agent .needs { font-size: 10px; font-weight: 700; color: #1d1405; background: #ffb52e; border-radius: 4px; padding: 0 5px; }
   .labels.compact .lbl.agent .md, .labels.compact .lbl.agent .sk, .labels.compact .lbl.agent .ab,
   .labels.compact .lbl.agent .say, .labels.compact .lbl.agent .mb { display: none; }
@@ -414,7 +418,10 @@ ${OFFICE_SCENE}
       }
     });
   }
-  function seatFor(id) { return alias[id] || id; }
+  // Once a run is over, the office seats today's team. shown maps each desk of the run to the desk its
+  // member has now; a desk nobody in the team has is left out, so its work isn't put on someone else.
+  var shown = null;
+  function seatFor(id) { var seat = alias[id] || id; return shown ? shown[seat] || null : seat; }
   // "claude-opus-5-5:high" reads as "Opus 5.5 · high"; names it doesn't know stay as written.
   var MODELS = ${JSON.stringify(MODEL_CATALOG)};
   var EFFORT_WORD = { low: "low", medium: "medium", high: "high", xhigh: "extra high", max: "max" };
@@ -428,6 +435,61 @@ ${OFFICE_SCENE}
     return m[2] ? base + " · " + EFFORT_WORD[m[2].toLowerCase()] : base;
   }
   function seatOf(e) { return seatFor(e.worker > 1 ? e.agent + "#" + e.worker : e.agent); }
+  // ---- who walks over to whom ----
+  function rawSeat(e) { return e.worker > 1 ? e.agent + "#" + e.worker : e.agent; }
+  function leads(e) { return e.lead !== undefined ? e.lead : !(e.worker > 1); }
+  // The hand-offs in a run, from its events: the first planner picks the task up at the board, planners bring
+  // their plans to the one who merges them, the planner tells each coder its part, coders bring their parts
+  // together and take the work to the reviewers, and a reviewer who found something walks back.
+  // Each is { step, at, seat, board, stops: [{ seat, say, key }] }, with the run's own desk ids.
+  function visitsOf(events, s, isTicket) {
+    var out = [], done = [], begun = false;
+    function add(e, from, say, board) {
+      var to = rawSeat(e);
+      if (!from || (from === to && !board)) return;
+      var id = [e.step, e.phase, e.role, e.round || 0, e.merge ? "merge" : "", from].join(":"), v = out.filter(function (x) { return x.id === id; })[0];
+      if (!v) { v = { id: id, step: e.step, at: e.at, seat: from, board: !!board, stops: [] }; out.push(v); }
+      if (!v.stops.some(function (x) { return x.seat === to; })) v.stops.push({ seat: to, say: say, key: id + ">" + to });
+    }
+    function last(test) { for (var i = done.length - 1; i >= 0; i--) if (test(done[i])) return done[i]; return null; }
+    function made(e) { return e.role !== "review" && leads(e); }
+    events.forEach(function (e) {
+      if (e.type === "step.finished") { done.push(e); return; }
+      if (e.type !== "step.started") return;
+      var kind = kindOf(s, e.phase), who = e.name || label(e.agent, e.worker), from, n;
+      if (kind === "answer") return;
+      if (!begun) {
+        begun = true;
+        add(e, rawSeat(e), (isTicket ? "New ticket: " : "New task: ") + clip(String(s.task).split("\n")[0], 60), true);
+        return;
+      }
+      if (!done.length) return;
+      if (e.role === "review") {
+        from = last(function (d) { return made(d) && d.phase === e.phase; });
+        add(e, from && rawSeat(from), kind === "plan" ? "Can you check the plan?" : "Ready for review");
+      } else if (e.role === "fix") {
+        // QA's own checks can send work back too; then no reviewer has anything to say.
+        if (done[done.length - 1].role !== "review") return;
+        n = function (d) { return (d.findings || []).filter(function (f) { return f.severity === "blocking"; }).length; };
+        from = last(function (d) { return d.role === "review" && d.phase === e.phase && d.round === done[done.length - 1].round && n(d) > 0; }) || done[done.length - 1];
+        add(e, rawSeat(from), n(from) > 1 ? n(from) + " things to fix" : "One thing to fix");
+      } else if (e.merge || (!e.part && done[done.length - 1].part && done[done.length - 1].phase === e.phase)) {
+        done.forEach(function (d) { if (d.phase === e.phase && d.role === "author" && (e.merge || d.part)) add(e, rawSeat(d), e.merge ? "Here's my plan" : "My part is ready"); });
+      } else {
+        from = last(made);
+        if (from && from.phase !== e.phase) add(e, rawSeat(from), e.part ? who + ": " + clip(e.part, 60) : who + ", the plan is ready. Over to you");
+      }
+    });
+    return out;
+  }
+  // end of visitsOf
+  // The same with the desks as the office shows them, without anyone who has no desk now.
+  function visitsNow(events, s, isTicket, agents) {
+    return visitsOf(events, s, isTicket).map(function (v) {
+      return { step: v.step, seat: seatFor(v.seat), board: v.board, fresh: !rp.on && Date.now() - Date.parse(v.at) < 12000,
+        stops: v.stops.map(function (x) { return { seat: seatFor(x.seat), say: x.say, key: x.key }; }).filter(function (x) { return x.seat && agents[x.seat]; }) };
+    }).filter(function (v) { return v.seat && agents[v.seat] && v.stops.length; });
+  }
   function roleWord(role, kind) {
     if (role === "review") return kind === "plan" ? "reviewing the plan" : "reviewing the code";
     if (role === "fix") return kind === "plan" ? "revising the plan" : "fixing review findings";
@@ -703,6 +765,7 @@ ${OFFICE_SCENE}
     return fetch("api/team").then(function (r) { return r.ok ? r.json() : null; }).then(function (r) {
       if (!r || !r.company) return;
       companyTeam = r.team ? r.team.members : null; companyAgents = r.agents || {};
+      if (idle && !latest) seatIdle(r);
       var key = JSON.stringify(r.company);
       if (key === companyKey) return;
       companyKey = key; company = r.company; followNow();
@@ -793,7 +856,7 @@ ${OFFICE_SCENE}
       if (st && !st.unused && st.name && out.indexOf(st.name) < 0) out.push(st.name);
     });
     // In the order of the Team page, when there is a team.
-    var team = view && view.data ? view.data.state.recipe.team : idle ? idle.team : null, order = team ? team.members.map(function (m) { return m.name; }) : [];
+    var team = companyTeam ? { members: companyTeam } : view && view.data ? view.data.state.recipe.team : idle ? idle.team : null, order = team ? team.members.map(function (m) { return m.name; }) : [];
     return out.sort(function (a, b) { var i = order.indexOf(a), j = order.indexOf(b); return (i < 0 ? 999 : i) - (j < 0 ? 999 : j); });
   }
   var FLOW_WORDS = { simple: "Work that isn't code, in its own folder", development: "Builds code on its own branch" };
@@ -1013,11 +1076,21 @@ ${OFFICE_SCENE}
     });
     return out;
   }
+  // A team member's desk when the run you look at has none for it. b is what it does in another office's run, if anything.
+  function memberDesk(m, s, usage, b) {
+    var u = usage.filter(function (v) { return v.agent === m.cli; })[0], tool = u && u.tool ? u.tool : toolOf(m.cli, { agents: companyAgents });
+    var lim = window.OfficeScene.limitOf(m.cli, s.exhausted, usage), doing = lim ? "Out of usage for now" : b ? b.doing : "Waiting for a task";
+    return { name: m.name, state: lim ? "out" : b ? b.state : "waiting", doing: doing, say: b && !lim ? b.say : doing,
+      model: prettyModel(m.cli, m.model), role: m.roles.map(function (r) { return ROLE_WORD[r] || r; }).join(", "), title: m.title || null,
+      skills: m.skills || [], about: m.about || null, git: !!m.git, percent: u && u.percent != null ? u.percent : null, level: u ? u.level : "unknown",
+      tool: tool, billing: u && u.billing ? u.billing : m.cli === "claude" || m.cli === "codex" ? "plan" : "api", usd: u ? u.usd || 0 : 0,
+      limit: lim ? { until: lim.until, label: lim.label, tool: tool } : null };
+  }
   // Adds a desk for each team member the run you look at doesn't have, so every office shows its people.
-  function addOthers(agents, s) {
-    if (!officeMode() || !companyTeam || !s.recipe.team) return;
+  function addOthers(agents, s, usage) {
+    if (!companyTeam) return;
     var inRun = {}, next = { claude: 1, codex: 1 }, busy = othersByName();
-    s.recipe.team.members.forEach(function (m) { inRun[m.name.toLowerCase()] = true; });
+    Object.keys(agents).forEach(function (id) { if (!agents[id].unused) inRun[agents[id].name.toLowerCase()] = true; });
     Object.keys(agents).forEach(function (id) {
       var side = id.split("#")[0], n = id.indexOf("#") > 0 ? Number(id.split("#")[1]) : 1;
       if (next[side] !== undefined && n >= next[side]) next[side] = n + 1;
@@ -1026,12 +1099,29 @@ ${OFFICE_SCENE}
       if (inRun[m.name.toLowerCase()]) return;
       var side = sideOf(m.cli, { agents: companyAgents });
       if (next[side] > 40) return;
-      var id = next[side] > 1 ? side + "#" + next[side] : side, b = busy[m.name.toLowerCase()];
+      var id = next[side] > 1 ? side + "#" + next[side] : side;
       next[side]++;
-      agents[id] = { name: m.name, state: b ? b.state : "waiting", doing: b ? b.doing : "Waiting for a task", say: b ? b.say : "Waiting for a task",
-        model: prettyModel(m.cli, m.model), role: m.roles.map(function (r) { return ROLE_WORD[r] || r; }).join(", "), title: m.title || null,
-        skills: m.skills || [], about: m.about || null, git: !!m.git, percent: null, level: "unknown", tool: null, billing: "plan", usd: 0, limit: null };
+      agents[id] = memberDesk(m, s, usage, busy[m.name.toLowerCase()]);
     });
+  }
+  // The desks once a run is over: today's team, each member keeping what it did in the run. Sets shown.
+  function teamNow(agents, s, usage) {
+    var was = {}, map = {}, out = {}, next = { claude: 1, codex: 1 }, busy = othersByName();
+    if (s.recipe.team) Object.keys(agents).forEach(function (id) { if (!agents[id].unused) was[agents[id].name.toLowerCase()] = id; });
+    companyTeam.forEach(function (m) {
+      var side = sideOf(m.cli, { agents: companyAgents }), n = next[side]++, k = m.name.toLowerCase(), old = was[k];
+      if (n > 40) return;
+      var id = n > 1 ? side + "#" + n : side, st = memberDesk(m, s, usage, busy[k]);
+      if (old) {
+        map[old] = id;
+        if (!busy[k] && !st.limit) { st.state = agents[old].state; st.doing = agents[old].doing; st.say = agents[old].say; }
+      }
+      out[id] = st;
+    });
+    // The room always has Claude's and Codex's desks in mind, so say which of them nobody has.
+    ["claude", "codex"].forEach(function (a) { if (!out[a]) out[a] = { name: a, state: "waiting", doing: "", say: "", level: "unknown", unused: true }; });
+    shown = map;
+    return out;
   }
   function render(data) {
     var s = data.state, events = data.events;
@@ -1065,6 +1155,7 @@ ${OFFICE_SCENE}
     }).join("");
 
     buildAlias(s.recipe);
+    shown = null;
     // Who is working right now: steps that started and have not finished, one per desk.
     var open = {}, lead = null;
     events.forEach(function (e) {
@@ -1074,8 +1165,11 @@ ${OFFICE_SCENE}
       if (e.type === "helper.dropped") delete open[seatOf(e)];
       if (e.type === "run.finished") { open = {}; lead = null; }
     });
-    var holder = lead ? lead.agent : s.baton.agent;
-    if (lastHolder && lastHolder !== holder) heard[holder] = { text: "Got the baton from " + label(lastHolder), until: Date.now() + 5000 };
+    // The person with the work, by desk: a team can all run on one AI, so the AI alone doesn't say who.
+    var latestLead = null;
+    events.forEach(function (e) { if (e.type === "step.finished" && leads(e)) latestLead = e; });
+    var holder = lead ? rawSeat(lead) : latestLead && latestLead.agent === s.baton.agent ? rawSeat(latestLead) : s.baton.agent;
+    if (lastHolder && lastHolder !== holder) heard[holder] = { text: "Got the baton from " + label(lastHolder.split("#")[0], Number(lastHolder.split("#")[1]) || 1), until: Date.now() + 5000 };
     lastHolder = holder;
     var lastFinished = null, beats = 0, trips = 0, tripBy = null;
     events.forEach(function (e) {
@@ -1092,7 +1186,7 @@ ${OFFICE_SCENE}
       else if (s.recipe.team && !teamDesks[id]) { doing = "Not in the team"; }
       else if (s.status === "done") { state = "done"; doing = "Done for this task"; }
       var say = doing;
-      if (state === "waiting" && id === a && holder === a && heard[a] && heard[a].until > Date.now()) say = heard[a].text;
+      if (state === "waiting" && holder === id && heard[id] && heard[id].until > Date.now()) say = heard[id].text;
       else if (state === "waiting" && lastFinished && seatOf(lastFinished) === seatFor(id)) say = clip(lastFinished.summary, id === a ? 110 : 60);
       // Helpers draw on the same plan limits as their lead, so they show the side's percentage.
       var u = (data.usage || []).filter(function (v) { return v.agent === a; })[0];
@@ -1128,13 +1222,16 @@ ${OFFICE_SCENE}
         if (alias[id]) agents[alias[id]] = seatState(a, id);
       }
     });
-    addOthers(agents, s);
+    // A run that is over shows the team as it is now, so a team you just set up is all there. Replay shows who was there.
+    if (!rp.on && s.status !== "running" && s.status !== "paused" && companyTeam && companyTeam.length) {
+      agents = teamNow(agents, s, data.usage || []);
+      tripBy = tripBy && shown[tripBy] || null;
+    } else addOthers(agents, s, data.usage || []);
     askId = askSeat(data.waiting, s, events, holder);
-    if (askId) askId = seatFor(askId);
-    if (askId && !agents[askId]) askId = seatFor(holder);
+    if (data.waiting && (!askId || !agents[askId])) askId = seatFor(holder) || jobSeat(agents, data.waiting);
     scene.update({
       run: s.id, status: s.status, holder: seatFor(holder), agents: agents, beats: beats, lastBy: lastFinished ? seatOf(lastFinished) : null,
-      trips: trips, tripBy: tripBy, waiting: askId ? { seat: askId, kind: data.waiting.kind } : null,
+      trips: trips, tripBy: tripBy, visits: visitsNow(events, s, !!data.ticket, agents), waiting: askId ? { seat: askId, kind: data.waiting.kind } : null,
       phaseTitle: phase ? phase.name.charAt(0).toUpperCase() + phase.name.slice(1) + (s.round ? " · review round " + s.round : "") : "All phases done",
       phases: s.recipe.phases.map(function (p, i) { return { name: p.name, state: i < s.phaseIndex ? "past" : i === s.phaseIndex ? "now" : "next" }; })
     });
@@ -1182,20 +1279,26 @@ ${OFFICE_SCENE}
     var p = s.recipe.phases.filter(function (x) { return x.name === phaseName; })[0];
     return p ? p.kind : null;
   }
+  // Whose job it is to hear your answer, when nobody at a desk now did the work that waits on it.
+  function jobSeat(agents, w) {
+    var ids = Object.keys(agents).filter(function (id) { return !agents[id].unused; }), role = w.kind === "keep" || w.kind === "push" || (w.kind === "ticket" && w.ticket !== "info") ? "codes" : "plans";
+    return (w.kind === "push" && ids.filter(function (id) { return agents[id].git; })[0]) ||
+      ids.filter(function (id) { return (agents[id].role || "").indexOf(role) >= 0; })[0] || ids[0] || null;
+  }
   function askSeat(w, s, events, holder) {
     if (!w) return null;
     if (w.kind === "push") {
       var git = null;
       if (s.recipe.team) Object.keys(teamDesks).forEach(function (id) { if (!git && teamDesks[id].git) git = id; });
       else ["claude", "codex"].forEach(function (a) { if (!git && s.recipe.agents[a] && s.recipe.agents[a].git) git = a; });
-      return git || holder || "claude";
+      return seatFor(git || holder || "claude");
     }
     var want = w.kind === "keep" || (w.kind === "ticket" && w.ticket !== "info") ? "build" : "plan";
     for (var i = events.length - 1; i >= 0; i--) {
       var e = events[i];
       if (e.type === "step.finished" && e.role !== "review" && e.lead !== false && kindOf(s, e.phase) === want) return seatOf(e);
     }
-    return holder || "claude";
+    return seatFor(holder || "claude");
   }
   // The runner's reasons name terminal commands; in the app the same step is a button or a "go on".
   var BT = String.fromCharCode(96);
@@ -1491,16 +1594,23 @@ ${OFFICE_SCENE}
     scene.update({ agents: { claude: { state: "waiting", say: "Waiting for a task" }, codex: { state: "waiting", say: "Waiting for a task" } }, phases: [] });
     // Seat the project's own team; a project with no agents yet shows just the brain.
     fetch("api/team").then(function (r) { return r.ok ? r.json() : null; }).then(function (r) {
-      if (!r || latest) return;
-      idle = { agents: idleAgents(r), team: r.team };
-      scene.update({ agents: idle.agents, phases: [] });
-      if (designing && !$("dsRoomList").contains(document.activeElement)) renderRoomList();
-      if (r.team && !r.team.members.length) $("next").textContent = inApp ? "No AI agents yet. Press + Worker, then ask in the chat." : "No AI agents yet. Add one on the Team page, then ask in the chat.";
+      if (r && !latest) seatIdle(r);
     }).catch(function () {});
     $("task").textContent = "No runs yet"; $("ticket").hidden = true;
     $("phaseTitle").textContent = "Nothing running";
-    $("next").innerHTML = inApp ? "Ask in the chat to start a task." :
-      "Start a run with <code>ai-connectors run \"your task\"</code>.";
+    $("next").innerHTML = NEXT_IDLE;
+    refreshAccountUsage();
+  }
+  var NEXT_IDLE = inApp ? "Ask in the chat to start a task." : "Start a run with <code>ai-connectors run \"your task\"</code>.";
+  // Seats the project's team before any run, and again whenever the team changes.
+  function seatIdle(r) {
+    var key = JSON.stringify([r.team, r.agents, r.only]);
+    if (idle && idle.key === key) return;
+    idle = { agents: idleAgents(r), team: r.team, key: key };
+    scene.update({ agents: idle.agents, phases: [] });
+    if (designing && !$("dsRoomList").contains(document.activeElement)) renderRoomList();
+    if (r.team && !r.team.members.length) $("next").textContent = inApp ? "No AI agents yet. Press + Worker, then ask in the chat." : "No AI agents yet. Add one on the Team page, then ask in the chat.";
+    else $("next").innerHTML = NEXT_IDLE;
     refreshAccountUsage();
   }
   // Desks before any run: each member (or Claude and Codex with their helpers), and none for an AI the project doesn't use.

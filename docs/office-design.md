@@ -8,7 +8,7 @@ Pick a theme (Warm wood, Night shift, Mint studio, Sakura, Deep sea), add plants
 
 ## Rooms, corners and size
 
-Under "Rooms and corners" you can add a restroom, a food pantry, a coffee corner, a snack machine, a meeting table and walls to make rooms of your own; agents with nothing to do now and then get up and walk over for a coffee or a snack. "Room size" picks Cozy, Roomy, Big or Huge (12 to 62 desks): a bigger room adds space on the right and at the front, with more desks and windows. The default, "Grows with the team", picks the smallest room that seats everyone and never shrinks past furniture you put in the new space. The desk of an AI your project doesn't use is left out, so a team of only DeepSeek agents, or no agents yet, has no empty desk.
+Under "Rooms and corners" you can add a restroom, a food pantry, a coffee corner, a snack machine, a meeting table and walls to make rooms of your own; agents with nothing to do now and then get up and walk over for a coffee or a snack. "Room size" picks Cozy, Roomy, Big or Huge (12 to 62 desks): a bigger room adds space on the right and at the front, with more desks and windows. The default, "Grows with the team", is Cozy for up to four people, then picks the smallest bigger room that seats everyone, and never shrinks past furniture you put in the new space. The desk of an AI your project doesn't use is left out, so a team of only DeepSeek agents, or no agents yet, has no empty desk.
 
 ## Offices
 

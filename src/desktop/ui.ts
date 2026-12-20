@@ -140,6 +140,26 @@ export const APP_PAGE = String.raw`<!doctype html>
   th { font-weight: 600; color: var(--muted); font-size: 12.5px; }
   td input[type=text], td input:not([type]) { width: 100%; }
   td input[type=number] { width: 70px; }
+  /* The team table keeps its columns whatever the menus hold: a long option must not squeeze the names. */
+  .teambox { container-type: inline-size; }
+  table.team { table-layout: fixed; }
+  table.team th:nth-child(1) { width: 19%; } table.team th:nth-child(2) { width: 21%; }
+  table.team th:nth-child(n+4) { width: 62px; text-align: center; } table.team th:last-child { width: 88px; }
+  table.team td.role { text-align: center; }
+  table.team td select { width: 100%; min-width: 0; }
+  table.team td .mpick { min-width: 0; } table.team td .mpick select { width: auto; }
+  /* Too narrow for columns: each member is a block, with its roles in a line. */
+  @container (max-width: 760px) {
+    table.team, table.team tbody { display: block; }
+    table.team thead { display: none; }
+    table.team tr { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 0 4px; }
+    table.team td { border-bottom: none; padding: 0; }
+    table.team td:nth-child(-n+2) { flex: 1 1 200px; min-width: 0; }
+    table.team td[data-k=modelcell] { flex: 1 1 100%; min-width: 0; }
+    table.team td.role::after { content: attr(data-label); margin-left: 5px; font-size: 12.5px; color: var(--muted); }
+    table.team tr.memmore { padding: 0 0 10px; border-bottom: 1px solid var(--line); }
+    table.team tr.memmore td { flex: 1 1 100%; }
+  }
   .msg { white-space: pre-wrap; margin-top: 10px; font-size: 13px; }
   .keyrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 9px 0; border-top: 1px solid var(--line); margin: 0; }
   .keyrow > b { min-width: 110px; }
@@ -410,7 +430,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       <div id="emptyteam" class="emptyteam" hidden><b>No AI agents yet, only the brain.</b><span class="help">Add your first agent, or start from a preset below.</span></div>
       <div id="rolepick" class="rolepick" hidden></div>
       <div id="presetinfo" class="preset" hidden></div>
-      <table><thead><tr><th>Name</th><th>AI that runs it</th><th>Model</th><th>Plans</th><th>Codes</th><th>Reviews</th><th>Answers</th><th></th></tr></thead><tbody id="members"></tbody></table>
+      <div class="teambox"><table class="team"><thead><tr><th>Name</th><th>AI that runs it</th><th>Model</th><th>Plans</th><th>Codes</th><th>Reviews</th><th>Answers</th><th></th></tr></thead><tbody id="members"></tbody></table></div>
       <div class="row" style="margin-top:10px">
         <button id="addmember" type="button" class="primary">Add an AI agent</button>
       </div>
@@ -1962,7 +1982,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       '<td><input data-k="name" value="' + esc(m.name) + '" placeholder="Give it a name, like Nova" aria-label="Agent name"></td>' +
       '<td><select data-k="cli" aria-label="AI that runs it">' + agentOptions(cli) + "</select></td>" +
       '<td data-k="modelcell">' + pickerHtml(cli, m.model, "member-model-" + i, "The CLI's default", "Model for " + (m.name || "this member")) + "</td>" +
-      ROLES.map(function (r) { return '<td><input type="checkbox" data-role="' + r + '"' + (m.roles.indexOf(r) >= 0 ? " checked" : "") + ' aria-label="' + r + '"></td>'; }).join("") +
+      ROLES.map(function (r) { return '<td class="role" data-label="' + { plan: "Plans", code: "Codes", review: "Reviews", answer: "Answers" }[r] + '"><input type="checkbox" data-role="' + r + '"' + (m.roles.indexOf(r) >= 0 ? " checked" : "") + ' aria-label="' + r + '"></td>'; }).join("") +
       '<td><button type="button" data-drop>Remove</button></td></tr>' +
       '<tr class="memmore" data-more="' + i + '"><td colspan="8"><details class="more"' + (m.name ? "" : " open") + "><summary>Job, skills and what it may do<small>" + esc(memberSummary(m)) + "</small></summary>" +
       '<div class="jobline">' +
