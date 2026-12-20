@@ -33,7 +33,7 @@ import { AGENTS, type AgentName } from "../core/schemas.js";
 import { RunStore, type RunEvent, type RunState } from "../core/store.js";
 import { checkChanges, describeWarnings, type SafetyWarning } from "../core/safety.js";
 import { logFile, logProblem, problemReport } from "../core/applog.js";
-import { abortCatchUp, catchUp, changedFiles, conflictsLeft, discardChanges, finishCatchUp, KeepError, KeepRefused, keepChanges, runChanges, wouldClash, type RunChanges } from "../core/git.js";
+import { abortCatchUp, catchUp, changedFiles, conflictsLeft, conflictsWithoutMarkers, discardChanges, finishCatchUp, KeepError, KeepRefused, keepChanges, runChanges, wouldClash, type RunChanges } from "../core/git.js";
 import { jsonSchemaFor } from "../core/schemas.js";
 import { WorkReport } from "../core/schemas.js";
 import type { OtherWork } from "../core/prompts.js";
@@ -1360,6 +1360,15 @@ export class AppEngine {
       }
       let by: string | null = null;
       if (res.conflicts.length) {
+        // A binary file, or one deleted on one side, has no markers to sort out: leave those to you.
+        const person = await conflictsWithoutMarkers(wt.path, res.conflicts);
+        if (person.length) {
+          await abortCatchUp(wt.path);
+          throw new AppError(
+            `${person.length === 1 ? `${person[0]} was` : `${person.length} files (${person.slice(0, 4).join(", ")}${person.length > 4 ? ", …" : ""}) were`} changed on both sides in a way that can't be merged line by line, like a picture or a file one side deleted. Nothing changed: the run's branch is as it was. Merge it by hand, or throw the changes away.`,
+            409,
+          );
+        }
         const coder = await this.coderOf(p, saved);
         by = coder.name;
         const adapter = this.adaptersFor(saved.recipe)[coder.agent];
