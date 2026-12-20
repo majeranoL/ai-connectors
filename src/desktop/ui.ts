@@ -372,6 +372,7 @@ export const APP_PAGE = String.raw`<!doctype html>
         <form id="composer">
           <textarea id="message" placeholder="Ask a question or say what to change. Enter sends, Shift+Enter adds a line." aria-label="Message"></textarea>
           <div class="row">
+            <select id="toOffice" aria-label="Which office it goes to" hidden></select>
             <select id="who" aria-label="Who handles it"><option value="">Let ai-connectors pick</option><option value="claude">Claude</option><option value="codex">Codex</option></select>
             <select id="kind" aria-label="What kind of message"><option value="">Work out what I need</option><option value="ask">Just answer, no changes</option><option value="do">Make the change</option><option value="plan">Big task: plan, build and review</option></select>
             <span style="flex:1"></span>
@@ -418,6 +419,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       <h2>How they work together</h2>
       <p class="help">Saved with Save team, above.</p>
       <div class="grid">
+        <label for="teamoffice" id="teamofficelbl" hidden>Settings for</label><select id="teamoffice" hidden></select>
         <label for="leadplanner">Lead planner (merges the plans)</label><select id="leadplanner"></select>
         <label for="mergeplans">When several plans are written</label><select id="mergeplans"><option value="auto">The lead planner merges them</option><option value="pick">I pick one myself</option></select>
         <label for="maxatonce">Most members on one step at once</label><input id="maxatonce" type="number" min="1" max="12">
@@ -488,6 +490,7 @@ export const APP_PAGE = String.raw`<!doctype html>
               <label for="tktitle">Title</label><input id="tktitle" maxlength="120" placeholder="Like: Members can reset their password">
               <label for="tktype">Type</label><select id="tktype"><option value="feature">Feature</option><option value="bug">Bug</option><option value="change">Change</option><option value="chore">Chore</option></select>
               <label for="tkpriority">Priority</label><select id="tkpriority"><option value="low">Low</option><option value="normal" selected>Normal</option><option value="high">High</option><option value="critical">Critical: waits for my approval</option></select>
+              <label for="tkoffice" id="tkofficelbl" hidden>Office</label><select id="tkoffice" hidden></select>
               <label for="tkarea">Affected area</label><input id="tkarea" placeholder="Optional, like the login page or the billing API">
             </div>
             <label class="tklabel" for="tkdesc">Description</label>
@@ -608,6 +611,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     <div class="qarow">
       <label for="qaname">Name</label><input id="qaname" maxlength="40" autocomplete="off">
       <label for="qacli">Runs on</label><select id="qacli"></select>
+      <label for="qaoffice" id="qaofficelbl" hidden>Works in</label><select id="qaoffice" hidden></select>
     </div>
     <div class="row"><button id="qaadd" class="primary" type="button">Add</button><button id="qacancel" type="button">Cancel</button></div>
     <div id="qanote" class="help" hidden>This turns on the team: Claude and Codex join as members.</div>
@@ -641,6 +645,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       if (!known(current)) setCurrent(known(localStorage.getItem("aic.project")) ? localStorage.getItem("aic.project") : list.length ? list[0].id : null);
       renderProjects();
       noticeWaits(list);
+      syncOfficeMenus();
     });
   }
   // ---- telling you when something waits: the window title, the sidebar, and a notice when you're away ----
@@ -692,6 +697,25 @@ export const APP_PAGE = String.raw`<!doctype html>
     }
   }
   function proj() { return projects.filter(function (p) { return p.id === current; })[0] || null; }
+  // ---- offices in the app's menus: the chat, the ticket form, the Team page and + Worker ----
+  // The project's offices, main first; empty when it has none, and then no office menu shows.
+  function officesOf() { var p = proj(); return (p && p.offices) || []; }
+  function officeOptions(list, keep) {
+    return list.map(function (o, i) { return '<option value="' + (i ? esc(o.id) : "") + '"' + ((i ? o.id : "") === keep ? " selected" : "") + ">" + esc(o.name) + "</option>"; }).join("");
+  }
+  // Fills an office menu, keeping what was picked when that office is still there; hidden without offices.
+  function fillOfficeMenu(sel, label, list) {
+    var keep = sel.value, html = officeOptions(list, keep);
+    if (sel.getAttribute("data-key") !== html) { sel.innerHTML = html; sel.setAttribute("data-key", html); }
+    if (list.some(function (o, i) { return (i ? o.id : "") === keep; })) sel.value = keep; else sel.value = "";
+    sel.hidden = list.length < 2; if (label) label.hidden = list.length < 2;
+  }
+  function syncOfficeMenus() {
+    var list = officesOf();
+    fillOfficeMenu($("toOffice"), null, list);
+    fillOfficeMenu($("tkoffice"), $("tkofficelbl"), list);
+    setWho(lastMembers);
+  }
   // What a busy office is doing. The main office comes first in the list, and it builds.
   function officeDoes(p, o) { return o.name + (o === p.offices[0] ? " is building" : " is working"); }
   function renderProjects() {
@@ -971,9 +995,13 @@ export const APP_PAGE = String.raw`<!doctype html>
     $("send").disabled = !!pending;
     showStop();
   }
-  var whoKey = "";
+  var whoKey = "", lastMembers = null;
   function setWho(members) {
-    var key = JSON.stringify(members || null);
+    lastMembers = members;
+    // With offices, the people in the office the message goes to.
+    var to = $("toOffice").value, list = officesOf();
+    if (members && list.length > 1) members = members.filter(function (m) { return (m.office || list[0].id) === (to || list[0].id); });
+    var key = JSON.stringify(members || null) + "|" + to;
     if (key === whoKey) return;
     whoKey = key;
     var keep = $("who").value;
@@ -1007,11 +1035,13 @@ export const APP_PAGE = String.raw`<!doctype html>
     var text = $("message").value.trim(); if (!text || pending) return;
     var prefix = ($("who").value ? "@" + $("who").value + " " : "") + ($("kind").value ? "/" + $("kind").value + " " : "");
     say("chatmsg", ""); $("send").disabled = true; askToNotify();
-    api("POST", "/api/projects/" + current + "/chat", { message: prefix + text, conversation: conv ? conv.id : null }).then(function (d) {
+    var office = officesOf().length > 1 ? $("toOffice").value || officesOf()[0].id : null;
+    api("POST", "/api/projects/" + current + "/chat", { message: prefix + text, conversation: conv ? conv.id : null, office: office }).then(function (d) {
       $("message").value = ""; return loadChat(d.conversation).then(loadProjects);
     }).catch(function (err) { say("chatmsg", err.message); $("send").disabled = false; });
   }
   $("composer").addEventListener("submit", function (e) { e.preventDefault(); send(); });
+  $("toOffice").addEventListener("change", function () { setWho(lastMembers); });
   var shownOffices = "";
   function officeBusy(o) { return !!o.running || (!!pending && pendingOffice === o.id); }
   // With offices, each busy one has its own line and Stop. One that waits on you can be shown, and a failed one says why.
@@ -1480,6 +1510,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       var open = tkOpen === t.id || (tkOpen === null && tkWaits(t));
       var h = '<div class="tk' + (tkWaits(t) ? " wait" : "") + '" data-tk="' + esc(t.id) + '">' +
         '<div class="head" data-toggle="' + esc(t.id) + '"><span class="id">' + esc(t.id) + '</span><span class="ttl">' + esc(t.title) + "</span>" +
+        (t.office && officesOf().length > 1 ? '<span class="tag">' + esc((officesOf().filter(function (o) { return o.id === t.office; })[0] || { name: t.office }).name) + "</span>" : "") +
         (t.priority !== "normal" ? '<span class="pr ' + esc(t.priority) + '">' + esc(t.priority === "critical" ? "Critical" : t.priority === "high" ? "High" : "Low") + "</span>" : "") +
         '<span class="st ' + (t.shipsItself ? "st-go" : TK_TONE[t.status] || "") + '">' + esc(t.shipsItself ? "Waiting to ship" : tkData.labels[t.status] || t.status) + "</span></div>" +
         '<div class="tknote">' + esc(last.note) + "</div>";
@@ -1579,6 +1610,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     e.preventDefault();
     askToNotify();
     var body = { title: $("tktitle").value, type: $("tktype").value, priority: $("tkpriority").value, area: $("tkarea").value, description: $("tkdesc").value, acceptance: $("tkacceptance").value };
+    if ($("tkoffice").value) body.office = $("tkoffice").value;
     $("tksubmit").disabled = true;
     api("POST", "/api/projects/" + current + "/tickets", body).then(function (t) {
       ["tktitle", "tkarea", "tkdesc", "tkacceptance"].forEach(function (k) { $(k).value = ""; });
@@ -1873,7 +1905,8 @@ export const APP_PAGE = String.raw`<!doctype html>
       '<tr class="memmore" data-more="' + i + '"><td colspan="8"><details class="more"' + (m.name ? "" : " open") + "><summary>Job, skills and what it may do<small>" + esc(memberSummary(m)) + "</small></summary>" +
       '<div class="jobline">' +
       '<label>Job title<input data-k="title" maxlength="40" value="' + esc(m.title || "") + '" placeholder="For example: Front-end developer"><span class="rolehint" data-hint hidden></span></label>' +
-      '<label>Also works on (words, separated by commas)<input data-k="focus" value="' + esc((m.focus || []).join(", ")) + '" placeholder="For example: payments, src/admin"></label></div>' +
+      '<label>Also works on (words, separated by commas)<input data-k="focus" value="' + esc((m.focus || []).join(", ")) + '" placeholder="For example: payments, src/admin"></label>' +
+      (teamOffices().length > 1 ? '<label>Works in<select data-k="office">' + officeOptions(teamOffices(), m.office && m.office !== teamOffices()[0].id ? m.office : "") + "</select></label>" : "") + "</div>" +
       profileHtml(m, "member-" + i) + "</details></td></tr>";
   }
   function memberSummary(m) {
@@ -1895,7 +1928,8 @@ export const APP_PAGE = String.raw`<!doctype html>
       return {
         name: q("name").value.trim(), title: title, focus: focus, cli: q("cli").value, model: pickerValue(tr.querySelector(".mpick")),
         roles: ROLES.filter(function (r) { return tr.querySelector("[data-role=" + r + "]").checked; }),
-        skills: pr.skills, about: pr.about, git: pr.git, office: tr.getAttribute("data-office") || undefined
+        skills: pr.skills, about: pr.about, git: pr.git,
+        office: more && more.querySelector("[data-k=office]") ? more.querySelector("[data-k=office]").value || undefined : tr.getAttribute("data-office") || undefined
       };
     });
   }
@@ -1904,6 +1938,46 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (more && more.classList.contains("memmore")) more.remove();
     tr.remove();
   }
+  // ---- how each office works together: lead planner, most at once and backups ----
+  // The team's own values are the main office's; other offices keep theirs on the office in ai-connectors.yaml.
+  function teamOffices() { return (settings && settings.recipe.offices) || []; }
+  var officeSets = {}, setsFor = "";
+  function here(members) {
+    var list = teamOffices(); if (list.length < 2) return members;
+    var want = setsFor || list[0].id;
+    return members.filter(function (m) { return (m.office || list[0].id) === want; });
+  }
+  function stashSets() { officeSets[setsFor] = { leadPlanner: $("leadplanner").value || null, maxAtOnce: $("maxatonce").value, backups: readBackups() }; }
+  function showSets() {
+    var s = officeSets[setsFor] || { leadPlanner: null, maxAtOnce: "", backups: {} }, ms = here(readMembers());
+    renderLead(ms, s.leadPlanner); renderBackups(ms, s.backups || {});
+    $("maxatonce").value = s.maxAtOnce || (setsFor ? "" : 4);
+    $("maxatonce").placeholder = setsFor ? "Same as " + teamOffices()[0].name : "";
+  }
+  function startSets() {
+    var list = teamOffices();
+    officeSets = { "": { leadPlanner: draft.leadPlanner, maxAtOnce: draft.maxAtOnce, backups: draft.backups || {} } };
+    list.slice(1).forEach(function (o) { officeSets[o.id] = { leadPlanner: o.leadPlanner || null, maxAtOnce: o.maxAtOnce || "", backups: o.backups || {} }; });
+    if (!officeSets[setsFor]) setsFor = "";
+    $("teamoffice").innerHTML = officeOptions(list, setsFor);
+    $("teamoffice").hidden = $("teamofficelbl").hidden = list.length < 2;
+  }
+  // The offices with the values picked for each; a lead planner or backup who left that office is let go.
+  function officesWithSets(r, members) {
+    stashSets();
+    var list = r.offices || [];
+    return list.map(function (o, i) {
+      if (!i) return o;
+      var s = officeSets[o.id] || {}, names = members.filter(function (m) { return m.office === o.id; }).map(function (m) { return m.name; });
+      var q = clone(o), b = {};
+      q.leadPlanner = s.leadPlanner && names.indexOf(s.leadPlanner) >= 0 ? s.leadPlanner : null;
+      Object.keys(s.backups || {}).forEach(function (k) { if (names.indexOf(s.backups[k]) >= 0) b[k] = s.backups[k]; });
+      q.backups = b;
+      if (Number(s.maxAtOnce) > 0) q.maxAtOnce = Number(s.maxAtOnce); else delete q.maxAtOnce;
+      return q;
+    });
+  }
+  $("teamoffice").addEventListener("change", function () { stashSets(); setsFor = $("teamoffice").value; showSets(); });
   function renderLead(members, lead) {
     var planners = members.filter(function (m) { return m.name && m.roles.indexOf("plan") >= 0; });
     $("leadplanner").innerHTML = '<option value="">The first planner</option>' + planners.map(function (m) {
@@ -1933,9 +2007,9 @@ export const APP_PAGE = String.raw`<!doctype html>
     $("teamoff").hidden = !settings.recipe.team;
     if (!fresh) closeRolePick();
     $("members").innerHTML = draft.members.map(memberRow).join("");
-    renderLead(draft.members, draft.leadPlanner);
-    renderBackups(draft.members, draft.backups || {});
-    $("mergeplans").value = draft.mergePlans; $("maxatonce").value = draft.maxAtOnce;
+    startSets();
+    showSets();
+    $("mergeplans").value = draft.mergePlans;
     $("teamnotes").innerHTML = (fresh ? [] : settings.teamNotes || []).map(function (n) { return "<li>" + esc(n) + "</li>"; }).join("");
     renderOffices();
   }
@@ -1945,10 +2019,10 @@ export const APP_PAGE = String.raw`<!doctype html>
       var tr = e.target.closest("tr"), cell = tr.querySelector("[data-k=modelcell]"), eff = splitSpec(pickerValue(cell.querySelector(".mpick"))).effort;
       cell.innerHTML = pickerHtml(e.target.value, eff ? ":" + eff : null, "member-model-" + tr.getAttribute("data-i"), "The CLI's default", "Model for " + (tr.querySelector("[data-k=name]").value || "this member"));
     }
-    renderLead(readMembers(), $("leadplanner").value);
-    renderBackups(readMembers(), readBackups());
+    renderLead(here(readMembers()), $("leadplanner").value);
+    renderBackups(here(readMembers()), readBackups());
   });
-  $("members").addEventListener("click", function (e) { if (e.target.hasAttribute("data-drop")) { dropMember(e.target.closest("tr")); renderLead(readMembers(), $("leadplanner").value); renderBackups(readMembers(), readBackups()); } });
+  $("members").addEventListener("click", function (e) { if (e.target.hasAttribute("data-drop")) { dropMember(e.target.closest("tr")); renderLead(here(readMembers()), $("leadplanner").value); renderBackups(here(readMembers()), readBackups()); } });
   // ---- adding an agent: pick a job and the app fills in its roles, skills and how it works ----
   function roles() { return (settings && settings.roles) || []; }
   function roleById(id) { return roles().filter(function (r) { return r.id === id; })[0] || null; }
@@ -2004,8 +2078,8 @@ export const APP_PAGE = String.raw`<!doctype html>
     $("members").insertAdjacentHTML("beforeend", memberRow(m, n));
     $("emptyteam").hidden = true;
     var row = $("members").querySelector('tr[data-i="' + n + '"]');
-    renderLead(readMembers(), $("leadplanner").value);
-    renderBackups(readMembers(), readBackups());
+    renderLead(here(readMembers()), $("leadplanner").value);
+    renderBackups(here(readMembers()), readBackups());
     if (row) { var box = row.querySelector("[data-k=name]"); box.focus(); box.select(); }
     say("teammsg", r ? "Added " + m.name + ", the " + r.title + ". Rename it, pick the AI that runs it, then press Save team." : "Name the new agent, pick its roles, then press Save team.", true);
   }
@@ -2126,7 +2200,9 @@ export const APP_PAGE = String.raw`<!doctype html>
     var members = readMembers();
     var unnamed = members.filter(function (m) { return !m.name; }).length;
     if (unnamed) return say("teammsg", unnamed === 1 ? "Give the new agent a name first." : "Give every agent a name first.");
-    var r = recipeWithTeam(members, { leadPlanner: $("leadplanner").value, mergePlans: $("mergeplans").value, maxAtOnce: $("maxatonce").value, backups: readBackups() });
+    var offs = officesWithSets(settings.recipe, members), main = officeSets[""];
+    var r = recipeWithTeam(members, { leadPlanner: main.leadPlanner, mergePlans: $("mergeplans").value, maxAtOnce: main.maxAtOnce, backups: main.backups });
+    if (offs.length) r.offices = offs;
     if (presetShown && presetIsLean) r.saving = { on: true, runTokens: (r.saving && r.saving.runTokens) || null };
     save(r, "teammsg");
   });
@@ -2150,6 +2226,9 @@ export const APP_PAGE = String.raw`<!doctype html>
     var next = nextRoleId(qa.members), sugg = roleById(next);
     $("qajobs").innerHTML = (sugg ? roleCard(sugg, true) : "") + roles().filter(function (r) { return r.id !== next; }).map(function (r) { return roleCard(r, false); }).join("");
     $("qacli").innerHTML = agentOptions((settings && settings.onlyAgent) || "claude");
+    // Which office the new worker joins: the one the chat is sending to, else the main office.
+    $("qaoffice").innerHTML = officeOptions(teamOffices(), $("toOffice").value);
+    $("qaoffice").hidden = $("qaofficelbl").hidden = teamOffices().length < 2;
     qa.guess = ""; $("qaname").value = "";
     quickPickRole(sugg ? sugg.id : null);
     say("qamsg", "");
@@ -2190,6 +2269,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       ? { name: name, title: r.title, focus: (r.focus || []).slice(), cli: $("qacli").value, model: null, roles: r.roles.slice(),
           skills: (r.skills || []).filter(function (k) { return k.ticked; }).map(function (k) { return k.name; }), about: r.about, git: !!r.git }
       : { name: name, title: null, focus: [], cli: $("qacli").value, model: null, roles: [], skills: [], about: null, git: false };
+    if (teamOffices().length > 1 && $("qaoffice").value) m.office = $("qaoffice").value;
     // How the team works together stays as saved; the Team page may not be on screen.
     var t = settings.recipe.team || settings.fromAgents || {};
     var recipe = recipeWithTeam(qa.members.concat([m]), { leadPlanner: t.leadPlanner, mergePlans: t.mergePlans || "auto", maxAtOnce: t.maxAtOnce || 4, backups: t.backups });

@@ -25,8 +25,13 @@ office's design panel ("Your offices"), and saved to `ai-connectors.yaml` straig
   rooms without offices (as before); **Add an office** asks for name, purpose and flow. The office opened from the
   terminal shows offices read-only.
 
-## Left for later
+## Then: office menus and every office at once (branch offices-menus)
 
-- The app's own menus: an Office menu in the chat's "who handles it", on the ticket form and on Team page rows,
-  and + Worker asking which office.
-- Showing every office's run at once in the picture (it shows the selected run's people).
+- `src/desktop/ui.ts`: an office menu beside "who handles it" (the who list follows it, and the chat sends the
+  office), an Office menu on the ticket form (and an office tag on tickets), a **Works in** menu on each Team row,
+  **Settings for** under Advanced for each office's lead planner, backups and most-at-once (saved on the office,
+  dropping a planner or backup who left it), and **Works in** on + Worker (default: the office the chat sends to).
+  Menus show only with more than the main office.
+- `src/desktop/engine.ts`: the chat's members say which office each works in.
+- `src/office/page.ts`: with offices, the latest running run of each other office is read with the run you look
+  at; members the shown run doesn't have get desks of their own, working or waiting as their office's run says.
