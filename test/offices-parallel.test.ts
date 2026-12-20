@@ -437,6 +437,9 @@ describe("one ticket queue per office", () => {
     writeFileSync(join(dir, RECIPE_FILE), recipeToYaml(recipe));
     const head = (await e.deployInfo(id)).head;
     const deploying = e.deploy(id, { command: recipe.deploy.command, head });
+    // Each call reads the project list first, and those reads can finish in any order: wait until the deploy holds the checkout.
+    const held = (e as unknown as { held: Set<string> }).held;
+    for (let i = 0; i < 200 && !held.has(id); i++) await new Promise((r) => setTimeout(r, 5));
     // Every other piece of git work is turned back while it runs, and being turned back doesn't free the checkout.
     const others = await Promise.allSettled([e.keep(id, dev), e.discard(id, dev), e.push(id, {}), e.deploy(id, {})]);
     expect(others.map((r) => (r.status === "rejected" ? (r.reason as Error).message : r.status))).toEqual(Array(4).fill("Wait for the running task to finish first."));

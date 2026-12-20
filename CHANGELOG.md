@@ -1,0 +1,30 @@
+# Changelog
+
+## 0.2.0 (not released yet)
+
+The whole office from the app, on any AI you bring.
+
+### Bring your own AI
+- An adapter layer: DeepSeek, Kimi, Xiaomi MiMo, OpenRouter, Ollama or any OpenAI-style API joins the team next to Claude Code and Codex, and a whole office can run on one provider (#1, #2).
+- Keys go in the app under Settings, AI providers and keys, and **Run the whole office on DeepSeek** (or Kimi, or MiMo) puts every member on that provider in one press (#3).
+
+### Your team and your offices
+- A new project starts with no agents, only the brain. Add named agents with a job, skills and a description, and the app suggests the job your team needs next (#6, #8, #10).
+- Offices: several teams in one project, each with its own chat, ticket queue and run slot, working at the same time (#13, #14, #15). The 3D picture draws one room per office (#16), and the chat, tickets, Team page and + Worker each pick an office (#17).
+- A first-run guide: pick the AI, paste the key, set up a suggested team and send a first task, with no terminal (#18).
+
+### The AI Office
+- Usage shown as a share of your plan, and cost only for members on a paid key (#4).
+- Design the office: room sizes, rooms and corners, a break room where agents wait out a usage limit, rooms on any side, colours, floors, plants and games, with + buttons right on the office (#5, #7, #9, #11).
+- Fewer, simpler tabs in the app (#12).
+
+### Steadier and safer
+- Runs ride out a dropped connection, a busy server or a CLI that falls over, with two more tries before they pause. Closing the app pauses running tasks and ends the agents' programs. A pause for usage limits says when they reset, and the app picks the task back up then. The office uses next to no CPU while it's quiet or out of sight (#19).
+- A safety check before Keep names files that look like they hold a password or key, key-looking lines, huge files and node_modules. The app keeps a problem log with **Copy a problem report**, encrypts saved keys with the system's key store, and the command line's office page only answers to this computer (#20).
+- The shared memory isn't sent twice to Claude Code and Codex, and when it grows past its budget the oldest notes are left out first (#21).
+- Changes that clash with your branch can be brought up to date in one press, and offices are told what the others are changing (#22).
+- The app says when a newer version is out (once a day, one request to GitHub's public releases page; `AI_CONNECTORS_NO_UPDATE_CHECK=1` turns it off).
+
+## 0.1.0 (2026-12-17)
+
+The first release: Claude plans, Codex builds, each reviews the other, with the baton, the brain in Obsidian, the AI Office, the desktop app and installers for Windows, macOS and Linux.
