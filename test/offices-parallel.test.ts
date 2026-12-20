@@ -305,9 +305,9 @@ describe("offices work at the same time", () => {
   });
 });
 
-/** Opens a project with offices whose agents write a file when they build, set up and committed. */
-async function openBuilding(setup: (dir: string) => Promise<void> = async () => {}) {
-  const opened = await open(true);
+/** Opens a project (with offices unless told otherwise) whose agents write a file when they build, set up and committed. */
+async function openBuilding(setup: (dir: string) => Promise<void> = async () => {}, withOffices = true) {
+  const opened = await open(withOffices);
   const { dir, agents } = opened;
   for (const a of Object.values(agents)) a.builds = true;
   await setup(dir);
@@ -1330,5 +1330,329 @@ describe("what a ticket says about itself", () => {
     await app!.engine.settle(id);
     const free = await app!.engine.closeTicket(id, made[1]!.id);
     expect(free.history.at(-1)!.note).toBe("Closed. Any changes it made were thrown away.");
+  });
+});
+
+/** Holds the first call of one of an object's methods until the test lets it go on. */
+function holdOnce(on: object, method: string, when: (...a: any[]) => boolean = () => true): Gate {
+  const o = on as Record<string, (...a: unknown[]) => Promise<unknown>>;
+  const own = Object.prototype.hasOwnProperty.call(o, method);
+  const real = o[method]!;
+  const gate = new Gate();
+  let held = false;
+  o[method] = async function (this: unknown, ...a: unknown[]) {
+    if (!held && when(...a)) {
+      held = true;
+      if (own) o[method] = real;
+      else delete o[method];
+      gate.reached();
+      await gate.opened;
+    }
+    return real.apply(this ?? o, a);
+  };
+  return gate;
+}
+
+/** A deploy command that leaves a trace, then goes on until the test lets it end. */
+async function slowDeploy(dir: string, g: (...args: string[]) => string, autoShip: boolean) {
+  const outside = tempDir();
+  const log = join(outside, "deploys.txt");
+  writeFileSync(
+    join(outside, "deploy.cjs"),
+    `const fs = require("fs"); fs.appendFileSync(${JSON.stringify(log)}, "deploy\\n"); const t = setInterval(() => { if (fs.existsSync(${JSON.stringify(join(outside, "go"))})) clearInterval(t); }, 20);`,
+  );
+  const recipe = await loadRecipe(dir);
+  recipe.tickets = { autoShip };
+  recipe.deploy = { command: `node "${join(outside, "deploy.cjs")}"`, timeoutMinutes: 1 };
+  writeFileSync(join(dir, RECIPE_FILE), recipeToYaml(recipe));
+  g("commit", "-q", "-am", "Deploy");
+  return { command: recipe.deploy.command, log, started: () => existsSync(log), go: () => writeFileSync(join(outside, "go"), "") };
+}
+
+describe("closing a ticket while it ships", () => {
+  const SHIPPING = "This ticket is being shipped right now. Wait until that's done.";
+  const MOVING = "The team is moving this ticket on right now. Try again in a moment.";
+  const close = (id: string, t: string) => call(`/api/projects/${id}/tickets/${t}/close`, { method: "POST", body: {} });
+
+  const cases = [true, false].flatMap((offices) =>
+    (["autopilot", "your approval"] as const).flatMap((how) => (["before the checkout is taken", "during the keep", "during the deploy"] as const).map((when) => ({ offices, how, when }))),
+  );
+  it.each(cases)("is refused, and the ticket ships as if you never pressed ($how, $when, offices: $offices)", async ({ offices, how, when }) => {
+    const { dir, id, gates, g } = await openBuilding(undefined, offices);
+    const auto = how === "autopilot";
+    const deploy = await slowDeploy(dir, g, auto);
+    const e = app!.engine;
+    gates.dev.open();
+    let hold: Gate | null = null;
+    const holdShip = () => {
+      if (when === "before the checkout is taken") hold = holdOnce(e, "withCheckout");
+      if (when === "during the keep") hold = holdOnce(e, "vaultInside");
+    };
+    if (auto) holdShip();
+    const t = await e.createTicket(id, ticket("Dev notes"));
+    let approved: Promise<Ticket> | null = null;
+    if (!auto) {
+      await e.settle(id);
+      await expectStatus(dir, t.id, "needs-approval");
+      holdShip();
+      approved = e.approveTicket(id, t.id, { deploy: deploy.command });
+    }
+    if (hold) await (hold as Gate).waiting;
+    else await expect.poll(deploy.started, { timeout: 15_000 }).toBe(true);
+    const before = await getTicket(dir, t.id);
+    const refused = await close(id, t.id);
+    expect(refused.status, refused.body).toBe(409);
+    expect(json(refused).error).toBe(SHIPPING);
+    expect(await getTicket(dir, t.id)).toEqual(before);
+    (hold as Gate | null)?.open();
+    deploy.go();
+    await approved;
+    await e.settle(id);
+    await expectStatus(dir, t.id, "deployed");
+    expect(g("ls-files")).toContain("notes.txt");
+    expect(readFileSync(deploy.log, "utf8")).toBe("deploy\n");
+    // Nothing is left marked: it can be closed now.
+    expect((await close(id, t.id)).status).toBe(200);
+  });
+
+  it("is refused while a ticket that waited for the checkout ships", async () => {
+    const { dir, id, gates, g } = await openMobile(true);
+    expect((await run(id, "dev")).status).toBe(200);
+    await gates.dev.waiting;
+    gates.mobile.open();
+    const t = await app!.engine.createTicket(id, ticket("Notes MOBILE-a", "mobile"));
+    await expect.poll(async () => (await new TicketStore(dir).get(t.id))?.shipWhenFree, { timeout: 15_000 }).toBe(true);
+    const hold = holdOnce(app!.engine, "vaultInside");
+    gates.dev.open();
+    await hold.waiting;
+    const refused = await close(id, t.id);
+    expect([refused.status, json(refused).error]).toEqual([409, SHIPPING]);
+    hold.open();
+    await app!.engine.settle(id);
+    await expectStatus(dir, t.id, "shipped");
+    expect(g("ls-files")).toContain("mobile-a.txt");
+  });
+
+  it.each([true, false])("is refused while the ticket goes from plan to build (offices: %s)", async (offices) => {
+    const { dir, id, gates } = await openBuilding(undefined, offices);
+    gates.dev.open();
+    const hold = holdOnce(app!.engine, "ticketAfterRun");
+    const t = await app!.engine.createTicket(id, ticket("Dev notes"));
+    await hold.waiting;
+    const before = await getTicket(dir, t.id);
+    const refused = await close(id, t.id);
+    expect([refused.status, json(refused).error]).toEqual([409, MOVING]);
+    expect(await getTicket(dir, t.id)).toEqual(before);
+    hold.open();
+    await app!.engine.settle(id);
+    await expectStatus(dir, t.id, "needs-approval");
+  });
+
+  it("is refused until the result is written down", async () => {
+    const { dir, id, gates } = await openBuilding(undefined, false);
+    gates.dev.open();
+    const t = await app!.engine.createTicket(id, ticket("Dev notes"));
+    await app!.engine.settle(id);
+    const hold = holdOnce(TicketStore.prototype, "save", (x: Ticket) => x.status === "shipped");
+    const approved = app!.engine.approveTicket(id, t.id, {});
+    await hold.waiting;
+    const refused = await close(id, t.id);
+    expect([refused.status, json(refused).error]).toEqual([409, SHIPPING]);
+    hold.open();
+    expect((await approved).status).toBe("shipped");
+  });
+
+  it.each([true, false])("never ships or approves a ticket that is being closed (offices: %s)", async (offices) => {
+    const { dir, id, gates, g } = await openBuilding(undefined, offices);
+    gates.dev.open();
+    const t = await app!.engine.createTicket(id, ticket("Dev notes"));
+    await app!.engine.settle(id);
+    // It would ship on its own as soon as the checkout is free, which it is once its changes are thrown away.
+    const recipe = await loadRecipe(dir);
+    recipe.tickets = { autoShip: true };
+    writeFileSync(join(dir, RECIPE_FILE), recipeToYaml(recipe));
+    g("commit", "-q", "-am", "Autopilot on");
+    await new TicketStore(dir).move(t.id, "needs-approval", "It waits.", { shipWhenFree: true });
+    const hold = holdOnce(TicketStore.prototype, "move", (_: string, status: string) => status === "closed");
+    const closing = close(id, t.id);
+    await hold.waiting;
+    await app!.engine.settle(id);
+    await expect(app!.engine.approveTicket(id, t.id, {})).rejects.toThrow("This ticket is being closed right now.");
+    await expectStatus(dir, t.id, "needs-approval");
+    hold.open();
+    expect(json(await closing).status).toBe("closed");
+    await app!.engine.settle(id);
+    expect(history(await getTicket(dir, t.id)).slice(-2)).toEqual(["needs-approval", "closed"]);
+    expect(g("ls-files")).not.toContain("notes.txt");
+  });
+
+  it("doesn't start a ticket that is being closed", async () => {
+    const { dir, id } = await openBuilding(undefined, false);
+    const store = new TicketStore(dir);
+    const t = await store.create({ ...ticket("Dev notes"), acceptance: ["it is there"] } as never);
+    const hold = holdOnce(TicketStore.prototype, "move", (_: string, status: string) => status === "closed");
+    const closing = close(id, t.id);
+    await hold.waiting;
+    await (app!.engine as unknown as { pumpTickets(id: string): Promise<void> }).pumpTickets(id);
+    expect(await new RunStore(dir).list()).toEqual([]);
+    hold.open();
+    expect((await closing).status).toBe(200);
+    await app!.engine.settle(id);
+    expect(history(await getTicket(dir, t.id))).toEqual(["new", "closed"]);
+  });
+
+  it("never moves a closed ticket again", async () => {
+    const store = new TicketStore(tempDir());
+    const t = await store.create({ ...ticket("Dev notes"), acceptance: ["it is there"] } as never);
+    const closed = await store.move(t.id, "closed", "Closed.");
+    expect(await store.move(t.id, "deployed", "Shipped.")).toEqual(closed);
+    expect(await store.get(t.id)).toEqual(closed);
+  });
+});
+
+describe("tickets in line behind git work of yours", () => {
+  const cases = [true, false].flatMap((offices) => (["keep", "discard", "push", "deploy"] as const).map((what) => ({ offices, what })));
+  it.each(cases)("start once your $what is done (offices: $offices)", async ({ offices, what }) => {
+    const { dir, id, gates, g } = await openBuilding(undefined, offices);
+    const e = app!.engine;
+    gates.dev.open();
+    let t: Ticket;
+    if (what === "keep" || what === "discard") {
+      const yours = json(await run(id)).run as string;
+      await e.settle(id);
+      // Your changes wait on you, so the ticket waits too.
+      t = await e.createTicket(id, ticket("Dev notes"));
+      await e.settle(id);
+      await expectStatus(dir, t.id, "new");
+      await e[what](id, yours);
+    } else {
+      const remote = tempDir();
+      execFileSync("git", ["init", "-q", "--bare", "-b", "main"], { cwd: remote, stdio: "pipe" });
+      g("remote", "add", "origin", remote);
+      const recipe = await loadRecipe(dir);
+      recipe.deploy = { command: 'node -e "0"', timeoutMinutes: 1 };
+      writeFileSync(join(dir, RECIPE_FILE), recipeToYaml(recipe));
+      g("commit", "-q", "-am", "Deploy");
+      const { head } = await e.pushInfo(id);
+      const hold = holdOnce(e, what === "push" ? "pushHeld" : "deployHeld");
+      const yours = what === "push" ? e.push(id, { remote: "origin", branch: "main", head }) : e.deploy(id, { command: recipe.deploy.command, head });
+      await hold.waiting;
+      t = await e.createTicket(id, ticket("Dev notes"));
+      await expectStatus(dir, t.id, "new");
+      hold.open();
+      await yours;
+    }
+    await e.settle(id);
+    await expectStatus(dir, t.id, "needs-approval");
+  });
+
+  it.each([true, false])("aren't tried again and again when they can't be saved (offices: %s)", async (offices) => {
+    const { dir, id, gates } = await openBuilding(undefined, offices);
+    const e = app!.engine;
+    gates.dev.open();
+    const yours = json(await run(id)).run as string;
+    await e.settle(id);
+    const t = await e.createTicket(id, ticket("Dev notes"));
+    await e.settle(id);
+    const save = TicketStore.prototype.save;
+    let tries = 0;
+    // It works again after 50 tries, so a run-away loop ends and the test says so.
+    TicketStore.prototype.save = async function (x: Ticket) {
+      if (x.id !== t.id || ++tries > 50) return save.call(this, x);
+      throw new Error("The disk is full.");
+    };
+    try {
+      await e.discard(id, yours);
+      await e.settle(id);
+    } finally {
+      TicketStore.prototype.save = save;
+    }
+    expect(tries).toBeGreaterThan(0);
+    expect(tries).toBeLessThanOrEqual(6);
+    await expectStatus(dir, t.id, "new");
+  });
+
+  it("doesn't call a ticket that was created a failed submit when the queue can't be looked at", async () => {
+    const { dir, id, gates } = await openBuilding(undefined, false);
+    const engine = app!.engine as unknown as { pumpOffice(...a: unknown[]): Promise<void>; pumpTickets(id: string): Promise<void> };
+    const pumpOffice = engine.pumpOffice;
+    engine.pumpOffice = async () => {
+      throw new Error("The disk is busy.");
+    };
+    const made = await call(`/api/projects/${id}/tickets`, { method: "POST", body: ticket("Dev notes") });
+    expect([made.status, json(made).id, json(made).status]).toEqual([200, "T-1", "new"]);
+    engine.pumpOffice = pumpOffice;
+    gates.dev.open();
+    await engine.pumpTickets(id);
+    await app!.engine.settle(id);
+    await expectStatus(dir, "T-1", "needs-approval");
+  });
+});
+
+describe("a message that goes on with another office's run", () => {
+  const chat = (id: string, message: string, conversation?: string, office?: string) =>
+    call(`/api/projects/${id}/chat`, { method: "POST", body: { message, ...(conversation ? { conversation } : {}), ...(office ? { office } : {}) } });
+  const BUSY = "Social media is already working on a task. Wait for it to finish first.";
+
+  it.each(["go on", "yes"])("runs in that office's slot, once: %s", async (says) => {
+    const { dir, id, gates, agents } = await open(true);
+    await teamCommand(dir, "add", ["Pam"], { as: "pm", cli: "claude", office: "social" }, () => {});
+    if (says === "yes") gates.social.open();
+    const sent = json(await chat(id, says === "yes" ? "/plan write the weekly post" : "Fix the typo in the post", undefined, "social"));
+    if (says === "go on") {
+      await gates.social.waiting;
+      app!.engine.stop(id, "social");
+    }
+    await app!.engine.settle(id);
+    expect((await load(dir, sent.run)).status).toBe("paused");
+    gates.social = new Gate();
+    for (const a of Object.values(agents)) a.calls = [];
+    // The page names no office.
+    const on = await chat(id, says, sent.conversation);
+    expect(on.status, on.body).toBe(200);
+    expect(json(on).run).toBe(sent.run);
+    await gates.social.waiting;
+    const p = await listed(id);
+    expect(p.offices.map((o: any) => [o.id, o.running])).toEqual([["dev", null], ["social", sent.run]]);
+    // A second message, or the same one again, is turned back wherever it would go.
+    for (const [message, office] of [[says, undefined], ["And a picture", undefined], [says, "dev"], ["And a picture", "dev"]] as const) {
+      const again = await chat(id, message, sent.conversation, office);
+      expect([again.status, json(again).error]).toEqual([409, BUSY]);
+    }
+    expect(Object.values(agents).flatMap((a) => a.calls)).toHaveLength(1);
+    // The main office is free all along.
+    expect((await run(id, "dev")).status).toBe(200);
+    gates.social.open();
+    gates.dev.open();
+    await app!.engine.settle(id);
+    expect((await load(dir, sent.run)).status).toBe("done");
+  });
+
+  it("is turned back while that office already goes on with the run", async () => {
+    const { dir, id, gates, agents } = await open(true);
+    const sent = json(await chat(id, "Fix the typo in the post", undefined, "social"));
+    await gates.social.waiting;
+    app!.engine.stop(id, "social");
+    await app!.engine.settle(id);
+    gates.social = new Gate();
+    for (const a of Object.values(agents)) a.calls = [];
+    expect((await call(`/api/projects/${id}/resume`, { method: "POST", body: { run: sent.run } })).status).toBe(200);
+    await gates.social.waiting;
+    const on = await chat(id, "go on", sent.conversation);
+    expect([on.status, json(on).error]).toEqual([409, BUSY]);
+    expect(Object.values(agents).flatMap((a) => a.calls)).toHaveLength(1);
+    gates.social.open();
+    await app!.engine.settle(id);
+    expect((await load(dir, sent.run)).status).toBe("done");
+  });
+
+  it("turns back one of two messages sent to two offices at once in one conversation", async () => {
+    const { id, gates } = await open(true);
+    const first = json(await chat(id, "remember that the brand is blue"));
+    const both = await Promise.all([chat(id, "Fix the typo in the post", first.conversation, "social"), chat(id, "Fix the typo in the readme", first.conversation, "dev")]);
+    expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
+    gates.social.open();
+    gates.dev.open();
+    await app!.engine.settle(id);
   });
 });

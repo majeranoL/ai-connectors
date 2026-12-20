@@ -256,14 +256,17 @@ export class TicketStore {
     await writeAtomic(join(this.dir, `${t.id}.json`), JSON.stringify(t, null, 2));
   }
 
-  /** Move a ticket on, with a line for its history. A repeat of the same status and note is skipped. */
+  /**
+   * Move a ticket on, with a line for its history. A repeat of the same status and note is skipped. A closed
+   * ticket stays as it is, whatever was still going on when you closed it: look at the status that comes back.
+   */
   move(id: string, status: TicketStatus, note: string, change: Partial<Ticket> = {}): Promise<Ticket | null> {
     return inTurn(join(this.dir, id), () => this.moveNow(id, status, note, change));
   }
 
   private async moveNow(id: string, status: TicketStatus, note: string, change: Partial<Ticket>): Promise<Ticket | null> {
     const t = await this.get(id);
-    if (!t) return null;
+    if (!t || t.status === "closed") return t;
     Object.assign(t, change);
     const last = t.history[t.history.length - 1];
     if (!last || last.status !== status || last.note !== note) {

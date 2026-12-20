@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { StepOutcome, StepRequest } from "../src/adapters/types.js";
 import { deployCommand, qaCommand } from "../src/cli/commands.js";
-import { deployInfo, deployLog, runDeploy, DeployError } from "../src/core/deploy.js";
+import { deployInfo, deployLog, deploySummary, runDeploy, DeployError } from "../src/core/deploy.js";
 import { checkPage, detectTestCommand, linkDependencies, runCommand } from "../src/core/qa.js";
 import { defaultRecipe, parseRecipe, Recipe, RECIPE_FILE, recipeToYaml } from "../src/core/recipe.js";
 import { Runner } from "../src/core/runner.js";
@@ -235,5 +235,16 @@ describe("deploy", () => {
     expect(await deployCommand(repoDir, {}, (s) => out.push(s), async () => "n")).toBe(false);
     expect(out.join("\n")).toContain("Nothing was deployed.");
     expect((await deployLog(repoDir))).toHaveLength(1);
+  }, 30_000);
+
+  it("says the deploy ran when only its log can't be written", async () => {
+    const { repoDir, recipe } = deployProject(`${node} -e "console.log('shipped')"`);
+    // A folder where the log should go makes every write fail.
+    mkdirSync(join(repoDir, ".ai-connectors", "local", "deploys.json"), { recursive: true });
+    const info = await deployInfo(repoDir, recipe);
+    const res = await runDeploy(repoDir, recipe, { command: info.command!, head: info.head });
+    expect(res.ok).toBe(true);
+    expect(res.output).toContain("shipped");
+    expect(deploySummary(res)).toMatch(/^Deployed main at .*\. It ran, but I couldn't save it to the deploy log: /);
   }, 30_000);
 });

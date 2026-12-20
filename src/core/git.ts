@@ -150,11 +150,6 @@ export class KeepError extends Error {}
 export class KeepRefused extends KeepError {}
 
 /**
- * Keep a run's changes: commit them on the run's branch, merge that branch into the branch your
- * checkout is on, then remove the worktree and the branch. If the merge can't go through cleanly,
- * nothing in your checkout changes and the run's branch stays as it was.
- */
-/**
  * Whether a path, as git status shows it from the repository's top, is one the shared memory keeps up to date:
  * AGENTS.md and CLAUDE.md anywhere, anything under .ai-connectors/ (the brain, runs and conversations), and
  * any other folder given, such as an Obsidian vault that sits inside the project.
@@ -167,6 +162,11 @@ export function isSharedMemoryPath(path: string, sharedDirs: string[] = []): boo
     .some((d) => d !== "" && d !== "." && !d.startsWith("../") && (p === d || p.startsWith(d + "/")));
 }
 
+/**
+ * Keep a run's changes: commit them on the run's branch, merge that branch into the branch your
+ * checkout is on, then remove the worktree and the branch. If the merge can't go through cleanly,
+ * nothing in your checkout changes and the run's branch stays as it was.
+ */
 export async function keepChanges(
   repoDir: string,
   worktree: { path: string; branch: string; base: string },

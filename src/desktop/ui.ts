@@ -638,7 +638,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       projects = list;
       var known = function (id) { return !!id && list.some(function (p) { return p.id === id; }); };
       if (!known(current)) wantOffice = null;
-      if (!known(current)) current = known(localStorage.getItem("aic.project")) ? localStorage.getItem("aic.project") : list.length ? list[0].id : null;
+      if (!known(current)) setCurrent(known(localStorage.getItem("aic.project")) ? localStorage.getItem("aic.project") : list.length ? list[0].id : null);
       renderProjects();
       noticeWaits(list);
     });
@@ -720,9 +720,23 @@ export const APP_PAGE = String.raw`<!doctype html>
     var li = e.target.closest("li"); if (!li) return;
     select(li.getAttribute("data-id"));
   });
+  // Another project on screen: nothing drawn for the one before may stay, as two projects can have the same
+  // ticket ids, branch and deploy command. Answers still on their way check for themselves that they aren't late.
+  function setCurrent(id) {
+    if (id === current) return;
+    current = id;
+    ["pushcard", "deploycard"].forEach(function (c) { $(c).hidden = true; $(c).innerHTML = ""; });
+    pushShown = null; deployShown = null;
+    renderPlans(null); renderReview(null, null);
+    resumeRun = null; $("resume").hidden = true;
+    tkData = null; tkSeen = ""; tkOpen = null; $("tklist").innerHTML = "";
+    say("chatmsg", "");
+  }
+  // What to put before a line about a project that isn't the one on screen any more.
+  function elsewhere(id, name) { return id === current ? "" : name + ": "; }
   function select(id) {
     if (firstrun) { firstrun = false; localStorage.setItem("aic.firstrun", "done"); }
-    current = id; localStorage.setItem("aic.project", id); settings = null; conv = null; pending = null; wantOffice = null;
+    setCurrent(id); localStorage.setItem("aic.project", id); settings = null; conv = null; pending = null; wantOffice = null;
     officeBig(false, false);
     renderProjects(); $("office").src = "/p/" + encodeURIComponent(id) + "/office/"; show(view);
   }
@@ -744,7 +758,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (!confirm("Remove " + p.name + " from the list? Its files stay where they are.")) return;
     api("DELETE", "/api/projects/" + id).then(function () {
       if (localStorage.getItem("aic.project") === id) localStorage.removeItem("aic.project");
-      current = null;
+      setCurrent(null);
       return loadProjects().then(function () { if (current) select(current); else { view = "office"; renderProjects(); } });
     }).catch(function (e) { say("addmsg", e.message); });
   }
@@ -1300,13 +1314,15 @@ export const APP_PAGE = String.raw`<!doctype html>
   });
 
   // ---- pushing to GitHub: only ever on your press, showing exactly what goes where ----
+  // What the card shows: its project and what would go. The press posts to that project.
   var pushShown = null;
   function openPush() {
-    var box = $("pushcard");
+    var box = $("pushcard"), id = current;
     box.hidden = false;
     box.innerHTML = "<h3>Push to GitHub</h3><p class=\"help\">Checking what would be pushed…</p>";
-    api("GET", "/api/projects/" + current + "/push").then(function (st) {
-      pushShown = st;
+    api("GET", "/api/projects/" + id + "/push").then(function (st) {
+      if (id !== current) return;
+      pushShown = { id: id, name: (proj() || {}).name, st: st };
       var where = st.remote ? esc(st.remote.name) + " (" + esc(st.remote.url) + ")" : "";
       if (st.blocked) {
         box.innerHTML = "<h3>Push to GitHub</h3><p class=\"help\">" + esc(st.blocked) + "</p>" +
@@ -1322,6 +1338,7 @@ export const APP_PAGE = String.raw`<!doctype html>
         '<div class="row"><button id="pushgo" class="primary" type="button">Push ' + n + " " + word + " to " + esc(st.upstream) + "</button>" +
         '<button id="pushcancel" type="button">Not now</button></div><div id="pushmsg" class="msg"></div>';
     }).catch(function (err) {
+      if (id !== current) return;
       box.innerHTML = "<h3>Push to GitHub</h3><p class=\"help\">" + esc(err.message) + '</p><div class="row"><button id="pushcancel" type="button">Close</button></div>';
     });
   }
@@ -1332,22 +1349,27 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (b.id === "pushgo" && pushShown) {
       b.disabled = true;
       say("pushmsg", "Pushing…", true);
-      var st = pushShown;
-      api("POST", "/api/projects/" + current + "/push", { remote: st.remote.name, branch: st.branch, head: st.head }).then(function (r) {
-        $("pushcard").hidden = true; pushShown = null;
-        say("chatmsg", "Pushed " + r.pushed + (r.pushed === 1 ? " commit" : " commits") + " to " + r.to + ".", true);
-      }).catch(function (err) { b.disabled = false; say("pushmsg", err.message); });
+      var c = pushShown, st = c.st;
+      api("POST", "/api/projects/" + c.id + "/push", { remote: st.remote.name, branch: st.branch, head: st.head }).then(function (r) {
+        if (pushShown === c) { $("pushcard").hidden = true; pushShown = null; }
+        say("chatmsg", elsewhere(c.id, c.name) + "Pushed " + r.pushed + (r.pushed === 1 ? " commit" : " commits") + " to " + r.to + ".", true);
+      }).catch(function (err) {
+        if (pushShown !== c) return say("chatmsg", elsewhere(c.id, c.name) + "Couldn't push: " + err.message);
+        b.disabled = false; say("pushmsg", err.message);
+      });
     }
   });
 
   // ---- deploying: only ever on your press, showing exactly what runs where ----
+  // What the card shows: its project and what would run. The press posts to that project.
   var deployShown = null;
   function openDeploy() {
-    var box = $("deploycard");
+    var box = $("deploycard"), id = current;
     box.hidden = false;
     box.innerHTML = "<h3>Deploy</h3><p class=\"help\">Checking what would run…</p>";
-    api("GET", "/api/projects/" + current + "/deploy").then(function (d) {
-      deployShown = d;
+    api("GET", "/api/projects/" + id + "/deploy").then(function (d) {
+      if (id !== current) return;
+      deployShown = { id: id, name: (proj() || {}).name, d: d };
       if (!d.command) {
         box.innerHTML = "<h3>Deploy</h3><p class=\"help\">No deploy command yet. Add one in Settings, under Tests and deploy.</p>" +
           '<div class="row"><button id="deploycancel" type="button">Close</button></div>';
@@ -1362,6 +1384,7 @@ export const APP_PAGE = String.raw`<!doctype html>
         (d.last ? '<p class="help">Last deploy: ' + (d.last.ok ? "worked" : "failed") + ", " + esc(new Date(d.last.at).toLocaleString()) + ".</p>" : "") +
         '<div class="row"><button id="deploygo" class="primary" type="button">Deploy</button><button id="deploycancel" type="button">Not now</button></div><div id="deploymsg" class="msg"></div>';
     }).catch(function (err) {
+      if (id !== current) return;
       box.innerHTML = "<h3>Deploy</h3><p class=\"help\">" + esc(err.message) + '</p><div class="row"><button id="deploycancel" type="button">Close</button></div>';
     });
   }
@@ -1372,13 +1395,17 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (b.id === "deploygo" && deployShown) {
       b.disabled = true;
       say("deploymsg", "Deploying… this can take a few minutes.", true);
-      var d = deployShown;
-      api("POST", "/api/projects/" + current + "/deploy", { command: d.command, head: d.head }).then(function (r) {
+      var c = deployShown;
+      api("POST", "/api/projects/" + c.id + "/deploy", { command: c.d.command, head: c.d.head }).then(function (r) {
+        if (deployShown !== c) return say("chatmsg", elsewhere(c.id, c.name) + plain(r.summary), r.ok);
         deployShown = null;
         $("deploycard").innerHTML = "<h3>" + (r.ok ? "Deployed" : "The deploy didn't work") + '</h3><p class="qa ' + (r.ok ? "ok" : "bad") + '">' + esc(plain(r.summary)) + "</p>" +
           (r.output ? "<details" + (r.ok ? "" : " open") + "><summary>What it printed</summary><div class=\"diff\">" + esc(r.output) + "</div></details>" : "") +
           '<div class="row"><button id="deploycancel" type="button">Close</button></div>';
-      }).catch(function (err) { b.disabled = false; say("deploymsg", err.message); });
+      }).catch(function (err) {
+        if (deployShown !== c) return say("chatmsg", elsewhere(c.id, c.name) + "Couldn't deploy: " + err.message);
+        b.disabled = false; say("deploymsg", err.message);
+      });
     }
   });
 
@@ -1427,7 +1454,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     var id = current;
     return api("GET", "/api/projects/" + id + "/tickets").then(function (d) {
       if (id !== current) return;
-      tkData = d;
+      tkData = d; tkData.project = id;
       $("tkauto").innerHTML = d.autoShip
         ? "Autopilot shipping is on: once QA and the project manager sign a ticket off, it's kept, pushed and deployed on its own. <b>Critical</b> tickets still wait for you."
         : "Autopilot shipping is off, so every finished ticket waits for your approval before it's kept, pushed or deployed. You can turn it on in Settings, under Tests and deploy.";
@@ -1435,7 +1462,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       if (sig === tkSeen) return;
       tkSeen = sig;
       paintTickets();
-    }).catch(function (e) { $("tklist").innerHTML = '<div class="empty">' + esc(e.message) + "</div>"; });
+    }).catch(function (e) { if (id === current) $("tklist").innerHTML = '<div class="empty">' + esc(e.message) + "</div>"; });
   }
   function tkWaits(t) { return t.status === "needs-info" || (t.status === "needs-approval" && !t.shipsItself); }
   function tkKept(t) { return "Its changes are already kept on " + (t.kept.target || "your branch"); }
@@ -1481,18 +1508,18 @@ export const APP_PAGE = String.raw`<!doctype html>
           (t.status === "failed" ? '<button data-act="retry" data-id="' + esc(t.id) + '">Try again</button>' : "") +
           (t.status !== "closed" && t.status !== "shipped" && t.status !== "deployed" && t.status !== "needs-approval" ? '<button data-act="close" data-id="' + esc(t.id) + '">Close ticket</button>' : "") +
           (t.run ? '<button data-act="run" data-id="' + esc(t.id) + '">See the work in the office</button>' : "") +
+          // The boxes above have a line of their own for what went wrong.
+          (t.status !== "needs-info" && t.status !== "needs-approval" ? '<span class="msg" data-msg="' + esc(t.id) + '"></span>' : "") +
           "</div></div>";
       }
       return h + "</div>";
     }).join("");
   }
   function tkSay(id, text, good) { var el = document.querySelector('#tklist [data-msg="' + id + '"]'); if (el) { el.textContent = text || ""; el.className = "msg " + (good ? "good" : text ? "bad" : ""); } }
-  function tkPost(id, act, body) {
-    return api("POST", "/api/projects/" + current + "/tickets/" + id + "/" + act, body || {}).then(function () { tkSeen = ""; return Promise.all([loadTickets(), loadProjects()]); });
-  }
-  function tkPreview(id) {
+  function tkPreview(pid, id) {
     tkSay(id, "Looking at what would go out...", true);
-    Promise.all([api("GET", "/api/projects/" + current + "/push"), api("GET", "/api/projects/" + current + "/deploy")]).then(function (r) {
+    Promise.all([api("GET", "/api/projects/" + pid + "/push"), api("GET", "/api/projects/" + pid + "/deploy")]).then(function (r) {
+      if (pid !== current) return;
       var st = r[0], dp = r[1];
       var canPush = st.remote && st.head && (!st.blocked || st.ahead === 0);
       if (st.remote && !canPush) return tkSay(id, st.blocked + " Fix that, then approve again.");
@@ -1507,15 +1534,17 @@ export const APP_PAGE = String.raw`<!doctype html>
         '<div class="row"><button class="primary" data-act="approve" data-id="' + esc(id) + '">Approve and ship</button><button data-act="cancelship" data-id="' + esc(id) + '">Cancel</button><span class="msg" data-msg="' + esc(id) + '"></span></div></div>';
       var old = document.querySelector('#tklist [data-tk="' + id + '"] .ship');
       if (old) old.outerHTML = box;
-    }).catch(function (e) { tkSay(id, e.message); });
+    }).catch(function (e) { if (pid === current) tkSay(id, e.message); });
   }
   $("tklist").addEventListener("click", function (e) {
     var tg = e.target.closest("[data-toggle]");
     if (tg && !e.target.closest("button")) { var tid = tg.getAttribute("data-toggle"); tkOpen = tkOpen === tid ? "" : tid; tkSeen = ""; paintTickets(); return; }
     var b = e.target.closest("button[data-act]"); if (!b) return;
+    // The project these tickets were drawn for.
+    var pid = tkData ? tkData.project : current, name = (proj() || {}).name;
     var id = b.getAttribute("data-id"), act = b.getAttribute("data-act");
     tkOpen = id;
-    if (act === "preview") return tkPreview(id);
+    if (act === "preview") return tkPreview(pid, id);
     if (act === "cancelship") { var sb = $("tkship"); if (sb) sb.removeAttribute("id"); tkSeen = ""; paintTickets(); return; }
     if (act === "run") { show("office"); return; }
     var body = {}, tk = ((tkData && tkData.tickets) || []).filter(function (t) { return t.id === id; })[0], kept = !!(tk && tk.kept);
@@ -1533,8 +1562,18 @@ export const APP_PAGE = String.raw`<!doctype html>
       tk && tk.run && (tk.shipsItself || tkData.checkoutBusy) ? "Your checkout is in use, so its changes may stay on their branch." : "Any changes it made are thrown away."))) return;
     b.disabled = true;
     tkSay(id, act !== "approve" ? "" : kept ? "Finishing the ticket..." : "Keeping, pushing and deploying...", true);
-    tkPost(id, act, body).then(function () { var sb = $("tkship"); if (sb && act === "approve" && !kept) sb.removeAttribute("id"); tkSeen = ""; paintTickets(); })
-      .catch(function (err) { b.disabled = false; tkSay(id, err.message); });
+    api("POST", "/api/projects/" + pid + "/tickets/" + id + "/" + act, body).then(function () {
+      if (pid !== current) return loadProjects();
+      tkSeen = "";
+      return Promise.all([loadTickets(), loadProjects()]).then(function () {
+        if (pid !== current) return;
+        var sb = $("tkship"); if (sb && act === "approve" && !kept) sb.removeAttribute("id");
+        tkSeen = ""; paintTickets();
+      });
+    }).catch(function (err) {
+      if (pid !== current) return say("chatmsg", name + ", " + id + ": " + err.message);
+      b.disabled = false; tkSay(id, err.message);
+    });
   });
   $("tkform").addEventListener("submit", function (e) {
     e.preventDefault();

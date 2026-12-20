@@ -14,9 +14,10 @@ interface El extends Json {
 async function page(server: {
   projects: Json[];
   runs?: Json[];
-  tickets?: Json;
+  tickets?: Json | ((path: string) => Json);
   chat?: Json;
-  push?: Json;
+  push?: Json | ((path: string) => Json);
+  deploy?: Json | ((path: string) => Json);
   /** The answer to a press that changes something; a promise holds the request open. */
   post?: (path: string) => Promise<{ status: number; body: Json }>;
   /** Holds a read open. */
@@ -83,7 +84,19 @@ async function page(server: {
     return el;
   };
   const store: Record<string, string> = { "aic.firstrun": "done", "aic.project": server.projects[0]!.id };
-  const document: Json = { getElementById: byId, querySelector: () => null, querySelectorAll: () => [], addEventListener: (type: string, f: (e: Json) => void) => void (type === "keydown" && keys.push(f)), createElement: () => make("new"), title: "", hidden: false, hasFocus: () => true, activeElement: null };
+  /** The two things the tickets page looks up by selector: a ticket's message line and its ship box. */
+  const query = (sel: string): Json | null => {
+    const list = byId("tklist")!;
+    const msg = /^#tklist \[data-msg="(.+)"\]$/.exec(sel), ship = /^#tklist \[data-tk="(.+)"\] \.ship$/.exec(sel);
+    if (msg && list.innerHTML.includes(`data-msg="${msg[1]}"`)) return { set textContent(v: string) { said[msg[1]!] = v; } };
+    const at = ship ? list.innerHTML.indexOf('<div class="tkbox ship"', list.innerHTML.indexOf(`data-tk="${ship[1]}"`)) : -1;
+    if (at < 0) return null;
+    const end = list.innerHTML.indexOf("</div></div>", at) + "</div></div>".length;
+    return { set outerHTML(v: string) { list.innerHTML = list.innerHTML.slice(0, at) + v + list.innerHTML.slice(end); } };
+  };
+  const said: Record<string, string> = {};
+  const given = (x: Json | ((path: string) => Json) | undefined, path: string) => (typeof x === "function" ? x(path) : x);
+  const document: Json = { getElementById: byId, querySelector: query, querySelectorAll: () => [], addEventListener: (type: string, f: (e: Json) => void) => void (type === "keydown" && keys.push(f)), createElement: () => make("new"), title: "", hidden: false, hasFocus: () => true, activeElement: null };
   document.body = make("body");
   const window: Json = { addEventListener() {}, focus() {} };
   const fetch = async (path: string, init: { method: string; body?: string }) => {
@@ -95,9 +108,10 @@ async function page(server: {
     await server.hold?.(path);
     const answer = path === "/api/projects" ? server.projects
       : path.endsWith("/api/runs") ? server.runs ?? []
-      : path.endsWith("/tickets") ? server.tickets ?? { tickets: [], labels: {} }
+      : path.endsWith("/tickets") ? given(server.tickets, path) ?? { tickets: [], labels: {} }
       : /\/chat/.test(path) ? server.chat ?? { conversations: [], current: null, pending: null, pendingByOffice: {}, error: null }
-      : path.endsWith("/push") ? server.push ?? {}
+      : path.endsWith("/push") ? given(server.push, path) ?? {}
+      : path.endsWith("/deploy") ? given(server.deploy, path) ?? {}
       : /\/changes/.test(path) ? { files: [], diff: "", by: {}, target: "main" }
       : {};
     return { ok: true, status: 200, json: async () => structuredClone(answer) };
@@ -126,7 +140,7 @@ async function page(server: {
   };
   const choose = async (id: string) => { $("projects").fire("click", { target: { closest: () => ({ getAttribute: () => id }) } }); await settle(); };
   const ctrlEnter = async () => { keys.forEach((f) => f({ key: "Enter", ctrlKey: true, preventDefault() {} })); await settle(); };
-  return { $, byId, choose, ctrlEnter, document, sent, asked, press, tick: async () => { ticks.forEach((f) => f()); await settle(); }, settle };
+  return { $, byId, choose, ctrlEnter, document, said, sent, asked, press, tick: async () => { ticks.forEach((f) => f()); await settle(); }, settle };
 }
 
 const office = (id: string, name: string, more: Json = {}) => ({ id, name, running: null, stopping: false, error: null, waiting: null, ...more });
@@ -488,5 +502,165 @@ describe("the tickets page", () => {
     } finally {
       g.Notification = had;
     }
+  });
+});
+
+describe("changing to another project", () => {
+  const two = () => [project(), project({ id: "p2", name: "Blog", path: "C:/blog" })];
+  const letter = (path: string) => (path.includes("/p1/") ? "A" : "B");
+  const push = (path: string) => ({ branch: "main", head: letter(path), ahead: 1, commits: [{ sha: letter(path), subject: `Commit of ${letter(path)}` }], remote: { name: "origin", url: "u" }, upstream: "origin/main", blocked: null });
+  // No commits and the same command in both, so nothing but the project tells them apart.
+  const deploy = (path: string) => ({ command: "npm run deploy", head: null, branch: `branch-${letter(path)}`, uncommitted: 0, notKept: [], last: null });
+  /** A request held open until the test lets it go. */
+  function gate() {
+    let open!: () => void;
+    const opened = new Promise<void>((r) => (open = r));
+    return { open, opened };
+  }
+  const cards = [
+    { what: "push", opener: "pushopen", card: "pushcard", go: "pushgo", done: { pushed: 1, to: "origin/main" }, says: "Pushed 1 commit to origin/main." },
+    { what: "deploy", opener: "deployopen", card: "deploycard", go: "deploygo", done: { ok: true, summary: "Deployed main.", output: "" }, says: "Deployed main." },
+  ];
+
+  it.each(cards)("closes the $what card, which can't be pressed any more", async ({ what, opener, card, go }) => {
+    const p = await page({ projects: two(), push, deploy });
+    p.$(opener).fire("click", {});
+    await p.settle();
+    const old = p.$(go);
+    p.$("chatmsg").textContent = "About the shop";
+    await p.choose("p2");
+    expect([p.$(card).hidden, p.byId(go), p.$("chatmsg").textContent]).toEqual([true, null, ""]);
+    old.click();
+    await p.settle();
+    expect(p.sent).toEqual([]);
+    // Its own card posts to its own project.
+    p.$(opener).fire("click", {});
+    await p.settle();
+    p.$(go).click();
+    await p.settle();
+    expect(p.sent.map((s) => s.path)).toEqual([`/api/projects/p2/${what}`]);
+  });
+
+  it.each(cards)("closes the $what card when the list moves on to another project by itself", async ({ opener, card, go }) => {
+    const server = { projects: two(), push, deploy };
+    const p = await page(server);
+    p.$(opener).fire("click", {});
+    await p.settle();
+    server.projects = server.projects.slice(1);
+    await p.tick();
+    expect([p.$(card).hidden, p.byId(go)]).toEqual([true, null]);
+  });
+
+  it.each(cards)("drops a late answer to what $what would do", async ({ what, opener, card, go }) => {
+    const late = gate();
+    const p = await page({ projects: two(), push, deploy, hold: (path) => (path === `/api/projects/p1/${what}` ? late.opened : undefined) });
+    p.$(opener).fire("click", {});
+    await p.choose("p2");
+    p.$(opener).fire("click", {});
+    await p.settle();
+    const mine = p.$(card).innerHTML;
+    late.open();
+    await p.settle();
+    expect(p.$(card).innerHTML).toBe(mine);
+    p.$(go).click();
+    await p.settle();
+    expect(p.sent.map((s) => s.path)).toEqual([`/api/projects/p2/${what}`]);
+    if (what === "push") expect(p.sent[0]!.body!.head).toBe("B");
+  });
+
+  it.each(cards.flatMap((c) => [200, 409].map((status) => ({ ...c, status }))))("keeps the end of a $what ($status) away from the next project's card", async ({ what, opener, card, go, done, says, status }) => {
+    const held = gate();
+    const p = await page({ projects: two(), push, deploy, post: async () => { await held.opened; return { status, body: status === 200 ? done : { error: "It is busy." } }; } });
+    p.$(opener).fire("click", {});
+    await p.settle();
+    p.$(go).click();
+    await p.choose("p2");
+    p.$(opener).fire("click", {});
+    await p.settle();
+    const mine = p.$(card).innerHTML;
+    held.open();
+    await p.settle();
+    expect([p.$(card).hidden, p.$(card).innerHTML, p.$(go).disabled]).toEqual([false, mine, false]);
+    expect(p.$(what === "push" ? "pushmsg" : "deploymsg").textContent).toBe("");
+    expect(p.$("chatmsg").textContent).toBe(`Shop: ${status === 200 ? says : `Couldn't ${what}: It is busy.`}`);
+  });
+
+  const waits = (path: string): Json => ({
+    labels: {}, autoShip: false, checkoutBusy: false,
+    tickets: [{ id: "T-1", title: `Ticket of ${letter(path)}`, type: "feature", description: "d", acceptance: ["a"], area: "", priority: "normal", status: "needs-approval", run: "r1", questions: [], asked: [], answers: [], history: [{ at: "2026-12-20T00:00:00Z", status: "needs-approval", note: "Signed off." }], shipsItself: false, kept: null }],
+  });
+  const toTickets = async (p: Awaited<ReturnType<typeof page>>) => {
+    p.$("nav").fire("click", { target: { closest: () => ({ getAttribute: () => "tickets" }), getAttribute: () => "tickets" } });
+    await p.settle();
+  };
+
+  it("doesn't carry an open Approve and ship box, or the old tickets, over", async () => {
+    const slow = gate();
+    const p = await page({ projects: two(), push, deploy, tickets: waits, hold: (path) => (path === "/api/projects/p2/tickets" ? slow.opened : undefined) });
+    await toTickets(p);
+    await p.press("tklist", { "data-act": "preview", "data-id": "T-1" });
+    expect(p.byId("tkship")!.getAttribute("data-head")).toBe("A");
+    await p.choose("p2");
+    // Nothing of the shop is left while the blog's tickets load.
+    expect(p.$("tklist").innerHTML).toBe("");
+    slow.open();
+    await p.settle();
+    expect(p.$("tklist").innerHTML).toContain("Ticket of B");
+    expect(p.byId("tkship")).toBeNull();
+    await p.press("tklist", { "data-act": "preview", "data-id": "T-1" });
+    await p.press("tklist", { "data-act": "approve", "data-id": "T-1" });
+    expect(p.sent).toEqual([{ method: "POST", path: "/api/projects/p2/tickets/T-1/approve", body: { remote: "origin", branch: "main", head: "B" } }]);
+  });
+
+  it("drops a late answer to what approving would do", async () => {
+    const late = gate();
+    const p = await page({ projects: two(), push, deploy, tickets: waits, hold: (path) => (path === "/api/projects/p1/push" ? late.opened : undefined) });
+    await toTickets(p);
+    await p.press("tklist", { "data-act": "preview", "data-id": "T-1" });
+    await p.choose("p2");
+    late.open();
+    await p.settle();
+    expect(p.$("tklist").innerHTML).toContain("Ticket of B");
+    expect(p.byId("tkship")).toBeNull();
+  });
+
+  it.each([200, 409])("keeps the end of an approval (%s) away from the next project's ticket", async (status) => {
+    const held = gate();
+    const p = await page({ projects: two(), push, deploy, tickets: waits, post: async () => { await held.opened; return { status, body: { error: "It is busy." } }; } });
+    await toTickets(p);
+    await p.press("tklist", { "data-act": "preview", "data-id": "T-1" });
+    await p.press("tklist", { "data-act": "approve", "data-id": "T-1" });
+    await p.choose("p2");
+    await p.press("tklist", { "data-act": "preview", "data-id": "T-1" });
+    delete p.said["T-1"];
+    held.open();
+    await p.settle();
+    expect(p.byId("tkship")!.getAttribute("data-head")).toBe("B");
+    expect(p.said["T-1"]).toBeUndefined();
+    expect(p.$("chatmsg").textContent).toBe(status === 200 ? "" : "Shop, T-1: It is busy.");
+  });
+
+  it.each(["needs-approval", "pm-review", "failed"])("shows why a ticket in %s can't be closed, next to its button", async (status) => {
+    const tickets = (path: string) => { const d = waits(path); d.tickets[0].status = status; return d; };
+    const p = await page({ projects: two(), tickets, yes: true, post: async () => ({ status: 409, body: { error: "This ticket is being shipped right now." } }) });
+    await toTickets(p);
+    // Opens the ticket, whatever its status.
+    await p.press("tklist", { "data-act": "cancelship", "data-id": "T-1" });
+    await p.press("tklist", { "data-act": "close", "data-id": "T-1" });
+    expect(p.said["T-1"]).toBe("This ticket is being shipped right now.");
+    expect(p.$("tklist").innerHTML).toContain('data-act="close"');
+  });
+
+  it("puts away the plan, the changes and Pick up where it stopped until the next project's own are read", async () => {
+    const slow = gate();
+    const ready = { id: "d1", office: null, status: "done", branch: "ai/d1", changes: null, plans: null, approval: null, ticket: null };
+    const p = await page({ projects: two(), runs: [ready], hold: (path) => (path === "/p/p2/office/api/runs" ? slow.opened : undefined) });
+    expect(p.$("review").hidden).toBe(false);
+    p.$("resume").hidden = false;
+    await p.choose("p2");
+    expect([p.$("review").hidden, p.byId("keepchanges"), p.$("resume").hidden]).toEqual([true, null, true]);
+    slow.open();
+    await p.settle();
+    expect(p.$("review").hidden).toBe(false);
   });
 });
