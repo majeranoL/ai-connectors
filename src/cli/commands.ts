@@ -81,7 +81,9 @@ export function describeEvent(e: RunEvent): string | null {
     case "usage.warning":
       return `! ${NAME[e.agent]} has used ${e.percent}% of ${e.label.startsWith("your ") ? e.label : `its ${e.label}`}.`;
     case "retry":
-      return `! ${e.name ?? agentLabel(e.agent, e.worker)}'s answer didn't match the format; asking once more.`;
+      return e.wait !== undefined
+        ? `! ${e.name ?? agentLabel(e.agent, e.worker)} ran into a passing problem (${e.reason}); trying again in ${e.wait}s (try ${e.attempt} of ${e.of}).`
+        : `! ${e.name ?? agentLabel(e.agent, e.worker)}'s answer didn't match the format; asking once more.`;
     case "split":
       return `  ${NAME[e.agent]} splits ${e.phase} into ${e.parts.length} parts: ${e.parts.map((p) => `${p.name ?? agentLabel(p.agent ?? e.agent, p.worker)} takes "${p.title}"`).join(", ")}`;
     case "helper.dropped":
