@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { STATE_DIR } from "./store.js";
 
@@ -188,6 +189,9 @@ export async function keepChanges(
     files = staged.split("\n").filter(Boolean).length;
     if (files) await git(worktree.path, ["-c", `user.name=${who.name}`, "-c", `user.email=${who.email}`, "commit", "--no-verify", "-q", "-m", message]);
   }
+  // A run brought up to date has some of its work committed already: count every file it changes against the target.
+  const all = await git(repoDir, ["diff", "--name-only", `${target}...${worktree.branch}`]).catch(() => "");
+  files = Math.max(files, all.split("\n").filter(Boolean).length);
   const ahead = await git(repoDir, ["rev-list", "--count", `${target}..${worktree.branch}`]).catch(() => "0");
   let commit: string | null = null;
   if (Number(ahead) > 0) {
@@ -197,7 +201,7 @@ export async function keepChanges(
     } catch {
       await git(repoDir, ["merge", "--abort"]).catch(() => undefined);
       throw new KeepError(
-        `The changes clash with what's on ${target} now, so I didn't merge them. They're still on the branch ${worktree.branch}; merge it by hand, or throw them away.`,
+        `The changes clash with what's on ${target} now, so I didn't merge them. They're still on the branch ${worktree.branch}: press Bring them up to date and the member who built them sorts out the clash, or throw them away.`,
       );
     }
   }
@@ -215,4 +219,85 @@ async function identity(repoDir: string): Promise<{ name: string; email: string 
   const name = await git(repoDir, ["config", "user.name"]).catch(() => "");
   const email = await git(repoDir, ["config", "user.email"]).catch(() => "");
   return { name: name || "ai-connectors", email: email || "ai-connectors@localhost" };
+}
+
+/**
+ * Whether keeping a run's changes would clash with what's on your branch now, worked out without
+ * touching either: git merge-tree on a snapshot of the run's work. null when git can't tell (older than 2.38).
+ */
+export async function wouldClash(repoDir: string, worktree: { path: string }): Promise<boolean | null> {
+  const target = await currentBranch(repoDir);
+  if (!target || !existsSync(worktree.path)) return null;
+  try {
+    await git(worktree.path, ["add", "-A"]);
+    // A commit object of the run's work, made without changing its branch or its files.
+    const snapshot = (await git(worktree.path, ["stash", "create"])) || (await git(worktree.path, ["rev-parse", "HEAD"]));
+    await run("git", ["-c", "core.longpaths=true", "merge-tree", "--write-tree", "--name-only", target, snapshot], { cwd: repoDir, windowsHide: true, maxBuffer: 16 * 1024 * 1024 });
+    return false;
+  } catch (err) {
+    // merge-tree answers 1 for a clash; anything else (an old git, a broken repo) means it can't tell.
+    return (err as { code?: unknown }).code === 1 ? true : null;
+  }
+}
+
+export interface CatchUp {
+  /** Your branch, and the commit of it that the run now sits on. */
+  target: string;
+  base: string;
+  /** Files where both sides changed the same lines, waiting to be sorted out. Empty when it merged cleanly. */
+  conflicts: string[];
+}
+
+/**
+ * Bring a run's branch up to date with your branch: commit the run's work on its own branch, then merge
+ * your branch into it, in the run's worktree. Your checkout isn't touched. With conflicts, the merge is
+ * left open for someone to sort out (then finishCatchUp) or to give up on (abortCatchUp).
+ */
+export async function catchUp(repoDir: string, worktree: { path: string; branch: string }, message: string): Promise<CatchUp> {
+  const target = await currentBranch(repoDir);
+  if (!target) throw new KeepRefused("Your project isn't on a branch right now, so there's nothing to bring the changes up to date with.");
+  if (!existsSync(worktree.path)) throw new KeepError("The run's branch copy is gone, so it can't be brought up to date.");
+  const base = await git(repoDir, ["rev-parse", target]);
+  const who = await identity(repoDir);
+  const as = ["-c", `user.name=${who.name}`, "-c", `user.email=${who.email}`];
+  await git(worktree.path, ["add", "-A"]);
+  if (await git(worktree.path, ["diff", "--cached", "--name-only"])) await git(worktree.path, [...as, "commit", "--no-verify", "-q", "-m", message]);
+  try {
+    await git(worktree.path, [...as, "merge", "--no-ff", "--no-edit", "-m", `Bring the changes up to date with ${target}`, base]);
+    return { target, base, conflicts: [] };
+  } catch {
+    const conflicts = (await git(worktree.path, ["diff", "--name-only", "--diff-filter=U"]).catch(() => "")).split("\n").filter(Boolean);
+    if (!conflicts.length) {
+      await git(worktree.path, ["merge", "--abort"]).catch(() => undefined);
+      throw new KeepError(`Git couldn't bring the changes up to date with ${target}.`);
+    }
+    return { target, base, conflicts };
+  }
+}
+
+const MARKER = /^(<{7}|>{7})( |$)|^={7}$/m;
+
+/** Files that still hold conflict markers. */
+export async function conflictsLeft(worktreePath: string, files: string[]): Promise<string[]> {
+  const left: string[] = [];
+  for (const f of files) {
+    try {
+      if (MARKER.test(await readFile(join(worktreePath, f), "utf8"))) left.push(f);
+    } catch {
+      // Deleted while sorting it out: nothing left in it.
+    }
+  }
+  return left;
+}
+
+/** Finish a merge whose conflicts were sorted out. */
+export async function finishCatchUp(repoDir: string, worktreePath: string, target: string): Promise<void> {
+  const who = await identity(repoDir);
+  await git(worktreePath, ["add", "-A"]);
+  await git(worktreePath, ["-c", `user.name=${who.name}`, "-c", `user.email=${who.email}`, "commit", "--no-verify", "-q", "-m", `Bring the changes up to date with ${target}`]);
+}
+
+/** Give up on an open merge: the run's branch goes back to where it was. */
+export async function abortCatchUp(worktreePath: string): Promise<void> {
+  await git(worktreePath, ["merge", "--abort"]).catch(() => undefined);
 }

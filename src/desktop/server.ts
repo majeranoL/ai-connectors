@@ -221,6 +221,8 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
             const b = await readJson(req);
             return send(200, await engine.keep(id, String(b.run ?? ""), b.anyway === true));
           }
+          case "POST catchup":
+            return send(200, await engine.catchUp(id, String((await readJson(req)).run ?? "")));
           case "POST keeppush": {
             const body = await readJson(req);
             return send(200, await engine.keepAndPush(id, String(body.run ?? ""), body));
@@ -262,7 +264,7 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
       if (status >= 500) logProblem(`app ${req.method ?? ""} ${(req.url ?? "").split("?")[0]}`, err);
       // A message written for the terminal reads in the app's own words.
       const message = (err as Error).message === NO_AGENTS_MESSAGE ? NO_AGENTS_APP_MESSAGE : (err as Error).message;
-      return send(status, { error: message });
+      return send(status, { error: message, ...(err instanceof AppError && err.code ? { code: err.code } : {}) });
     }
   });
 

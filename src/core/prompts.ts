@@ -49,6 +49,28 @@ export interface PromptContext {
   lean?: boolean;
   /** For a simple office: its name, what it is for, and the folder its work goes in. Its work isn't code. */
   office?: { name: string; purpose: string; folder: string } | null;
+  /** What the project's other offices are working on right now, so two offices don't change the same files. */
+  others?: OtherWork[];
+}
+
+/** Another office's task that is running at the same time. */
+export interface OtherWork {
+  office: string;
+  task: string;
+  /** Files it has changed so far, at most a handful. */
+  files: string[];
+}
+
+/** Lines about the other offices' work, for a step that may change files. */
+export function otherWorkLines(others: OtherWork[] | undefined): string[] {
+  if (!others?.length) return [];
+  return [
+    "",
+    "<other-offices>",
+    "Other offices of this project are working at the same time. Their changes will be merged into the same branch as yours, so stay clear of the files they're changing unless your task needs them, and say so in your report if it does.",
+    ...others.map((o) => `- ${o.office}: ${o.task.length > 160 ? `${o.task.slice(0, 159)}…` : o.task}${o.files.length ? ` (changing ${o.files.join(", ")})` : ""}`),
+    "</other-offices>",
+  ];
 }
 
 export interface Profile {
@@ -154,6 +176,7 @@ function header(ctx: PromptContext): string {
     inlineBaton(ctx.baton, ctx.batonPath, ctx.lean),
   ];
   lines.push(...officeLines(ctx));
+  lines.push(...otherWorkLines(ctx.others));
   if (!ctx.name && (ctx.worker ?? 1) > 1) {
     lines.push("", `You are a helper: other ${labelOf(ctx.agent)} sessions work on this step at the same time. Stay within your own share of the work.`);
   }
