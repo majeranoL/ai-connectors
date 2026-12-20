@@ -933,32 +933,117 @@ describe("shipping a ticket while the checkout is busy", () => {
     expect(g("rev-parse", "HEAD")).toBe(head);
   });
 
-  it("finishes a ticket whose changes were kept before the app closed, when you approve it", async () => {
-    const { dir, id, gates } = await openMobile();
-    gates.mobile.open();
-    const t = await app!.engine.createTicket(id, ticket("Notes MOBILE-a", "mobile"));
-    await app!.engine.settle(id);
-    await app!.engine.keep(id, (await getTicket(dir, t.id)).run!);
-    const done = await app!.engine.approveTicket(id, t.id, {});
-    expect(done.status, await story(dir, t.id)).toBe("shipped");
-    expect(done.history.at(-1)!.note).toMatch(/^You approved it\. Kept on main/);
-  });
-
-  it("only pushes when a ticket's changes were already kept", async () => {
-    const { dir, id, gates, g } = await openMobile();
+  /** A signed-off ticket whose changes you kept on main yourself, with a remote and a deploy command that leaves a trace. */
+  async function keptTicket(before: (g: (...args: string[]) => string) => void = () => {}) {
+    const opened = await openMobile();
+    const { dir, id, gates, g } = opened;
     const remote = tempDir();
     execFileSync("git", ["init", "-q", "--bare", "-b", "main"], { cwd: remote, stdio: "pipe" });
+    const outside = tempDir();
+    writeFileSync(join(outside, "deploy.cjs"), `require("fs").writeFileSync(${JSON.stringify(join(outside, "deployed"))}, "");`);
+    const recipe = await loadRecipe(dir);
+    recipe.deploy = { command: `node "${join(outside, "deploy.cjs")}"`, timeoutMinutes: 1 };
+    writeFileSync(join(dir, RECIPE_FILE), recipeToYaml(recipe));
+    g("commit", "-q", "-am", "Deploy");
     g("remote", "add", "origin", remote);
     g("push", "-q", "-u", "origin", "main");
+    g("branch", "feature");
+    g("push", "-q", "origin", "feature");
     gates.mobile.open();
     const t = await app!.engine.createTicket(id, ticket("Notes MOBILE-a", "mobile"));
     await app!.engine.settle(id);
     await app!.engine.keep(id, (await getTicket(dir, t.id)).run!);
-    const head = g("rev-parse", "HEAD");
-    const done = await app!.engine.approveTicket(id, t.id, { remote: "origin", branch: "main", head });
-    expect(done.status, await story(dir, t.id)).toBe("shipped");
-    expect(done.history.at(-1)!.note).toMatch(/^You approved it\. Kept on main and pushed \d+ commits? to origin\/main\./);
-    expect(execFileSync("git", ["rev-parse", "main"], { cwd: remote }).toString().trim()).toBe(head);
+    const commit = g("rev-parse", "--short=7", "main");
+    before(g);
+    const refs = () => execFileSync("git", ["for-each-ref"], { cwd: remote }).toString();
+    return { ...opened, t, commit, command: recipe.deploy.command, refs, deployed: () => existsSync(join(outside, "deployed")) };
+  }
+
+  it.each([
+    ["the checkout is still on main", () => {}, () => {}],
+    ["nothing is confirmed", () => {}, () => {}],
+    ["the checkout moved to another branch since you looked", () => {}, (g) => g("checkout", "-q", "feature")],
+    ["the checkout was on another branch all along", (g) => g("checkout", "-q", "feature"), () => {}],
+    ["the checkout is on no branch", () => {}, (g) => g("checkout", "-q", "--detach", "HEAD~1")],
+  ] as Array<[string, (g: (...args: string[]) => string) => void, (g: (...args: string[]) => string) => void]>)(
+    "only finishes a ticket that was already kept, without a push or deploy, when %s",
+    async (when, before, after) => {
+      const { dir, id, t, g, commit, command, refs, deployed } = await keptTicket(before);
+      const st = await app!.engine.pushInfo(id);
+      const sent = refs();
+      after(g);
+      const done = await app!.engine.approveTicket(id, t.id, when === "nothing is confirmed" ? {} : { remote: "origin", branch: st.branch, head: st.head, deploy: command });
+      expect(done.status, await story(dir, t.id)).toBe("shipped");
+      expect(done.history.at(-1)!.note).toBe(
+        `You approved it. Its changes were already kept on main (commit ${commit}). Nothing was pushed or deployed now: use Push or Deploy if you still want that.`,
+      );
+      expect(refs()).toBe(sent);
+      expect(deployed()).toBe(false);
+    },
+  );
+
+  it.each([true, false])("says what it can't know when the app closed while shipping a ticket (autopilot now %s)", async (autoShip) => {
+    const { dir, id, t, g, commit, refs, deployed } = await keptTicket();
+    const recipe = await loadRecipe(dir);
+    recipe.tickets = { autoShip };
+    writeFileSync(join(dir, RECIPE_FILE), recipeToYaml(recipe));
+    g("commit", "-q", "-am", "Autopilot", "--allow-empty");
+    const sent = refs();
+    // As the app left it: kept, but the ticket still says it waits to ship.
+    await new TicketStore(dir).move(t.id, "needs-approval", "It waits.", { shipWhenFree: true });
+    await (app!.engine as unknown as { pumpTickets(id: string): Promise<void> }).pumpTickets(id);
+    await app!.engine.settle(id);
+    const now = await getTicket(dir, t.id);
+    expect([now.status, now.shipWhenFree]).toEqual(["needs-approval", false]);
+    expect(now.history.at(-1)!.note).toBe(
+      `Its changes were already kept on main (commit ${commit}). A push or deploy may already have run; I can't tell. Approving only finishes the ticket: use Push or Deploy if you still want that.`,
+    );
+    expect(refs()).toBe(sent);
+    expect(deployed()).toBe(false);
+  });
+
+  it("leaves a ticket you closed closed, even with a result still to write down", async () => {
+    const { dir, id, gates } = await openMobile(true);
+    expect((await run(id, "dev")).status).toBe(200);
+    await gates.dev.waiting;
+    gates.mobile.open();
+    const t = await app!.engine.createTicket(id, ticket("Notes MOBILE-a", "mobile"));
+    await expect.poll(async () => (await new TicketStore(dir).get(t.id))?.shipWhenFree, { timeout: 15_000 }).toBe(true);
+    const save = TicketStore.prototype.save;
+    TicketStore.prototype.save = async () => {
+      throw new Error("The disk is full.");
+    };
+    try {
+      gates.dev.open();
+      await app!.engine.settle(id);
+    } finally {
+      TicketStore.prototype.save = save;
+    }
+    const engine = app!.engine as unknown as { unsaved: Map<string, unknown> };
+    expect(engine.unsaved.size).toBe(1);
+    await app!.engine.closeTicket(id, t.id);
+    await app!.engine.settle(id);
+    await expectStatus(dir, t.id, "closed");
+    expect(engine.unsaved.size).toBe(0);
+  });
+
+  it("fails a waiting ticket whose run can't be read, so it holds nobody's queue", async () => {
+    const { dir, id, gates } = await openMobile(true);
+    const dev = json(await run(id, "dev")).run as string;
+    await gates.dev.waiting;
+    gates.mobile.open();
+    const t = await app!.engine.createTicket(id, ticket("Notes MOBILE-a", "mobile"));
+    await expect.poll(async () => (await new TicketStore(dir).get(t.id))?.shipWhenFree, { timeout: 15_000 }).toBe(true);
+    writeFileSync(join(new RunStore(dir).dir((await getTicket(dir, t.id)).run!), "run.json"), "{");
+    gates.dev.open();
+    await app!.engine.settle(id);
+    const now = await getTicket(dir, t.id);
+    expect([now.status, now.shipWhenFree]).toEqual(["failed", false]);
+    expect(now.history.at(-1)!.note).toBe("It was signed off, but I can't read its run, so I can't keep its changes. Try again to start it over.");
+    await app!.engine.discard(id, dev);
+    const next = [await app!.engine.createTicket(id, ticket("Dev notes")), await app!.engine.createTicket(id, ticket("Notes MOBILE-b", "mobile"))];
+    await app!.engine.settle(id);
+    for (const n of next) await expectStatus(dir, n.id, "shipped");
   });
 
   it("says the changes are kept when only the run's record of it can't be saved", async () => {

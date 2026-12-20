@@ -307,6 +307,11 @@ interface OfficeRef {
 
 const AUTOPILOT_OFF = "QA and the project manager signed it off. Autopilot shipping is off, so it waits for your approval.";
 
+/** Where a run's changes went, as far as its record says. */
+function alreadyKept(c: NonNullable<RunState["changes"]>): string {
+  return `Its changes were already kept on ${c.target}${c.commit ? ` (commit ${c.commit.slice(0, 7)})` : ""}.`;
+}
+
 /** Something has to wait: the checkout or the office is in use right now. Never a reason to fail a ticket. */
 class BusyError extends AppError {
   constructor(message: string) {
@@ -1506,7 +1511,9 @@ export class AppEngine {
     const c = (confirmed ?? {}) as { remote?: unknown; branch?: unknown; head?: unknown; deploy?: unknown };
     const push = typeof c.remote === "string" && typeof c.branch === "string" && typeof c.head === "string" ? { remote: c.remote, branch: c.branch, head: c.head } : null;
     const deploy = typeof c.deploy === "string" && c.deploy.trim() ? c.deploy.trim() : null;
-    if (!push) {
+    // A ticket that was already kept is only finished, so there's nothing to look at first.
+    const kept = (await new RunStore(p.path).load(t.run).catch(() => null))?.changes?.kept;
+    if (!push && !kept) {
       const st = await pushStatus(p.path);
       if (st.remote) throw new AppError("This project has a remote now, so look again before approving.", 409);
     }
@@ -1830,7 +1837,12 @@ export class AppEngine {
     const p = await this.project(id).catch(() => null);
     if (!p) return;
     const store = new TicketStore(p.path);
-    const waits = (t: Ticket) => this.unsaved.has(this.shipKey(p, t)) || (t.status === "needs-approval" && !!t.shipWhenFree && !!t.run);
+    const waits = (t: Ticket): boolean => {
+      const key = this.shipKey(p, t);
+      // You closed it meanwhile: it stays closed.
+      if (FINISHED.includes(t.status)) this.unsaved.delete(key);
+      return this.unsaved.has(key) || (t.status === "needs-approval" && !!t.shipWhenFree && !!t.run);
+    };
     const waiting = (await store.list()).filter(waits).sort((a, b) => a.updatedAt.localeCompare(b.updatedAt));
     let moved = false;
     for (const t of waiting) {
@@ -1856,14 +1868,19 @@ export class AppEngine {
     if (!this.unsaved.has(this.shipKey(p, t))) {
       if (FINISHED.includes(t.status)) return;
       const yours = (note: string) => store.move(t.id, "needs-approval", note, { shipWhenFree: false });
+      const saved = await this.loadRun(p, t.run).catch(() => null);
+      if (!saved) {
+        await store.move(t.id, "failed", "It was signed off, but I can't read its run, so I can't keep its changes. Try again to start it over.", { shipWhenFree: false });
+        return;
+      }
+      if (saved.changes?.kept) {
+        // The app closed while it shipped, or you kept it yourself.
+        await yours(`${alreadyKept(saved.changes)} A push or deploy may already have run; I can't tell. Approving only finishes the ticket: use Push or Deploy if you still want that.`);
+        return;
+      }
       const recipe = await loadRecipe(p.path).catch(() => defaultRecipe());
       if (!recipe.tickets?.autoShip) {
         await yours(AUTOPILOT_OFF);
-        return;
-      }
-      const { changes } = await this.loadRun(p, t.run);
-      if (changes?.kept) {
-        await yours(`Its changes are already kept on ${changes.target}. Approve it to do what's left: push, and deploy if you want that.`);
         return;
       }
       const st = await pushStatus(p.path);
@@ -1914,21 +1931,11 @@ export class AppEngine {
     why: string,
   ): Promise<Shipped> {
     const { changes } = await this.loadRun(p, run);
+    // Kept before, by you or before the app closed. Your checkout may be anywhere by now, so nothing is pushed or deployed from it.
+    if (changes?.kept) return { status: "shipped", note: `${why} ${alreadyKept(changes)} Nothing was pushed or deployed now: use Push or Deploy if you still want that.` };
     let target: string;
     let pushNote: string;
-    if (changes?.kept) {
-      // Kept before, by hand or before the app closed: only what's left is done.
-      target = changes.target ?? "your branch";
-      pushNote = push ? `, and ${push.remote}/${push.branch} already has it` : ". There's no remote to push to";
-      if (push && (await pushStatus(p.path)).ahead) {
-        try {
-          const res = await this.pushHeld(p, push);
-          pushNote = ` and pushed ${res.pushed} commit${res.pushed === 1 ? "" : "s"} to ${res.to}`;
-        } catch (err) {
-          return { status: "failed", note: `${why} Kept on ${target}, but not pushed: ${(err as Error).message}` };
-        }
-      }
-    } else if (push) {
+    if (push) {
       const res = await this.keepAndPushHeld(p, run, push);
       target = res.target;
       if (res.pushError) return { status: "failed", note: `${why} Kept on ${target}, but not pushed: ${res.pushError}` };
