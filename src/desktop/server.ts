@@ -109,6 +109,17 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
         if (method === "PUT") return send(200, await engine.saveOfficeDesign(office[1]!, await readJson(req)));
         return send(405, { error: "Use GET or PUT here." });
       }
+      // The company's offices, changed from the office picture: add, rename or say what one does, remove, and who works where.
+      const company = office ? /^\/api\/offices(?:\/([a-z][a-z0-9-]{0,23})(\/members)?)?$/.exec(office[2] ?? "") : null;
+      if (office && company) {
+        const [, oid, members] = company;
+        if (!oid && method === "GET") return send(200, await engine.company(office[1]!));
+        if (!oid && method === "POST") return send(200, await engine.changeCompany(office[1]!, null, "add", await readJson(req)));
+        if (oid && members && method === "PUT") return send(200, await engine.changeCompany(office[1]!, oid, "member", await readJson(req)));
+        if (oid && !members && method === "PUT") return send(200, await engine.changeCompany(office[1]!, oid, "update", await readJson(req)));
+        if (oid && !members && method === "DELETE") return send(200, await engine.changeCompany(office[1]!, oid, "remove", {}));
+        return send(405, { error: "That doesn't change the offices." });
+      }
       if (office && method === "GET") {
         const p = await engine.project(office[1]!);
         const rest = office[2] ?? "";

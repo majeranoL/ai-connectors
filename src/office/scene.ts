@@ -407,8 +407,9 @@ export const OFFICE_SCENE = String.raw`(function (root) {
   function words(v, n) { return typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n) : ""; }
   // Your rooms: a name and what happens there in your own words, who works there, and at most one break room.
   // Nothing about a room is filled in for you. An agent works in one room only: the first that lists it.
+  var OFFICE_ID = /^[a-z][a-z0-9-]{0,23}$/;
   function cleanRooms(list) {
-    var out = [], taken = {}, ids = {}, hasBreak = false;
+    var out = [], taken = {}, ids = {}, offices = {}, hasBreak = false;
     (Array.isArray(list) ? list : []).filter(function (r) { return r && typeof r === "object"; }).slice(0, MAX_ROOMS).forEach(function (r) {
       var id = typeof r.id === "string" && /^r[0-9]{1,4}$/.test(r.id) && !ids[r.id] ? r.id : null;
       for (var n = 1; !id; n++) if (!ids["r" + n]) id = "r" + n;
@@ -421,6 +422,8 @@ export const OFFICE_SCENE = String.raw`(function (root) {
         if (w && !taken[k]) { taken[k] = true; agents.push(w); }
       });
       var room = { id: id, name: words(r.name, 40), about: words(r.about, 200), kind: kind, agents: agents };
+      // The company's office this room is, by its id in ai-connectors.yaml: one room for each office.
+      if (kind === "work" && typeof r.office === "string" && OFFICE_ID.test(r.office) && !offices[r.office]) { offices[r.office] = true; room.office = r.office; }
       // Which side of the main office it stands on (the right, unless you chose another), its size and its look.
       if (typeof r.side === "string" && SIDES.indexOf(r.side) > 0) room.side = r.side;
       var size = cleanSize(r.size), look = cleanLook(r.look), games = kind === "break" ? cleanGames(r.games) : null;
@@ -464,6 +467,40 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     return out;
   }
   var DESK_X = [R.x0 + 1.1, R.x1 - 1.1], DESK_DZ = [-1.1, 6.5];
+  // The picture follows the company. company is { offices: [{ id, name, purpose }], members: [{ name, office }] }
+  // from ai-connectors.yaml; with offices listed, the main office takes the first one's name and purpose, and
+  // each other office is one room: its name, its purpose on the sign and its people at its desks. A room keeps
+  // its look, side, size and furniture by the office id it is linked to; rooms for no office leave the picture.
+  // Every office has one break room, so one is added when there's none and the office has room for it.
+  function followOffices(d, company) {
+    d = cleanDesign(d);
+    var offices = company && company.offices ? company.offices : [];
+    if (offices.length) {
+      var mainId = offices[0].id, members = company.members || [], used = {}, kept = [];
+      d.main.name = words(offices[0].name, 40); d.main.about = words(offices[0].purpose, 200);
+      d.rooms.forEach(function (r) { if (r.office) used[r.office] = r; });
+      offices.slice(1).forEach(function (o) {
+        var r = used[o.id];
+        // A room made before it had an office joins the office with its name.
+        if (!r) d.rooms.forEach(function (x) { if (!r && x.kind === "work" && !x.office && x.name && x.name.toLowerCase() === String(o.name).toLowerCase()) r = x; });
+        // A new office's room goes before the break room, which stays the furthest out.
+        if (!r) {
+          r = { name: "", about: "", kind: "work", agents: [] };
+          var at = -1; d.rooms.forEach(function (x, j) { if (at < 0 && x.kind === "break") at = j; });
+          if (at < 0) d.rooms.push(r); else d.rooms.splice(at, 0, r);
+        }
+        r.office = o.id; r.name = words(o.name, 40); r.about = words(o.purpose, 200);
+        r.agents = members.filter(function (m) { return m.office === o.id && m.office !== mainId; }).map(function (m) { return words(m.name, 60); });
+        kept.push(r);
+      });
+      d.rooms = d.rooms.filter(function (r) { return r.kind === "break" || kept.indexOf(r) >= 0; });
+      // Furniture in a room that left goes with it, before a new room could take that room's id.
+      var stay = {}; d.rooms.forEach(function (r) { if (r.id) stay[r.id] = true; });
+      d.items = d.items.filter(function (it) { return !it.in || stay[it.in]; });
+    }
+    if (!d.rooms.some(function (r) { return r.kind === "break"; }) && d.rooms.length < MAX_ROOMS) d.rooms.push({ name: "Break room", about: "", kind: "break", agents: [] });
+    return cleanDesign(d);
+  }
   function setDesign(d) {
     DESIGN = cleanDesign(d);
     T = THEMES[DESIGN.theme];
@@ -2112,6 +2149,6 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     floors: Object.keys(FLOORS).map(function (k) { return { id: k, name: FLOORS[k] }; }),
     desks: Object.keys(DESK_LOOKS).map(function (k) { return { id: k, name: DESK_LOOKS[k].name }; })
   };
-  root.OfficeScene = { draw: draw, mount: mount, setDesign: setDesign, cleanDesign: cleanDesign, kinds: KIND_LIST, themes: THEME_LIST, rooms: ROOM_LIST, room: function () { return room; }, extraSpots: extraSpots, makeCam: makeCam, project: proj, newAnim: newAnim, layout: layout, pickSeat: pickSeat, walkPath: walkPath, DEF: DEF, ANCHORS: ANCHORS, plan: plan, breakText: breakText, limitOf: limitOf, placed: placedItems, breakSpots: breakSpots, maxRooms: MAX_ROOMS, games: GAME_LIST, looks: LOOKS, sides: SIDES, sizes: { min: MIN_SIZE, max: MAX_SIZE }, freeSpot: freeSpot, roomSpots: roomSpots };
+  root.OfficeScene = { draw: draw, mount: mount, setDesign: setDesign, cleanDesign: cleanDesign, followOffices: followOffices, kinds: KIND_LIST, themes: THEME_LIST, rooms: ROOM_LIST, room: function () { return room; }, extraSpots: extraSpots, makeCam: makeCam, project: proj, newAnim: newAnim, layout: layout, pickSeat: pickSeat, walkPath: walkPath, DEF: DEF, ANCHORS: ANCHORS, plan: plan, breakText: breakText, limitOf: limitOf, placed: placedItems, breakSpots: breakSpots, maxRooms: MAX_ROOMS, games: GAME_LIST, looks: LOOKS, sides: SIDES, sizes: { min: MIN_SIZE, max: MAX_SIZE }, freeSpot: freeSpot, roomSpots: roomSpots };
 })(typeof window !== "undefined" ? window : globalThis);
 `;
