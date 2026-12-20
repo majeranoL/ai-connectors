@@ -77,6 +77,39 @@ describe("bringing clashing changes up to date", () => {
   });
 });
 
+describe("a clash in a file with no lines to merge", () => {
+  it("is left to you, and the builder isn't asked", async () => {
+    const repoDir = tempGitRepo();
+    writeFileSync(join(repoDir, "logo.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 3]));
+    writeFileSync(join(repoDir, ".gitignore"), "ai-connectors.yaml\n.ai-connectors/\nAGENTS.md\nCLAUDE.md\n");
+    git(repoDir, "add", ".");
+    git(repoDir, "commit", "-qm", "logo");
+    const recipe = defaultRecipe();
+    recipe.approvePlan = false;
+    writeFileSync(join(repoDir, "ai-connectors.yaml"), recipeToYaml(recipe));
+    const claude = new FakeAgent("claude");
+    const codex = new FakeAgent("codex");
+    claude.then(ok(work({ plan: "1. New logo" })));
+    codex.then(ok(review()), (req) => {
+      writeFileSync(join(req.cwd, "logo.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 9, 9, 9]));
+      return ok(work({ summary: "New logo", filesChanged: ["logo.png"] }));
+    });
+    claude.then(ok(review([], "Fine.")));
+    const engine = new AppEngine({ configDir: tempDir(), adapters: () => ({ claude, codex }) });
+    await engine.tools();
+    const p = await engine.addProject(repoDir);
+    const { run } = await engine.start(p.id, { task: "swap the logo", full: true });
+    await engine.settle(p.id);
+    writeFileSync(join(repoDir, "logo.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 7, 7, 7]));
+    git(repoDir, "commit", "-qam", "my logo");
+    const calls = codex.calls.length;
+    const err = await engine.catchUp(p.id, run).then(() => null, (e: Error) => e);
+    expect(err?.message).toContain("logo.png was changed on both sides");
+    expect(codex.calls.length).toBe(calls);
+    expect((await engine.changes(p.id, run)).clash).toBe(true);
+  });
+});
+
 describe("offices working side by side", () => {
   it("tell each step what the other offices are changing", async () => {
     expect(otherWorkLines([{ office: "Marketing", task: "Write the launch post", files: ["docs/launch.md"] }]).join("\n")).toContain(

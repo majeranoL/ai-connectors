@@ -290,6 +290,16 @@ export async function conflictsLeft(worktreePath: string, files: string[]): Prom
   return left;
 }
 
+/**
+ * Conflicted files with no markers to edit: a binary file both sides changed (git leaves one side's bytes),
+ * or a file one side deleted and the other changed. Nobody can sort those out by editing text, and
+ * finishing the merge would quietly keep one side, so they need a person.
+ */
+export async function conflictsWithoutMarkers(worktreePath: string, files: string[]): Promise<string[]> {
+  const marked = new Set(await conflictsLeft(worktreePath, files));
+  return files.filter((f) => !marked.has(f));
+}
+
 /** Finish a merge whose conflicts were sorted out. */
 export async function finishCatchUp(repoDir: string, worktreePath: string, target: string): Promise<void> {
   const who = await identity(repoDir);
