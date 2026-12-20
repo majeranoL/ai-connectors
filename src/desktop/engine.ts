@@ -1388,7 +1388,8 @@ export class AppEngine {
       }
     }
     const recipe = await loadRecipe(p.path).catch(() => null);
-    const members = recipe?.team ? recipe.team.members.map((m) => ({ name: m.name, cli: m.cli, roles: m.roles })) : null;
+    const main = recipe ? mainOffice(recipe).id : "dev";
+    const members = recipe?.team ? recipe.team.members.map((m) => ({ name: m.name, cli: m.cli, roles: m.roles, office: m.office ?? main })) : null;
     // What each office's chat is busy with, by office id. A conversation doesn't record its office, so
     // the office it is working in right now is the one whose pending message belongs to it.
     const pre = this.slotKey(id, "");

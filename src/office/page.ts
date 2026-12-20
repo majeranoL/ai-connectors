@@ -702,6 +702,7 @@ ${OFFICE_SCENE}
   function refreshCompany() {
     return fetch("api/team").then(function (r) { return r.ok ? r.json() : null; }).then(function (r) {
       if (!r || !r.company) return;
+      companyTeam = r.team ? r.team.members : null; companyAgents = r.agents || {};
       var key = JSON.stringify(r.company);
       if (key === companyKey) return;
       companyKey = key; company = r.company; followNow();
@@ -966,6 +967,72 @@ ${OFFICE_SCENE}
     });
   }
 
+  // ---- every office at once: the run you look at, and what the other offices are doing ----
+  // With offices, the latest run of each other office that is still going; its people show at their own desks.
+  var others = {}, companyTeam = null, companyAgents = {};
+  function refreshOthers(selectedId) {
+    if (!officeMode() || !companyTeam) { others = {}; return Promise.resolve(); }
+    var mainId = company.offices[0].id, picked = runsList.filter(function (r) { return r.id === selectedId; })[0], mine = picked ? picked.office || mainId : mainId, latestBy = {};
+    runsList.forEach(function (r) { var o = r.office || mainId; if (o !== mine && !latestBy[o]) latestBy[o] = r; });
+    var ids = Object.keys(latestBy).filter(function (o) { return latestBy[o].status === "running"; });
+    return Promise.all(ids.map(function (o) {
+      return fetch("api/runs/" + encodeURIComponent(latestBy[o].id)).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+    })).then(function (list) {
+      var next = {};
+      list.forEach(function (d) { if (d) next[d.state.office || mainId] = d; });
+      others = next;
+    });
+  }
+  // Who is busy in the other offices' runs, by member name.
+  function othersByName() {
+    var out = {};
+    Object.keys(others).forEach(function (o) {
+      var d = others[o], s = d.state, open = {}, phase = s.recipe.phases[s.phaseIndex], desk = {}, n = {};
+      // A step names its member, or only its CLI and desk number. Desks count per CLI in member order: the run's
+      // own team first, then the office's other people (a quick ask may run on fewer members, or on Claude or Codex).
+      var people = (s.recipe.team ? s.recipe.team.members.slice() : []);
+      company.members.forEach(function (c) {
+        var m = companyTeam.filter(function (x) { return x.name === c.name; })[0];
+        if (c.office === o && m && !people.some(function (p) { return p.name === m.name; })) people.push(m);
+      });
+      people.forEach(function (m) { n[m.cli] = (n[m.cli] || 0) + 1; desk[n[m.cli] > 1 ? m.cli + "#" + n[m.cli] : m.cli] = m.name; });
+      d.events.forEach(function (e) {
+        var who = e.name || desk[e.worker > 1 ? e.agent + "#" + e.worker : e.agent];
+        if (!who) return;
+        var k = who.toLowerCase();
+        if (e.type === "step.started") open[k] = e;
+        if (e.type === "step.finished" || e.type === "helper.dropped") delete open[k];
+        if (e.type === "run.finished") open = {};
+      });
+      people.forEach(function (m) {
+        var e = open[m.name.toLowerCase()], task = clip(String(s.task).split("\n")[0], 60);
+        out[m.name.toLowerCase()] = e && s.status === "running"
+          ? { state: "working", doing: "Busy " + roleWord(e.role, phase ? phase.kind : "build"), say: "Busy " + roleWord(e.role, phase ? phase.kind : "build") + ": " + task }
+          : { state: "waiting", doing: "Waiting for the baton", say: "On " + task };
+      });
+    });
+    return out;
+  }
+  // Adds a desk for each team member the run you look at doesn't have, so every office shows its people.
+  function addOthers(agents, s) {
+    if (!officeMode() || !companyTeam || !s.recipe.team) return;
+    var inRun = {}, next = { claude: 1, codex: 1 }, busy = othersByName();
+    s.recipe.team.members.forEach(function (m) { inRun[m.name.toLowerCase()] = true; });
+    Object.keys(agents).forEach(function (id) {
+      var side = id.split("#")[0], n = id.indexOf("#") > 0 ? Number(id.split("#")[1]) : 1;
+      if (next[side] !== undefined && n >= next[side]) next[side] = n + 1;
+    });
+    companyTeam.forEach(function (m) {
+      if (inRun[m.name.toLowerCase()]) return;
+      var side = sideOf(m.cli, { agents: companyAgents });
+      if (next[side] > 40) return;
+      var id = next[side] > 1 ? side + "#" + next[side] : side, b = busy[m.name.toLowerCase()];
+      next[side]++;
+      agents[id] = { name: m.name, state: b ? b.state : "waiting", doing: b ? b.doing : "Waiting for a task", say: b ? b.say : "Waiting for a task",
+        model: prettyModel(m.cli, m.model), role: m.roles.map(function (r) { return ROLE_WORD[r] || r; }).join(", "), title: m.title || null,
+        skills: m.skills || [], about: m.about || null, git: !!m.git, percent: null, level: "unknown", tool: null, billing: "plan", usd: 0, limit: null };
+    });
+  }
   function render(data) {
     var s = data.state, events = data.events;
     mount();
@@ -1061,6 +1128,7 @@ ${OFFICE_SCENE}
         if (alias[id]) agents[alias[id]] = seatState(a, id);
       }
     });
+    addOthers(agents, s);
     askId = askSeat(data.waiting, s, events, holder);
     if (askId) askId = seatFor(askId);
     if (askId && !agents[askId]) askId = seatFor(holder);
@@ -1388,8 +1456,10 @@ ${OFFICE_SCENE}
 
   function clip(t, n) { t = String(t || ""); return t.length > n ? t.slice(0, n - 1) + "…" : t; }
 
+  var runsList = [];
   function refreshList() {
     return fetch("api/runs").then(function (r) { return r.json(); }).then(function (runs) {
+      runsList = runs;
       var sel = $("runs");
       var current = selected || (runs[0] && runs[0].id);
       sel.innerHTML = runs.map(function (r) {
@@ -1447,7 +1517,8 @@ ${OFFICE_SCENE}
   function tick() {
     refreshList().then(function (id) {
       if (!id) { showEmpty(); return; }
-      return fetch("api/runs/" + encodeURIComponent(id)).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+      return Promise.all([fetch("api/runs/" + encodeURIComponent(id)).then(function (r) { return r.ok ? r.json() : null; }), refreshOthers(id)]).then(function (got) {
+        var d = got[0];
         if (!d) return;
         latest = d;
         if (!rp.on) render(d);
