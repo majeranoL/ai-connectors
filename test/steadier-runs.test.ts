@@ -123,7 +123,8 @@ describe("usage limit pauses", () => {
     writeFileSync(join(repoDir, "ai-connectors.yaml"), recipeToYaml(defaultRecipe()));
     const claude = new FakeAgent("claude");
     const codex = new FakeAgent("codex");
-    const soon = new Date(Date.now() + 300).toISOString();
+    // Far enough ahead that a slow machine (Windows CI) is still before it when the run pauses.
+    const soon = new Date(Date.now() + 3_000).toISOString();
     claude.then(out("claude", soon));
     codex.then(out("codex", soon));
     const answer = (req: { schema?: unknown }) => (JSON.stringify(req.schema ?? {}).includes("findings") ? ok(review()) : ok(work({ plan: "1. Do it" })));
@@ -137,7 +138,7 @@ describe("usage limit pauses", () => {
     const store = new RunStore(repoDir);
     expect((await store.load(run)).resumeAt).toBe(soon);
     let events = await store.events(run);
-    for (let i = 0; i < 40 && !events.some((e) => e.type === "run.resumed"); i++) {
+    for (let i = 0; i < 150 && !events.some((e) => e.type === "run.resumed"); i++) {
       await new Promise((r) => setTimeout(r, 100));
       events = await store.events(run);
     }
