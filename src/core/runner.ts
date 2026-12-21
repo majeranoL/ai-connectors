@@ -30,6 +30,7 @@ import {
   newPmState,
   needsQa,
   PM_REPORT_SCHEMA,
+  pmEdits,
   pmModel,
   pmProblem,
   pmSettings,
@@ -432,6 +433,11 @@ export class Runner {
       controller.abort();
     };
     const watch: SessionWatch = new SessionWatch((e) => {
+      if (e.kind === "edited") {
+        // The PM's own change: QA has to check it again after this.
+        if (pm.calls[pm.calls.length - 1]?.job !== "pm") pm.calls.push({ name: crew.pm.name, job: "pm", task: "its own change", ok: true, tokens: 0 });
+        return;
+      }
       if (e.kind === "tokens") {
         pm.tokens = base + e.total;
         if (req.cap !== null && pm.tokens > req.cap) stopFor("limit");
@@ -688,7 +694,7 @@ export class Runner {
       const base = pm.nextPrompt ?? workPrompt({ task: state.task, crew, size, sizing: s, settings, agents, limit: pm.limit ?? limitFor(size, settings, s.estimateTokens), qaRequired, testCommand: test, note: pm.note });
       const prompt = formatIssue ? `${base}\n\nYour last answer didn't match the format asked (${formatIssue}). Answer again in that format.` : base;
       const callsBefore = pm.calls.length;
-      const { outcome, over } = await this.pmCall(state, pm, crew, { prompt, access: "write", schema: PM_REPORT_SCHEMA, tools: pmTools(size, Object.keys(agents).length > 0), agents, cap: pm.limit });
+      const { outcome, over } = await this.pmCall(state, pm, crew, { prompt, access: "write", schema: PM_REPORT_SCHEMA, tools: pmTools(size, Object.keys(agents).length > 0, pmEdits(size, settings)), agents, cap: pm.limit });
       // Your note and any nudge were heard once the PM's session ran; a session that never started hears them again.
       if (outcome.kind === "ok" || over) {
         pm.note = null;

@@ -529,7 +529,7 @@ export const APP_PAGE = String.raw`<!doctype html>
               <label for="tktype">Type</label><select id="tktype"><option value="feature">Feature</option><option value="bug">Bug</option><option value="change">Change</option><option value="chore">Chore</option></select>
               <label for="tkpriority">Priority</label><select id="tkpriority"><option value="low">Low</option><option value="normal" selected>Normal</option><option value="high">High</option><option value="critical">Critical: waits for my approval</option></select>
               <label for="tkoffice" id="tkofficelbl" hidden>Office</label><select id="tkoffice" hidden></select>
-              <label for="tksize">Size</label><select id="tksize"><option value="">Let the PM pick</option><option value="small">Small: the PM alone</option><option value="normal">Normal: one dev and QA</option><option value="big">Big: waits for my go-ahead</option></select>
+              <label for="tksize">Size</label><select id="tksize"><option value="">Let the PM pick</option><option value="small">Small: the PM alone</option><option value="normal">Normal: the PM builds, QA checks</option><option value="big">Big: waits for my go-ahead</option></select>
               <label for="tkarea">Affected area</label><input id="tkarea" placeholder="Optional, like the login page or the billing API">
             </div>
             <label class="tklabel" for="tkdesc">Description</label>
@@ -598,12 +598,13 @@ export const APP_PAGE = String.raw`<!doctype html>
     </div>
     <div class="card">
       <h2>PM mode</h2>
-      <p class="help">One PM runs each ticket and calls the team as subagents only when needed.<span class="q" tabindex="0" role="img" aria-label="Help: Needs a team on one Claude Code account with a PM, a dev and a QA. The PM sizes each ticket. Small: the PM alone. Normal: one dev and QA. Big: up to your most devs at once, and it waits for your go-ahead on the plan and estimate. At a ticket's token limit the work pauses, is kept, and waits for you. Teams with Codex or other AIs keep the full team's way." data-tip="Needs a team on one Claude Code account with a PM, a dev and a QA. The PM sizes each ticket. Small: the PM alone. Normal: one dev and QA. Big: up to your most devs at once, and it waits for your go-ahead on the plan and estimate. At a ticket's token limit the work pauses, is kept, and waits for you. Teams with Codex or other AIs keep the full team's way.">?</span></p>
+      <p class="help">One PM runs each ticket and calls the team as subagents only when needed.<span class="q" tabindex="0" role="img" aria-label="Help: Needs a team on one Claude Code account with a PM, a dev and a QA. The PM sizes each ticket. Small: the PM alone. Normal: the PM builds and QA checks. Big: up to your most devs at once, and it waits for your go-ahead on the plan and estimate. At a ticket's token limit the work pauses, is kept, and waits for you. Teams with Codex or other AIs keep the full team's way." data-tip="Needs a team on one Claude Code account with a PM, a dev and a QA. The PM sizes each ticket. Small: the PM alone. Normal: the PM builds and QA checks. Big: up to your most devs at once, and it waits for your go-ahead on the plan and estimate. At a ticket's token limit the work pauses, is kept, and waits for you. Teams with Codex or other AIs keep the full team's way.">?</span></p>
       <div class="grid">
         <label for="pmon">Run tickets in PM mode</label><input id="pmon" type="checkbox">
         <label for="pmsmall">Token limit, small tickets</label><input id="pmsmall" placeholder="500k">
         <label for="pmnormal">Token limit, normal tickets</label><input id="pmnormal" placeholder="4m">
         <label for="pmalways">Always checked by QA</label><input id="pmalways" placeholder="logins, payments, deleting data, database changes">
+        <label for="pmbuilds">The PM builds normal tickets itself</label><input id="pmbuilds" type="checkbox">
         <label for="pmdevs">Most devs at once</label><input id="pmdevs" type="number" min="1" max="4">
         <label for="pmextras">Designer and DevOps only when needed</label><input id="pmextras" type="checkbox">
         <label for="pmchat">The PM answers chat questions alone</label><input id="pmchat" type="checkbox">
@@ -1939,7 +1940,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     renderOnlyPick(r);
     var pm = r.pm || { on: false, limits: { small: 500000, normal: 4000000 }, alwaysQa: ["logins", "payments", "deleting data", "database changes"], maxDevs: 2, extrasWhenNeeded: true, chatAlone: true, retries: 1, fixRounds: 1, pmModel: "opus", workerModel: "sonnet", lightStart: true };
     $("pmon").checked = !!pm.on; $("pmsmall").value = tokWord(pm.limits.small); $("pmnormal").value = tokWord(pm.limits.normal);
-    $("pmalways").value = (pm.alwaysQa || []).join(", "); $("pmdevs").value = pm.maxDevs; $("pmextras").checked = pm.extrasWhenNeeded !== false;
+    $("pmalways").value = (pm.alwaysQa || []).join(", "); $("pmdevs").value = pm.maxDevs; $("pmbuilds").checked = pm.pmBuildsNormal !== false; $("pmextras").checked = pm.extrasWhenNeeded !== false;
     $("pmchat").checked = pm.chatAlone !== false; $("pmretries").value = pm.retries; $("pmfixes").value = pm.fixRounds;
     $("pmmodel").value = pm.pmModel || ""; $("pmworkermodel").value = pm.workerModel || ""; $("pmlight").checked = pm.lightStart !== false;
     var sv = r.saving || { on: false, runTokens: null };
@@ -2009,7 +2010,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     r.pm = {
       on: $("pmon").checked, limits: { small: pmSmall, normal: pmNormal },
       alwaysQa: $("pmalways").value.split(",").map(function (x) { return x.trim(); }).filter(Boolean),
-      maxDevs: Number($("pmdevs").value) || 2, extrasWhenNeeded: $("pmextras").checked, chatAlone: $("pmchat").checked,
+      maxDevs: Number($("pmdevs").value) || 2, pmBuildsNormal: $("pmbuilds").checked, extrasWhenNeeded: $("pmextras").checked, chatAlone: $("pmchat").checked,
       retries: Number($("pmretries").value) || 0, fixRounds: Number($("pmfixes").value) || 0,
       pmModel: $("pmmodel").value.trim() || "opus", workerModel: $("pmworkermodel").value.trim() || "sonnet", lightStart: $("pmlight").checked
     };

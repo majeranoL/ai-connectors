@@ -506,18 +506,18 @@ Each ticket then walks the same path, and its status shows on the ticket, in the
 
 ### PM mode: one PM, with subagents
 
-PM mode is a different way to work tickets, meant to use far fewer tokens. Turn it on in Settings, under **PM mode** (`pm: { on: true }` in the recipe). The PM (your team's lead planner) is then the only main agent: it reads the ticket, picks a size, and calls the devs, QA and anyone else as **Claude Code subagents**, only when the ticket needs them. Each subagent gets the model and skills set on the Team page and only the tools its job needs, and the PM hands it the file names and findings, so nobody searches the code twice.
+PM mode is a different way to work tickets, meant to use far fewer tokens. On a normal ticket the PM builds the change itself, in the session where it already read the code, so only QA starts a second session. Turn it on in Settings, under **PM mode** (`pm: { on: true }` in the recipe). The PM (your team's lead planner) is then the only main agent: it reads the ticket, picks a size, and calls the devs, QA and anyone else as **Claude Code subagents**, only when the ticket needs them. Each subagent gets the model and skills set on the Team page and only the tools its job needs, and the PM hands it the file names and findings, so nobody searches the code twice.
 
 | | Small | Normal | Big |
 |---|---|---|---|
-| Who works | the PM alone | the PM, 1 dev, 1 QA | the PM, up to 2 devs at once, 1 QA |
+| Who works | the PM alone | the PM builds, 1 QA checks | the PM, up to 2 devs at once, 1 QA |
 | Waits for your go-ahead | no | no | yes, with the plan and the PM's estimate |
 | Token limit | 500k | 4 million | the estimate you approve |
 
 The app watches the PM's session live and holds the rules, so the PM can't skip them:
 
 - **The token limit:** at the limit the session stops, the work so far stays on the ticket's branch, and the ticket waits for your go-ahead (**Waiting for your go-ahead**), which gives it as much again.
-- **QA:** normal and big tickets can't finish without QA's check, and nor can a small one that touches logins, payments, deleting data or database changes.
+- **QA:** normal and big tickets can't finish without QA's check after the last change, the PM's own included, and nor can a small one that touches logins, payments, deleting data or database changes.
 - **No extra workers:** more devs at once than allowed stops the session, and a ticket that turns out bigger than its size stops and asks you instead.
 - **Failures:** a worker that fails gets one more try, then the PM asks you. QA's problems get one round of fixes, then the PM asks you.
 - **Nothing reaches your main code** until you keep it, as with every ticket.
@@ -533,6 +533,7 @@ pm:
   on: true
   limits: { small: 500000, normal: 4000000 }
   alwaysQa: [logins, payments, deleting data, database changes]
+  pmBuildsNormal: true    # the PM builds normal tickets itself; false has one dev build them
   maxDevs: 2              # devs at once on a big ticket, each on different files
   extrasWhenNeeded: true  # designer and DevOps members only when a ticket needs them
   chatAlone: true         # the PM answers chat questions alone

@@ -261,7 +261,7 @@ export function subagentsFor(
     };
   };
   if (size !== "small") {
-    const devs = size === "big" ? crew.devs.slice(0, settings.maxDevs) : crew.devs.slice(0, 1);
+    const devs = size === "big" ? crew.devs.slice(0, settings.maxDevs) : settings.pmBuildsNormal ? [] : crew.devs.slice(0, 1);
     devs.forEach(add);
     const wanted = sizing.needs.map((n) => n.toLowerCase());
     for (const e of crew.extras) if (!settings.extrasWhenNeeded || wanted.some((w) => w.includes(e.job) || (e.job === "devops" && /ops|deploy|infra/.test(w)))) add(e);
@@ -270,10 +270,15 @@ export function subagentsFor(
   return out;
 }
 
-/** The tools the PM's own session gets: reading, calling its crew, and on a small ticket editing itself. */
-export function pmTools(size: Size | null, hasCrew: boolean): string[] {
+/** Whether the PM makes the change itself: on a small ticket, and on a normal one unless a dev builds those. */
+export function pmEdits(size: Size | null, settings: Pick<PmSettings, "pmBuildsNormal">): boolean {
+  return size === "small" || (size === "normal" && settings.pmBuildsNormal);
+}
+
+/** The tools the PM's own session gets: reading, calling its crew, and editing when it builds the ticket itself. */
+export function pmTools(size: Size | null, hasCrew: boolean, edits = size === "small"): string[] {
   const tools = [...READ];
-  if (size === "small") tools.push(...EDIT, "Bash");
+  if (edits) tools.push(...EDIT, "Bash");
   if (hasCrew) tools.push("Agent");
   return tools;
 }
@@ -301,7 +306,7 @@ export function sizingPrompt(o: {
     "",
     "Sizes:",
     `- small: you make the change alone (a few lines, one or two files). Limit ${formatTokens(s.limits.small)} tokens.`,
-    `- normal: one dev builds it and QA checks it. Limit ${formatTokens(s.limits.normal)} tokens.`,
+    `- normal: ${s.pmBuildsNormal ? "you build it yourself and QA checks it" : "one dev builds it and QA checks it"}. Limit ${formatTokens(s.limits.normal)} tokens.`,
     `- big: up to ${s.maxDevs} devs at once, each on different files, then QA. It waits for the person's approval of your plan and estimate first.`,
     o.forced ? `The person set this ticket's size to ${o.forced}: use it, and say in why if you think it's wrong.` : "Pick the smallest size that does the job well.",
     "",
@@ -351,7 +356,7 @@ export function workPrompt(o: {
     "",
     "Rules (the app checks them):",
   ];
-  if (o.size === "small") lines.push("- Make the change yourself. Keep it small.");
+  if (pmEdits(o.size, s)) lines.push("- Make the change yourself. Keep it small, and don't reread files you already read.");
   else {
     lines.push(`- Don't edit files yourself: give the build to ${devs.length > 1 ? `your devs (${devs.join(", ")}), up to ${s.maxDevs} at once and only on different files` : `your dev (${devs[0]})`} with the Agent tool.`);
     lines.push("- In each job, give the exact files and your findings, so the worker doesn't search the code again.");
@@ -375,7 +380,7 @@ export function workPrompt(o: {
 
 /** What the PM is told when it tried to finish without the QA check the ticket needs. */
 export function qaMissingPrompt(qa: string): string {
-  return `You finished without calling ${qa}, and this ticket needs QA's check. Call ${qa} now on the finished change, fix what it finds as the rules say, then answer again.`;
+  return `You finished without ${qa} checking the change since its last edit, and this ticket needs QA's check. Call ${qa} now on the finished change, fix what it finds as the rules say, then answer again.`;
 }
 
 // ---- Watching the PM's session live ----------------------------------------------------------
@@ -384,7 +389,9 @@ export function qaMissingPrompt(qa: string): string {
 export type WatchEvent =
   | { kind: "tokens"; total: number }
   | { kind: "assigned"; callId: string; subagent: string; job: string }
-  | { kind: "reported"; callId: string; subagent: string; ok: boolean; text: string; tokens: number };
+  | { kind: "reported"; callId: string; subagent: string; ok: boolean; text: string; tokens: number }
+  /** The PM changed a file itself. */
+  | { kind: "edited" };
 
 interface StreamMessage {
   type?: string;
@@ -401,6 +408,8 @@ function textOf(content: unknown): string {
   if (Array.isArray(content)) return content.map((c) => (c && typeof c === "object" && "text" in c ? String((c as { text: unknown }).text) : "")).join("\n");
   return "";
 }
+
+const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
 
 /**
  * Reads Claude Code's stream-json lines as they come: the running token total (every API call the PM and its
@@ -445,6 +454,7 @@ export class SessionWatch {
       }
       // A call the PM itself makes: subagents can't call others.
       if (!m.parent_tool_use_id) {
+        if (content.some((c) => c?.type === "tool_use" && EDIT_TOOLS.has(String(c.name)))) this.onEvent({ kind: "edited" });
         for (const c of content) {
           if (c?.type !== "tool_use" || (c.name !== "Agent" && c.name !== "Task") || !c.id) continue;
           const subagent = String(c.input?.subagent_type ?? "general-purpose");
@@ -496,8 +506,8 @@ export interface PmState {
   tokens: number;
   /** Tokens by member name. */
   workers: Record<string, number>;
-  /** Every subagent call so far. */
-  calls: Array<{ name: string; job: PmJob | "other"; task: string; ok: boolean | null; tokens: number }>;
+  /** Every subagent call so far, and the PM's own edits (job "pm") in between. */
+  calls: Array<{ name: string; job: PmJob | "pm" | "other"; task: string; ok: boolean | null; tokens: number }>;
   /** What the PM asks you while the ticket waits, or null. */
   ask: { kind: PmAskKind; text: string } | null;
   /** What you said for the PM's next step. */

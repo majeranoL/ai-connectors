@@ -24,6 +24,7 @@ The whole office from the app, on any AI you bring.
 
 ### PM mode
 - Tickets can run in PM mode: one PM sizes each ticket (small, normal or big) and calls the devs, QA, designer and DevOps as Claude Code subagents only when it needs them, each with its own model and only its job's tools. The app counts the ticket's tokens live and holds the rules: token limits per size, QA on normal and big tickets (and on logins, payments, deleting data and database changes), at most two devs at once, one more try after a failure, and a go-ahead from you on big tickets. Every rule is a setting.
+- In PM mode the PM builds normal tickets itself, in the session where it already read the code, and only QA starts a second session; QA has to check again after any change the PM makes. `pm.pmBuildsNormal: false` has one dev build them as before.
 
 - In PM mode, the skills you tick for a member on the Team page are loaded into that member's subagent by Claude Code, plugin skills included, and the Team page shows about how many tokens each skill adds.
 
