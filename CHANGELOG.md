@@ -20,6 +20,7 @@ The whole office from the app, on any AI you bring.
 - The office always seats your whole team as it is now, also when the last run was before you set the team up, and grows from five people on. A team on one AI spreads over the whole room.
 - Workers walk their hand-offs over: the planner picks a ticket up at the whiteboard and brings each coder its part, coders take their work to the reviewers, and a reviewer walks back with what to fix. The baton follows the person, also in a team on one AI.
 - The share of your Claude plan shows again with newer Claude Code versions, which report it in a new form.
+- Workers move smoothly: they speed up and slow down, turn through a curve at corners and face the way they walk. An agent that runs out of usage walks from its desk to the break room through the doorways, and walks back when the limit resets, instead of jumping there; a whole team at its limit leaves one after another.
 
 ### Steadier and safer
 - Runs ride out a dropped connection, a busy server or a CLI that falls over, with two more tries before they pause. Closing the app pauses running tasks and ends the agents' programs. A pause for usage limits says when they reset, and the app picks the task back up then. The office uses next to no CPU while it's quiet or out of sight (#19).

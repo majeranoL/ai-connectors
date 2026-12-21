@@ -1306,7 +1306,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
   }
   function hexToRgb(h) { var c = rgb(h); return c[0] + "," + c[1] + "," + c[2]; }
 
-  function newAnim() { return { holder: null, from: null, to: null, t0: -99, beats: null, lastBy: null, pulse: -99, parts: [], trips: null, walks: [], at: {}, nextBreak: null, breaks: 0, seen: null, queue: [], carry: null, talk: {} }; }
+  function newAnim() { return { holder: null, from: null, to: null, t0: -99, beats: null, lastBy: null, pulse: -99, parts: [], trips: null, walks: [], at: {}, nextBreak: null, breaks: 0, seen: null, queue: [], carry: null, talk: {}, rest: null }; }
   // A walk from a desk to the brain and back, when someone saves a lesson or a decision.
   var WALK = { speed: 1.7, stay: 1.6 };
   // to is where the walk ends, stopping r short of it: the brain, or a spot in front of the coffee corner.
@@ -1335,7 +1335,59 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     return { pts: pts, len: len };
   }
   function stayOf(w) { return w.stay != null ? w.stay : WALK.stay; }
-  function walkTime(w) { return w.visit ? w.total : w.path.len / WALK.speed * 2 + stayOf(w); }
+  function walkTime(w) { return w.legs ? w.total : legTime(w.path.len, WALK.speed) * 2 + stayOf(w); }
+  // ---------- moving smoothly ----------
+  // Everyone speeds up as they set off and slows down before they stop, over RAMP seconds, and turns
+  // through a short curve at each corner instead of on the spot.
+  var RAMP = 0.45, CORNER = 0.4;
+  // How long a leg of len takes at a top speed of v, with the speeding up and the slowing down.
+  function legTime(len, v) { return len <= 0 ? 0 : len >= v * RAMP ? len / v + RAMP : 2 * Math.sqrt(len * RAMP / v); }
+  // How far along a leg someone is el seconds after setting off, and how fast they go there (0 to 1 of the top speed).
+  function legGo(len, v, el) {
+    var T = legTime(len, v), acc = v / RAMP, r;
+    if (!T) return [Math.max(0, len), 0];
+    el = clamp(el, 0, T);
+    if (len >= v * RAMP) {
+      if (el < RAMP) return [0.5 * acc * el * el, el / RAMP];
+      if (el < T - RAMP) return [v * RAMP / 2 + v * (el - RAMP), 1];
+      r = T - el; return [len - 0.5 * acc * r * r, r / RAMP];
+    }
+    if (el < T / 2) return [0.5 * acc * el * el, el / RAMP];
+    r = T - el; return [len - 0.5 * acc * r * r, r / RAMP];
+  }
+  // A path with its corners rounded off: each corner becomes a short curve that takes at most half of either side.
+  function rounded(pts) {
+    if (!pts || pts.length < 3) return (pts || []).slice();
+    var out = [pts[0]];
+    for (var i = 1; i < pts.length - 1; i++) {
+      var a = pts[i - 1], p = pts[i], b = pts[i + 1];
+      var la = Math.sqrt(Math.pow(p[0] - a[0], 2) + Math.pow(p[1] - a[1], 2)), lb = Math.sqrt(Math.pow(b[0] - p[0], 2) + Math.pow(b[1] - p[1], 2));
+      var r = Math.min(CORNER, la / 2, lb / 2);
+      var ux = (a[0] - p[0]) / (la || 1), uz = (a[1] - p[1]) / (la || 1), vx = (b[0] - p[0]) / (lb || 1), vz = (b[1] - p[1]) / (lb || 1);
+      // Straight on, or a corner too small to curve: it stays as it is.
+      if (r < 0.05 || ux * vx + uz * vz < -0.985) { out.push(p); continue; }
+      var e = [p[0] + ux * r, p[1] + uz * r], f = [p[0] + vx * r, p[1] + vz * r];
+      for (var s = 0; s <= 4; s++) { var k = s / 4, m = 1 - k; out.push([m * m * e[0] + 2 * m * k * p[0] + k * k * f[0], m * m * e[1] + 2 * m * k * p[1] + k * k * f[1]]); }
+    }
+    out.push(pts[pts.length - 1]);
+    return out;
+  }
+  function smooth(path) { var pts = rounded(path.pts); return { pts: pts, len: lengthOf(pts) }; }
+  // The spot d along a path, and which way someone there is going: [x, z, dx, dz].
+  function along(pts, d) {
+    var dir = [0, 1];
+    for (var i = 1; i < pts.length; i++) {
+      var a = pts[i - 1], b = pts[i], seg = Math.sqrt(Math.pow(b[0] - a[0], 2) + Math.pow(b[1] - a[1], 2));
+      if (seg > 1e-6) dir = [b[0] - a[0], b[1] - a[1]];
+      if (d <= seg || i === pts.length - 1) { var k = seg > 1e-6 ? clamp(d / seg, 0, 1) : 1; return [lerp(a[0], b[0], k), lerp(a[1], b[1], k), dir[0], dir[1]]; }
+      d -= seg;
+    }
+    return [pts[0][0], pts[0][1], dir[0], dir[1]];
+  }
+  // How someone on their feet stands: where, how fast they go (0 to 1), which way they face, how far
+  // their stride has come (so feet don't slide as they slow down), and what they say there.
+  var STRIDE = 5.3;
+  function pose(x, z, go, dx, dz, walked, say) { return { x: x, z: z, go: go, dir: [dx, dz], phase: walked * STRIDE, say: say || null }; }
   // ---------- walking over to someone, to hand work on ----------
   // A way over the floor between two spots, around desks, furniture and the brain and through the doorways.
   // Every square has a price, so there is always a way: squeezing past a desk is dear, a wall far dearer.
@@ -1344,8 +1396,11 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     var nx = Math.ceil((R.x1 - R.x0) / STEP), nz = Math.ceil((R.z1 - R.z0) / STEP), price = new Float64Array(nx * nz).fill(1), i, j;
     function col(x) { return clamp(Math.floor((x - R.x0) / STEP), 0, nx - 1); }
     function row(z) { return clamp(Math.floor((z - R.z0) / STEP), 0, nz - 1); }
+    // Only the squares under the box are looked at, so a big office with many desks still plans a way at once.
     function mark(x0, z0, x1, z1, p) {
-      for (var b = 0; b < nz; b++) for (var a = 0; a < nx; a++) {
+      var a0 = Math.max(0, Math.floor((x0 - R.x0) / STEP - 0.5)), a1 = Math.min(nx - 1, Math.ceil((x1 - R.x0) / STEP - 0.5));
+      var b0 = Math.max(0, Math.floor((z0 - R.z0) / STEP - 0.5)), b1 = Math.min(nz - 1, Math.ceil((z1 - R.z0) / STEP - 0.5));
+      for (var b = b0; b <= b1; b++) for (var a = a0; a <= a1; a++) {
         var x = R.x0 + (a + 0.5) * STEP, z = R.z0 + (b + 0.5) * STEP;
         if (x > x0 && x < x1 && z > z0 && z < z1) price[b * nx + a] = Math.max(price[b * nx + a], p);
       }
@@ -1424,28 +1479,30 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     var home = [me.x, DESK.chairZ + me.dz], at = home, clock = 0;
     w.a = me.a; w.t0 = t; w.legs = [];
     function leg(to, stop) {
-      var pts = route(at, to, w.seat, seats), len = lengthOf(pts);
-      w.legs.push({ pts: pts, len: len, start: clock, reach: clock + len / VISIT.speed, stop: stop });
-      clock += len / VISIT.speed + (stop ? VISIT.stay : 0); at = to;
+      var pts = rounded(route(at, to, w.seat, seats)), len = lengthOf(pts), T = legTime(len, VISIT.speed);
+      w.legs.push({ pts: pts, len: len, start: clock, reach: clock + T, stop: stop, speed: VISIT.speed });
+      clock += T + (stop ? VISIT.stay : 0); at = to;
     }
     stops.forEach(function (s) { leg(w.board ? [1.4, R.z0 + 0.65] : talkSpot(seats[s.seat]), s); });
     leg(home, null);
     w.total = clock;
     return true;
   }
-  // Where a visitor is: [x, z, moving, which way it faces, what it says].
-  function visitAt(w, t) {
-    var el = clamp(t - w.t0, 0, w.total), L = w.legs[0];
-    w.legs.forEach(function (l) { if (el >= l.start) L = l; });
-    if (el >= L.reach) { var p = L.pts[L.pts.length - 1]; return [p[0], p[1], false, -1, L.stop ? L.stop.say : null]; }
-    var go = (el - L.start) * VISIT.speed;
-    for (var i = 1; i < L.pts.length; i++) {
-      var a = L.pts[i - 1], b = L.pts[i], seg = lengthOf([a, b]);
-      if (go <= seg || i === L.pts.length - 1) { var k = seg ? clamp(go / seg, 0, 1) : 1; return [lerp(a[0], b[0], k), lerp(a[1], b[1], k), true, b[1] < a[1] - 0.01 ? -1 : 1, null]; }
-      go -= seg;
+  // Where someone on a walk of legs is (a hand-off visit, or a walk to the break room and back), as a pose.
+  // Before the first leg starts they stand where they set off from; at a stop they face the desk they talk to.
+  function legsAt(w, t) {
+    var el = clamp(t - w.t0, 0, w.total), L = w.legs[0], done = 0, i;
+    for (i = 0; i < w.legs.length; i++) if (el >= w.legs[i].start) { L = w.legs[i]; done = 0; for (var j = 0; j < i; j++) done += w.legs[j].len; }
+    var v = L.speed || VISIT.speed;
+    if (el < L.start) { var s0 = along(L.pts, 0); return pose(s0[0], s0[1], 0, s0[2], s0[3], 0, null); }
+    if (el >= L.reach) {
+      var e = along(L.pts, L.len);
+      return L.stop ? pose(e[0], e[1], 0, 0, -1, done + L.len, L.stop.say) : pose(e[0], e[1], 0, e[2], e[3], done + L.len, null);
     }
-    return [L.pts[0][0], L.pts[0][1], false, 1, null];
+    var g = legGo(L.len, v, el - L.start), p = along(L.pts, g[0]);
+    return pose(p[0], p[1], g[1], p[2], p[3], done + g[0], null);
   }
+  function visitAt(w, t) { return legsAt(w, t); }
   // Starts the visits that are new since the last look. What happened before you looked isn't played again,
   // unless it only just did (fresh). When many steps arrive at once, as when you drag the replay, only the last one's do.
   function syncVisits(an, model, t, motion) {
@@ -1476,43 +1533,60 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       return false;
     });
   }
-  // Where a walker is at time t: [x, z, moving, k along the whole trip].
+  // Where a walker is at time t, as a pose: out along its path, a stay at the end, and back the same way.
   function walkAt(w, t) {
-    if (w.visit) return visitAt(w, t);
-    var go = w.path.len / WALK.speed, el = t - w.t0, dist, stay = stayOf(w);
-    if (el < go) dist = el * WALK.speed;
-    else if (el < go + stay) dist = w.path.len;
-    else dist = Math.max(0, w.path.len - (el - go - stay) * WALK.speed);
-    var pts = w.path.pts, acc = 0;
-    for (var i = 1; i < pts.length; i++) {
-      var seg = Math.sqrt(Math.pow(pts[i][0] - pts[i - 1][0], 2) + Math.pow(pts[i][1] - pts[i - 1][1], 2));
-      if (acc + seg >= dist || i === pts.length - 1) {
-        var k = seg ? clamp((dist - acc) / seg, 0, 1) : 1;
-        return [lerp(pts[i - 1][0], pts[i][0], k), lerp(pts[i - 1][1], pts[i][1], k), el < go || el >= go + stay];
-      }
-      acc += seg;
-    }
-    return [pts[0][0], pts[0][1], false];
+    if (w.legs) return legsAt(w, t);
+    var len = w.path.len, pts = w.path.pts, go = legTime(len, WALK.speed), el = t - w.t0, stay = stayOf(w), g, p;
+    if (el < go) { g = legGo(len, WALK.speed, el); p = along(pts, g[0]); return pose(p[0], p[1], g[1], p[2], p[3], g[0], null); }
+    if (el < go + stay) { p = along(pts, len); return pose(p[0], p[1], 0, p[2], p[3], len, null); }
+    g = legGo(len, WALK.speed, el - go - stay); p = along(pts, len - g[0]);
+    return pose(p[0], p[1], g[1], -p[2], -p[3], len + g[0], null);
+  }
+  // ---------- walking to the break room at a usage limit, and back when it resets ----------
+  // An agent that runs out of usage gets up and walks from its desk, through the doorways, to its place in
+  // the break room; when the limit resets it walks back and sits down again. A whole team at its limit
+  // leaves one after another. What happened before you looked is shown as it is now, with nobody walking.
+  var REST = { speed: 1.5, back: 2.0, gap: 0.4, most: 10 };
+  function syncRest(an, model, t, motion) {
+    var seats = layout(model.agents || {}), was = an.rest, now = {}, n = 0;
+    Object.keys(seats).forEach(function (id) { var b = seats[id].away; now[id] = b ? [b.x, b.z] : null; });
+    an.rest = now;
+    if (!was || motion === false) return;
+    function same(p, q) { return !p ? !q : !!q && Math.abs(p[0] - q[0]) < 0.01 && Math.abs(p[1] - q[1]) < 0.01; }
+    Object.keys(now).forEach(function (id) {
+      if (!was.hasOwnProperty(id) || same(was[id], now[id])) return;
+      var seat = seats[id], home = [seat.x, DESK.chairZ + seat.dz], to = now[id] || home, from = was[id] || home;
+      // Someone already on their feet sets off from where they are.
+      var cur = an.walks.filter(function (w) { return w.seat === id; })[0];
+      if (cur) { var p = walkAt(cur, t); from = [p.x, p.z]; if (an.carry === cur) an.carry = null; }
+      an.walks = an.walks.filter(function (w) { return w.seat !== id; });
+      an.queue = an.queue.filter(function (w) { return w.seat !== id; });
+      var v = now[id] ? REST.speed : REST.back, pts = rounded(route(from, to, id, seats)), len = lengthOf(pts);
+      var wait = Math.min(n++, REST.most) * REST.gap, T = legTime(len, v);
+      an.walks.push({ seat: id, a: seat.a, rest: now[id] ? "to" : "back", t0: t, sent: true, total: wait + T,
+        legs: [{ pts: pts, len: len, start: wait, reach: wait + T, stop: null, speed: v }] });
+    });
   }
   function syncAnim(an, model, t, motion) {
     var trips = model.trips || 0;
     // Another run: start from where it stands, with no walks or hand-offs left over from the last one.
-    if (model.run !== an.run) { an.run = model.run; an.trips = null; an.beats = null; an.walks = []; an.parts = []; an.holder = model.holder; an.from = null; an.seen = null; an.queue = []; an.carry = null; }
+    if (model.run !== an.run) { an.run = model.run; an.trips = null; an.beats = null; an.walks = []; an.parts = []; an.holder = model.holder; an.from = null; an.seen = null; an.queue = []; an.carry = null; an.rest = null; }
     an.walks = an.walks.filter(function (w) { return t - w.t0 < walkTime(w) && t >= w.t0; });
+    syncRest(an, model, t, motion);
     syncVisits(an, model, t, motion);
     if (an.trips == null) an.trips = trips;
     else if (trips > an.trips) {
       an.trips = trips;
       var seat = model.tripBy && layout(model.agents)[model.tripBy];
       if (seat && motion !== false && !an.walks.some(function (w) { return w.seat === model.tripBy; })) {
-        an.walks.push({ seat: model.tripBy, a: seat.a, t0: t, path: walkPath(seat), sent: false });
+        an.walks.push({ seat: model.tripBy, a: seat.a, t0: t, path: smooth(walkPath(seat)), sent: false });
       } else if (seat) {
         an.parts.push({ a: seat.a, seat: model.tripBy, pos: seat, t0: t });
         an.pulse = t + 1.2;
       }
     } else if (trips < an.trips) { an.trips = trips; an.walks = []; }
     an.walks.forEach(function (w) {
-      if (!w.sent && t - w.t0 >= w.path.len / WALK.speed) { w.sent = true; an.pulse = t + 0.15; }
+      if (!w.sent && t - w.t0 >= legTime(w.path.len, WALK.speed)) { w.sent = true; an.pulse = t + 0.15; }
     });
     an.walks = an.walks.filter(function (w) { return t - w.t0 < walkTime(w) && t >= w.t0; });
     takeBreaks(an, model, t, motion);
@@ -1556,7 +1630,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     spots = spots.filter(function (it) { var pr = roomAt(it.x, it.z); return (pr ? pr.id : null) === (seats[id].room || null); });
     if (!spots.length) return;
     var it = spots[(an.breaks * 3) % spots.length], v = KINDS[it.k].visit, p = at(it, v[0], v[1]);
-    an.walks.push({ seat: id, a: seats[id].a, t0: t, path: walkPath(seats[id], { x: p[0], z: p[1], r: 0 }), sent: true, brk: true, stay: BREAK.stay, to: it.k });
+    an.walks.push({ seat: id, a: seats[id].a, t0: t, path: smooth(walkPath(seats[id], { x: p[0], z: p[1], r: 0 })), sent: true, brk: true, stay: BREAK.stay, to: it.k });
   }
   function batonPos(an, t, motion) {
     if (!an.holder || !(layoutMemo.seats ? layoutMemo.seats[an.holder] : MAIN[an.holder])) return null;
@@ -1564,7 +1638,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     if (w && an.queue.indexOf(w) >= 0 && layoutMemo.seats && layoutMemo.seats[an.from]) { var ps = deskSpot(an.from); return [ps[0], ps[1] + bob, ps[2]]; }
     if (w && an.walks.indexOf(w) >= 0) {
       var leg = w.legs.filter(function (l) { return l.stop && l.stop.seat === an.to; })[0], since = leg ? t - w.t0 - leg.reach : 9;
-      if (since < 0) { var v = visitAt(w, t); return [v[0] + 0.36, 1.05 + bob, v[1] + 0.1]; }
+      if (since < 0) { var v = visitAt(w, t); return [v.x + 0.36, 1.05 + bob, v.z + 0.1]; }
       if (since < 0.8) { var sp = leg.pts[leg.pts.length - 1], g = since / 0.8; g = g * g * (3 - 2 * g); return [lerp(sp[0] + 0.36, p1[0], g), lerp(1.05, p1[1], g) + Math.sin(Math.PI * g) * 0.4, lerp(sp[1] + 0.1, p1[2], g)]; }
     } else if (!w && an.to && an.from && (!layoutMemo.seats || layoutMemo.seats[an.from]) && t - an.t0 < 1.4 && t >= an.t0) {
       var k = (t - an.t0) / 1.4; k = k * k * (3 - 2 * k);
@@ -1574,20 +1648,29 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     return [p1[0], p1[1] + bob, p1[2]];
   }
 
-  // Someone on their feet, walking to the brain and back.
-  function walker(out, a, x, z, t, moving, toward) {
-    var c = AG[a], sw = moving ? Math.sin(t * 9) * 0.12 : 0, bob = moving ? Math.abs(Math.sin(t * 9)) * 0.03 : 0;
-    box(out, x - 0.19, 0, z - 0.07 + sw, x - 0.04, 0.72, z + 0.08 + sw, c.pants);
-    box(out, x + 0.04, 0, z - 0.07 - sw, x + 0.19, 0.72, z + 0.08 - sw, c.pants);
-    box(out, x - 0.25, 0.72 + bob, z - 0.13, x + 0.25, 1.28 + bob, z + 0.13, c.shirt);
-    box(out, x - 0.36, 0.8 + bob, z - 0.06 - sw, x - 0.25, 1.24 + bob, z + 0.06 - sw, c.shirt);
-    box(out, x + 0.25, 0.8 + bob, z - 0.06 + sw, x + 0.36, 1.24 + bob, z + 0.06 + sw, c.shirt);
+  // Someone on their feet. go is how fast they walk now (0 to 1), dir which way they face ([dx, dz], or
+  // +1 and -1 for the front and the back), phase how far their stride has come. Legs and arms swing
+  // along the way they go, and less as they slow down, so they settle as they stop.
+  function walker(out, a, x, z, t, go, dir, phase) {
+    var c = AG[a], g = go === true ? 1 : clamp(+go || 0, 0, 1), d = typeof dir === "number" ? [0, dir] : dir || [0, 1];
+    var alongX = Math.abs(d[0]) > Math.abs(d[1]), s = (alongX ? d[0] : d[1]) < 0 ? -1 : 1, ph = phase == null ? t * 9 : phase;
+    var amp = Math.min(1, g * 1.6), sw = Math.sin(ph) * 0.12 * amp, bob = Math.abs(Math.sin(ph)) * 0.03 * amp;
+    // A box given along the way it faces (f) and across it (w).
+    function B(f0, y0, w0, f1, y1, w1, col, o) {
+      var a0 = Math.min(f0 * s, f1 * s), a1 = Math.max(f0 * s, f1 * s);
+      if (alongX) box(out, x + a0, y0, z + w0, x + a1, y1, z + w1, col, o);
+      else box(out, x + w0, y0, z + a0, x + w1, y1, z + a1, col, o);
+    }
+    B(-0.07 + sw, 0, -0.19, 0.08 + sw, 0.72, -0.04, c.pants);
+    B(-0.07 - sw, 0, 0.04, 0.08 - sw, 0.72, 0.19, c.pants);
+    B(-0.13, 0.72 + bob, -0.25, 0.13, 1.28 + bob, 0.25, c.shirt);
+    B(-0.06 - sw, 0.8 + bob, -0.36, 0.06 - sw, 1.24 + bob, -0.25, c.shirt);
+    B(-0.06 + sw, 0.8 + bob, 0.25, 0.06 + sw, 1.24 + bob, 0.36, c.shirt);
     var hy = 1.3 + bob;
-    box(out, x - 0.2, hy, z - 0.19, x + 0.2, hy + 0.36, z + 0.19, c.skin);
-    box(out, x - 0.22, hy + 0.34, z - 0.21, x + 0.22, hy + 0.47, z + 0.21, c.hair, { bias: 0.04 });
-    var ez = toward >= 0 ? z + 0.19 : z - 0.2, ed = toward >= 0 ? 0.015 : -0.015;
-    box(out, x - 0.11, hy + 0.17, Math.min(ez, ez + ed), x - 0.05, hy + 0.24, Math.max(ez, ez + ed), "#1b1d26");
-    box(out, x + 0.05, hy + 0.17, Math.min(ez, ez + ed), x + 0.11, hy + 0.24, Math.max(ez, ez + ed), "#1b1d26");
+    B(-0.19, hy, -0.2, 0.19, hy + 0.36, 0.2, c.skin);
+    B(-0.21, hy + 0.34, -0.22, 0.21, hy + 0.47, 0.22, c.hair, { bias: 0.04 });
+    B(0.195, hy + 0.17, -0.11, 0.21, hy + 0.24, -0.05, "#1b1d26");
+    B(0.195, hy + 0.17, 0.05, 0.21, hy + 0.24, 0.11, "#1b1d26");
   }
   // A desk that waits on you: an amber ring on the floor and a marker over the chair.
   function beacon(list, ctx, cam, seat, t, motion) {
@@ -1754,17 +1837,17 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     var list = S.items.slice(), away = {};
     an.at = {}; an.talk = {};
     an.walks.forEach(function (w) {
-      var p = walkAt(w, t), back = w.visit ? p[3] < 0 : t - w.t0 > w.path.len / WALK.speed + stayOf(w);
-      if (w.visit && p[4]) an.talk[w.seat] = p[4];
+      var p = walkAt(w, t);
+      if (w.visit && p.say) an.talk[w.seat] = p.say;
       away[w.seat] = true;
-      an.at[w.seat] = [p[0], 2.0, p[1]];
-      ellipse(ctx, cam, p[0], 0.006, p[1], 0.32, 0.32, "rgba(18,8,24,0.22)");
-      walker(list, w.a, p[0], p[1], t, p[2], back ? -1 : 1);
+      an.at[w.seat] = [p.x, 2.0, p.z];
+      ellipse(ctx, cam, p.x, 0.006, p.z, 0.32, 0.32, "rgba(18,8,24,0.22)");
+      walker(list, w.a, p.x, p.z, t, motion ? p.go : 0, p.dir, p.phase);
     });
     far.forEach(function (k) { list = list.concat(S.mounts[k]); });
     function person(id, a, st, seat) {
       desk(list, seat.x, seat.dz, seat.hw, lookOf(seat.room).desk); chair(list, seat.x, seat.dz);
-      if (seat.away) {
+      if (seat.away && !away[id]) {
         // Waiting out a usage limit in the break room: on the sofa or a beanbag, or on its feet at the arcade or the snacks.
         var b = seat.away;
         ellipse(ctx, cam, b.x, 0.006, b.z, 0.32, 0.32, "rgba(18,8,24,0.22)");
@@ -2365,6 +2448,6 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     floors: Object.keys(FLOORS).map(function (k) { return { id: k, name: FLOORS[k] }; }),
     desks: Object.keys(DESK_LOOKS).map(function (k) { return { id: k, name: DESK_LOOKS[k].name }; })
   };
-  root.OfficeScene = { draw: draw, mount: mount, setDesign: setDesign, cleanDesign: cleanDesign, followOffices: followOffices, kinds: KIND_LIST, themes: THEME_LIST, rooms: ROOM_LIST, room: function () { return room; }, extraSpots: extraSpots, makeCam: makeCam, project: proj, newAnim: newAnim, layout: layout, pickSeat: pickSeat, walkPath: walkPath, batonPos: batonPos, DEF: DEF, ANCHORS: ANCHORS, plan: plan, breakText: breakText, limitOf: limitOf, placed: placedItems, breakSpots: breakSpots, maxRooms: MAX_ROOMS, games: GAME_LIST, looks: LOOKS, sides: SIDES, sizes: { min: MIN_SIZE, max: MAX_SIZE }, freeSpot: freeSpot, roomSpots: roomSpots };
+  root.OfficeScene = { draw: draw, mount: mount, setDesign: setDesign, cleanDesign: cleanDesign, followOffices: followOffices, kinds: KIND_LIST, themes: THEME_LIST, rooms: ROOM_LIST, room: function () { return room; }, extraSpots: extraSpots, makeCam: makeCam, project: proj, newAnim: newAnim, layout: layout, pickSeat: pickSeat, walkPath: walkPath, batonPos: batonPos, walkAt: walkAt, rounded: rounded, legTime: legTime, legGo: legGo, DEF: DEF, ANCHORS: ANCHORS, plan: plan, breakText: breakText, limitOf: limitOf, placed: placedItems, breakSpots: breakSpots, maxRooms: MAX_ROOMS, games: GAME_LIST, looks: LOOKS, sides: SIDES, sizes: { min: MIN_SIZE, max: MAX_SIZE }, freeSpot: freeSpot, roomSpots: roomSpots };
 })(typeof window !== "undefined" ? window : globalThis);
 `;

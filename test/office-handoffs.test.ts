@@ -170,3 +170,121 @@ describe("walking a hand-off over", () => {
     expect(o.an.walks).toHaveLength(1);
   });
 });
+
+describe("moving smoothly", () => {
+  it("speeds up as it sets off and slows down before it stops", () => {
+    const s = load();
+    const len = 6, v = 2, T = s.legTime(len, v);
+    expect(T).toBeGreaterThan(len / v);
+    let last = 0;
+    for (let el = 0; el <= T; el += 0.02) {
+      const [d] = s.legGo(len, v, el);
+      expect(d).toBeGreaterThanOrEqual(last - 1e-9);
+      last = d;
+    }
+    expect(s.legGo(len, v, T)[0]).toBeCloseTo(len);
+    expect(s.legGo(len, v, 0.05)[1]).toBeLessThan(0.2);
+    expect(s.legGo(len, v, T / 2)[1]).toBe(1);
+    expect(s.legGo(len, v, T - 0.05)[1]).toBeLessThan(0.2);
+    // A short step never reaches full speed, and still ends where it should.
+    expect(s.legGo(0.3, v, s.legTime(0.3, v))[0]).toBeCloseTo(0.3);
+  });
+
+  it("turns through a curve at a corner, not on the spot", () => {
+    const s = load();
+    const pts: number[][] = s.rounded([[0, 0], [4, 0], [4, 4]]);
+    expect(pts[0]).toEqual([0, 0]);
+    expect(pts[pts.length - 1]).toEqual([4, 4]);
+    expect(pts.some((p) => p[0] === 4 && p[1] === 0)).toBe(false);
+    for (let i = 2; i < pts.length; i++) {
+      const a = Math.atan2(pts[i - 1]![1]! - pts[i - 2]![1]!, pts[i - 1]![0]! - pts[i - 2]![0]!);
+      const b = Math.atan2(pts[i]![1]! - pts[i - 1]![1]!, pts[i]![0]! - pts[i - 1]![0]!);
+      if (Math.hypot(pts[i]![0]! - pts[i - 1]![0]!, pts[i]![1]! - pts[i - 1]![1]!) > 1e-6 && Math.hypot(pts[i - 1]![0]! - pts[i - 2]![0]!, pts[i - 1]![1]! - pts[i - 2]![1]!) > 1e-6) expect(Math.abs(b - a)).toBeLessThan(0.5);
+    }
+  });
+
+  it("walks a hand-off over without jumps, slow at the start and quick in the middle", () => {
+    const o = office();
+    o.draw(0);
+    const at: number[][] = [];
+    for (let t = 1; t < 40; t += 0.05) {
+      o.draw(t, { visits: [visit("a", "claude", ["claude#5"])] });
+      if (o.an.at.claude) at.push(o.an.at.claude);
+    }
+    const steps = at.slice(1).map((p, i) => Math.hypot(p[0]! - at[i]![0]!, p[2]! - at[i]![2]!));
+    expect(Math.max(...steps)).toBeLessThan(2.3 * 0.05 * 1.05);
+    const moving = steps.findIndex((d) => d > 1e-4);
+    expect(steps[moving]!).toBeLessThan(steps[moving + 20]!);
+  });
+});
+
+describe("walking to the break room at a usage limit", () => {
+  const design = { rooms: [{ name: "Dev", side: "right", agents: ["M2"] }, { name: "Lounge", kind: "break" }] };
+  const tired = (ids: string[], base = team()) => Object.fromEntries(Object.entries(base).map(([id, st]) => [id, ids.includes(id) ? { ...st, state: "out", limit: { until: null, label: "5-hour limit" } } : st]));
+
+  it("walks from its desk to the break room, and back to its desk when the limit resets", () => {
+    const o = office(design), calm = team(), out = tired(["claude#2"]);
+    o.draw(0, { agents: calm });
+    o.draw(1, { agents: out });
+    const w = o.an.walks.find((x: Json) => x.seat === "claude#2");
+    expect(w?.rest).toBe("to");
+    const seat = o.scene.layout(out)["claude#2"], home = o.scene.layout(calm)["claude#2"];
+    // From the Dev room into the break room next to it, through the doorway in the divider between them.
+    const room = o.scene.plan().rooms[1], door = o.scene.plan().main, mid = door.z0 + (door.z1 - door.z0) * 0.5;
+    let last: number[] | null = null, first: number[] | null = null, crossed = 0, t = 1;
+    for (; t < 60 && o.an.walks.length; t += 0.05) {
+      o.draw(t, { agents: out });
+      const p = o.an.at["claude#2"];
+      if (!p) continue;
+      if (!last) { first = p; expect(Math.abs(p[0] - home.x)).toBeLessThan(0.05); last = p; continue; }
+      expect(Math.hypot(p[0] - last[0]!, p[2] - last[2]!)).toBeLessThan(0.2);
+      if ((last[0]! - room.x0) * (p[0] - room.x0) < 0) { crossed++; expect(p[2]).toBeGreaterThan(mid); expect(p[2]).toBeLessThan(mid + 1.6); }
+      last = p;
+    }
+    expect(crossed).toBe(1);
+    expect(Math.hypot(last![0]! - seat.away.x, last![2]! - seat.away.z)).toBeLessThan(0.05);
+    // Back at work once the limit resets.
+    o.draw(t, { agents: calm });
+    expect(o.an.walks.find((x: Json) => x.seat === "claude#2")?.rest).toBe("back");
+    for (t += 0.05; t < 120 && o.an.walks.length; t += 0.05) { o.draw(t, { agents: calm }); if (o.an.at["claude#2"]) last = o.an.at["claude#2"]; }
+    expect(o.an.walks).toHaveLength(0);
+    // It sits down where it got up.
+    expect(Math.hypot(last![0]! - first![0]!, last![2]! - first![2]!)).toBeLessThan(0.05);
+    o.scene.setDesign({});
+  });
+
+  it("doesn't walk anyone who was already on a break when you looked, or with reduced motion", () => {
+    const o = office(design), out = tired(["claude#2"]);
+    o.draw(0, { agents: out });
+    o.draw(1, { agents: out });
+    expect(o.an.walks).toHaveLength(0);
+    const still = office(design);
+    still.draw(0, { agents: team() }, false);
+    still.draw(1, { agents: out }, false);
+    expect(still.an.walks).toHaveLength(0);
+    o.scene.setDesign({});
+  });
+
+  it("has a whole team at its limit leave one after another", () => {
+    const o = office(design), out = tired(["claude", "claude#3", "claude#4"]);
+    o.draw(0, { agents: team() });
+    o.draw(1, { agents: out });
+    const starts = o.an.walks.filter((x: Json) => x.rest === "to").map((x: Json) => x.legs[0].start).sort();
+    expect(starts).toEqual([0, 0.4, 0.8]);
+    o.scene.setDesign({});
+  });
+
+  it("stops a walk it was on and goes from where it stands", () => {
+    const o = office(design);
+    o.draw(0, { agents: team() });
+    o.draw(1, { agents: team(), visits: [visit("a", "claude", ["claude#5"])] });
+    o.draw(3, { agents: team(), visits: [visit("a", "claude", ["claude#5"])] });
+    const here = o.an.at.claude;
+    o.draw(3.05, { agents: tired(["claude"]), visits: [visit("a", "claude", ["claude#5"])] });
+    const w = o.an.walks.filter((x: Json) => x.seat === "claude");
+    expect(w).toHaveLength(1);
+    expect(w[0].rest).toBe("to");
+    expect(Math.hypot(w[0].legs[0].pts[0][0] - here[0], w[0].legs[0].pts[0][1] - here[2])).toBeLessThan(0.15);
+    o.scene.setDesign({});
+  });
+});
