@@ -206,6 +206,12 @@ function oneLine(s: string, max = 200): string {
   return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 }
 
+/** Two lines every PM-mode session gets, to save tokens: short replies (caveman's idea) and the smallest change (Ponytail's). */
+export const LEAN_LINES = [
+  "Keep every reply and report short: plain words, no preamble, no recap.",
+  "Make the smallest change that meets the acceptance criteria: no extra options, layers or code nobody asked for.",
+];
+
 /** What one crew member's subagent knows about its job. Short: it is loaded every time the subagent starts. */
 function memberPrompt(m: CrewMember, about: string | null, skills: string[], testCommand: string | null): string {
   const lines = [
@@ -223,6 +229,7 @@ function memberPrompt(m: CrewMember, about: string | null, skills: string[], tes
     if (testCommand) lines.push(`You may run the tests with \`${testCommand}\`.`);
     lines.push("End with the files you changed and anything the PM should know, in a few lines.");
   }
+  lines.push(...LEAN_LINES);
   if (about) lines.push(`What you do, in the team's words: ${oneLine(about, 600)}`);
   if (skills.length) lines.push(`Your skills: ${skills.join(", ")}.`);
   return lines.join("\n");
@@ -349,6 +356,7 @@ export function workPrompt(o: {
     "- If the ticket turns out bigger than its size, don't add workers: stop with outcome bigger and say why.",
     `- This ticket's token limit is ${formatTokens(o.limit)}, every worker included. Work lean: don't reread what you already know.`,
     "- Put anything the team should remember next time in lessons.",
+    ...LEAN_LINES.map((l) => `- ${l}`),
   );
   if (o.testCommand) lines.push(`- The project's tests: \`${o.testCommand}\`.`);
   lines.push("", "Your plan:", o.sizing.plan, "", `Files: ${o.sizing.files.join(", ") || "(none named)"}`);
