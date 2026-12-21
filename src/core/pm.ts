@@ -122,8 +122,9 @@ export function crewOf(recipe: Recipe): Crew | null {
 
 /**
  * Why this ticket can't run in PM mode, or null when it can. PM mode needs a team with a PM, at least one dev
- * and a QA, all on one Claude Code account (Claude's own, or one provider through Claude Code): subagents run
- * inside the PM's session, so they share its sign-in. Other teams keep the full team's way.
+ * and a QA. The PM, devs, designer and DevOps share one Claude Code account (Claude's own, or one provider through
+ * Claude Code): they run as subagents inside the PM's session, so they share its sign-in. QA may be on any AI:
+ * then the app has it check the finished change in a step of its own. Other teams keep the full team's way.
  */
 export function pmProblem(recipe: Recipe): string | null {
   const crew = crewOf(recipe);
@@ -131,11 +132,17 @@ export function pmProblem(recipe: Recipe): string | null {
   if (!crew.devs.length) return `PM mode needs a developer besides ${crew.pm.name}: give someone the code role`;
   if (!crew.qa) return `PM mode needs a QA besides ${crew.pm.name}: give someone the review role`;
   if (agentInfo(crew.pm.agent).type !== "claude") return `PM mode runs on Claude Code for now, and ${crew.pm.name} runs on ${agentInfo(crew.pm.agent).label}`;
-  const apart = [...crew.devs, crew.qa, ...crew.extras].filter((m) => m.desk.agent !== crew.pm.agent);
+  // QA may be on any AI: the app hands it the finished change in its own step.
+  const apart = [...crew.devs, ...crew.extras].filter((m) => m.desk.agent !== crew.pm.agent);
   if (apart.length) {
     return `in PM mode everyone works inside ${crew.pm.name}'s Claude Code session, so they all need the same AI as ${crew.pm.name} (${agentInfo(crew.pm.agent).label}); ${apart.map((m) => m.desk.name).join(", ")} ${apart.length === 1 ? "uses" : "use"} another`;
   }
   return null;
+}
+
+/** True when QA is on another AI than the PM, so it checks the finished change in its own step, not as a subagent. */
+export function outsideQa(crew: Crew): boolean {
+  return !!crew.qa && crew.qa.desk.agent !== crew.pm.agent;
 }
 
 /** The ticket is in PM mode when PM mode is on and the team fits it. */
@@ -290,7 +297,7 @@ export function subagentsFor(
     const wanted = sizing.needs.map((n) => n.toLowerCase());
     for (const e of crew.extras) if (!settings.extrasWhenNeeded || wanted.some((w) => w.includes(e.job) || (e.job === "devops" && /ops|deploy|infra/.test(w)))) add(e);
   }
-  if (crew.qa && needsQa(size, sizing, settings)) add(crew.qa);
+  if (crew.qa && !outsideQa(crew) && needsQa(size, sizing, settings)) add(crew.qa);
   return out;
 }
 
@@ -371,6 +378,8 @@ export function workPrompt(o: {
   note: string | null;
   /** How QA checks the change; leave out for the old way (QA runs the tests itself). */
   check?: QaCheck;
+  /** QA on another AI, who checks the finished change in its own step after the PM finishes. */
+  outsideQa?: { name: string; tool: string } | null;
 }): string {
   const s = o.settings;
   const ids = Object.keys(o.agents);
@@ -390,6 +399,7 @@ export function workPrompt(o: {
   if (extras.length) lines.push(`- ${extras.join(" and ")} ${extras.length === 1 ? "is" : "are"} here because this ticket needs ${extras.length === 1 ? "that job" : "those jobs"}; call them only for that part.`);
   const check = o.check ?? NO_QA_CHECK;
   if (o.qaRequired && qa) lines.push(`- When the change is built, call ${qa} to check it with fresh eyes. You can't finish without QA's check.`);
+  if (o.outsideQa) lines.push(`- When the change is built, finish with outcome done. The app then has ${o.outsideQa.name} check it on ${o.outsideQa.tool}, a different AI, and sends you what they find.`);
   if (qa && check.diffOnly) lines.push(`- When you call ${qa}, give it the acceptance criteria and a few lines on what changed; QA reads the diff itself, so don't paste code.`);
   lines.push(
     `- If QA finds a problem, ${pmEdits(o.size, s) ? "fix it yourself in" : "give the dev"} ${s.fixRounds === 1 ? "one round" : `${s.fixRounds} rounds`} of fixes${s.fixRounds ? "" : " (none: stop)"}, then call QA again. If it still fails, stop with outcome stuck and say what's wrong.`,
@@ -527,8 +537,8 @@ export function memberOf(crew: Crew, subagent: string): CrewMember | null {
 export type PmAskKind = "plan" | "limit" | "bigger" | "stuck";
 
 export interface PmState {
-  /** size: the PM reads and plans. work: the PM and its crew build and check. check: the app runs the tests. */
-  stage: "size" | "work" | "check";
+  /** size: the PM reads and plans. work: the PM and its crew build and check. check: the app runs the tests. qa: QA on another AI checks the change. */
+  stage: "size" | "work" | "check" | "qa";
   size: Size | null;
   /** Who picked the size: the PM, or you on the ticket. */
   sizeBy: "pm" | "you" | null;
@@ -553,6 +563,8 @@ export interface PmState {
   qaNudged: boolean;
   /** The app's test run failed this many times. */
   testFails: number;
+  /** QA on another AI found problems this many times. Left out by tickets saved before QA could be on another AI. */
+  qaRounds?: number;
   /** You answered the PM's questions, or let it go on without answers. */
   questionsDone: boolean;
   /** You approved a big ticket's plan and estimate. */
@@ -579,6 +591,7 @@ export function newPmState(forced: Size | null): PmState {
     tries: 0,
     qaNudged: false,
     testFails: 0,
+    qaRounds: 0,
     questionsDone: false,
     planOk: false,
     nextPrompt: null,

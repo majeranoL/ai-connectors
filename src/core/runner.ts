@@ -2,9 +2,10 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join, join as join_ } from "node:path";
 import type { Adapters, AgentAdapter, StepOutcome } from "../adapters/types.js";
 import { capabilitiesOf, looksTransient } from "../adapters/types.js";
-import { applyReview, applyWork, blockingFindings, emptyBaton, type StepInfo } from "./baton.js";
+import { applyReview, applyWork, blockingFindings, emptyBaton, renderFinding, type StepInfo } from "./baton.js";
 import { agentFilesCurrent, syncAgentFiles } from "./agentfiles.js";
 import { Brain } from "./brain.js";
+import { toolName } from "./agents.js";
 import { inTurn } from "./files.js";
 import {
   applyPatch,
@@ -29,6 +30,7 @@ import {
   memberOf,
   newPmState,
   needsQa,
+  outsideQa,
   PM_REPORT_SCHEMA,
   pmEdits,
   pmModel,
@@ -357,8 +359,10 @@ export class Runner {
       pm.tries = 0;
       pm.qaNudged = false;
       pm.testFails = 0;
+      pm.qaRounds = 0;
       pm.note = "The person asked you to try again.";
-      if (pm.stage === "check") pm.stage = "work";
+      // After QA on another AI found problems, the team fixes them; after QA couldn't check, QA tries again.
+      if (pm.stage === "check" || (pm.stage === "qa" && pm.nextPrompt)) pm.stage = "work";
     }
     if (note) pm.note = note;
   }
@@ -380,8 +384,15 @@ export class Runner {
         if (!(await this.pmDecide(state, pm, crew))) break;
       } else if (pm.stage === "work") {
         if (!(await this.pmWork(state, pm, crew, brain))) break;
-      } else {
+      } else if (pm.stage === "check") {
         const checked = await this.pmCheck(state, pm);
+        if (checked === "stop") break;
+        if (checked === "done") {
+          if (this.pmOutsideQa(state, pm, crew)) pm.stage = "qa";
+          else await this.finish(state, "done", null);
+        }
+      } else {
+        const checked = await this.pmQaStep(state, pm, crew, brain);
         if (checked === "stop") break;
         if (checked === "done") await this.finish(state, "done", null);
       }
@@ -688,12 +699,13 @@ export class Runner {
     const check: QaCheck = { diffOnly: settings.qaDiffOnly, appRunsTests: settings.qaDiffOnly && !!state.recipe.qa?.tests && !!test, base: state.worktree?.base ?? null };
     const agents = subagentsFor(crew, size, s, settings, profile, test, check);
     const qaId = crew.qa && agents[crew.qa.id] ? crew.qa.id : null;
+    const outside = this.pmOutsideQa(state, pm, crew) ? { name: crew.qa!.desk.name, tool: toolName(crew.qa!.desk.agent) } : null;
     const qaRequired = needsQa(size, s, settings) && !!qaId;
     const stepNo = state.step + 1;
     await this.emit(state, { type: "step.started", step: stepNo, phase: "build", role: "author", agent: crew.pm.agent, round: 0, worker: crew.pm.worker, name: crew.pm.name, lead: true, model: pmModel(crew, settings) });
     let formatIssue: string | null = null;
     for (;;) {
-      const base = pm.nextPrompt ?? workPrompt({ task: state.task, crew, size, sizing: s, settings, agents, limit: pm.limit ?? limitFor(size, settings, s.estimateTokens), qaRequired, testCommand: test, note: pm.note, check });
+      const base = pm.nextPrompt ?? workPrompt({ task: state.task, crew, size, sizing: s, settings, agents, limit: pm.limit ?? limitFor(size, settings, s.estimateTokens), qaRequired, testCommand: test, note: pm.note, check, outsideQa: outside });
       const prompt = formatIssue ? `${base}\n\nYour last answer didn't match the format asked (${formatIssue}). Answer again in that format.` : base;
       const callsBefore = pm.calls.length;
       const { outcome, over } = await this.pmCall(state, pm, crew, { prompt, access: "write", schema: PM_REPORT_SCHEMA, tools: pmTools(size, Object.keys(agents).length > 0, pmEdits(size, settings)), agents, cap: pm.limit });
@@ -773,6 +785,69 @@ export class Runner {
       pm.stage = "check";
       return true;
     }
+  }
+
+  /** True when this ticket needs QA's check and QA is on another AI than the PM, so it checks in its own step. */
+  private pmOutsideQa(state: RunState, pm: PmState, crew: PmCrew): boolean {
+    const s = pm.sizing;
+    return !!crew.qa && outsideQa(crew) && !!s && needsQa(pm.size ?? s.size, s, pmSettings(state.recipe));
+  }
+
+  /**
+   * QA on another AI checks the finished change in a step of its own, after the app's tests, the way a reviewer
+   * does in the full team's way: from the diff, with the test results. Problems go back to the PM's session for
+   * the fix rounds the settings allow, then to you.
+   */
+  private async pmQaStep(state: RunState, pm: PmState, crew: PmCrew, brain: Brain): Promise<"done" | "again" | "stop"> {
+    if (this.stopped) {
+      await this.finish(state, "paused", STOPPED_REASON);
+      return "stop";
+    }
+    const qa = crew.qa!.desk;
+    const settings = pmSettings(state.recipe);
+    const tool = toolName(qa.agent);
+    const desk: Desk = { worker: qa.worker, cwd: this.workDir(state), extra: {}, lead: true, name: qa.name };
+    const shared = { memory: await this.readMemory(state, brain), batonPath: join(this.store.dir(state.id), "baton.md") };
+    const stepNo = state.step + 1;
+    await this.handoff(state, qa.agent, PM_BUILD.name, `on to ${qa.name}`);
+    await this.emit(state, { type: "step.started", step: stepNo, phase: PM_BUILD.name, role: "review", agent: qa.agent, round: 0, worker: qa.worker, name: qa.name, lead: true, ...this.modelOf(state, qa.agent, qa.worker) });
+    const before = this.costOf(state, qa.agent).tokens;
+    const result = await this.attempt(state, PM_BUILD, "review", 0, qa.agent, desk, shared);
+    const used = this.costOf(state, qa.agent).tokens - before;
+    pm.tokens += used;
+    pm.workers[qa.name] = (pm.workers[qa.name] ?? 0) + used;
+    pm.calls.push({ name: qa.name, job: "qa", task: `checks the change on ${tool}`, ok: result.kind === "ok", tokens: used });
+    await this.emit(state, { type: "pm.tokens", tokens: pm.tokens, limit: pm.limit });
+    if (this.stopped) {
+      await this.finish(state, "paused", STOPPED_REASON);
+      return "stop";
+    }
+    if (result.kind === "limit") {
+      if (!state.exhausted.includes(qa.agent)) state.exhausted.push(qa.agent);
+      await this.pauseForLimits(state);
+      return "stop";
+    }
+    if (result.kind !== "ok") {
+      pm.nextPrompt = null;
+      await this.pmAsk(state, pm, "stuck", `${qa.name} couldn't check the change on ${tool} (${firstLine(result.message).replace(/\.$/, "")}). Go ahead to have ${qa.name} try again, or close the ticket.`);
+      return "stop";
+    }
+    const report = (await this.record(state, PM_BUILD, "review", 0, stepNo, { agent: qa.agent, worker: qa.worker, name: qa.name }, result.report, undefined, brain)) as ReviewReport;
+    const blocking = blockingFindings(report.findings);
+    if (!blocking.length) {
+      pm.nextPrompt = null;
+      return "done";
+    }
+    pm.qaRounds = (pm.qaRounds ?? 0) + 1;
+    const who = pmEdits(pm.size, settings) ? "Fix them yourself" : "Have the dev fix them";
+    pm.nextPrompt = `${qa.name} checked the change on ${tool} and found problems:\n${blocking.map((f) => `- ${renderFinding(f)}`).join("\n")}\n\n${who}, then answer. The app has ${qa.name} check again after.`;
+    pm.qaNudged = false;
+    if (pm.qaRounds <= settings.fixRounds) {
+      pm.stage = "work";
+      return "again";
+    }
+    await this.pmAsk(state, pm, "stuck", `${qa.name} still finds problems after the fixes: ${blocking.slice(0, 3).map((f) => f.note).join("; ")}. Go ahead for another try, or close the ticket.`);
+    return "stop";
   }
 
   /** The app runs the project's tests on the branch (no tokens). A failure goes back to the PM's team, then to you. */

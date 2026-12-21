@@ -11,6 +11,7 @@ import {
   JOB_TOOLS,
   limitFor,
   needsQa,
+  outsideQa,
   PmSettings,
   pmEdits,
   pmProblem,
@@ -216,6 +217,26 @@ describe("PM mode: who works a ticket", () => {
     expect(oldQa).toMatch(/Run the tests with/);
   });
 
+  it("lets QA be on another AI, outside the PM's session, while devs still share the PM's AI", () => {
+    const mixed = Recipe.parse({ team: { members: TEAM.members.map((m) => (m.name === "Quinn" ? { ...m, agent: "codex" } : m)) }, pm: { on: true } });
+    expect(pmProblem(mixed)).toBeNull();
+    const crew = crewOf(mixed)!;
+    expect(outsideQa(crew)).toBe(true);
+    expect(outsideQa(crewOf(recipe())!)).toBe(false);
+    const settings = PmSettings.parse({});
+    const prof = () => ({ about: null, preload: [] as string[], other: [] as string[] });
+    // QA isn't a subagent then, even on a small ticket that touches logins.
+    const agents = subagentsFor(crew, "normal", sizing(), settings, prof, "npm test");
+    expect(agents).toEqual({});
+    expect(subagentsFor(crew, "small", sizing({ touches: ["Logins"] }), settings, prof, null)).toEqual({});
+    const work = workPrompt({ task: "T-1", crew, size: "normal", sizing: sizing(), settings, agents, limit: 4_000_000, qaRequired: false, testCommand: null, note: null, outsideQa: { name: "Quinn", tool: "Codex" } });
+    expect(work).toMatch(/finish with outcome done\. The app then has Quinn check it on Codex, a different AI/);
+    expect(work).not.toMatch(/You can't finish without QA's check/);
+    // A dev on another AI still keeps the full team's way, for now.
+    const devApart = Recipe.parse({ team: { members: TEAM.members.map((m) => (m.name === "Rex" ? { ...m, agent: "codex" } : m)) }, pm: { on: true } });
+    expect(pmProblem(devApart)).toMatch(/Rex uses another/);
+  });
+
   it("starts with the plan's limits, and a big ticket's limit is the estimate you approve", () => {
     const s = PmSettings.parse({});
     expect(limitFor("small", s, null)).toBe(500_000);
@@ -330,6 +351,70 @@ describe("PM mode: running a ticket", () => {
     ]);
     expect(events.find((e) => e.type === "pm.sized")).toMatchObject({ size: "normal", by: "pm", estimate: 900_000 });
     expect(state.baton.filesChanged).toContain("notes.txt");
+  });
+
+  it("has QA on another AI check the finished change after the app's tests, and sends its problems back to the PM", async () => {
+    const repo = tempGitRepo();
+    const mixed = (extra: Record<string, unknown> = {}) =>
+      Recipe.parse({ team: { members: TEAM.members.map((m) => (m.name === "Quinn" ? { ...m, agent: "codex" } : m)) }, pm: { on: true }, test: 'node -e "process.exit(0)"', ...extra });
+    const review = (findings: Array<{ severity: "blocking" | "minor"; file: string | null; note: string }>) => ok({ summary: findings.length ? "Problems found." : "Looks right.", findings, lessons: [] }, { tokens: 7_000 });
+    const pm = new FakeAgent("claude")
+      .then(ok(sizing(), { sessionId: "pm-1" }))
+      .then((req) => {
+        writeFileSync(join(req.cwd, "notes.txt"), "notes\n");
+        return ok(report({ qa: { called: false, passed: null, findings: [] } }), { sessionId: "pm-1", tokens: 3_000 });
+      })
+      .then(ok(report({ summary: "Fixed the empty note." }), { sessionId: "pm-1", tokens: 1_000 }));
+    const codex = new FakeAgent("codex")
+      .then(review([{ severity: "blocking", file: "notes.txt", note: "An empty note is saved" }]))
+      .then(review([{ severity: "minor", file: null, note: "Could be shorter" }]));
+    const events: RunEvent[] = [];
+    const runner = new Runner({ repoDir: repo, adapters: { claude: pm, codex }, onEvent: (e) => events.push(e), retryWaitsMs: [0, 0] });
+    const state = await runner.start("T-1 · Notes", mixed(), { pm: { size: null } });
+
+    expect(state.status).toBe("done");
+    // The PM's session has no QA subagent, and is told the app hands the change to Quinn on Codex.
+    expect(pm.calls[1]!.agents).toEqual({});
+    expect(pm.calls[1]!.prompt).toMatch(/The app then has Quinn check it on Codex/);
+    // Quinn checks after the app's tests, with their result, and a blocking problem goes back to the PM's session.
+    expect(codex.calls).toHaveLength(2);
+    expect(codex.calls[0]!.access).toBe("read");
+    expect(pm.calls[2]!.sessionId).toBe("pm-1");
+    expect(pm.calls[2]!.prompt).toMatch(/Quinn checked the change on Codex and found problems:[\s\S]*An empty note is saved[\s\S]*Fix them yourself/);
+    // A minor finding doesn't send it back.
+    expect(state.pm!.calls.filter((c) => c.job === "qa").map((c) => c.ok)).toEqual([true, true]);
+    expect(state.pm!.workers.Quinn).toBe(14_000);
+    expect(state.pm!.tokens).toBe(3_000 + 1_000 + 14_000);
+    const started = events.filter((e) => e.type === "step.started") as Array<Extract<RunEvent, { type: "step.started" }>>;
+    expect(started.map((e) => [e.name, e.role, e.agent])).toEqual([
+      ["Mia", "author", "claude"],
+      ["Mia", "author", "claude"],
+      ["Quinn", "review", "codex"],
+      ["Mia", "author", "claude"],
+      ["Quinn", "review", "codex"],
+    ]);
+    const testRuns = events.filter((e) => e.type === "qa.started");
+    expect(testRuns).toHaveLength(2);
+  });
+
+  it("asks you when QA on another AI still finds problems after the fix rounds, and when it can't check", async () => {
+    const repo = tempGitRepo();
+    const mixed = Recipe.parse({ team: { members: TEAM.members.map((m) => (m.name === "Quinn" ? { ...m, agent: "codex" } : m)) }, pm: { on: true } });
+    const bad = ok({ summary: "Still wrong.", findings: [{ severity: "blocking", file: null, note: "Still saves empty notes" }], lessons: [] });
+    const pm = new FakeAgent("claude").then(ok(sizing())).then(ok(report())).then(ok(report()));
+    const codex = new FakeAgent("codex").then(bad).then(bad);
+    const runner = new Runner({ repoDir: repo, adapters: { claude: pm, codex }, retryWaitsMs: [0, 0] });
+    const state = await runner.start("T-2", mixed, { pm: { size: null } });
+    expect(state.status).toBe("paused");
+    expect(state.pm!.ask).toMatchObject({ kind: "stuck" });
+    expect(state.pm!.ask!.text).toMatch(/Quinn still finds problems after the fixes: Still saves empty notes/);
+
+    const repo2 = tempGitRepo();
+    const pm2 = new FakeAgent("claude").then(ok(sizing())).then(ok(report()));
+    const codex2 = new FakeAgent("codex").then({ kind: "error", message: "codex is not signed in" });
+    const state2 = await new Runner({ repoDir: repo2, adapters: { claude: pm2, codex: codex2 }, retryWaitsMs: [0, 0] }).start("T-3", mixed, { pm: { size: null } });
+    expect(state2.pm!.ask!.text).toMatch(/Quinn couldn't check the change on Codex \(codex is not signed in\)/);
+    expect(state2.pm!.stage).toBe("qa");
   });
 
   it("stops at the token limit with the work kept, and goes on when you give it more", async () => {
