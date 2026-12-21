@@ -16,7 +16,7 @@ import { Brain, stripFrontmatter } from "../core/brain.js";
 import { CLAUDE_ALIASES, CODEX_SHORT_NAMES, EFFORTS, MODEL_CATALOG } from "../core/models.js";
 import { NO_AGENTS_APP_MESSAGE, readyToRun, teamFromAgents, teamNotes } from "../core/team.js";
 import { findSkills } from "../core/skills.js";
-import { applyProviderOffice, officeProviders, presetFor, providerOffice, softwareTeam, softwareTeamLean } from "../core/presets.js";
+import { applyProviderOffice, officeProviders, presetFor, providerOffice, SHORT_ID, softwareTeam, softwareTeamLean } from "../core/presets.js";
 import { agentsUsed, soloNote } from "../core/solo.js";
 import { setOnly } from "../core/useonly.js";
 import { formatTokens, quickByDefault } from "../core/saving.js";
@@ -266,14 +266,15 @@ export function modelMenus(recipe: Recipe) {
 /** An agent a new team member can run on that the project doesn't have yet: a provider's strong or fast model. */
 export interface NewAgentChoice extends AgentChoice {
   /** The entry added under agents when a member that uses it is saved. */
-  entry: { provider: string; model: string; label: string };
+  entry: { provider: string; model: string; label: string; type?: "custom-api" };
   /** The provider's key is saved here or set in the environment (or it needs none). */
   keyReady: boolean;
 }
 
 /**
  * Agents on the providers from Settings > AI providers and keys that a new member could run on, for
- * providers whose models run through Claude Code. DeepSeek gives ds-pro and ds-flash, as its whole-office preset does.
+ * providers whose models run through Claude Code. DeepSeek gives ds-pro and ds-flash, as its whole-office preset does,
+ * and ds-api: the same provider's plain API, text only, for a member who plans, reviews, designs or answers.
  */
 export function newAgentChoices(recipe: Recipe, keyReady: (env: string | null) => boolean): NewAgentChoice[] {
   const out: NewAgentChoice[] = [];
@@ -284,6 +285,13 @@ export function newAgentChoices(recipe: Recipe, keyReady: (env: string | null) =
     for (const [id, entry] of Object.entries(office.agents)) {
       if (recipe.agents[id]) continue;
       out.push({ id, label: entry.label, tool: toolName(id), type: "claude", provider: pid, entry, keyReady: keyReady(p.apiKeyEnv ?? null) });
+    }
+    // The plain API: reads only what's sent to it, so it can't write code, but costs no Claude Code session.
+    const api = `${SHORT_ID[pid.toLowerCase()] ?? pid.toLowerCase()}-api`;
+    if (!recipe.agents[api]) {
+      const entry = { provider: pid, type: "custom-api" as const, model: p.models[1] ?? p.models[0]!, label: `${p.label} API` };
+      registerAgents({ [api]: entry }, recipe.providers);
+      out.push({ id: api, label: "Text only: plans, reviews, answers", tool: toolName(api), type: "custom-api", provider: pid, entry, keyReady: keyReady(p.apiKeyEnv ?? null) });
     }
   }
   return out;

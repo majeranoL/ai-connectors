@@ -226,6 +226,9 @@ describe("the desktop app", () => {
     expect(ds).toMatchObject({ provider: "deepseek", type: "claude", entry: { provider: "deepseek" } });
     // A DeepSeek member gets DeepSeek models in its menu before the agent is even added.
     expect(s.models.catalog["ds-pro"].length).toBeGreaterThan(0);
+    // The same provider's plain API is offered too, for a member who only plans, reviews or answers.
+    const api = s.newAgents.find((a: { id: string }) => a.id === "ds-api");
+    expect(api).toMatchObject({ type: "custom-api", provider: "deepseek", entry: { provider: "deepseek", type: "custom-api" } });
 
     // Sending work is refused with what to do; remembering still works.
     const chat = await call(`/api/projects/${id}/chat`, "POST", { message: "fix the login page" });
@@ -244,6 +247,18 @@ describe("the desktop app", () => {
     expect(saved.body.noAgents).toBe(false);
     expect(saved.body.recipe.team.members[0]).toMatchObject({ name: "Remy", cli: "ds-pro", title: "Full-stack developer" });
     expect(readFileSync(join(dir, "ai-connectors.yaml"), "utf8")).toContain("ds-pro:");
+
+    // A reviewer on the plain API saves, and its agent comes along; a developer there is turned back.
+    const withApi = saved.body.recipe;
+    withApi.agents["ds-api"] = api.entry;
+    withApi.team.members.push(memberFromRole(roleTemplate("reviewer")!, { name: "Vera", cli: "ds-api" }, []));
+    const reviewer = await call(`/api/projects/${id}/settings`, "PUT", { recipe: withApi });
+    expect(reviewer.status).toBe(200);
+    expect(readFileSync(join(dir, "ai-connectors.yaml"), "utf8")).toMatch(/ds-api:[\s\S]*type: custom-api/);
+    withApi.team.members.push(memberFromRole(roleTemplate("fullstack")!, { name: "Dex", cli: "ds-api" }, []));
+    expect((await call(`/api/projects/${id}/settings`, "PUT", { recipe: withApi })).status).toBe(400);
+    withApi.team.members.pop();
+    saved.body.recipe = withApi;
 
     // And back to only the brain.
     saved.body.recipe.team.members = [];
