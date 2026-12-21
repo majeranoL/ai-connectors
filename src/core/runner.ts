@@ -790,7 +790,8 @@ export class Runner {
     const settings = pmSettings(state.recipe);
     if (pm.testFails <= settings.fixRounds) {
       const tail = res.output.split("\n").slice(-40).join("\n");
-      pm.nextPrompt = `The app ran \`${command}\` on the branch and it failed:\n${tail}\n\nHave the dev fix the code (not the tests), call QA again, then answer.`;
+      const who = pmEdits(pm.size, settings) ? "Fix the code yourself" : "Have the dev fix the code";
+      pm.nextPrompt = `The app ran \`${command}\` on the branch and it failed:\n${tail}\n\n${who} (not the tests), call QA again, then answer.`;
       pm.qaNudged = false;
       pm.stage = "work";
       return "again";
