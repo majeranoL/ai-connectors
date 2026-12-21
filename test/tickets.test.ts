@@ -154,6 +154,12 @@ describe("tickets in the app", () => {
     const runs = (await officeApi(new RunStore(dir), "api/runs")).body as Array<{ id: string; ticket: string | null }>;
     expect(runs.find((r) => r.id === now.run)!.ticket).toBe("T-1");
     expect(APP_PAGE).toContain("!(last && last.ticket)");
+    // Before you approve, the ticket card shows what it would keep: the files, the tests and the diff.
+    const changes = await engine.changes(id, now.run!);
+    expect(changes.files.map((f) => f.path)).toContain("notes.txt");
+    expect(changes.diff).toContain("notes.txt");
+    expect(APP_PAGE).toContain("tkChangesHtml(t) + (shipFor");
+    expect(APP_PAGE).toContain('"/changes?run=" + encodeURIComponent(t.run)');
     const done = await engine.approveTicket(id, t.id, {});
     expect(done.status).toBe("shipped");
     expect(done.history.at(-1)!.note).toMatch(/You approved it\. Kept on main\. There's no remote to push to\. No deploy command is set\./);
