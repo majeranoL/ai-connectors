@@ -205,6 +205,24 @@ describe("tickets in the app", () => {
     expect(execFileSync("git", ["rev-parse", "main"], { cwd: remote }).toString().trim()).toBe(g("rev-parse", "HEAD"));
   });
 
+  it("keeps a ticket that waits out a usage limit in line, saying when it goes on, instead of failing it", async () => {
+    const later = new Date(Date.now() + 2 * 3600_000).toISOString();
+    const out: StepOutcome = { kind: "limit", message: "You've hit your usage limit", limits: { at: new Date().toISOString(), windows: [{ name: "five_hour", usedPercent: 100, resetsAt: later, windowMinutes: 300 }] } };
+    const agents = { claude: new FakeAgent("claude"), codex: new FakeAgent("codex") };
+    for (let i = 0; i < 6; i++) { agents.claude.then(out); agents.codex.then(out); }
+    const { id } = await project(agents as unknown as ReturnType<typeof team>);
+    const engine = app!.engine;
+    const t = await engine.createTicket(id, good);
+    await engine.settle(id);
+    const now = (await engine.tickets(id)).tickets.find((x) => x.id === t.id)!;
+    expect(now.status).not.toBe("failed");
+    const note = now.history.at(-1)!.note;
+    expect(note).toMatch(/^Waiting for a usage limit to reset\./);
+    expect(note).toMatch(/limit resets .*picks the task back up by itself/);
+    expect(note).not.toMatch(/ai-connectors resume|Pick it up once/);
+    await engine.stopAll();
+  });
+
   it("marks a ticket failed with the reason when the team can't finish it, and lets you try again", async () => {
     const agents = team({ reviewFindings: () => [{ severity: "blocking", file: null, note: "Criterion 2 isn't met." }] });
     const { id } = await project(agents);

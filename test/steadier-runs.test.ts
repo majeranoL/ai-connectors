@@ -107,7 +107,11 @@ describe("usage limit pauses", () => {
     expect(state.reason).toContain(`ai-connectors resume ${state.id}`);
     const words = forApp(state.reason);
     expect(words).not.toContain("ai-connectors");
-    expect(words).toContain("Pick it up once a limit resets.");
+    // The app picks it up by itself, so it doesn't also ask you to.
+    expect(words).toContain("the app picks the task back up by itself then if it's open.");
+    expect(words).not.toContain("Pick it up once a limit resets.");
+    // Without a reset time, the app can't pick it up by itself, so it asks you to.
+    expect(forApp("Codex has hit a usage limit. Run `ai-connectors resume r1` once a limit resets.")).toBe("Codex has hit a usage limit. Pick it up once a limit resets.");
   });
 
   it("app words cover the other terminal hints too", () => {

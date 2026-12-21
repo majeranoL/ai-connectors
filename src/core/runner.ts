@@ -2157,7 +2157,7 @@ export class Runner {
       .sort((a, b) => a.at.localeCompare(b.at))[0];
     state.resumeAt = free?.at ?? null;
     const when = free
-      ? ` ${this.label(state, { agent: free.agent, worker: 1 })}'s limit resets ${timeText(free.at)}, and the app picks the task back up by itself then if it's open.`
+      ? ` ${AGENT_LABEL[free.agent]}'s limit resets ${timeText(free.at)}, and the app picks the task back up by itself then if it's open.`
       : "";
     await this.finish(state, "paused", `${who}.${when} Run \`ai-connectors resume ${state.id}\` once a limit resets.`);
   }

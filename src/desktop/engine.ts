@@ -2363,6 +2363,11 @@ export class AppEngine {
       });
       return;
     }
+    // Waiting out a usage limit is no failure: the app picks the run back up by itself once the limit resets.
+    if (saved.status === "paused" && saved.resumeAt) {
+      await store.move(t.id, t.status, `Waiting for a usage limit to reset. ${forApp(saved.reason) ?? ""}`.trim());
+      return;
+    }
     const why = forApp(saved.reason || error);
     await store.move(t.id, "failed", saved.status === "paused" ? `It paused: ${why ?? "the team couldn't finish it"}. Try again, or pick the run up in Chat.` : `It stopped: ${why ?? "the run didn't finish"}.`);
   }

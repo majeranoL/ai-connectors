@@ -1306,6 +1306,7 @@ ${OFFICE_SCENE}
     if (!inApp || !text) return text;
     var cmd = BT + "ai-connectors resume[^" + BT + "]*" + BT;
     return String(text)
+      .replace(new RegExp("(picks the task back up by itself then if it's open\\.)\\s*Run " + cmd + " once a limit resets\\.", "g"), "$1")
       .replace(new RegExp("\\s*Run " + cmd + " once a limit resets\\.", "g"), " Pick it up once a limit resets.")
       .replace(new RegExp("then run " + cmd + " for (one more [a-z]+)", "g"), "then pick it up for $1")
       .replace(new RegExp("Pick one with " + cmd + ", or leave out --pick to have ([^.]+?) merge them", "g"), "Pick one, or let $1 merge them")

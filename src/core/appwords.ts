@@ -4,6 +4,8 @@
  * the app's own words there.
  */
 const RULES: Array<[RegExp, string]> = [
+  // "..., and the app picks the task back up by itself then if it's open. Run `ai-connectors resume run-1` once a limit resets."
+  [/(picks the task back up by itself then if it's open\.)\s*Run `ai-connectors resume [^`]*` once a limit resets\./g, "$1"],
   // "Run `ai-connectors resume run-1` once a limit resets."
   [/\s*Run `ai-connectors resume [^`]*` once a limit resets\./g, " Pick it up once a limit resets."],
   // "Read the baton, then run `ai-connectors resume run-1` for one more round."
