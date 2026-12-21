@@ -175,9 +175,14 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   .stage canvas.designing { cursor: default; }
   .stage canvas.placing { cursor: crosshair; }
   .stage.designing .notice, .stage.designing .desk { display: none; }
-  .design { position: absolute; right: 12px; top: 60px; width: 300px; max-width: calc(100% - 24px); max-height: calc(100% - 110px); overflow: auto; z-index: 4;
+  .design { position: absolute; right: 12px; top: 60px; width: 300px; max-width: calc(100% - 24px); max-height: calc(100% - 110px); overflow-x: hidden; overflow-y: auto; z-index: 4;
     background: rgba(13, 22, 28, .97); border: 1px solid var(--line); border-top: 4px solid var(--accent); border-radius: 12px; padding: 12px 14px; }
   .design h3 { margin: 0; font-size: 16px; display: flex; gap: 8px; align-items: center; }
+  /* + Office opens its form on its own, over the office, not halfway down the design panel. */
+  .addbox { position: absolute; left: 50%; top: 56px; transform: translateX(-50%); width: min(440px, calc(100% - 24px)); max-height: calc(100% - 100px);
+    overflow-x: hidden; overflow-y: auto; z-index: 6; background: rgba(13, 22, 28, .98); border: 1px solid var(--line); border-top: 4px solid var(--accent); border-radius: 12px; padding: 12px 14px; }
+  .addbox h3 { margin: 0 0 8px; font-size: 16px; }
+  #addBox .addpick { border: 0; padding: 0; margin-top: 0; }
   .design h3 span { flex: 1; }
   .design h4 { margin: 12px 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); }
   .design .x { min-height: 30px; min-width: 30px; padding: 0; font-size: 18px; line-height: 1; }
@@ -190,15 +195,15 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   .rooms { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 6px; }
   .rooms button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 6px 8px; min-height: 0; font-size: 12px; font-weight: 600; text-align: left; }
   .rooms button small { font-weight: 400; color: var(--muted); font-size: 11px; }
-  .design .tip { font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .design .tip, .addbox .tip { font-size: 12px; color: var(--muted); margin-top: 8px; }
   .design .picked { margin-top: 10px; padding: 8px; border-radius: 8px; background: #1b2a33; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
   .design .picked b { flex-basis: 100%; font-size: 13px; }
   .design .chk { display: flex; gap: 8px; align-items: center; margin-top: 12px; font-size: 13px; }
-  .design .row { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  .design .row, .addbox .row { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
   .design .saved { font-size: 12px; color: var(--muted); margin-top: 6px; min-height: 1em; }
-  .design .fld { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); margin-top: 8px; }
-  .design .fld input, .design .fld textarea { font: inherit; font-size: 13px; color: var(--ink); background: #0b151a; border: 1px solid var(--line); border-radius: 7px; padding: 5px 7px; }
-  .design .fld textarea { resize: vertical; min-height: 44px; }
+  .design .fld, .addbox .fld { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .design .fld input, .design .fld textarea, .addbox .fld input, .addbox .fld textarea { font: inherit; font-size: 13px; color: var(--ink); background: #0b151a; border: 1px solid var(--line); border-radius: 7px; padding: 5px 7px; }
+  .design .fld textarea, .addbox .fld textarea { resize: vertical; min-height: 44px; }
   .design .oroom { margin-top: 10px; padding: 8px; border: 1px solid var(--line); border-radius: 9px; background: #101c23; }
   .design .oroom.break { border-color: #7a5a2c; background: #1d1a12; }
   .design .oroom .top { display: flex; gap: 6px; align-items: center; }
@@ -206,13 +211,13 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   .design .oroom .who { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 6px; font-size: 12px; font-weight: 400; color: var(--ink); }
   .design .oroom .who label { display: flex; gap: 4px; align-items: center; }
   .design .oroom .who .elsewhere { color: var(--muted); }
-  .design .fld select { font: inherit; font-size: 13px; color: var(--ink); background: #0b151a; border: 1px solid var(--line); border-radius: 7px; padding: 4px 6px; }
+  .design .fld select, .addbox .fld select { font: inherit; font-size: 13px; color: var(--ink); background: #0b151a; border: 1px solid var(--line); border-radius: 7px; padding: 4px 6px; }
   .design .two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 8px; }
-  .design .addpick { margin-top: 10px; padding: 8px; border: 1px dashed var(--line); border-radius: 9px; }
-  .design .addpick .q { font-size: 13px; font-weight: 600; }
-  .design .sides { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
-  .design .sides button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 6px 8px; min-height: 0; font-size: 12px; font-weight: 600; text-align: left; }
-  .design .sides button small { font-weight: 400; color: var(--muted); font-size: 11px; }
+  .design .addpick, .addbox .addpick { margin-top: 10px; padding: 8px; border: 1px dashed var(--line); border-radius: 9px; }
+  .design .addpick .q, .addbox .addpick .q { font-size: 13px; font-weight: 600; }
+  .design .sides, .addbox .sides { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
+  .design .sides button, .addbox .sides button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 6px 8px; min-height: 0; font-size: 12px; font-weight: 600; text-align: left; }
+  .design .sides button small, .addbox .sides button small { font-weight: 400; color: var(--muted); font-size: 11px; }
   .design .look { margin-top: 8px; }
   .design .look .lh { font-size: 12px; color: var(--muted); }
   .design .swatches { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; }
@@ -245,6 +250,7 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
 <template id="layout">
   <main>
     <section class="stage" id="stage">
+      <div class="addbox" id="addBox" role="dialog" aria-label="Add an office" hidden><h3>Add an office</h3></div>
       <div class="controls">
         <button type="button" id="addRoomBtn" title="Add a room">+ Room</button>
         <button type="button" id="addWorkerBtn" title="Add a worker">+ Worker</button>
@@ -370,6 +376,32 @@ ${OFFICE_SCENE}
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
   function $(id) { return document.getElementById(id); }
   // With a team, desks are numbered per CLI in member order and carry the member's name.
+  // PM mode's steps for "Where it stands": the PM sizes, builds (alone or with devs), the app runs the tests, QA checks.
+  function pmName(s) {
+    var t = s.recipe.team; if (!t) return "the PM";
+    var want = String(t.leadPlanner || "").toLowerCase();
+    var lead = want && t.members.filter(function (m) { return m.name.toLowerCase() === want; })[0];
+    var pm = lead || t.members.filter(function (m) { return m.roles.indexOf("plan") >= 0; })[0];
+    return pm ? pm.name : "the PM";
+  }
+  function pmWorkers(s) {
+    var names = [pmName(s)];
+    (s.pm.calls || []).forEach(function (c) { if (c.name && names.indexOf(c.name) < 0) names.push(c.name); });
+    return names;
+  }
+  function pmStepsOf(s) {
+    var pm = pmName(s), calls = s.pm.calls || [];
+    var who = function (jobs) { var n = []; calls.forEach(function (c) { if (jobs.indexOf(c.job) >= 0 && n.indexOf(c.name) < 0) n.push(c.name); }); return n; };
+    var builders = who(["dev", "pm", "designer", "devops"]).filter(function (n) { return n !== pm; });
+    var qa = who(["qa"]);
+    return [
+      { stage: "size", name: "size", by: pm, title: "Sizing the ticket" },
+      { stage: "work", name: "build", by: [pm].concat(builders).join(" + "), title: "Building it" },
+      // Past the test step with no test result: no test command was set, so nothing ran.
+      { stage: "check", name: "tests", by: s.qa && s.qa.tests ? "the app" : (s.status === "done" || s.pm.stage === "qa") ? "none set" : "the app", title: "Running the tests" },
+      { stage: "qa", name: "QA", by: qa.join(" + ") || "nobody yet", title: "QA is checking it" },
+    ];
+  }
   var teamDesks = {};
   function setTeam(team) {
     teamDesks = {};
@@ -794,7 +826,15 @@ ${OFFICE_SCENE}
     }, function () {});
   }
   // The add-room picker lives in the design panel; the toolbar's + Room opens it.
+  // Where the add-room picker lives when it isn't in the + Office box.
+  var pickHome = null;
   function showAddPick(on) {
+    // Closing puts the picker back in the design panel.
+    if (!on && pickHome && $("dsAddPick").parentNode !== pickHome.parent) {
+      pickHome.parent.insertBefore($("dsAddPick"), pickHome.next);
+      pickHome.parent.insertBefore($("dsRoomsTip"), $("dsAddPick").nextSibling);
+    }
+    if (!on) $("addBox").hidden = true;
     $("dsAddPick").hidden = !on;
     $("dsAddRoom").setAttribute("aria-expanded", on ? "true" : "false");
     if (on) { $("dsAddSize").innerHTML = sizeOptions(null, false); var first = inApp ? $("dsAddName") : $("dsAddPick").querySelector("button[data-side]"); if (first) first.focus(); }
@@ -802,6 +842,16 @@ ${OFFICE_SCENE}
   function openAddRoom() {
     if (!scene || scene.design().rooms.length >= window.OfficeScene.maxRooms) return;
     if (!canAdd()) { if (!designing) setDesigning(true); $("dsRoomsTip").textContent = "Add offices in the app, or with ai-connectors offices add."; return; }
+    if (inApp) {
+      // In the app, + Office opens just the new office's form, in a box of its own over the office.
+      if (designing) setDesigning(false);
+      var pick = $("dsAddPick");
+      if (!pickHome) pickHome = { parent: pick.parentNode, next: pick.nextSibling };
+      $("addBox").appendChild(pick); $("addBox").appendChild($("dsRoomsTip"));
+      $("addBox").hidden = false;
+      showAddPick(true);
+      return;
+    }
     if (!designing) setDesigning(true);
     showAddPick(true);
   }
@@ -1143,7 +1193,15 @@ ${OFFICE_SCENE}
     setTeam(s.recipe.team);
     var phase = s.recipe.phases[s.phaseIndex];
     $("phaseTitle").textContent = phase ? (phase.name + (s.round ? " · review round " + s.round + " of " + phase.maxRounds : "")) : "All phases done";
-    $("phases").innerHTML = s.recipe.phases.map(function (p, i) {
+    // PM mode: the PM's own steps, not the plan and build phases a full team would go through.
+    var pmWorked = s.pm ? pmWorkers(s) : null;
+    if (s.pm) {
+      var pmSteps = pmStepsOf(s), at = s.status === "done" ? pmSteps.length : Math.max(0, pmSteps.map(function (x) { return x.stage; }).indexOf(s.pm.stage));
+      $("phaseTitle").textContent = s.status === "done" ? "All steps done" : (pmSteps[at] || pmSteps[0]).title;
+      $("phases").innerHTML = pmSteps.map(function (x, i) {
+        return '<span class="chip ' + (i === at ? "now" : i < at ? "past" : "") + '">' + esc(x.name) + " · " + esc(x.by) + "</span>";
+      }).join("");
+    } else $("phases").innerHTML = s.recipe.phases.map(function (p, i) {
       var cls = i === s.phaseIndex ? "now" : i < s.phaseIndex ? "past" : "";
       if (s.recipe.team) {
         var want = p.kind === "plan" ? "plan" : p.kind === "answer" ? "answer" : "code";
@@ -1184,6 +1242,7 @@ ${OFFICE_SCENE}
       if (lim) { state = "out"; doing = "Out of usage for now"; }
       else if (o && s.status === "running") { state = "working"; doing = o.merge ? "Merging the plans" : o.part ? "Building " + o.part : "Busy " + roleWord(o.role, kind); }
       else if (s.recipe.team && !teamDesks[id]) { doing = "Not in the team"; }
+      else if (pmWorked && teamDesks[id] && pmWorked.indexOf(teamDesks[id].name) < 0) { doing = s.status === "done" ? "Not needed for this ticket" : "Waiting to be called"; }
       else if (s.status === "done") { state = "done"; doing = "Done for this task"; }
       var say = doing;
       if (state === "waiting" && holder === id && heard[id] && heard[id].until > Date.now()) say = heard[id].text;

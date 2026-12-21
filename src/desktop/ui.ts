@@ -932,7 +932,8 @@ export const APP_PAGE = String.raw`<!doctype html>
     clearTimeout(finderTimer);
     var q = $("findq").value.trim();
     if (!q) { if (finderDir) browse(finderDir); return; }
-    if (looksLikePath(q)) { $("findpath").textContent = "Press Enter to open " + q; return; }
+    // A search may have turned the button off; a pasted path can be added as it is.
+    if (looksLikePath(q)) { $("findhere").disabled = false; $("findpath").textContent = "Press Enter to open " + q + ", or press " + $("findhere").textContent + " to take it as it is"; return; }
     finderTimer = setTimeout(function () { search(q); }, 300);
   });
   $("findq").addEventListener("keydown", function (e) {
@@ -947,7 +948,12 @@ export const APP_PAGE = String.raw`<!doctype html>
     var open = e.target.closest("[data-open]");
     if (open && open.getAttribute("data-open")) { $("findq").value = ""; browse(open.getAttribute("data-open")); }
   });
-  $("findhere").addEventListener("click", function () { if (finderDir) pickFolder(finderDir); });
+  // A path pasted in the box is the folder you mean, even before Enter opened it.
+  $("findhere").addEventListener("click", function () {
+    var q = $("findq").value.trim();
+    if (looksLikePath(q)) return pickFolder(q);
+    if (finderDir) pickFolder(finderDir);
+  });
   function pickFolder(path) { if (finderMode === "vault") { closeFinder(); setVault(path); } else addPath(path); }
   $("finderclose").addEventListener("click", closeFinder);
   document.addEventListener("keydown", function (e) { if (e.key === "Escape" && finderOpen()) closeFinder(); });

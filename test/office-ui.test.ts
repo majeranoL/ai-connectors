@@ -180,3 +180,37 @@ describe("office: what waits on you", () => {
     expect(built?.files).toEqual(["src/a.ts"]);
   });
 });
+
+describe("the office for a PM-mode ticket", () => {
+  // The page's own functions for PM mode's steps, run here as the page runs them.
+  const start = OFFICE_PAGE.indexOf("  function pmName(s) {");
+  const end = OFFICE_PAGE.indexOf("  var teamDesks = {};");
+  const pmFns = new Function(`${OFFICE_PAGE.slice(start, end)}; return { pmStepsOf: pmStepsOf, pmWorkers: pmWorkers };`)() as {
+    pmStepsOf: (s: object) => Array<{ stage: string; name: string; by: string }>;
+    pmWorkers: (s: object) => string[];
+  };
+  const team = { leadPlanner: null, members: [{ name: "Sage", roles: ["plan"] }, { name: "Echo", roles: ["code"] }, { name: "Hawk", roles: ["review"] }] };
+
+  it("shows the PM's own steps, with who did each, instead of the plan and build phases", () => {
+    expect(start).toBeGreaterThan(0);
+    const s = { recipe: { team }, qa: { tests: { passed: true } }, pm: { stage: "qa", calls: [{ name: "Sage", job: "pm" }, { name: "Hawk", job: "qa" }] } };
+    expect(pmFns.pmStepsOf(s).map((x) => `${x.name} · ${x.by}`)).toEqual(["size · Sage", "build · Sage", "tests · the app", "QA · Hawk"]);
+    // Echo never worked on it, so the office says so rather than "Done".
+    expect(pmFns.pmWorkers(s)).toEqual(["Sage", "Hawk"]);
+    expect(OFFICE_PAGE).toContain("Not needed for this ticket");
+    // A dev the PM handed work to builds with it.
+    const withDev = { recipe: { team }, pm: { stage: "work", calls: [{ name: "Echo", job: "dev" }] } };
+    expect(pmFns.pmStepsOf(withDev)[1]!.by).toBe("Sage + Echo");
+    // With no test command, the test step says none was set rather than that the app ran them.
+    expect(pmFns.pmStepsOf({ ...s, qa: null, status: "done" })[2]!.by).toBe("none set");
+    expect(pmFns.pmStepsOf({ ...s, status: "done", qa: { tests: { passed: true } } })[2]!.by).toBe("the app");
+    // The lead planner is found whatever its case, as the team settings do.
+    const two = { leadPlanner: "paige", members: [{ name: "Sage", roles: ["plan"] }, { name: "Paige", roles: ["plan"] }] };
+    expect(pmFns.pmWorkers({ recipe: { team: two }, pm: { calls: [] } })).toEqual(["Paige"]);
+  });
+
+  it("opens + Office's form in a box of its own over the office", () => {
+    expect(OFFICE_PAGE).toContain('id="addBox"');
+    expect(OFFICE_PAGE).toContain('$("addBox").appendChild(pick)');
+  });
+});

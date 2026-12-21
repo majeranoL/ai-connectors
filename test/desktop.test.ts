@@ -240,6 +240,9 @@ describe("desktop app server", () => {
     expect((await call("/api/folders?path=%2F", { cookie: null })).status).toBe(401);
     expect(APP_PAGE).toContain('id="finder"');
     expect(APP_PAGE).not.toContain('id="pathbox"');
+    // A path pasted in the box is what Add this folder adds, even before Enter opened it.
+    expect(APP_PAGE).toContain("if (looksLikePath(q)) return pickFolder(q);");
+    expect(APP_PAGE).toContain('if (looksLikePath(q)) { $("findhere").disabled = false;');
   });
 
   it("shows, edits and adds to the shared memory, and keeps edits inside the memory folder", async () => {
