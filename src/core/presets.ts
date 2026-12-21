@@ -370,7 +370,7 @@ export interface ProviderOffice extends PresetTeam {
   fallback: string[];
 }
 
-const SHORT_ID: Record<string, string> = { deepseek: "ds", kimi: "kimi", mimo: "mimo" };
+export const SHORT_ID: Record<string, string> = { deepseek: "ds", kimi: "kimi", mimo: "mimo" };
 
 /** Which jobs get the strong model; the rest review and check on the fast one. */
 const STRONG_JOBS = new Set(["PM", "Frontend", "Backend"]);
