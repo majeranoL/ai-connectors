@@ -153,7 +153,8 @@ describe("Runner", () => {
     const state = await runner.start("Task", defaultRecipe());
     expect(claude.calls[1]!.prompt).toContain("could not be read");
     expect(state.status).toBe("failed");
-    expect(state.reason).toContain("did not match the expected format twice");
+    expect(state.reason).toContain("came back twice in a form the app couldn't read");
+    expect(state.reason).not.toMatch(/expected|Invalid/);
   });
 
   it("fails with the CLI's own error and can retry the same step on resume", async () => {

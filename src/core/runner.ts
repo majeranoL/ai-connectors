@@ -174,6 +174,14 @@ function findingKey(f: Finding): string {
 }
 
 /** Runs a recipe: each phase's author works, its reviewer checks, and the baton carries everything between them. */
+/**
+ * An answer that came back twice in a shape the app can't read, in plain words. What exactly was wrong
+ * stays in the run's "retry" event, where a bug report can find it.
+ */
+export function unreadable(name: string): string {
+  return `${name}'s answer came back twice in a form the app couldn't read. A small model often does this; a stronger model for ${name} on the Team page usually fixes it.`;
+}
+
 export class Runner {
   private readonly store: RunStore;
   private readonly usageStore: UsageStore;
@@ -623,7 +631,7 @@ export class Runner {
           await this.emit(state, { type: "retry", agent: crew.pm.agent, reason: issue, name: crew.pm.name, worker: crew.pm.worker });
           continue;
         }
-        await this.pmAsk(state, pm, "stuck", `${crew.pm.name}'s answer didn't match the expected format twice (${issue}). Go ahead to try again, or close the ticket.`);
+        await this.pmAsk(state, pm, "stuck", `${unreadable(crew.pm.name)} Go ahead to try again, or close the ticket.`);
         return false;
       }
       pm.tries = 0;
@@ -745,7 +753,7 @@ export class Runner {
           await this.emit(state, { type: "retry", agent: crew.pm.agent, reason: issue, name: crew.pm.name, worker: crew.pm.worker });
           continue;
         }
-        await this.pmAsk(state, pm, "stuck", `${crew.pm.name}'s answer didn't match the expected format twice (${issue}). Go ahead to try again, or close the ticket.`);
+        await this.pmAsk(state, pm, "stuck", `${unreadable(crew.pm.name)} Go ahead to try again, or close the ticket.`);
         return false;
       }
       pm.tries = 0;
@@ -1546,7 +1554,7 @@ export class Runner {
           await this.emit(state, { type: "retry", agent, reason: issue, ...(desk.worker > 1 ? { worker: desk.worker } : {}), ...(desk.name ? { name: desk.name } : {}) });
           continue;
         }
-        return { kind: "format", message: `${desk.name ?? agentLabel(agent, desk.worker)}'s answer did not match the expected format twice (${issue}).` };
+        return { kind: "format", message: unreadable(desk.name ?? agentLabel(agent, desk.worker)) };
       }
       return { kind: "ok", report: parsed.data, ...(outcome.subagents ? { subagents: outcome.subagents } : {}) };
     }
