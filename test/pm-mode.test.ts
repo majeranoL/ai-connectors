@@ -252,6 +252,9 @@ describe("PM mode: running a ticket", () => {
     expect(Object.keys(pm.calls[1]!.agents!)).toEqual(["qa-quinn"]);
     expect(pm.calls[1]!.tools).toEqual(expect.arrayContaining(["Edit", "Agent"]));
     expect(pm.calls[1]!.prompt).toMatch(/Make the change yourself/);
+    // The PM built it, so the PM makes QA's fixes too.
+    expect(pm.calls[1]!.prompt).toMatch(/If QA finds a problem, fix it yourself in one round of fixes/);
+    expect(pm.calls[1]!.prompt).not.toMatch(/give the dev/);
     // Caveman's and Ponytail's ideas, as two lines, for the PM and for each worker.
     expect(pm.calls[1]!.prompt).toMatch(/Keep every reply and report short/);
     expect(pm.calls[1]!.prompt).toMatch(/smallest change that meets the acceptance criteria/);
@@ -315,6 +318,7 @@ describe("PM mode: running a ticket", () => {
 
     const stopped = await runnerFor(repo, pm).runner.resume(asked.id, { approve: true });
     expect(Object.keys(pm.calls[1]!.agents!)).toEqual(["dev-dev", "dev-rex", "qa-quinn"]);
+    expect(pm.calls[1]!.prompt).toMatch(/If QA finds a problem, give the dev one round of fixes/);
     expect(stopped.pm!.ask).toMatchObject({ kind: "stuck" });
     expect(stopped.reason).toMatch(/more than 2 devs at once/);
   });
@@ -370,6 +374,18 @@ describe("PM mode: running a ticket", () => {
     expect(pm.calls[2]!.prompt).toMatch(/without qa-quinn checking the change since its last edit/);
     expect(state.status).toBe("done");
     expect(state.pm!.calls.map((c) => c.job)).toEqual(["pm", "qa", "pm", "qa"]);
+  });
+
+  it("has the PM fix a failing test run itself on a ticket it built, then asks you", async () => {
+    const repo = tempGitRepo();
+    const qaOnly = (req: StepRequest) => {
+      crewRun(req, [{ id: `q${req.prompt.length}`, who: "qa-quinn" }]);
+      return ok(report());
+    };
+    const pm = new FakeAgent("claude").then(ok(sizing())).then(qaOnly).then(qaOnly);
+    const state = await runnerFor(repo, pm).runner.start("T-10", recipe({ test: 'node -e "process.exit(1)"' }), { pm: { size: null } });
+    expect(pm.calls[2]!.prompt).toMatch(/failed[\s\S]*Fix the code yourself \(not the tests\)/);
+    expect(state.pm!.ask?.kind).toBe("stuck");
   });
 
   it("stops a worker that keeps failing after one more try, and asks you", async () => {
