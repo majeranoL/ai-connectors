@@ -21,6 +21,9 @@ The whole office from the app, on any AI you bring.
 - Workers walk their hand-offs over: the planner picks a ticket up at the whiteboard and brings each coder its part, coders take their work to the reviewers, and a reviewer walks back with what to fix. The baton follows the person, also in a team on one AI.
 - The share of your Claude plan shows again with newer Claude Code versions, which report it in a new form.
 - Workers move smoothly: they speed up and slow down, turn through a curve at corners and face the way they walk. An agent that runs out of usage walks from its desk to the break room through the doorways, and walks back when the limit resets, instead of jumping there; a whole team at its limit leaves one after another.
+- A PM-mode ticket shows its own steps in the office (size, build, tests, QA, with who did each), and members it didn't call read "Not needed for this ticket" instead of Done.
+- + Office opens its form in a box of its own over the office, instead of halfway down the design panel, and the design panel no longer scrolls sideways.
+- Add this folder takes a path pasted in the folder box, without pressing Enter first.
 
 ### PM mode
 - Tickets can run in PM mode: one PM sizes each ticket (small, normal or big) and calls the devs, QA, designer and DevOps as Claude Code subagents only when it needs them, each with its own model and only its job's tools. The app counts the ticket's tokens live and holds the rules: token limits per size, QA on normal and big tickets (and on logins, payments, deleting data and database changes), at most two devs at once, one more try after a failure, and a go-ahead from you on big tickets. Every rule is a setting.
