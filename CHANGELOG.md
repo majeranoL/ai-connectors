@@ -31,6 +31,8 @@ The whole office from the app, on any AI you bring.
 - In PM mode, QA can be on any AI, like Codex or a plain API key, for a check by a different AI. It checks the finished change in its own step after the app's tests, and what it finds goes back to the PM for the fix rounds you allow.
 - In PM mode, devs, a designer and DevOps can be on another AI than the PM, like Codex or Claude Code on another provider. The PM hands them jobs, the app runs each in its own step on the ticket's branch, and the PM goes on with their reports.
 - The PM itself can run on Codex. It builds small and normal tickets itself and hands every other job off, since Codex has no subagents for it, and QA checks the finished change in its own session.
+- The PM runs on Sonnet by default, like the rest of the team, so a ticket uses less of a Pro plan. Set `pm.pmModel: opus` (or a model on the Team page) for a stronger PM.
+- A member can run on a provider's plain API, text only, from the Team page and + Worker (like DeepSeek API: plans, reviews and answers), with no editing of ai-connectors.yaml.
 
 ### Steadier and safer
 - Runs ride out a dropped connection, a busy server or a CLI that falls over, with two more tries before they pause. Closing the app pauses running tasks and ends the agents' programs. A pause for usage limits says when they reset, and the app picks the task back up then. The office uses next to no CPU while it's quiet or out of sight (#19).
