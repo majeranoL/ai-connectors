@@ -160,6 +160,7 @@ describe("tickets in the app", () => {
     expect(changes.diff).toContain("notes.txt");
     expect(APP_PAGE).toContain("tkChangesHtml(t) + (shipFor");
     expect(APP_PAGE).toContain('"/changes?run=" + encodeURIComponent(t.run)');
+    expect(APP_PAGE).toContain('id="pmnote"');
     const done = await engine.approveTicket(id, t.id, {});
     expect(done.status).toBe("shipped");
     expect(done.history.at(-1)!.note).toMatch(/You approved it\. Kept on main\. There's no remote to push to\. No deploy command is set\./);

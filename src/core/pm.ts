@@ -10,6 +10,7 @@ import { PmSettings } from "./pmsettings.js";
 import { jsonSchemaFor, type AgentName } from "./schemas.js";
 import { formatTokens } from "./saving.js";
 import { membersFor, teamDesks, type TeamDesk } from "./team.js";
+import { listOffices, recipeForOffice } from "./offices.js";
 
 import { SIZES, type Size } from "./pmsettings.js";
 export { SIZES, type Size } from "./pmsettings.js";
@@ -145,6 +146,19 @@ export function pmProblem(recipe: Recipe): string | null {
     return `${m.desk.name} is on ${toolName(m.desk.agent)}, which can't change files, so they can't build in PM mode; make them QA or a designer, or run them through Claude Code with that provider`;
   }
   return null;
+}
+
+/**
+ * Why PM mode can't run tickets with this team, per development office, said before any ticket runs.
+ * Such tickets go to the full team instead. With one office, the office isn't named.
+ */
+export function pmProblems(recipe: Recipe): string[] {
+  const offices = listOffices(recipe).filter((o) => o.flow !== "simple");
+  const named = recipe.offices.length > 1;
+  return offices.flatMap((o) => {
+    const problem = pmProblem(recipe.offices.length ? recipeForOffice(recipe, o.id) : recipe);
+    return problem ? [`PM mode can't run ${named ? `${o.name}'s` : "the"} tickets: ${problem}. Until then the full team works them.`] : [];
+  });
 }
 
 /** True when the PM runs on Claude Code (on any provider), whose sessions can call the crew as subagents. A PM on Codex hands every job off. */

@@ -41,7 +41,7 @@ import { deskModelFor } from "../core/team.js";
 import { DeployError, deployInfo, deploySummary, runDeploy, type DeployInfo, type DeployRecord } from "../core/deploy.js";
 import { gitHelperFor, isAncestor, pushBranch, PushError, pushStatus, recentSubjects, writeCommitMessage, type PushStatus } from "../core/gitops.js";
 import { waitingOn, type Waiting } from "../office/server.js";
-import { pmProblem, SIZES, type PmState, type Size } from "../core/pm.js";
+import { pmProblem, pmProblems, SIZES, type PmState, type Size } from "../core/pm.js";
 import { checkTicket, FINISHED, type TicketPm, MAX_INFO_ROUNDS, nextUp, shipsItself, STATUS_LABEL, TicketError, ticketLabel, TicketStore, ticketTask, WAITS_ON_YOU, type Ticket, type TicketStatus } from "../core/tickets.js";
 
 /** A plain commit subject from a task, for when no agent writes the message. */
@@ -912,7 +912,9 @@ export class AppEngine {
       // Where the shared memory is, and whether that folder is already an Obsidian vault.
       brain: { dir: brain.baseDir, vault: brain.vaultDir, obsidian: existsSync(join(brain.vaultDir, ".obsidian")) },
       desks: deskList(recipe),
-      teamNotes: recipe.team ? teamNotes(recipe) : [],
+      teamNotes: recipe.team ? [...teamNotes(recipe), ...(recipe.pm?.on ? pmProblems(recipe) : [])] : [],
+      // What PM mode can't do with this team; the Settings card shows it while PM mode is ticked.
+      pmProblems: recipe.team ? pmProblems(recipe) : [],
       fromAgents: teamFromAgents(recipe),
       // Skills on this computer that the agents and members can be given.
       skills,

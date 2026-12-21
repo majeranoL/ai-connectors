@@ -601,6 +601,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     <div class="card">
       <h2>PM mode</h2>
       <p class="help">One PM runs each ticket and calls the team as subagents only when needed.<span class="q" tabindex="0" role="img" aria-label="Help: Needs a team with a PM on Claude Code or Codex, a dev and a QA, on any AIs. Members on a Claude Code PM's own AI are its subagents; everyone else gets the jobs the PM hands off, and QA checks the finished change after the tests. The PM sizes each ticket. Small: the PM alone. Normal: the PM builds and QA checks. Big: up to your most devs at once, and it waits for your go-ahead on the plan and estimate. At a ticket's token limit the work pauses, is kept, and waits for you." data-tip="Needs a team with a PM on Claude Code or Codex, a dev and a QA, on any AIs. Members on a Claude Code PM's own AI are its subagents; everyone else gets the jobs the PM hands off, and QA checks the finished change after the tests. The PM sizes each ticket. Small: the PM alone. Normal: the PM builds and QA checks. Big: up to your most devs at once, and it waits for your go-ahead on the plan and estimate. At a ticket's token limit the work pauses, is kept, and waits for you.">?</span></p>
+      <div id="pmnote" class="safety" hidden></div>
       <div class="grid">
         <label for="pmon">Run tickets in PM mode</label><input id="pmon" type="checkbox">
         <label for="pmsmall">Token limit, small tickets</label><input id="pmsmall" placeholder="500k">
@@ -1722,6 +1723,13 @@ export const APP_PAGE = String.raw`<!doctype html>
       if (old) old.outerHTML = box;
     }).catch(function (e) { if (pid === current) tkSay(id, e.message); });
   }
+  // While PM mode is ticked, say what it can't do with this team, before any ticket runs.
+  function showPmNote() {
+    var notes = (settings && settings.pmProblems) || [], on = $("pmon").checked && notes.length > 0;
+    $("pmnote").hidden = !on;
+    $("pmnote").innerHTML = on ? notes.map(function (n) { return esc(n); }).join("<br>") : "";
+  }
+  $("pmon").addEventListener("change", showPmNote);
   $("tklist").addEventListener("toggle", function (e) {
     var d = e.target;
     if (d && d.getAttribute && d.hasAttribute("data-tkdiff")) tkDiffOpen[d.getAttribute("data-tkdiff")] = d.open;
@@ -1974,7 +1982,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     $("approvePlan").checked = r.approvePlan !== false;
     renderOnlyPick(r);
     var pm = r.pm || { on: false, limits: { small: 500000, normal: 4000000 }, alwaysQa: ["logins", "payments", "deleting data", "database changes"], maxDevs: 2, extrasWhenNeeded: true, chatAlone: true, retries: 1, fixRounds: 1, pmModel: "opus", workerModel: "sonnet", lightStart: true, qaDiffOnly: true };
-    $("pmon").checked = !!pm.on; $("pmsmall").value = tokWord(pm.limits.small); $("pmnormal").value = tokWord(pm.limits.normal);
+    $("pmon").checked = !!pm.on; showPmNote(); $("pmsmall").value = tokWord(pm.limits.small); $("pmnormal").value = tokWord(pm.limits.normal);
     $("pmalways").value = (pm.alwaysQa || []).join(", "); $("pmdevs").value = pm.maxDevs; $("pmbuilds").checked = pm.pmBuildsNormal !== false; $("pmextras").checked = pm.extrasWhenNeeded !== false;
     $("pmchat").checked = pm.chatAlone !== false; $("pmretries").value = pm.retries; $("pmfixes").value = pm.fixRounds;
     $("pmmodel").value = pm.pmModel || ""; $("pmworkermodel").value = pm.workerModel || ""; $("pmlight").checked = pm.lightStart !== false; $("pmdiff").checked = pm.qaDiffOnly !== false;
