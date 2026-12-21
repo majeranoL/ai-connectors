@@ -3,6 +3,7 @@ import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { inTurn, readShared, writeAtomic } from "./files.js";
 import { MAIN_OFFICE_ID } from "./offices.js";
+import { SIZES, type Size } from "./pmsettings.js";
 import { STATE_DIR } from "./store.js";
 
 /**
@@ -27,6 +28,7 @@ export const TICKET_STATUSES = [
   "in-qa",
   "pm-review",
   "needs-approval",
+  "needs-go-ahead",
   "shipped",
   "deployed",
   "failed",
@@ -44,6 +46,7 @@ export const STATUS_LABEL: Record<TicketStatus, string> = {
   "in-qa": "In QA",
   "pm-review": "PM review",
   "needs-approval": "Needs your approval",
+  "needs-go-ahead": "Waiting for your go-ahead",
   shipped: "Shipped",
   deployed: "Deployed",
   failed: "Failed",
@@ -51,7 +54,7 @@ export const STATUS_LABEL: Record<TicketStatus, string> = {
 };
 
 /** The statuses where the ticket waits on you. */
-export const WAITS_ON_YOU: TicketStatus[] = ["needs-info", "needs-approval"];
+export const WAITS_ON_YOU: TicketStatus[] = ["needs-info", "needs-approval", "needs-go-ahead"];
 /** Reads in place of "Needs your approval" while a signed-off ticket only waits for the checkout. */
 const WAITING_TO_SHIP = "Waiting to ship";
 
@@ -77,6 +80,20 @@ export interface TicketInput {
   priority: Priority;
   /** The office the ticket is for; missing means the main office. */
   office?: string;
+  /** PM mode: the size you picked. Missing lets the PM pick. */
+  size?: Size;
+}
+
+/** PM mode, as the ticket shows it: its size, the estimate, a running token total, and what the PM asks you. */
+export interface TicketPm {
+  size: Size | null;
+  sizeBy: "pm" | "you" | null;
+  estimate: number | null;
+  tokens: number;
+  limit: number | null;
+  /** Tokens by member. */
+  workers: Record<string, number>;
+  ask: { kind: string; text: string } | null;
 }
 
 export interface TicketEntry {
@@ -99,6 +116,8 @@ export interface Ticket extends TicketInput {
   history: TicketEntry[];
   /** Signed off on autopilot while the checkout was busy: it ships on its own once that's free. */
   shipWhenFree?: boolean;
+  /** PM mode: how the ticket is going, from its run. */
+  pm?: TicketPm;
   createdAt: string;
   updatedAt: string;
 }
@@ -138,7 +157,9 @@ export function checkTicket(raw: unknown): TicketInput {
   if (!priority) problems.push("Pick a priority: low, normal, high or critical.");
   if (problems.length) throw new TicketError(problems.join("\n"));
   const office = str(r.office);
-  return { title, type: type!, description, acceptance, area, priority: priority!, ...(office ? { office } : {}) };
+  const size = SIZES.includes(r.size as Size) ? (r.size as Size) : null;
+  if (r.size !== undefined && r.size !== null && r.size !== "" && r.size !== "auto" && !size) throw new TicketError("Pick a size: small, normal or big, or let the project manager pick.");
+  return { title, type: type!, description, acceptance, area, priority: priority!, ...(office ? { office } : {}), ...(size ? { size } : {}) };
 }
 
 /** The task text a ticket's run works from. The PM plans from it and the reviewers check against it. */

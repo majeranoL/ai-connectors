@@ -528,6 +528,7 @@ export const APP_PAGE = String.raw`<!doctype html>
               <label for="tktype">Type</label><select id="tktype"><option value="feature">Feature</option><option value="bug">Bug</option><option value="change">Change</option><option value="chore">Chore</option></select>
               <label for="tkpriority">Priority</label><select id="tkpriority"><option value="low">Low</option><option value="normal" selected>Normal</option><option value="high">High</option><option value="critical">Critical: waits for my approval</option></select>
               <label for="tkoffice" id="tkofficelbl" hidden>Office</label><select id="tkoffice" hidden></select>
+              <label for="tksize">Size</label><select id="tksize"><option value="">Let the PM pick</option><option value="small">Small: the PM alone</option><option value="normal">Normal: one dev and QA</option><option value="big">Big: waits for my go-ahead</option></select>
               <label for="tkarea">Affected area</label><input id="tkarea" placeholder="Optional, like the login page or the billing API">
             </div>
             <label class="tklabel" for="tkdesc">Description</label>
@@ -592,6 +593,24 @@ export const APP_PAGE = String.raw`<!doctype html>
         <label for="qaUrl">Then check this page answers</label><input id="qaUrl" placeholder="Optional, like http://localhost:3000">
         <label for="deploycmd">Deploy command</label><input id="deploycmd" placeholder="Optional, like npm run deploy">
         <label for="autoship">Ship finished tickets on their own</label><span class="row"><input id="autoship" type="checkbox"><span class="help" style="margin:0">Keeps, pushes (never forced) and deploys signed-off tickets. Critical ones wait.</span></span>
+      </div>
+    </div>
+    <div class="card">
+      <h2>PM mode</h2>
+      <p class="help">One PM runs each ticket and calls the team as subagents only when needed.<span class="q" tabindex="0" role="img" aria-label="Help: Needs a team on one Claude Code account with a PM, a dev and a QA. The PM sizes each ticket. Small: the PM alone. Normal: one dev and QA. Big: up to your most devs at once, and it waits for your go-ahead on the plan and estimate. At a ticket's token limit the work pauses, is kept, and waits for you. Teams with Codex or other AIs keep the full team's way." data-tip="Needs a team on one Claude Code account with a PM, a dev and a QA. The PM sizes each ticket. Small: the PM alone. Normal: one dev and QA. Big: up to your most devs at once, and it waits for your go-ahead on the plan and estimate. At a ticket's token limit the work pauses, is kept, and waits for you. Teams with Codex or other AIs keep the full team's way.">?</span></p>
+      <div class="grid">
+        <label for="pmon">Run tickets in PM mode</label><input id="pmon" type="checkbox">
+        <label for="pmsmall">Token limit, small tickets</label><input id="pmsmall" placeholder="500k">
+        <label for="pmnormal">Token limit, normal tickets</label><input id="pmnormal" placeholder="4m">
+        <label for="pmalways">Always checked by QA</label><input id="pmalways" placeholder="logins, payments, deleting data, database changes">
+        <label for="pmdevs">Most devs at once</label><input id="pmdevs" type="number" min="1" max="4">
+        <label for="pmextras">Designer and DevOps only when needed</label><input id="pmextras" type="checkbox">
+        <label for="pmchat">The PM answers chat questions alone</label><input id="pmchat" type="checkbox">
+        <label for="pmretries">Tries again after a failure</label><input id="pmretries" type="number" min="0" max="3">
+        <label for="pmfixes">Fix rounds after QA finds a problem</label><input id="pmfixes" type="number" min="0" max="3">
+        <label for="pmmodel">PM's model, when the Team page sets none</label><input id="pmmodel" placeholder="opus">
+        <label for="pmworkermodel">Everyone else's model</label><input id="pmworkermodel" placeholder="sonnet">
+        <label for="pmlight">Light start: only the tools each job needs</label><input id="pmlight" type="checkbox">
       </div>
     </div>
     <div class="card">
@@ -701,7 +720,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   }
   function needsYou(w) { return (w.office ? w.office.name + " needs you: " : "Needs you: ") + (WAIT_WORD[w.kind] || "a look"); }
   // Ticket news worth a notice: it waits on you, or it went out, or it failed.
-  var TICKET_NEWS = { "needs-info": "needs you", "needs-approval": "needs your approval", shipped: "shipped", deployed: "deployed", failed: "failed" };
+  var TICKET_NEWS = { "needs-info": "needs you", "needs-approval": "needs your approval", "needs-go-ahead": "waits for your go-ahead", shipped: "shipped", deployed: "deployed", failed: "failed" };
   function noticeWaits(list) {
     var keys = {}, n = 0, fresh = [];
     list.forEach(function (p) {
@@ -1560,7 +1579,7 @@ export const APP_PAGE = String.raw`<!doctype html>
 
   // ---- tickets ----
   var tkOpen = null, tkSeen = "", tkData = null;
-  var TK_TONE = { "needs-info": "st-ask", "needs-approval": "st-ask", shipped: "st-ok", deployed: "st-ok", failed: "st-bad", closed: "st-off", "new": "", planning: "st-go", planned: "st-go", "in-progress": "st-go", "in-qa": "st-go", "pm-review": "st-go" };
+  var TK_TONE = { "needs-info": "st-ask", "needs-approval": "st-ask", "needs-go-ahead": "st-ask", shipped: "st-ok", deployed: "st-ok", failed: "st-bad", closed: "st-off", "new": "", planning: "st-go", planned: "st-go", "in-progress": "st-go", "in-qa": "st-go", "pm-review": "st-go" };
   function loadTickets() {
     if (!current) return;
     var id = current;
@@ -1576,7 +1595,17 @@ export const APP_PAGE = String.raw`<!doctype html>
       paintTickets();
     }).catch(function (e) { if (id === current) $("tklist").innerHTML = '<div class="empty">' + esc(e.message) + "</div>"; });
   }
-  function tkWaits(t) { return t.status === "needs-info" || (t.status === "needs-approval" && !t.shipsItself); }
+  function tkWaits(t) { return t.status === "needs-info" || t.status === "needs-go-ahead" || (t.status === "needs-approval" && !t.shipsItself); }
+  function tokWord(n) { return n >= 1000000 ? (Math.round(n / 100000) / 10) + "m" : n >= 1000 ? Math.round(n / 1000) + "k" : String(n || 0); }
+  // PM mode: the ticket's size, the PM's estimate, and its running token total against its limit.
+  function tkPmLine(t) {
+    var p = t.pm; if (!p) return "";
+    var bits = [];
+    if (p.size) bits.push(p.size.charAt(0).toUpperCase() + p.size.slice(1) + (p.sizeBy === "you" ? " (your pick)" : ""));
+    if (p.estimate != null) bits.push("estimate " + tokWord(p.estimate));
+    bits.push(tokWord(p.tokens) + (p.limit ? " of " + tokWord(p.limit) : "") + " tokens");
+    return '<div class="tknote tkpm">' + esc(bits.join(" · ")) + "</div>";
+  }
   function tkKept(t) { return "Its changes are already kept on " + (t.kept.target || "your branch"); }
   function paintTickets() {
     var list = tkData ? tkData.tickets : [];
@@ -1595,13 +1624,24 @@ export const APP_PAGE = String.raw`<!doctype html>
         (t.office && officesOf().length > 1 ? '<span class="tag">' + esc((officesOf().filter(function (o) { return o.id === t.office; })[0] || { name: t.office }).name) + "</span>" : "") +
         (t.priority !== "normal" ? '<span class="pr ' + esc(t.priority) + '">' + esc(t.priority === "critical" ? "Critical" : t.priority === "high" ? "High" : "Low") + "</span>" : "") +
         '<span class="st ' + (t.shipsItself ? "st-go" : TK_TONE[t.status] || "") + '">' + esc(t.shipsItself ? "Waiting to ship" : tkData.labels[t.status] || t.status) + "</span></div>" +
-        '<div class="tknote">' + esc(last.note) + "</div>";
+        '<div class="tknote">' + esc(last.note) + "</div>" + tkPmLine(t);
       if (open) {
         h += '<div class="body">';
         if (t.status === "needs-info") {
           h += '<div class="tkbox"><b>The project manager asks:</b><ul>' + t.questions.map(function (q) { return "<li>" + esc(q) + "</li>"; }).join("") + "</ul>" +
             '<textarea data-answer="' + esc(t.id) + '" placeholder="Your answer">' + esc(kept[t.id] || "") + "</textarea>" +
             '<div class="row" style="margin-top:8px"><button class="primary" data-act="answer" data-id="' + esc(t.id) + '">Send answer</button><span class="msg" data-msg="' + esc(t.id) + '"></span></div></div>';
+        }
+        if (t.status === "needs-go-ahead") {
+          var plan = t.pm && t.pm.ask && t.pm.ask.kind === "plan";
+          h += '<div class="tkbox"><b>The project manager asks:</b> ' + esc(t.pm && t.pm.ask ? t.pm.ask.text : last.note) +
+            '<textarea data-answer="' + esc(t.id) + '" placeholder="A note for the PM (optional)">' + esc(kept[t.id] || "") + "</textarea>" +
+            '<div class="row" style="margin-top:8px">' +
+            (plan ? '<select data-size="' + esc(t.id) + '"><option value="">Keep it big</option><option value="normal">Make it normal</option><option value="small">Make it small</option></select>' : "") +
+            '<button class="primary" data-act="go" data-id="' + esc(t.id) + '">Go ahead</button><span class="msg" data-msg="' + esc(t.id) + '"></span></div></div>';
+        }
+        if (t.pm && t.pm.workers && Object.keys(t.pm.workers).length) {
+          h += "<h4>Tokens by member</h4><ul>" + Object.keys(t.pm.workers).map(function (n) { return "<li>" + esc(n) + ": " + esc(tokWord(t.pm.workers[n])) + "</li>"; }).join("") + "</ul>";
         }
         if (t.status === "needs-approval" && t.kept) {
           h += '<div class="tkbox ship"><b>' + esc(tkKept(t)) + ".</b> Finishing the ticket pushes and deploys nothing." +
@@ -1622,7 +1662,7 @@ export const APP_PAGE = String.raw`<!doctype html>
           (t.status !== "closed" && t.status !== "shipped" && t.status !== "deployed" && t.status !== "needs-approval" ? '<button data-act="close" data-id="' + esc(t.id) + '">Close ticket</button>' : "") +
           (t.run ? '<button data-act="run" data-id="' + esc(t.id) + '">See the work in the office</button>' : "") +
           // The boxes above have a line of their own for what went wrong.
-          (t.status !== "needs-info" && t.status !== "needs-approval" ? '<span class="msg" data-msg="' + esc(t.id) + '"></span>' : "") +
+          (t.status !== "needs-info" && t.status !== "needs-approval" && t.status !== "needs-go-ahead" ? '<span class="msg" data-msg="' + esc(t.id) + '"></span>' : "") +
           "</div></div>";
       }
       return h + "</div>";
@@ -1666,6 +1706,11 @@ export const APP_PAGE = String.raw`<!doctype html>
       body.answer = a ? a.value : "";
       if (!body.answer.trim()) return tkSay(id, "Write your answer first.");
     }
+    if (act === "go") {
+      var note = document.querySelector('#tklist textarea[data-answer="' + id + '"]'), size = document.querySelector('#tklist select[data-size="' + id + '"]');
+      if (note && note.value.trim()) body.note = note.value.trim();
+      if (size && size.value) body.size = size.value;
+    }
     if (act === "approve" && !kept) {
       var box = $("tkship");
       if (box.getAttribute("data-remote")) { body.remote = box.getAttribute("data-remote"); body.branch = box.getAttribute("data-branch"); body.head = box.getAttribute("data-head"); }
@@ -1693,10 +1738,11 @@ export const APP_PAGE = String.raw`<!doctype html>
     askToNotify();
     var body = { title: $("tktitle").value, type: $("tktype").value, priority: $("tkpriority").value, area: $("tkarea").value, description: $("tkdesc").value, acceptance: $("tkacceptance").value };
     if ($("tkoffice").value) body.office = $("tkoffice").value;
+    if ($("tksize").value) body.size = $("tksize").value;
     $("tksubmit").disabled = true;
     api("POST", "/api/projects/" + current + "/tickets", body).then(function (t) {
       ["tktitle", "tkarea", "tkdesc", "tkacceptance"].forEach(function (k) { $(k).value = ""; });
-      $("tkpriority").value = "normal";
+      $("tkpriority").value = "normal"; $("tksize").value = "";
       say("tkmsg", t.id + " is in. " + (t.status === "new" ? "It starts once the work before it is done." : "The project manager is on it."), true);
       tkOpen = t.id; tkSeen = "";
       return Promise.all([loadTickets(), loadProjects()]);
@@ -1887,6 +1933,11 @@ export const APP_PAGE = String.raw`<!doctype html>
     $("autoship").checked = !!(r.tickets && r.tickets.autoShip);
     $("approvePlan").checked = r.approvePlan !== false;
     renderOnlyPick(r);
+    var pm = r.pm || { on: false, limits: { small: 500000, normal: 4000000 }, alwaysQa: ["logins", "payments", "deleting data", "database changes"], maxDevs: 2, extrasWhenNeeded: true, chatAlone: true, retries: 1, fixRounds: 1, pmModel: "opus", workerModel: "sonnet", lightStart: true };
+    $("pmon").checked = !!pm.on; $("pmsmall").value = tokWord(pm.limits.small); $("pmnormal").value = tokWord(pm.limits.normal);
+    $("pmalways").value = (pm.alwaysQa || []).join(", "); $("pmdevs").value = pm.maxDevs; $("pmextras").checked = pm.extrasWhenNeeded !== false;
+    $("pmchat").checked = pm.chatAlone !== false; $("pmretries").value = pm.retries; $("pmfixes").value = pm.fixRounds;
+    $("pmmodel").value = pm.pmModel || ""; $("pmworkermodel").value = pm.workerModel || ""; $("pmlight").checked = pm.lightStart !== false;
     var sv = r.saving || { on: false, runTokens: null };
     $("savingOn").checked = !!sv.on; $("runTokens").value = sv.runTokens ? String(sv.runTokens) : "";
     $("vault").value = r.brain.vault || ""; $("folder").value = r.brain.folder; $("budget").value = r.brain.memoryBudget; $("agentFiles").checked = r.brain.agentFiles;
@@ -1949,6 +2000,15 @@ export const APP_PAGE = String.raw`<!doctype html>
     var budget = readTokens($("runTokens").value);
     if (budget === undefined) return $("settings-advanced").open = true, say("settingsmsg","Give the token budget as a number, like 300000 or 300k, or leave it empty.");
     r.saving = { on: $("savingOn").checked, runTokens: budget };
+    var pmSmall = readTokens($("pmsmall").value), pmNormal = readTokens($("pmnormal").value);
+    if (!pmSmall || !pmNormal) return $("settings-advanced").open = true, say("settingsmsg", "Give PM mode's token limits as numbers, like 500k or 4m.");
+    r.pm = {
+      on: $("pmon").checked, limits: { small: pmSmall, normal: pmNormal },
+      alwaysQa: $("pmalways").value.split(",").map(function (x) { return x.trim(); }).filter(Boolean),
+      maxDevs: Number($("pmdevs").value) || 2, extrasWhenNeeded: $("pmextras").checked, chatAlone: $("pmchat").checked,
+      retries: Number($("pmretries").value) || 0, fixRounds: Number($("pmfixes").value) || 0,
+      pmModel: $("pmmodel").value.trim() || "opus", workerModel: $("pmworkermodel").value.trim() || "sonnet", lightStart: $("pmlight").checked
+    };
     save(r, "settingsmsg");
   });
   // The approve-plan tick sits beside "Use this", away from Save settings, so it saves on its own.

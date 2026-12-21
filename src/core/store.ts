@@ -1,4 +1,5 @@
 import type { QaResult } from "./qa.js";
+import type { PmState, Size } from "./pm.js";
 import { appendFile, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -71,6 +72,8 @@ export interface RunState {
   qa?: QaResult | null;
   /** How many times QA's checks failed in this build step, to stop a loop that isn't getting better. */
   qaTries?: number;
+  /** Set for a ticket in PM mode: where the PM's work stands. */
+  pm?: PmState | null;
 }
 
 /** Where a desk keeps its CLI session between steps. */
@@ -149,6 +152,12 @@ export type RunEvent = { at: string; run: string } & (
   | { type: "qa.started"; command: string; what: "tests" | "page" }
   | { type: "qa.finished"; what: "tests" | "page"; command: string; passed: boolean | null; note: string; ms?: number }
   | { type: "run.finished"; status: RunStatus; reason: string | null }
+  /** PM mode: the PM sized the ticket. */
+  | { type: "pm.sized"; size: Size; by: "pm" | "you"; why: string; estimate: number; limit: number; name: string }
+  /** PM mode: the ticket's running token total. */
+  | { type: "pm.tokens"; tokens: number; limit: number | null }
+  /** PM mode: the ticket stopped to ask you. */
+  | { type: "pm.asked"; kind: "plan" | "limit" | "bigger" | "stuck"; text: string }
 );
 
 /** Distributes Omit over a union, so each event variant keeps its own fields. */

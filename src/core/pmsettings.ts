@@ -1,0 +1,46 @@
+// PM mode's settings, kept apart from pm.ts so the recipe can read them without a loop of imports.
+import { z } from "zod";
+
+export const SIZES = ["small", "normal", "big"] as const;
+export type Size = (typeof SIZES)[number];
+
+/** The topics that always get a QA check, even on a small ticket (point 1 of the plan's "Please confirm"). */
+export const ALWAYS_QA = ["logins", "payments", "deleting data", "database changes"];
+
+/**
+ * PM mode's settings. Every point the plan asked you to confirm is one of these, so each is easy to change
+ * in ai-connectors.yaml or Settings.
+ */
+export const PmSettings = z
+  .object({
+    /** Tickets run in PM mode: one PM that calls subagents. Off, they run the full team's way. */
+    on: z.boolean().default(false),
+    /** Token limits, in tokens (point 2). A big ticket's limit is the estimate you approve. */
+    limits: z
+      .object({
+        small: z.number().int().positive().default(500_000),
+        normal: z.number().int().positive().default(4_000_000),
+      })
+      .strict()
+      .default(() => ({ small: 500_000, normal: 4_000_000 })),
+    /** Work on these always gets a QA check, even on a small ticket (point 1). Empty turns it off. */
+    alwaysQa: z.array(z.string().trim().min(1).max(40)).max(12).default(() => [...ALWAYS_QA]),
+    /** The most devs that work at the same time on a big ticket, each on different files (point 4). */
+    maxDevs: z.number().int().min(1).max(4).default(2),
+    /** Designer and DevOps members are called only when a ticket needs them (point 5). false offers them on every normal and big ticket. */
+    extrasWhenNeeded: z.boolean().default(true),
+    /** Chat questions go to the PM alone (point 6). false lets the chat pick whoever answers questions. */
+    chatAlone: z.boolean().default(true),
+    /** How many times the PM tries again after a worker or its own session fails, before it asks you (point 7). */
+    retries: z.number().int().min(0).max(3).default(1),
+    /** Rounds of fixes a dev gets after QA finds a problem, before the PM asks you. */
+    fixRounds: z.number().int().min(0).max(3).default(1),
+    /** Models for members that have none set on the Team page: balanced is Opus for the PM, Sonnet for everyone else. */
+    pmModel: z.string().trim().min(1).default("opus"),
+    workerModel: z.string().trim().min(1).default("sonnet"),
+    /** Start each session with only the tools its job needs: no MCP servers, only the built-in tools listed for it. */
+    lightStart: z.boolean().default(true),
+  })
+  .strict();
+export type PmSettings = z.infer<typeof PmSettings>;
+

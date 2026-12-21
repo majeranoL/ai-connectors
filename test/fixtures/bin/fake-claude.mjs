@@ -21,7 +21,15 @@ const writes = args.includes("acceptEdits");
 const isReview = "findings" in (schema.properties ?? {});
 if (writes) writeFileSync("from-claude.txt", "hello\n");
 const isCheck = "word" in (schema.properties ?? {});
-const output = isCheck
+// PM mode: the PM sizes a ticket, then calls each subagent it was given, and they report back.
+const isSizing = "size" in (schema.properties ?? {});
+const isPmWork = "outcome" in (schema.properties ?? {});
+const crew = args.includes("--agents") ? Object.keys(JSON.parse(args[args.indexOf("--agents") + 1])) : [];
+const output = isSizing
+  ? { size: "normal", why: "A small change with a check.", questions: [], plan: "1. Write from-claude.txt", files: ["from-claude.txt"], findings: [], estimateTokens: 200000, touches: [], needs: [], summary: "Write one file." }
+  : isPmWork
+  ? { outcome: "done", summary: "The team built and checked it.", filesChanged: ["from-claude.txt"], qa: { called: crew.some((c) => c.startsWith("qa-")), passed: true, findings: [] }, question: null, decisions: [], lessons: [] }
+  : isCheck
   ? { word: prompt.includes('"again"') ? "again" : "ready" }
   : isReview
   ? { summary: "Claude reviewed it.", findings: [] }
@@ -36,6 +44,14 @@ if (utilization) {
     rate_limit_info: { status: "allowed", rateLimitType: "five_hour", utilization: Number(utilization), resetsAt: Math.floor(Date.now() / 1000) + 3600 },
     uuid: "00000000-0000-4000-8000-000000000001",
     session_id,
+  });
+}
+if (isPmWork) {
+  crew.forEach((who, i) => {
+    const id = `call-${i}`;
+    line({ type: "assistant", parent_tool_use_id: null, message: { id: `pm-${i}`, usage: { input_tokens: 100, output_tokens: 10 }, content: [{ type: "tool_use", id, name: "Agent", input: { subagent_type: who, description: `Job for ${who}`, prompt: "go" } }] } });
+    line({ type: "assistant", parent_tool_use_id: id, message: { id: `sub-${i}`, usage: { input_tokens: 1000, output_tokens: 100 }, content: [] } });
+    line({ type: "user", parent_tool_use_id: null, message: { content: [{ type: "tool_result", tool_use_id: id, content: [{ type: "text", text: `${who} is done.` }] }] } });
   });
 }
 line({ type: "result", subtype: "success", is_error: false, result: "ok", session_id, total_cost_usd: 0.01, usage: { input_tokens: 50, output_tokens: 10, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }, structured_output: output });

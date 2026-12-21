@@ -19,7 +19,7 @@ import { findSkills } from "../core/skills.js";
 import { applyProviderOffice, officeProviders, presetFor, providerOffice, softwareTeam, softwareTeamLean } from "../core/presets.js";
 import { agentsUsed, soloNote } from "../core/solo.js";
 import { setOnly } from "../core/useonly.js";
-import { quickByDefault } from "../core/saving.js";
+import { formatTokens, quickByDefault } from "../core/saving.js";
 import { describeDisagreement } from "../core/memory.js";
 import { FolderError, folderPlaces, listFolder, searchFolders, type FolderEntry, type FolderListing, type FolderPlace } from "../core/folders.js";
 import { findTools, freshWindowsPath, type ToolStatus } from "../core/tools.js";
@@ -41,7 +41,8 @@ import { deskModelFor } from "../core/team.js";
 import { DeployError, deployInfo, deploySummary, runDeploy, type DeployInfo, type DeployRecord } from "../core/deploy.js";
 import { gitHelperFor, isAncestor, pushBranch, PushError, pushStatus, recentSubjects, writeCommitMessage, type PushStatus } from "../core/gitops.js";
 import { waitingOn, type Waiting } from "../office/server.js";
-import { checkTicket, FINISHED, MAX_INFO_ROUNDS, nextUp, shipsItself, STATUS_LABEL, TicketError, ticketLabel, TicketStore, ticketTask, WAITS_ON_YOU, type Ticket, type TicketStatus } from "../core/tickets.js";
+import { pmProblem, SIZES, type PmState, type Size } from "../core/pm.js";
+import { checkTicket, FINISHED, type TicketPm, MAX_INFO_ROUNDS, nextUp, shipsItself, STATUS_LABEL, TicketError, ticketLabel, TicketStore, ticketTask, WAITS_ON_YOU, type Ticket, type TicketStatus } from "../core/tickets.js";
 
 /** A plain commit subject from a task, for when no agent writes the message. */
 function commitSubject(task: string): string {
@@ -1263,8 +1264,9 @@ export class AppEngine {
   }
 
   /** Start a run: in the office's own copy of the recipe when the project has offices, as before when it has none. */
-  private begin(runner: Runner, repoDir: string, task: string, recipe: Recipe, office?: string | null): Promise<RunState> {
-    return office || recipe.offices.length ? startInOffice(runner, repoDir, task, recipe, office) : runner.start(task, recipe);
+  private begin(runner: Runner, repoDir: string, task: string, recipe: Recipe, office?: string | null, pm?: { size: Size | null } | null): Promise<RunState> {
+    const extra = pm ? { pm } : {};
+    return office || recipe.offices.length ? startInOffice(runner, repoDir, task, recipe, office, extra) : runner.start(task, recipe, extra);
   }
 
   /** Pick up a paused, failed or stopped run. */
@@ -1963,6 +1965,43 @@ export class AppEngine {
   }
 
   /**
+   * PM mode: go ahead with a ticket the PM stopped to ask about: a big ticket's plan and estimate, a token
+   * limit it reached, work that turned out bigger, or a worker that kept failing. A note goes to the PM, and
+   * a size changes the ticket's size (while it waits on its plan).
+   */
+  async goAheadTicket(id: string, ticket: string, raw: unknown): Promise<Ticket> {
+    const body = (raw ?? {}) as { note?: unknown; size?: unknown };
+    const note = typeof body.note === "string" ? body.note.trim() : "";
+    if (note.length > MAX_TASK) throw new AppError(`Keep it under ${MAX_TASK} characters.`);
+    const size = SIZES.includes(body.size as Size) ? (body.size as Size) : undefined;
+    if (body.size !== undefined && body.size !== null && body.size !== "" && !size) throw new AppError("Pick a size: small, normal or big.");
+    const p = await this.project(id);
+    const { store, t } = await this.ticketOf(p, ticket);
+    if (t.status !== "needs-go-ahead" || !t.run) throw new AppError("That ticket isn't waiting for your go-ahead.", 409);
+    const where = await this.loadRun(p, t.run).then((s) => this.officeOfRun(p, s)).catch(() => this.officeFor(p));
+    if (this.busyIn(id, where)) throw this.busyError(where, "Another task is running in this project. Go ahead once it finishes.");
+    this.refuseTaken(p.id, t.id);
+    const said = size ? `You said go ahead as a ${size} ticket.` : "You said go ahead.";
+    try {
+      await this.launch(
+        id,
+        where,
+        async (onEvent, signal) => {
+          const moved = await store.move(t.id, "in-progress", `${said} The project manager carries on.`, { ...(size ? { size } : {}) });
+          if (moved?.status === "closed") throw new Error("You closed it.");
+          const { runner } = await this.runnerFor(p, t.run!, onEvent, signal);
+          return runner.resume(t.run!, { approve: true, ...(note ? { feedback: note } : {}), ...(size ? { size } : {}) });
+        },
+        { ticket: t.id },
+      );
+    } catch (err) {
+      await store.move(t.id, "needs-go-ahead", `I couldn't pass on your go-ahead: ${(err as Error).message}`);
+      throw err;
+    }
+    return (await store.get(t.id))!;
+  }
+
+  /**
    * Approve a ticket that QA and the PM signed off: keep its changes, push them if you were shown a
    * remote (never forced), then run the deploy command you were shown, if any. Nothing else runs.
    */
@@ -2127,9 +2166,12 @@ export class AppEngine {
   private async startTicket(id: string, p: Project, store: TicketStore, t: Ticket, free: () => boolean): Promise<"started" | "refused" | "not now"> {
     let recipe: Recipe;
     let where: OfficeRef;
+    let pm: { size: Size | null } | null = null;
+    let pmNote: string | null = null;
     try {
       recipe = await loadRecipe(p.path);
       where = this.officeIn(recipe, t.office);
+      const simple = (t.office ? findOffice(recipe, t.office) : mainOffice(recipe))?.flow === "simple";
       // Only the ticket's office takes part (and an office that was removed since fails the ticket, below).
       if (t.office || recipe.offices.length) {
         recipe = recipeForOffice(recipe, t.office);
@@ -2139,13 +2181,19 @@ export class AppEngine {
       recipe.approvePlan = true;
       applyQuick(recipe, { quick: false }, ticketTask(t));
       this.needTools(recipe);
+      // PM mode: one PM calls the team as subagents. A team it doesn't fit keeps the full team's way.
+      if (recipe.pm?.on && !simple) {
+        const problem = pmProblem(recipe);
+        if (problem) pmNote = `PM mode is on, but ${problem}, so the full team works this ticket.`;
+        else pm = { size: t.size ?? null };
+      }
     } catch (err) {
       await store.move(t.id, "failed", `I couldn't start it: ${(err as Error).message}`);
       return "refused";
     }
     // A task of yours may have taken the office meanwhile. The ticket stays in line, and goes once that ends.
     if (!free() || this.busyIn(id, where) || this.taken.has(this.takeKey(id, t.id))) return "not now";
-    const note = "The project manager picked it up and is planning it.";
+    const note = pm ? "The project manager picked it up and is sizing it." : (pmNote ?? "The project manager picked it up and is planning it.");
     try {
       // launch takes the office at once, before the ticket moves.
       const { run } = await this.launch(
@@ -2153,7 +2201,7 @@ export class AppEngine {
         where,
         async (onEvent, signal) => {
           if ((await store.move(t.id, "planning", note))?.status === "closed") throw new Error("You closed it.");
-          return this.begin(new Runner({ repoDir: p.path, home: this.opts.home, others: (r: string) => this.othersAt(p, r), adapters: this.adaptersFor(recipe), onEvent, signal }), p.path, ticketTask(t), recipe, t.office);
+          return this.begin(new Runner({ repoDir: p.path, home: this.opts.home, others: (r: string) => this.othersAt(p, r), adapters: this.adaptersFor(recipe), onEvent, signal }), p.path, ticketTask(t), recipe, t.office, pm);
         },
         { ticket: t.id },
       );
@@ -2177,6 +2225,25 @@ export class AppEngine {
         if (t) slot.ticket = t.id;
       });
     }
+    if (e.type === "pm.sized" || e.type === "pm.tokens") {
+      void this.queueTicket(async () => {
+        if (!slot.ticket) return;
+        const p = await this.project(id).catch(() => null);
+        if (!p) return;
+        const store = new TicketStore(p.path);
+        const t = await store.get(slot.ticket);
+        if (!t || FINISHED.includes(t.status) || t.status === "failed") return;
+        const was = t.pm ?? { size: null, sizeBy: null, estimate: null, tokens: 0, limit: null, workers: {}, ask: null };
+        if (e.type === "pm.tokens") {
+          await store.move(t.id, t.status, t.history[t.history.length - 1]!.note, { pm: { ...was, tokens: e.tokens, limit: e.limit } });
+          return;
+        }
+        const pm = { ...was, size: e.size, sizeBy: e.by, estimate: e.estimate, limit: e.limit };
+        const note = `${e.name} sized it ${e.size}${e.by === "you" ? " (your pick)" : ""}: ${e.why.replace(/\.$/, "")}. Estimate ${formatTokens(e.estimate)} tokens, limit ${formatTokens(e.limit)}.`;
+        await store.move(t.id, "planned", note, { pm });
+      });
+      return;
+    }
     let next: { status: TicketStatus; note: string } | null = null;
     if (e.type === "step.started") {
       if (e.role === "review") next = { status: "pm-review", note: "The project manager is checking it against the acceptance criteria." };
@@ -2193,6 +2260,11 @@ export class AppEngine {
       const store = new TicketStore(p.path);
       const t = await store.get(slot.ticket);
       if (!t || FINISHED.includes(t.status) || t.status === "failed") return;
+      // In PM mode a review is QA's check, which the PM called.
+      if (t.pm && n.status === "pm-review") {
+        await store.move(t.id, "in-qa", "QA is checking it with fresh eyes.");
+        return;
+      }
       // While the plan is still being written, a review of it is the PM checking its own plan.
       const status = n.status === "pm-review" && (t.status === "planning" || t.status === "new") ? "planning" : n.status;
       await store.move(t.id, status, status === n.status ? n.note : t.history[t.history.length - 1]!.note);
@@ -2230,6 +2302,13 @@ export class AppEngine {
     const saved = await new RunStore(p.path).load(run).catch(() => null);
     if (!saved) {
       await store.move(t.id, "failed", error ? `It stopped: ${error}` : "Its run is gone.");
+      return;
+    }
+    // PM mode: the ticket shows its size, estimate and running token total, and waits when the PM asks you.
+    const pmNow = pmView(saved.pm);
+    if (pmNow) t = (await store.move(t.id, t.status, t.history[t.history.length - 1]!.note, { pm: pmNow })) ?? t;
+    if (saved.status === "paused" && saved.pm?.ask) {
+      await store.move(t.id, "needs-go-ahead", saved.pm.ask.text, { questions: [] });
       return;
     }
     if (saved.status === "paused" && saved.approval) {
@@ -2705,4 +2784,18 @@ export async function whoChanged(store: RunStore, run: string, state: RunState):
 
 function unique(xs: string[]): string[] {
   return [...new Set(xs.map((x) => x.trim()).filter(Boolean))];
+}
+
+/** What a PM ticket shows from its run: size, estimate, tokens so far, and what the PM asks. */
+export function pmView(pm: PmState | null | undefined): TicketPm | null {
+  if (!pm) return null;
+  return {
+    size: pm.size,
+    sizeBy: pm.sizeBy,
+    estimate: pm.sizing?.estimateTokens ?? null,
+    tokens: pm.tokens,
+    limit: pm.limit,
+    workers: { ...pm.workers },
+    ask: pm.ask ? { ...pm.ask } : null,
+  };
 }

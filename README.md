@@ -504,6 +504,45 @@ Each ticket then walks the same path, and its status shows on the ticket, in the
 
 **Autopilot shipping** is a switch in Settings, under Tests and deploy (`tickets: { autoShip: true }` in the recipe). With it on, a ticket that isn't critical is kept, pushed and deployed on its own once QA and the PM sign it off. **Critical tickets always wait for you.** While a ticket waits for your approval, the next one waits too, so nothing is built on a branch that's about to change. Tickets are kept in `.ai-connectors/local/tickets/`, which is never committed.
 
+### PM mode: one PM, with subagents
+
+PM mode is a different way to work tickets, meant to use far fewer tokens. Turn it on in Settings, under **PM mode** (`pm: { on: true }` in the recipe). The PM (your team's lead planner) is then the only main agent: it reads the ticket, picks a size, and calls the devs, QA and anyone else as **Claude Code subagents**, only when the ticket needs them. Each subagent gets the model and skills set on the Team page and only the tools its job needs, and the PM hands it the file names and findings, so nobody searches the code twice.
+
+| | Small | Normal | Big |
+|---|---|---|---|
+| Who works | the PM alone | the PM, 1 dev, 1 QA | the PM, up to 2 devs at once, 1 QA |
+| Waits for your go-ahead | no | no | yes, with the plan and the PM's estimate |
+| Token limit | 500k | 4 million | the estimate you approve |
+
+The app watches the PM's session live and holds the rules, so the PM can't skip them:
+
+- **The token limit:** at the limit the session stops, the work so far stays on the ticket's branch, and the ticket waits for your go-ahead (**Waiting for your go-ahead**), which gives it as much again.
+- **QA:** normal and big tickets can't finish without QA's check, and nor can a small one that touches logins, payments, deleting data or database changes.
+- **No extra workers:** more devs at once than allowed stops the session, and a ticket that turns out bigger than its size stops and asks you instead.
+- **Failures:** a worker that fails gets one more try, then the PM asks you. QA's problems get one round of fixes, then the PM asks you.
+- **Nothing reaches your main code** until you keep it, as with every ticket.
+
+The ticket shows its size, the estimate, a running token total against its limit, and the tokens by member. You can set a ticket's size yourself on the form, and make a big ticket smaller when it waits for your go-ahead. In the chat, the PM answers questions alone.
+
+Every rule is a setting you can change, in Settings or under `pm:` in `ai-connectors.yaml`:
+
+```yaml
+pm:
+  on: true
+  limits: { small: 500000, normal: 4000000 }
+  alwaysQa: [logins, payments, deleting data, database changes]
+  maxDevs: 2              # devs at once on a big ticket, each on different files
+  extrasWhenNeeded: true  # designer and DevOps members only when a ticket needs them
+  chatAlone: true         # the PM answers chat questions alone
+  retries: 1              # tries again after a worker fails, then asks you
+  fixRounds: 1            # rounds of fixes after QA finds a problem, then asks you
+  pmModel: opus           # for members with no model on the Team page
+  workerModel: sonnet
+  lightStart: true        # no MCP servers, only each job's own tools
+```
+
+PM mode needs a team with a PM (the plan role), at least one dev (code) and a QA (review), all on one Claude Code account: Claude's own, or one provider through Claude Code. A team with Codex or a plain-API agent keeps the full team's way, and the ticket says so. A designer or DevOps member is found by job title. Each office still works on one ticket at a time.
+
 ## Saving tokens
 
 More agents use more tokens, but only the members that work on a step spend any. On a small plan like Claude Pro, turn token saving on with `ai-connectors saving on`, the Save tokens box in the app's settings, or the low-usage team preset.

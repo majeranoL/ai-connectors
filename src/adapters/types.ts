@@ -18,6 +18,17 @@ export interface StepRequest {
   model?: string | null | undefined;
   /** Ends the CLI (and everything it started) when the person stops the run. */
   signal?: AbortSignal | undefined;
+  /**
+   * PM mode (Claude Code only): the subagents this session may call, by name, as Claude Code's --agents takes
+   * them. Built-in subagents are turned off, so the PM's crew is its only team.
+   */
+  agents?: Record<string, { description: string; prompt: string; tools: string[]; model: string }> | undefined;
+  /** Only these built-in tools are loaded (Claude Code's --tools), in place of the step's usual set. */
+  tools?: string[] | undefined;
+  /** Start light: skip MCP servers, so only the built-in tools load. */
+  light?: boolean | undefined;
+  /** Each line of the CLI's output as it comes, for watching a session live. */
+  onLine?: ((line: string) => void) | undefined;
 }
 
 /** Plan-limit reading the CLI reported during the step, if any. */

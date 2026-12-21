@@ -123,7 +123,8 @@ describe("simpler app tabs", () => {
     it("opens Advanced when Save settings points at a field inside it", () => {
       const save = script.slice(script.indexOf('$("savesettings").addEventListener'));
       const body = save.slice(0, save.indexOf("save(r, \"settingsmsg\")"));
-      expect(body.match(/\$\("settings-advanced"\)\.open = true/g)?.length).toBe(2);
+      // The app check, the token budget, and PM mode's token limits.
+      expect(body.match(/\$\("settings-advanced"\)\.open = true/g)?.length).toBe(3);
     });
 
     it("counts the lines it shows", () => {

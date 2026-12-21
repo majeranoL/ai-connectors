@@ -5,6 +5,7 @@ import { costFromPrice } from "./custom-api.js";
 import { epochToIso, type LimitReading, type LimitWindow } from "../core/usage.js";
 import { execFileCapture, type Exec } from "./process.js";
 import { resolveEffort, resolveModel } from "../core/models.js";
+import { BUILT_IN_SUBAGENTS } from "../core/pm.js";
 import {
   extractJson,
   looksLikeLimit,
@@ -99,7 +100,19 @@ export class ClaudeAdapter implements AgentAdapter {
     const sub = this.settings.subagents;
     const allowSub = sub === true ? [SUBAGENT_TOOL] : [];
     const denySub = sub === false ? [SUBAGENT_TOOL] : [];
-    if (req.access === "read") {
+    if (req.agents) {
+      // PM mode: the crew's own subagents, each with its own model and tools, and none of Claude Code's built-in ones.
+      const crew = Object.keys(req.agents);
+      if (crew.length) args.push("--agents", JSON.stringify(req.agents));
+      if (req.tools) args.push("--tools", req.tools.join(","));
+      if (req.light) args.push("--strict-mcp-config");
+      const commands = (req.allowedCommands ?? []).map((c) => `Bash(${c}:*)`);
+      const allowed = [...READ_TOOLS, ...(req.access === "write" ? EDIT_TOOLS : []), ...(crew.length ? [SUBAGENT_TOOL] : []), ...commands];
+      if (req.access === "write" || crew.length) args.push("--permission-mode", "acceptEdits");
+      args.push("--allowedTools", ...allowed);
+      const denied = [...BUILT_IN_SUBAGENTS.map((a) => `${SUBAGENT_TOOL}(${a})`), ...(req.access === "read" ? EDIT_TOOLS : [])];
+      args.push("--disallowedTools", ...denied);
+    } else if (req.access === "read") {
       args.push("--allowedTools", ...READ_TOOLS, ...allowSub, "--disallowedTools", ...EDIT_TOOLS, ...denySub);
     } else {
       const commands = (req.allowedCommands ?? []).map((c) => `Bash(${c}:*)`);
@@ -125,6 +138,7 @@ export class ClaudeAdapter implements AgentAdapter {
       ...(p ? { env: providerEnv(p, this.model(req), this.env, this.settings.contextWindow) } : {}),
       timeoutMs: (this.settings.timeoutMinutes ?? 30) * 60_000,
       ...(req.signal ? { signal: req.signal } : {}),
+      ...(req.onLine ? { onLine: req.onLine } : {}),
     });
     if (res.spawnError) {
       return { kind: "error", message: `Could not start "${this.command}": ${res.spawnError}. Is Claude Code installed?` };

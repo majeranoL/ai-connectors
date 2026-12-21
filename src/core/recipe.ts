@@ -8,6 +8,7 @@ import { z } from "zod";
 import { AgentName } from "./schemas.js";
 import { ADAPTER_TYPES, AGENT_LABEL, agentType, registerAgents, type AdapterType } from "./agents.js";
 import { ProviderSettings, providerProblems, resolveProvider } from "./providers.js";
+import { PmSettings } from "./pmsettings.js";
 
 export const Phase = z
   .object({
@@ -322,6 +323,8 @@ const RecipeBase = z
     qa: QaSettings.default(() => QaSettings.parse({})),
     deploy: DeploySettings.default(() => DeploySettings.parse({})),
     tickets: TicketSettings.default(() => TicketSettings.parse({})),
+    /** PM mode: tickets go to one PM, who calls the devs, QA and others as subagents only when a ticket needs them. */
+    pm: PmSettings.default(() => PmSettings.parse({})),
     /**
      * Use one AI only, for someone with just one plan: "claude" runs every step and review with
      * Claude, so Codex needn't be installed. A provider id, like deepseek, keeps the whole office on
@@ -576,8 +579,9 @@ export function recipeToYaml(recipe: Recipe): string {
       }
     : recipe;
   // Token saving left at its defaults stays out of the file.
-  const { saving, only, qa, deploy, tickets, providers, offices, ...restOf } = tidy;
+  const { saving, only, qa, deploy, tickets, providers, offices, pm, ...restOf } = tidy;
   const qaDefault = QaSettings.parse({});
+  const pmDefault = PmSettings.parse({});
   const out = {
     ...restOf,
     ...(saving && (saving.on || saving.runTokens !== null) ? { saving } : {}),
@@ -587,6 +591,7 @@ export function recipeToYaml(recipe: Recipe): string {
     ...(qa && JSON.stringify(qa) !== JSON.stringify(qaDefault) ? { qa } : {}),
     ...(deploy && deploy.command ? { deploy } : {}),
     ...(tickets && tickets.autoShip ? { tickets } : {}),
+    ...(pm && JSON.stringify(pm) !== JSON.stringify(pmDefault) ? { pm } : {}),
   };
   return header + stringifyYaml(out);
 }
