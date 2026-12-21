@@ -2478,17 +2478,31 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (r && (!box.value.trim() || box.value === qa.guess)) { qa.guess = freeName(r, qa.members.map(function (m) { return m.name; })); box.value = qa.guess; }
     Array.prototype.forEach.call($("qajobs").querySelectorAll("[data-role-id]"), function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-role-id") === id ? "true" : "false"); });
   }
+  // The members of the office a new worker joins ("" is the main office).
+  function officeMembers(members, office) {
+    var list = teamOffices(); if (list.length < 2) return members;
+    var want = office || list[0].id;
+    return members.filter(function (m) { return (m.office || list[0].id) === want; });
+  }
+  // The jobs, with the one that office needs next first: each office plans, builds and checks on its own.
+  function showQuickJobs() {
+    var office = teamOffices().length > 1 ? $("qaoffice").value : "", inIt = officeMembers(qa.members, office);
+    var next = nextRoleId(inIt), sugg = roleById(next);
+    $("qajobs").innerHTML = (sugg ? roleCard(sugg, true) : "") + roles().filter(function (r) { return r.id !== next; }).map(function (r) { return roleCard(r, false); }).join("");
+    var o = teamOffices().filter(function (x, i) { return (i ? x.id : "") === office; })[0];
+    var noPlan = teamOffices().length > 1 && !inIt.some(function (m) { return m.roles.indexOf("plan") >= 0; });
+    say("qamsg", noPlan ? (o ? o.name : "This office") + " has nobody who plans yet, so its tickets can't start. Add a project manager first." : "");
+    return sugg;
+  }
   function showQuickAdd() {
     qa.members = quickMembers();
-    var next = nextRoleId(qa.members), sugg = roleById(next);
-    $("qajobs").innerHTML = (sugg ? roleCard(sugg, true) : "") + roles().filter(function (r) { return r.id !== next; }).map(function (r) { return roleCard(r, false); }).join("");
     $("qacli").innerHTML = agentOptions((settings && settings.onlyAgent) || "claude");
     // Which office the new worker joins: the one the chat is sending to, else the main office.
     $("qaoffice").innerHTML = officeOptions(teamOffices(), $("toOffice").value);
     $("qaoffice").hidden = $("qaofficelbl").hidden = teamOffices().length < 2;
+    var sugg = showQuickJobs();
     qa.guess = ""; $("qaname").value = "";
     quickPickRole(sugg ? sugg.id : null);
-    say("qamsg", "");
     $("qanote").hidden = !!settings.recipe.team;
     $("qaadd").disabled = false;
     $("quickadd").hidden = false;
@@ -2514,6 +2528,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     var b = e.target.closest("[data-role-id]");
     if (b) quickPickRole(b.getAttribute("data-role-id"));
   });
+  $("qaoffice").addEventListener("change", function () { var sugg = showQuickJobs(); quickPickRole(sugg ? sugg.id : null); });
   $("qaclose").addEventListener("click", closeQuickAdd);
   $("qacancel").addEventListener("click", closeQuickAdd);
   $("qaname").addEventListener("keydown", function (e) { if (e.key === "Enter") $("qaadd").click(); });

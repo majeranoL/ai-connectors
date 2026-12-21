@@ -129,6 +129,11 @@ describe("recipeForOffice", () => {
     const empty = two([]);
     expect(officeNotes(empty)).toEqual(["Social media has nobody yet."]);
     expect(teamNotes(parse({ team: { members: [member("A")] } })).join(" ")).not.toMatch(/Nobody in Development/);
+    // A second development office with a writer but nobody to plan: its tickets can't start.
+    const docs = parse({ offices: [dev, { id: "docs", name: "Docs", flow: "development" }], team: { members: [member("PM", { roles: ["plan", "code"] }), member("Quill", { office: "docs" })] } });
+    expect(officeNotes(docs)).toEqual(["Nobody in Docs plans yet, so its tickets can't start. Add a project manager there."]);
+    // A simple office does without a planner.
+    expect(officeNotes(two([member("Mia")]))).toEqual([]);
   });
 
   it("refuses to run a simple office with no doer, naming it", () => {
