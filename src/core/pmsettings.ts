@@ -25,6 +25,8 @@ export const PmSettings = z
       .default(() => ({ small: 500_000, normal: 4_000_000 })),
     /** Work on these always gets a QA check, even on a small ticket (point 1). Empty turns it off. */
     alwaysQa: z.array(z.string().trim().min(1).max(40)).max(12).default(() => [...ALWAYS_QA]),
+    /** The PM builds normal tickets itself and only QA starts a second session, to save tokens. false: one dev builds them. */
+    pmBuildsNormal: z.boolean().default(true),
     /** The most devs that work at the same time on a big ticket, each on different files (point 4). */
     maxDevs: z.number().int().min(1).max(4).default(2),
     /** Designer and DevOps members are called only when a ticket needs them (point 5). false offers them on every normal and big ticket. */

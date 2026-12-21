@@ -12,6 +12,7 @@ import {
   limitFor,
   needsQa,
   PmSettings,
+  pmEdits,
   pmProblem,
   pmTools,
   SessionWatch,
@@ -121,7 +122,7 @@ describe("PM mode: who works a ticket", () => {
     expect(pmProblem(Recipe.parse({ team: { members: [{ ...TEAM.members[0], agent: "codex" }, TEAM.members[1], TEAM.members[3]] } }))).toMatch(/Claude Code for now/);
   });
 
-  it("gives each size its subagents: small alone, normal one dev and QA, big up to two devs", () => {
+  it("gives each size its subagents: small alone, normal only QA (the PM builds), big up to two devs", () => {
     const r = recipe();
     const crew = crewOf(r)!;
     const settings = PmSettings.parse({});
@@ -131,7 +132,14 @@ describe("PM mode: who works a ticket", () => {
     expect(Object.keys(subagentsFor(crew, "small", sizing({ touches: ["Logins"] }), settings, prof, null))).toEqual(["qa-quinn"]);
     expect(needsQa("small", { touches: ["database changes"] }, settings)).toBe(true);
     expect(needsQa("small", { touches: [] }, settings)).toBe(false);
-    expect(Object.keys(subagentsFor(crew, "normal", sizing(), settings, prof, "npm test"))).toEqual(["dev-dev", "qa-quinn"]);
+    expect(Object.keys(subagentsFor(crew, "normal", sizing(), settings, prof, "npm test"))).toEqual(["qa-quinn"]);
+    expect(pmEdits("normal", settings)).toBe(true);
+    expect(pmEdits("big", settings)).toBe(false);
+    expect(pmTools("normal", true, pmEdits("normal", settings))).toContain("Edit");
+    // With pmBuildsNormal off, one dev builds normal tickets and the PM doesn't edit.
+    const devBuilds = { ...settings, pmBuildsNormal: false };
+    expect(Object.keys(subagentsFor(crew, "normal", sizing(), devBuilds, prof, "npm test"))).toEqual(["dev-dev", "qa-quinn"]);
+    expect(pmEdits("normal", devBuilds)).toBe(false);
     const big = subagentsFor(crew, "big", sizing({ needs: ["designer"] }), settings, prof, "npm test");
     expect(Object.keys(big)).toEqual(["dev-dev", "dev-rex", "designer-ada", "qa-quinn"]);
     // Each gets only its job's tools, and none can call another subagent.
@@ -211,41 +219,38 @@ describe("PM mode: running a ticket", () => {
     const events: RunEvent[] = [];
     const state = await new Runner({ repoDir: repo, adapters: { claude, codex: new FakeAgent("codex") }, onEvent: (e) => events.push(e) }).start("T-1 · Notes", recipe(), { pm: { size: null } });
     expect(state.status).toBe("done");
-    expect(state.pm).toMatchObject({ size: "normal", workers: { Dev: 1100, Quinn: 1100 } });
-    expect(state.pm!.calls.map((c) => [c.name, c.ok])).toEqual([
-      ["Dev", true],
-      ["Quinn", true],
-    ]);
+    expect(state.pm).toMatchObject({ size: "normal", workers: { Quinn: 1100 } });
+    expect(state.pm!.calls.map((c) => [c.name, c.ok])).toEqual([["Quinn", true]]);
     expect(existsSync(join(state.worktree!.path, "from-claude.txt"))).toBe(true);
     expect(events.filter((e) => e.type === "step.finished").map((e) => (e as { summary: string }).summary)).toContain("qa-quinn is done.");
   });
 
-  it("sizes a normal ticket, has the dev build and QA check it, and keeps the work on its branch", async () => {
+  it("sizes a normal ticket, builds it in the PM's own session with QA checking it, and keeps the work on its branch", async () => {
     const repo = tempGitRepo();
     const pm = new FakeAgent("claude")
       .then(ok(sizing(), { sessionId: "pm-1" }))
       .then((req) => {
         writeFileSync(join(req.cwd, "notes.txt"), "notes\n");
-        crewRun(req, [
-          { id: "t1", who: "dev-dev" },
-          { id: "t2", who: "qa-quinn" },
-        ]);
+        req.onLine?.(asst("e1", 100, [{ type: "tool_use", id: "w1", name: "Write", input: {} }]));
+        crewRun(req, [{ id: "t2", who: "qa-quinn" }]);
         return ok(report(), { sessionId: "pm-1" });
       });
     const { runner, events } = runnerFor(repo, pm);
     const state = await runner.start("T-1 · Notes", recipe(), { pm: { size: null } });
 
     expect(state.status).toBe("done");
-    expect(state.pm).toMatchObject({ size: "normal", sizeBy: "pm", limit: 4_000_000, tokens: 5_000 + 2 * 10_100 });
-    expect(state.pm!.workers).toMatchObject({ Dev: 10_000, Quinn: 10_000, Mia: 5_200 });
+    expect(state.pm).toMatchObject({ size: "normal", sizeBy: "pm", limit: 4_000_000, tokens: 100 + 5_000 + 10_100 });
+    expect(state.pm!.workers).toMatchObject({ Quinn: 10_000, Mia: 5_200 });
+    expect(state.pm!.calls.map((c) => c.job)).toEqual(["pm", "qa"]);
     expect(state.worktree).not.toBeNull();
     expect(existsSync(join(repo, "notes.txt"))).toBe(false);
-    // The sizing step only reads; the PM's work resumes its own session, with its crew and no editing of its own.
+    // The sizing step only reads; the PM's work resumes its own session, edits itself, and has only QA to call.
     expect(pm.calls[0]!.access).toBe("read");
     expect(pm.calls[0]!.tools).not.toContain("Agent");
     expect(pm.calls[1]!.sessionId).toBe("pm-1");
-    expect(Object.keys(pm.calls[1]!.agents!)).toEqual(["dev-dev", "qa-quinn"]);
-    expect(pm.calls[1]!.tools).not.toContain("Edit");
+    expect(Object.keys(pm.calls[1]!.agents!)).toEqual(["qa-quinn"]);
+    expect(pm.calls[1]!.tools).toEqual(expect.arrayContaining(["Edit", "Agent"]));
+    expect(pm.calls[1]!.prompt).toMatch(/Make the change yourself/);
     expect(pm.calls[1]!.model).toBe("opus");
     expect(pm.calls[1]!.prompt).toMatch(/src\/login\.tsx/);
     expect(pm.calls[1]!.prompt).toMatch(/The form posts to \/api\/login/);
@@ -254,7 +259,6 @@ describe("PM mode: running a ticket", () => {
     expect(started.map((e) => [e.name, e.phase, e.role])).toEqual([
       ["Mia", "plan", "author"],
       ["Mia", "build", "author"],
-      ["Dev", "build", "author"],
       ["Quinn", "build", "review"],
     ]);
     expect(events.find((e) => e.type === "pm.sized")).toMatchObject({ size: "normal", by: "pm", estimate: 900_000 });
@@ -325,7 +329,7 @@ describe("PM mode: running a ticket", () => {
     const done = await runnerFor(repo, pm).runner.resume(asked.id, { approve: true, size: "normal" });
     expect(done.status).toBe("done");
     expect(done.pm).toMatchObject({ size: "normal", sizeBy: "you", limit: 4_000_000 });
-    expect(Object.keys(pm.calls[1]!.agents!)).toEqual(["dev-dev", "qa-quinn"]);
+    expect(Object.keys(pm.calls[1]!.agents!)).toEqual(["qa-quinn"]);
   });
 
   it("won't let the PM finish a normal ticket without QA: it reminds it once, then asks you", async () => {
@@ -336,10 +340,31 @@ describe("PM mode: running a ticket", () => {
     };
     const pm = new FakeAgent("claude").then(ok(sizing())).then(devOnly).then(devOnly);
     const state = await runnerFor(repo, pm).runner.start("T-4", recipe(), { pm: { size: null } });
-    expect(pm.calls[2]!.prompt).toMatch(/without calling qa-quinn/);
+    expect(pm.calls[2]!.prompt).toMatch(/without qa-quinn checking the change since its last edit/);
     expect(state.status).toBe("paused");
     expect(state.pm!.ask?.kind).toBe("stuck");
     expect(state.reason).toMatch(/finished twice without Quinn's QA check/);
+  });
+
+  it("has QA check again when the PM changes a file after QA's check", async () => {
+    const repo = tempGitRepo();
+    const edit = (id: string) => asst(id, 100, [{ type: "tool_use", id: `w-${id}`, name: "Edit", input: {} }]);
+    const pm = new FakeAgent("claude")
+      .then(ok(sizing()))
+      .then((req) => {
+        req.onLine?.(edit("e1"));
+        crewRun(req, [{ id: "q1", who: "qa-quinn" }]);
+        req.onLine?.(edit("e2"));
+        return ok(report());
+      })
+      .then((req) => {
+        crewRun(req, [{ id: "q2", who: "qa-quinn" }]);
+        return ok(report());
+      });
+    const state = await runnerFor(repo, pm).runner.start("T-8", recipe(), { pm: { size: null } });
+    expect(pm.calls[2]!.prompt).toMatch(/without qa-quinn checking the change since its last edit/);
+    expect(state.status).toBe("done");
+    expect(state.pm!.calls.map((c) => c.job)).toEqual(["pm", "qa", "pm", "qa"]);
   });
 
   it("stops a worker that keeps failing after one more try, and asks you", async () => {
@@ -348,14 +373,14 @@ describe("PM mode: running a ticket", () => {
       .then(ok(sizing()))
       .then((req) => {
         crewRun(req, [
-          { id: "t1", who: "dev-dev", ok: false },
-          { id: "t2", who: "dev-dev", ok: false },
+          { id: "t1", who: "qa-quinn", ok: false },
+          { id: "t2", who: "qa-quinn", ok: false },
         ]);
         return { kind: "error", message: "Stopped." } satisfies StepOutcome;
       });
     const state = await runnerFor(repo, pm).runner.start("T-5", recipe(), { pm: { size: null } });
     expect(state.pm!.ask?.kind).toBe("stuck");
-    expect(state.reason).toMatch(/Dev kept failing/);
+    expect(state.reason).toMatch(/Quinn kept failing/);
   });
 
   it("asks the PM's questions before any work starts, and plans again with your answer", async () => {
