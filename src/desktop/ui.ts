@@ -287,7 +287,9 @@ export const APP_PAGE = String.raw`<!doctype html>
   .review ul.files { list-style: none; margin: 6px 0; padding: 0; font-size: 13px; }
   .review ul.files li { padding: 2px 0; }
   .review .qa { margin: 6px 0; font-size: 13px; } .review .qa.ok { color: var(--ok); } .review .qa.bad { color: var(--bad); }
-  .review .add { color: var(--ok); } .review .del { color: var(--bad); } .review .by { color: var(--muted); }
+  .ln-add { color: var(--ok); } .ln-del { color: var(--bad); } .review .by, .tk .by { color: var(--muted); }
+  .tk .chg ul.files { list-style: none; margin: 6px 0; padding: 0; font-size: 13px; } .tk .chg ul.files li { padding: 2px 0; }
+  .tk .chg .qa { margin: 6px 0; font-size: 13px; } .tk .chg .qa.ok { color: var(--ok); } .tk .chg .qa.bad { color: var(--bad); }
   /* One place for what waits on you, just above where you type: one card open, the rest one line each. */
   .needs { flex: none; max-height: 52%; overflow: auto; border-top: 1px solid var(--line); padding: 10px 12px 0; background: #0f1b22; }
   .needs > div { margin-bottom: 10px; max-height: none; overflow: visible; }
@@ -819,7 +821,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     pushShown = null; deployShown = null;
     renderPlans(null); renderReview(null, null);
     resumeRun = null; $("resume").hidden = true;
-    tkData = null; tkSeen = ""; tkOpen = null; $("tklist").innerHTML = "";
+    tkData = null; tkSeen = ""; tkOpen = null; tkChg = {}; tkDiffOpen = {}; $("tklist").innerHTML = "";
     say("chatmsg", "");
   }
   // What to put before a line about a project that isn't the one on screen any more.
@@ -1312,12 +1314,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       if (shownReview !== key) return;
       $("keepchanges").setAttribute("data-target", c.target || "");
       if (c.target) $("keepchanges").textContent = "Keep the changes (merge into " + c.target + ")";
-      $("changefiles").innerHTML = c.files.length ? c.files.map(function (f) {
-        var word = f.status === "added" ? "new" : f.status === "deleted" ? "deleted" : "changed";
-        var who = c.by && c.by[f.path] ? c.by[f.path] : null;
-        return "<li><code>" + esc(f.path) + "</code> " + word + ' <span class="add">+' + f.added + '</span> <span class="del">-' + f.removed + "</span>" +
-          (who ? ' <span class="by">by ' + esc(who.join(" and ")) + "</span>" : "") + "</li>";
-      }).join("") : "<li>No files changed.</li>";
+      $("changefiles").innerHTML = filesHtml(c);
       $("changediff").textContent = c.diff + (c.truncated ? "\n… (cut short; the rest is on the branch)" : "");
       $("qaline").innerHTML = qaHtml(c.qa);
       reviewWarnings = c.warnings || [];
@@ -1353,6 +1350,15 @@ export const APP_PAGE = String.raw`<!doctype html>
   // Notes from the server mark commands with backticks; the cards show them plain.
   function plain(text) { return String(text || "").split(String.fromCharCode(96)).join(""); }
   // What QA ran on the branch by itself: the tests and the app check.
+  // The changed files of a run, one line each, with who changed them.
+  function filesHtml(c) {
+    return c.files.length ? c.files.map(function (f) {
+      var word = f.status === "added" ? "new" : f.status === "deleted" ? "deleted" : "changed";
+      var who = c.by && c.by[f.path] ? c.by[f.path] : null;
+      return "<li><code>" + esc(f.path) + "</code> " + word + ' <span class="ln-add">+' + f.added + '</span> <span class="ln-del">-' + f.removed + "</span>" +
+        (who ? ' <span class="by">by ' + esc(who.join(" and ")) + "</span>" : "") + "</li>";
+    }).join("") : "<li>No files changed.</li>";
+  }
   function qaHtml(qa) {
     if (!qa) return "";
     var out = "";
@@ -1609,6 +1615,30 @@ export const APP_PAGE = String.raw`<!doctype html>
     bits.push(tokWord(p.tokens) + (p.limit ? " of " + tokWord(p.limit) : "") + " tokens");
     return '<div class="tknote tkpm">' + esc(bits.join(" · ")) + "</div>";
   }
+  // What a signed-off ticket would keep, as the chat's Keep card shows it: the files, the tests and the diff.
+  // Read once per run; a fresh run (after Try again) is read again.
+  var tkChg = {}, tkDiffOpen = {};
+  function tkChangesHtml(t) {
+    if (!t.run) return "";
+    var e = tkChg[t.id];
+    if (!e || e.run !== t.run) {
+      var pid = tkData.project, got = { run: t.run, c: null, err: null };
+      e = tkChg[t.id] = got;
+      api("GET", "/api/projects/" + pid + "/changes?run=" + encodeURIComponent(t.run))
+        .then(function (c) { got.c = c; }, function (x) { got.err = x.message; })
+        .then(function () { if (tkChg[t.id] === got && tkData && tkData.project === pid) paintTickets(); });
+    }
+    if (e.err) return '<div class="chg"><p class="tknote">' + esc(e.err) + "</p></div>";
+    if (!e.c) return '<div class="chg"><ul class="files"><li>Reading what changed…</li></ul></div>';
+    var c = e.c, w = c.warnings || [];
+    return '<div class="chg"><b>What it changes</b>' + (c.branch ? " on <code>" + esc(c.branch) + "</code>" : "") +
+      '<ul class="files">' + filesHtml(c) + "</ul>" + qaHtml(c.qa) +
+      (w.length ? '<div class="safety"><b>Look at ' + (w.length === 1 ? "this file" : "these files") + " before you approve:</b><ul>" +
+        w.map(function (x) { return "<li><code>" + esc(x.path) + "</code> " + esc(x.why) + "</li>"; }).join("") + "</ul></div>" : "") +
+      (c.diff ? '<details data-tkdiff="' + esc(t.id) + '"' + (tkDiffOpen[t.id] ? " open" : "") + "><summary>See what changed</summary>" +
+        '<div class="diff">' + esc(c.diff + (c.truncated ? "\n… (cut short; the rest is on the branch)" : "")) + "</div></details>" : "") +
+      "</div>";
+  }
   function tkKept(t) { return "Its changes are already kept on " + (t.kept.target || "your branch"); }
   function paintTickets() {
     var list = tkData ? tkData.tickets : [];
@@ -1650,9 +1680,9 @@ export const APP_PAGE = String.raw`<!doctype html>
           h += '<div class="tkbox ship"><b>' + esc(tkKept(t)) + ".</b> Finishing the ticket pushes and deploys nothing." +
             '<div class="row" style="margin-top:8px"><button class="primary" data-act="approve" data-id="' + esc(t.id) + '">Finish the ticket</button><span class="msg" data-msg="' + esc(t.id) + '"></span></div></div>';
         } else if (t.status === "needs-approval") {
-          h += shipFor === t.id && shipHtml ? shipHtml :
+          h += tkChangesHtml(t) + (shipFor === t.id && shipHtml ? shipHtml :
             '<div class="tkbox ship"><b>QA and the project manager signed this off.</b> ' + (t.shipsItself ? "It ships on its own once the work on your checkout is done." : "Nothing has left the run yet.") +
-            '<div class="row" style="margin-top:8px"><button class="primary" data-act="preview" data-id="' + esc(t.id) + '">Approve and ship</button><button data-act="close" data-id="' + esc(t.id) + '">Throw it away</button><span class="msg" data-msg="' + esc(t.id) + '"></span></div></div>';
+            '<div class="row" style="margin-top:8px"><button class="primary" data-act="preview" data-id="' + esc(t.id) + '">Approve and ship</button><button data-act="close" data-id="' + esc(t.id) + '">Throw it away</button><span class="msg" data-msg="' + esc(t.id) + '"></span></div></div>');
         }
         h += "<h4>" + esc(t.type.charAt(0).toUpperCase() + t.type.slice(1)) + (t.area ? " · " + esc(t.area) : "") + '</h4><div class="desc">' + esc(t.description) + "</div>" +
           "<h4>Acceptance criteria</h4><ol>" + t.acceptance.map(function (a) { return "<li>" + esc(a) + "</li>"; }).join("") + "</ol>" +
@@ -1692,6 +1722,10 @@ export const APP_PAGE = String.raw`<!doctype html>
       if (old) old.outerHTML = box;
     }).catch(function (e) { if (pid === current) tkSay(id, e.message); });
   }
+  $("tklist").addEventListener("toggle", function (e) {
+    var d = e.target;
+    if (d && d.getAttribute && d.hasAttribute("data-tkdiff")) tkDiffOpen[d.getAttribute("data-tkdiff")] = d.open;
+  }, true);
   $("tklist").addEventListener("click", function (e) {
     var tg = e.target.closest("[data-toggle]");
     if (tg && !e.target.closest("button")) { var tid = tg.getAttribute("data-toggle"); tkOpen = tkOpen === tid ? "" : tid; tkSeen = ""; paintTickets(); return; }
