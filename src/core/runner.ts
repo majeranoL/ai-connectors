@@ -870,6 +870,8 @@ export class Runner {
         work.filesChanged.length ? `Files: ${work.filesChanged.slice(0, 20).join(", ")}.` : "No files changed.",
         work.tests.command ? `Tests (\`${work.tests.command}\`): ${work.tests.passed === true ? "passed" : work.tests.passed === false ? "failed" : "not run"}.` : "",
         work.openQuestions.length ? `Questions: ${work.openQuestions.join(" ")}` : "",
+        // What the worker says still has to happen, so the PM doesn't finish without it.
+        work.next?.trim() ? `Next: ${work.next.trim()}` : "",
       ].filter(Boolean);
       pm.handoffDone.push(`- ${d.name} (on ${tool}): ${work.summary} ${extra.join(" ")}`.trim());
       await this.persist(state);

@@ -487,6 +487,8 @@ describe("PM mode: running a ticket", () => {
     // The PM's session goes on with Dev's report, and QA checks after Dev's build.
     expect(pm.calls[3]!.sessionId).toBe("pm-1");
     expect(pm.calls[3]!.prompt).toMatch(/Your workers on other AIs reported back:\n- Dev \(on Codex\): Added the notes file\. Files: notes\.txt\./);
+    // What Dev says still has to happen goes to the PM too.
+    expect(pm.calls[3]!.prompt).toMatch(/Files: notes\.txt\. Next: QA/);
     expect(state.pm!.calls.map((c) => [c.name, c.job])).toEqual([
       ["Dev", "dev"],
       ["Quinn", "qa"],
