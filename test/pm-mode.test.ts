@@ -252,6 +252,10 @@ describe("PM mode: running a ticket", () => {
     expect(Object.keys(pm.calls[1]!.agents!)).toEqual(["qa-quinn"]);
     expect(pm.calls[1]!.tools).toEqual(expect.arrayContaining(["Edit", "Agent"]));
     expect(pm.calls[1]!.prompt).toMatch(/Make the change yourself/);
+    // Caveman's and Ponytail's ideas, as two lines, for the PM and for each worker.
+    expect(pm.calls[1]!.prompt).toMatch(/Keep every reply and report short/);
+    expect(pm.calls[1]!.prompt).toMatch(/smallest change that meets the acceptance criteria/);
+    expect(pm.calls[1]!.agents!["qa-quinn"]!.prompt).toMatch(/Keep every reply and report short/);
     expect(pm.calls[1]!.model).toBe("opus");
     expect(pm.calls[1]!.prompt).toMatch(/src\/login\.tsx/);
     expect(pm.calls[1]!.prompt).toMatch(/The form posts to \/api\/login/);
