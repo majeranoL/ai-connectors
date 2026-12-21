@@ -28,7 +28,8 @@ The whole office from the app, on any AI you bring.
 - Every PM-mode session is asked for short replies and the smallest change that meets the ticket, two lines taken from the caveman and Ponytail skills without loading either.
 - In PM mode, the skills you tick for a member on the Team page are loaded into that member's subagent by Claude Code, plugin skills included, and the Team page shows about how many tokens each skill adds.
 - In PM mode, QA checks the change from its `git diff` and opens a file only when the diff isn't enough, and leaves the tests to the app, which runs them on the branch for no tokens once the PM finishes. The PM hands QA the acceptance criteria and a few lines, not code. `pm.qaDiffOnly: false` goes back to QA reading files and running the tests itself.
-- In PM mode, QA can be on any AI, like Codex or a plain API key, for a check by a different AI. It checks the finished change in its own step after the app's tests, and what it finds goes back to the PM for the fix rounds you allow. Devs still share the PM's Claude Code account.
+- In PM mode, QA can be on any AI, like Codex or a plain API key, for a check by a different AI. It checks the finished change in its own step after the app's tests, and what it finds goes back to the PM for the fix rounds you allow.
+- In PM mode, devs, a designer and DevOps can be on another AI than the PM, like Codex or Claude Code on another provider. The PM hands them jobs, the app runs each in its own step on the ticket's branch, and the PM goes on with their reports.
 
 ### Steadier and safer
 - Runs ride out a dropped connection, a busy server or a CLI that falls over, with two more tries before they pause. Closing the app pauses running tasks and ends the agents' programs. A pause for usage limits says when they reset, and the app picks the task back up then. The office uses next to no CPU while it's quiet or out of sight (#19).
