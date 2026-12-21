@@ -597,7 +597,7 @@ export class Runner {
   private async pmSize(state: RunState, pm: PmState, crew: PmCrew, brain: Brain): Promise<boolean> {
     const settings = pmSettings(state.recipe);
     const stepNo = state.step + 1;
-    await this.emit(state, { type: "step.started", step: stepNo, phase: "plan", role: "author", agent: crew.pm.agent, round: 0, worker: crew.pm.worker, name: crew.pm.name, lead: true, model: pmModel(crew, settings) });
+    await this.emit(state, { type: "step.started", step: stepNo, phase: "plan", role: "author", agent: crew.pm.agent, round: 0, worker: crew.pm.worker, name: crew.pm.name, lead: true, ...this.pmModelOf(crew, settings) });
     const memory = await this.readMemory(state, brain);
     const cap = pm.limit ?? (pm.forced ? limitFor(pm.forced, settings, null) : settings.limits.normal);
     let formatIssue: string | null = null;
@@ -707,7 +707,7 @@ export class Runner {
     const outsideQaFor = this.pmOutsideQa(state, pm, crew) ? { name: crew.qa!.desk.name, tool: toolName(crew.qa!.desk.agent) } : null;
     const qaRequired = needsQa(size, s, settings) && !!qaId;
     const stepNo = state.step + 1;
-    await this.emit(state, { type: "step.started", step: stepNo, phase: "build", role: "author", agent: crew.pm.agent, round: 0, worker: crew.pm.worker, name: crew.pm.name, lead: true, model: pmModel(crew, settings) });
+    await this.emit(state, { type: "step.started", step: stepNo, phase: "build", role: "author", agent: crew.pm.agent, round: 0, worker: crew.pm.worker, name: crew.pm.name, lead: true, ...this.pmModelOf(crew, settings) });
     let formatIssue: string | null = null;
     for (;;) {
       const base = pm.nextPrompt ?? workPrompt({ task: state.task, crew, size, sizing: s, settings, agents, limit: pm.limit ?? limitFor(size, settings, s.estimateTokens), qaRequired, testCommand: test, note: pm.note, check, outsideQa: outsideQaFor, outside });
@@ -884,6 +884,12 @@ export class Runner {
       pm.handoffDone = [];
     }
     return true;
+  }
+
+  /** The PM's model for its step.started event, when it has one. */
+  private pmModelOf(crew: PmCrew, settings: ReturnType<typeof pmSettings>): { model?: string } {
+    const m = pmModel(crew, settings);
+    return m ? { model: m } : {};
   }
 
   /** True when this ticket needs QA's check and QA is on another AI than the PM, so it checks in its own step. */
