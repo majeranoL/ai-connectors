@@ -127,7 +127,8 @@ export function crewOf(recipe: Recipe): Crew | null {
 
 /**
  * Why this ticket can't run in PM mode, or null when it can. PM mode needs a team with a PM, at least one dev
- * and a QA. Members on the PM's AI run as subagents inside its Claude Code session. Members on any other AI work in
+ * and a QA, and a PM that can open files (Claude Code or Codex). Members on the PM's AI run as subagents inside its
+ * Claude Code session; a PM on Codex has none. Members on any other AI work in
  * steps of their own: QA checks the finished change after the tests, and devs, a designer and DevOps get the jobs the
  * PM hands off. A dev or DevOps has to be on an AI that can change files. Other teams keep the full team's way.
  */
@@ -136,7 +137,7 @@ export function pmProblem(recipe: Recipe): string | null {
   if (!crew) return "PM mode needs a team with a planner, who acts as the PM";
   if (!crew.devs.length) return `PM mode needs a developer besides ${crew.pm.name}: give someone the code role`;
   if (!crew.qa) return `PM mode needs a QA besides ${crew.pm.name}: give someone the review role`;
-  if (agentInfo(crew.pm.agent).type !== "claude") return `PM mode runs on Claude Code for now, and ${crew.pm.name} runs on ${agentInfo(crew.pm.agent).label}`;
+  if (!canEdit(crew.pm.agent)) return `the PM reads the code and builds small tickets, and ${crew.pm.name} is on ${toolName(crew.pm.agent)}, which can't open files; put the PM on Claude Code or Codex`;
   // Anyone may be on another AI: the app runs them in steps of their own. A dev or DevOps there has to be able to change files.
   const cant = [...crew.devs, ...crew.extras].filter((m) => m.job !== "designer" && !canEdit(m.desk.agent));
   if (cant.length) {
@@ -146,9 +147,19 @@ export function pmProblem(recipe: Recipe): string | null {
   return null;
 }
 
-/** True when QA is on another AI than the PM, so it checks the finished change in its own step, not as a subagent. */
+/** True when the PM runs on Claude Code (on any provider), whose sessions can call the crew as subagents. A PM on Codex hands every job off. */
+export function pmHasSubagents(crew: Crew): boolean {
+  return agentInfo(crew.pm.agent).type === "claude";
+}
+
+/** True when this member works inside the PM's own session as a subagent: the PM is on Claude Code and they share its AI. */
+export function inPmSession(crew: Crew, m: CrewMember): boolean {
+  return pmHasSubagents(crew) && m.desk.agent === crew.pm.agent;
+}
+
+/** True when QA works outside the PM's session, so it checks the finished change in its own step, not as a subagent. */
 export function outsideQa(crew: Crew): boolean {
-  return !!crew.qa && crew.qa.desk.agent !== crew.pm.agent;
+  return !!crew.qa && !inPmSession(crew, crew.qa);
 }
 
 /** The ticket is in PM mode when PM mode is on and the team fits it. */
@@ -221,7 +232,9 @@ export function subagentModel(member: string | null, fallback: string, agent: Ag
 }
 
 /** The model the PM's own session runs: its member's, else the PM default. */
-export function pmModel(crew: Crew, settings: PmSettings): string {
+export function pmModel(crew: Crew, settings: PmSettings): string | undefined {
+  // The PM-mode models are Claude's; a PM on Codex uses the model set on the Team page, or Codex's own.
+  if (!pmHasSubagents(crew)) return crew.pm.model ?? undefined;
   return crew.pm.model ?? settings.pmModel;
 }
 
@@ -291,7 +304,7 @@ export function workersFor(crew: Crew, size: Size, sizing: Pick<SizingReport, "t
 
 /** The workers on other AIs than the PM: the PM hands them jobs, and the app runs each in its own step. QA there checks on its own. */
 export function outsideWorkers(crew: Crew, size: Size, sizing: Pick<SizingReport, "touches" | "needs">, settings: PmSettings): CrewMember[] {
-  return workersFor(crew, size, sizing, settings).filter((m) => m.job !== "qa" && m.desk.agent !== crew.pm.agent);
+  return workersFor(crew, size, sizing, settings).filter((m) => m.job !== "qa" && !inPmSession(crew, m));
 }
 
 /** The subagents a ticket of this size may call: its workers on the PM's own AI. */
@@ -306,7 +319,7 @@ export function subagentsFor(
 ): Record<string, SubagentDef> {
   const out: Record<string, SubagentDef> = {};
   for (const m of workersFor(crew, size, sizing, settings)) {
-    if (m.desk.agent !== crew.pm.agent) continue;
+    if (!inPmSession(crew, m)) continue;
     const p = profile(m.desk.name);
     out[m.id] = {
       description: `${m.desk.name}, ${m.desk.title || JOB_WORDS[m.job]}. ${m.job === "qa" ? "Checks a finished change with fresh eyes." : "Builds what the PM assigns."}`,
@@ -349,7 +362,7 @@ export function sizingPrompt(o: {
 }): string {
   const s = o.settings;
   const lines = [
-    `You are ${o.crew.pm.name}, the project manager (PM) of this AI office. You are the only main agent: you read each ticket, pick its size and plan it, and you call your team as subagents only when the ticket needs them.`,
+    `You are ${o.crew.pm.name}, the project manager (PM) of this AI office. You are the only main agent: you read each ticket, pick its size and plan it, and you call on your team only when the ticket needs them.`,
     "",
     "This step is reading only: don't change any file. Read the ticket and only the code you need to plan it.",
     "",
