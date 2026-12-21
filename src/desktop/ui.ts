@@ -931,7 +931,8 @@ export const APP_PAGE = String.raw`<!doctype html>
     clearTimeout(finderTimer);
     var q = $("findq").value.trim();
     if (!q) { if (finderDir) browse(finderDir); return; }
-    if (looksLikePath(q)) { $("findpath").textContent = "Press Enter to open " + q + ", or press " + $("findhere").textContent + " to take it as it is"; return; }
+    // A search may have turned the button off; a pasted path can be added as it is.
+    if (looksLikePath(q)) { $("findhere").disabled = false; $("findpath").textContent = "Press Enter to open " + q + ", or press " + $("findhere").textContent + " to take it as it is"; return; }
     finderTimer = setTimeout(function () { search(q); }, 300);
   });
   $("findq").addEventListener("keydown", function (e) {

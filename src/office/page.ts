@@ -379,7 +379,8 @@ ${OFFICE_SCENE}
   // PM mode's steps for "Where it stands": the PM sizes, builds (alone or with devs), the app runs the tests, QA checks.
   function pmName(s) {
     var t = s.recipe.team; if (!t) return "the PM";
-    var lead = t.leadPlanner && t.members.filter(function (m) { return m.name === t.leadPlanner; })[0];
+    var want = String(t.leadPlanner || "").toLowerCase();
+    var lead = want && t.members.filter(function (m) { return m.name.toLowerCase() === want; })[0];
     var pm = lead || t.members.filter(function (m) { return m.roles.indexOf("plan") >= 0; })[0];
     return pm ? pm.name : "the PM";
   }
@@ -396,7 +397,8 @@ ${OFFICE_SCENE}
     return [
       { stage: "size", name: "size", by: pm, title: "Sizing the ticket" },
       { stage: "work", name: "build", by: [pm].concat(builders).join(" + "), title: "Building it" },
-      { stage: "check", name: "tests", by: "the app", title: "Running the tests" },
+      // Past the test step with no test result: no test command was set, so nothing ran.
+      { stage: "check", name: "tests", by: s.qa && s.qa.tests ? "the app" : (s.status === "done" || s.pm.stage === "qa") ? "none set" : "the app", title: "Running the tests" },
       { stage: "qa", name: "QA", by: qa.join(" + ") || "nobody yet", title: "QA is checking it" },
     ];
   }
