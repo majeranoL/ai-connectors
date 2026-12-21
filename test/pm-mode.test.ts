@@ -18,6 +18,7 @@ import {
   SessionWatch,
   subagentModel,
   subagentsFor,
+  workPrompt,
   type SizingReport,
   type WatchEvent,
 } from "../src/core/pm.js";
@@ -155,6 +156,64 @@ describe("PM mode: who works a ticket", () => {
     expect(Object.keys(subagentsFor(crew, "normal", sizing(), { ...settings, extrasWhenNeeded: false }, prof, null))).toContain("devops-ops");
     expect(pmTools("small", true)).toEqual(expect.arrayContaining(["Edit", "Agent"]));
     expect(pmTools("normal", true)).not.toContain("Edit");
+  });
+
+  it("has QA check from the diff and leave the tests to the app, unless you turn that off", () => {
+    const crew = crewOf(recipe())!;
+    const settings = PmSettings.parse({});
+    expect(settings.qaDiffOnly).toBe(true);
+    const prof = () => ({ about: null, preload: [] as string[], other: [] as string[] });
+    const check = { diffOnly: true, appRunsTests: true, base: "abc123" };
+    const big = subagentsFor(crew, "big", sizing(), settings, prof, "npm test", check);
+    const qa = big["qa-quinn"]!.prompt;
+    expect(qa).toMatch(/Start with `git diff abc123`/);
+    expect(qa).toMatch(/Open a file only when the diff alone isn't enough/);
+    expect(qa).toMatch(/Don't run the tests: the app runs `npm test` on the branch after you/);
+    expect(qa).not.toMatch(/Run the tests with/);
+    // QA keeps its tools, so it can still open a file or run git diff.
+    expect(big["qa-quinn"]!.tools).toEqual(JOB_TOOLS.qa);
+    expect(big["dev-dev"]!.prompt).toMatch(/run only the tests for what you changed/);
+    // With no test command the app can't run tests, so QA reads the diff and says how tests could be run.
+    const noTests = subagentsFor(crew, "normal", sizing(), settings, prof, null, { ...check, appRunsTests: false })["qa-quinn"]!.prompt;
+    expect(noTests).toMatch(/git diff abc123/);
+    expect(noTests).toMatch(/say how they could be run/);
+    // Without a check, QA works the old way: no diff line, and it runs the tests itself.
+    const old = subagentsFor(crew, "normal", sizing(), settings, prof, "npm test")["qa-quinn"]!.prompt;
+    expect(old).not.toMatch(/git diff/);
+    expect(old).toMatch(/Run the tests with `npm test`/);
+    // The PM hands QA the criteria and a few lines, and leaves the whole suite to the app.
+    const agents = subagentsFor(crew, "normal", sizing(), settings, prof, "npm test", check);
+    const work = workPrompt({ task: "T-1", crew, size: "normal", sizing: sizing(), settings, agents, limit: 4_000_000, qaRequired: true, testCommand: "npm test", note: null, check });
+    expect(work).toMatch(/give it the acceptance criteria and a few lines on what changed; QA reads the diff itself/);
+    expect(work).toMatch(/The app runs `npm test` on the branch when you finish/);
+    expect(work).not.toMatch(/The project's tests:/);
+    const oldWork = workPrompt({ task: "T-1", crew, size: "normal", sizing: sizing(), settings, agents, limit: 4_000_000, qaRequired: true, testCommand: "npm test", note: null });
+    expect(oldWork).toMatch(/The project's tests: `npm test`/);
+    expect(oldWork).not.toMatch(/QA reads the diff itself/);
+  });
+
+  it("gives QA the branch's starting commit for its diff, and the app runs the tests after the PM", async () => {
+    const repo = tempGitRepo();
+    const run = (test: string, extra: Record<string, unknown> = {}) => {
+      const pm = new FakeAgent("claude").then(ok(sizing())).then((req) => {
+        crewRun(req, [{ id: "t2", who: "qa-quinn" }]);
+        return ok(report());
+      });
+      return { pm, done: runnerFor(repo, pm).runner.start("T-1", recipe({ test, ...extra }), { pm: { size: null } }) };
+    };
+    const a = run('node -e "process.exit(0)"');
+    const state = await a.done;
+    expect(state.status).toBe("done");
+    const qa = a.pm.calls[1]!.agents!["qa-quinn"]!.prompt;
+    expect(qa).toContain(`git diff ${state.worktree!.base}`);
+    expect(qa).toMatch(/Don't run the tests: the app runs/);
+    expect(state.qa?.tests?.passed).toBe(true);
+    // Turned off, QA runs the tests itself as before.
+    const b = run('node -e "process.exit(0)"', { pm: { on: true, qaDiffOnly: false } });
+    await b.done;
+    const oldQa = b.pm.calls[1]!.agents!["qa-quinn"]!.prompt;
+    expect(oldQa).not.toMatch(/git diff/);
+    expect(oldQa).toMatch(/Run the tests with/);
   });
 
   it("starts with the plan's limits, and a big ticket's limit is the estimate you approve", () => {

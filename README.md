@@ -543,6 +543,7 @@ pm:
   pmModel: opus           # for members with no model on the Team page
   workerModel: sonnet
   lightStart: true        # no MCP servers, only each job's own tools
+  qaDiffOnly: true        # QA reads the git diff, not whole files, and the app runs the tests after
 ```
 
 PM mode needs a team with a PM (the plan role), at least one dev (code) and a QA (review), all on one Claude Code account: Claude's own, or one provider through Claude Code. A team with Codex or a plain-API agent keeps the full team's way, and the ticket says so. A designer or DevOps member is found by job title. Each office still works on one ticket at a time.

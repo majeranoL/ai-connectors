@@ -49,6 +49,7 @@ import {
   type PmState,
   type Size,
   type MemberProfile,
+  type QaCheck,
   type SubagentDef,
 } from "./pm.js";
 import { AGENT_LABEL, agentsUsed, fallbackOrder, solo } from "./solo.js";
@@ -684,14 +685,15 @@ export class Runner {
         other: picked.filter((_, i) => !found[i]?.claudeName),
       };
     };
-    const agents = subagentsFor(crew, size, s, settings, profile, test);
+    const check: QaCheck = { diffOnly: settings.qaDiffOnly, appRunsTests: settings.qaDiffOnly && !!state.recipe.qa?.tests && !!test, base: state.worktree?.base ?? null };
+    const agents = subagentsFor(crew, size, s, settings, profile, test, check);
     const qaId = crew.qa && agents[crew.qa.id] ? crew.qa.id : null;
     const qaRequired = needsQa(size, s, settings) && !!qaId;
     const stepNo = state.step + 1;
     await this.emit(state, { type: "step.started", step: stepNo, phase: "build", role: "author", agent: crew.pm.agent, round: 0, worker: crew.pm.worker, name: crew.pm.name, lead: true, model: pmModel(crew, settings) });
     let formatIssue: string | null = null;
     for (;;) {
-      const base = pm.nextPrompt ?? workPrompt({ task: state.task, crew, size, sizing: s, settings, agents, limit: pm.limit ?? limitFor(size, settings, s.estimateTokens), qaRequired, testCommand: test, note: pm.note });
+      const base = pm.nextPrompt ?? workPrompt({ task: state.task, crew, size, sizing: s, settings, agents, limit: pm.limit ?? limitFor(size, settings, s.estimateTokens), qaRequired, testCommand: test, note: pm.note, check });
       const prompt = formatIssue ? `${base}\n\nYour last answer didn't match the format asked (${formatIssue}). Answer again in that format.` : base;
       const callsBefore = pm.calls.length;
       const { outcome, over } = await this.pmCall(state, pm, crew, { prompt, access: "write", schema: PM_REPORT_SCHEMA, tools: pmTools(size, Object.keys(agents).length > 0, pmEdits(size, settings)), agents, cap: pm.limit });
