@@ -17,6 +17,7 @@ import {
   PmSettings,
   pmEdits,
   pmProblem,
+  pmProblems,
   pmTools,
   SessionWatch,
   subagentModel,
@@ -122,6 +123,11 @@ describe("PM mode: who works a ticket", () => {
   it("says why a team doesn't fit PM mode, so it keeps the full team's way", () => {
     expect(pmProblem(Recipe.parse({ team: { members: [TEAM.members[0], TEAM.members[3]] } }))).toMatch(/needs a developer/);
     expect(pmProblem(Recipe.parse({ team: { members: [TEAM.members[0], TEAM.members[1]] } }))).toMatch(/needs a QA/);
+    // Said before any ticket runs, on the Team page and next to the PM mode switch.
+    expect(pmProblems(Recipe.parse({ team: { members: [TEAM.members[0], TEAM.members[1]] } }))).toEqual([
+      expect.stringMatching(/^PM mode can't run the tickets: PM mode needs a QA .*\. Until then the full team works them\.$/),
+    ]);
+    expect(pmProblems(recipe())).toEqual([]);
     const codex = Recipe.parse({ team: { members: [TEAM.members[0], { ...TEAM.members[1], agent: "codex" }, TEAM.members[3]] } });
     // A dev on another AI works in steps of their own. (One on a plain API key can't have the code role at all.)
     expect(pmProblem(codex)).toBeNull();
@@ -487,6 +493,8 @@ describe("PM mode: running a ticket", () => {
     // The PM's session goes on with Dev's report, and QA checks after Dev's build.
     expect(pm.calls[3]!.sessionId).toBe("pm-1");
     expect(pm.calls[3]!.prompt).toMatch(/Your workers on other AIs reported back:\n- Dev \(on Codex\): Added the notes file\. Files: notes\.txt\./);
+    // What Dev says still has to happen goes to the PM too.
+    expect(pm.calls[3]!.prompt).toMatch(/Files: notes\.txt\. Next: QA/);
     expect(state.pm!.calls.map((c) => [c.name, c.job])).toEqual([
       ["Dev", "dev"],
       ["Quinn", "qa"],

@@ -160,6 +160,9 @@ describe("tickets in the app", () => {
     expect(changes.diff).toContain("notes.txt");
     expect(APP_PAGE).toContain("tkChangesHtml(t) + (shipFor");
     expect(APP_PAGE).toContain('"/changes?run=" + encodeURIComponent(t.run)');
+    expect(APP_PAGE).toContain('id="pmnote"');
+    // + Worker asks for a planner only in an office that plans: a simple office works without one.
+    expect(APP_PAGE).toContain('var noPlan = teamOffices().length > 1 && !simple &&');
     const done = await engine.approveTicket(id, t.id, {});
     expect(done.status).toBe("shipped");
     expect(done.history.at(-1)!.note).toMatch(/You approved it\. Kept on main\. There's no remote to push to\. No deploy command is set\./);
@@ -203,6 +206,24 @@ describe("tickets in the app", () => {
     expect(shipped.status).toBe("deployed");
     expect(shipped.history.at(-1)!.note).toMatch(/autopilot shipped it\. Kept on main and pushed \d+ commits? to origin\/main\./);
     expect(execFileSync("git", ["rev-parse", "main"], { cwd: remote }).toString().trim()).toBe(g("rev-parse", "HEAD"));
+  });
+
+  it("keeps a ticket that waits out a usage limit in line, saying when it goes on, instead of failing it", async () => {
+    const later = new Date(Date.now() + 2 * 3600_000).toISOString();
+    const out: StepOutcome = { kind: "limit", message: "You've hit your usage limit", limits: { at: new Date().toISOString(), windows: [{ name: "five_hour", usedPercent: 100, resetsAt: later, windowMinutes: 300 }] } };
+    const agents = { claude: new FakeAgent("claude"), codex: new FakeAgent("codex") };
+    for (let i = 0; i < 6; i++) { agents.claude.then(out); agents.codex.then(out); }
+    const { id } = await project(agents as unknown as ReturnType<typeof team>);
+    const engine = app!.engine;
+    const t = await engine.createTicket(id, good);
+    await engine.settle(id);
+    const now = (await engine.tickets(id)).tickets.find((x) => x.id === t.id)!;
+    expect(now.status).not.toBe("failed");
+    const note = now.history.at(-1)!.note;
+    expect(note).toMatch(/^Waiting for a usage limit to reset\./);
+    expect(note).toMatch(/limit resets .*picks the task back up by itself/);
+    expect(note).not.toMatch(/ai-connectors resume|Pick it up once/);
+    await engine.stopAll();
   });
 
   it("marks a ticket failed with the reason when the team can't finish it, and lets you try again", async () => {

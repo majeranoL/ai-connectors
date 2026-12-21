@@ -39,6 +39,9 @@ The whole office from the app, on any AI you bring.
 - Changes that clash with your branch can be brought up to date in one press, and offices are told what the others are changing (#22).
 - The app says when a newer version is out (once a day, one request to GitHub's public releases page; `AI_CONNECTORS_NO_UPDATE_CHECK=1` turns it off).
 - A ticket that waits for your approval shows what it would keep before you press Approve and ship: the changed files, the test result and the diff, as the chat's Keep card does. The + and - counts on both cards no longer break onto their own lines.
+- A ticket that waits out a usage limit stays in line with one note saying whose limit resets when, and goes on by itself; it no longer shows as failed and paused at once.
+- Tickets say what's wrong before they run: the Team page and the PM mode switch say when PM mode can't run a team's tickets, and an office with nobody to plan asks for a project manager, also in + Worker.
+- An answer that comes back unreadable is said in plain words, with what usually fixes it, and a worker on another AI passes its next step on to the PM with its report.
 
 ## 0.1.0 (2026-12-17)
 

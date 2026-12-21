@@ -106,7 +106,7 @@ export function checkOfficeReady(recipe: Pick<Recipe, "team">, need: "work" | "a
   }
 }
 
-/** Things worth saying about offices: ones with nobody to do the work. */
+/** Things worth saying about offices: ones with nobody to do the work, or, for a development office, nobody to plan it. */
 export function officeNotes(recipe: Recipe): string[] {
   const notes: string[] = [];
   const members = recipe.team?.members ?? [];
@@ -114,6 +114,8 @@ export function officeNotes(recipe: Recipe): string[] {
     const mine = members.filter((m) => officeOfMember(recipe, m) === o.id);
     if (!mine.length) notes.push(`${o.name} has nobody yet.`);
     else if (!mine.some((m) => m.roles.includes("code"))) notes.push(`Nobody in ${o.name} does the work yet. Give someone the Writes code role.`);
+    // A development office plans first, so its tickets can't start without someone who plans.
+    else if (o.flow === "development" && !mine.some((m) => m.roles.includes("plan"))) notes.push(`Nobody in ${o.name} plans yet, so its tickets can't start. Add a project manager there.`);
   }
   return notes;
 }

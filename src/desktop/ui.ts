@@ -601,6 +601,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     <div class="card">
       <h2>PM mode</h2>
       <p class="help">One PM runs each ticket and calls the team as subagents only when needed.<span class="q" tabindex="0" role="img" aria-label="Help: Needs a team with a PM on Claude Code or Codex, a dev and a QA, on any AIs. Members on a Claude Code PM's own AI are its subagents; everyone else gets the jobs the PM hands off, and QA checks the finished change after the tests. The PM sizes each ticket. Small: the PM alone. Normal: the PM builds and QA checks. Big: up to your most devs at once, and it waits for your go-ahead on the plan and estimate. At a ticket's token limit the work pauses, is kept, and waits for you." data-tip="Needs a team with a PM on Claude Code or Codex, a dev and a QA, on any AIs. Members on a Claude Code PM's own AI are its subagents; everyone else gets the jobs the PM hands off, and QA checks the finished change after the tests. The PM sizes each ticket. Small: the PM alone. Normal: the PM builds and QA checks. Big: up to your most devs at once, and it waits for your go-ahead on the plan and estimate. At a ticket's token limit the work pauses, is kept, and waits for you.">?</span></p>
+      <div id="pmnote" class="safety" hidden></div>
       <div class="grid">
         <label for="pmon">Run tickets in PM mode</label><input id="pmon" type="checkbox">
         <label for="pmsmall">Token limit, small tickets</label><input id="pmsmall" placeholder="500k">
@@ -1722,6 +1723,13 @@ export const APP_PAGE = String.raw`<!doctype html>
       if (old) old.outerHTML = box;
     }).catch(function (e) { if (pid === current) tkSay(id, e.message); });
   }
+  // While PM mode is ticked, say what it can't do with this team, before any ticket runs.
+  function showPmNote() {
+    var notes = (settings && settings.pmProblems) || [], on = $("pmon").checked && notes.length > 0;
+    $("pmnote").hidden = !on;
+    $("pmnote").innerHTML = on ? notes.map(function (n) { return esc(n); }).join("<br>") : "";
+  }
+  $("pmon").addEventListener("change", showPmNote);
   $("tklist").addEventListener("toggle", function (e) {
     var d = e.target;
     if (d && d.getAttribute && d.hasAttribute("data-tkdiff")) tkDiffOpen[d.getAttribute("data-tkdiff")] = d.open;
@@ -1978,6 +1986,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     $("pmalways").value = (pm.alwaysQa || []).join(", "); $("pmdevs").value = pm.maxDevs; $("pmbuilds").checked = pm.pmBuildsNormal !== false; $("pmextras").checked = pm.extrasWhenNeeded !== false;
     $("pmchat").checked = pm.chatAlone !== false; $("pmretries").value = pm.retries; $("pmfixes").value = pm.fixRounds;
     $("pmmodel").value = pm.pmModel || ""; $("pmworkermodel").value = pm.workerModel || ""; $("pmlight").checked = pm.lightStart !== false; $("pmdiff").checked = pm.qaDiffOnly !== false;
+    showPmNote();
     var sv = r.saving || { on: false, runTokens: null };
     $("savingOn").checked = !!sv.on; $("runTokens").value = sv.runTokens ? String(sv.runTokens) : "";
     $("vault").value = r.brain.vault || ""; $("folder").value = r.brain.folder; $("budget").value = r.brain.memoryBudget; $("agentFiles").checked = r.brain.agentFiles;
@@ -2478,17 +2487,33 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (r && (!box.value.trim() || box.value === qa.guess)) { qa.guess = freeName(r, qa.members.map(function (m) { return m.name; })); box.value = qa.guess; }
     Array.prototype.forEach.call($("qajobs").querySelectorAll("[data-role-id]"), function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-role-id") === id ? "true" : "false"); });
   }
+  // The members of the office a new worker joins ("" is the main office).
+  function officeMembers(members, office) {
+    var list = teamOffices(); if (list.length < 2) return members;
+    var want = office || list[0].id;
+    return members.filter(function (m) { return (m.office || list[0].id) === want; });
+  }
+  // The jobs, with the one that office needs next first: each office plans, builds and checks on its own.
+  function showQuickJobs() {
+    var office = teamOffices().length > 1 ? $("qaoffice").value : "", inIt = officeMembers(qa.members, office);
+    var o = teamOffices().filter(function (x, i) { return (i ? x.id : "") === office; })[0];
+    // A simple office works without a plan step, so it needs no planner: the next job skips the project manager.
+    var simple = !!o && o.flow === "simple";
+    var next = nextRoleId(simple ? inIt.concat([{ roles: ["plan"], title: "" }]) : inIt), sugg = roleById(next);
+    $("qajobs").innerHTML = (sugg ? roleCard(sugg, true) : "") + roles().filter(function (r) { return r.id !== next; }).map(function (r) { return roleCard(r, false); }).join("");
+    var noPlan = teamOffices().length > 1 && !simple && !inIt.some(function (m) { return m.roles.indexOf("plan") >= 0; });
+    say("qamsg", noPlan ? (o ? o.name : "This office") + " has nobody who plans yet, so its tickets can't start. Add a project manager first." : "");
+    return sugg;
+  }
   function showQuickAdd() {
     qa.members = quickMembers();
-    var next = nextRoleId(qa.members), sugg = roleById(next);
-    $("qajobs").innerHTML = (sugg ? roleCard(sugg, true) : "") + roles().filter(function (r) { return r.id !== next; }).map(function (r) { return roleCard(r, false); }).join("");
     $("qacli").innerHTML = agentOptions((settings && settings.onlyAgent) || "claude");
     // Which office the new worker joins: the one the chat is sending to, else the main office.
     $("qaoffice").innerHTML = officeOptions(teamOffices(), $("toOffice").value);
     $("qaoffice").hidden = $("qaofficelbl").hidden = teamOffices().length < 2;
+    var sugg = showQuickJobs();
     qa.guess = ""; $("qaname").value = "";
     quickPickRole(sugg ? sugg.id : null);
-    say("qamsg", "");
     $("qanote").hidden = !!settings.recipe.team;
     $("qaadd").disabled = false;
     $("quickadd").hidden = false;
@@ -2514,6 +2539,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     var b = e.target.closest("[data-role-id]");
     if (b) quickPickRole(b.getAttribute("data-role-id"));
   });
+  $("qaoffice").addEventListener("change", function () { var sugg = showQuickJobs(); quickPickRole(sugg ? sugg.id : null); });
   $("qaclose").addEventListener("click", closeQuickAdd);
   $("qacancel").addEventListener("click", closeQuickAdd);
   $("qaname").addEventListener("keydown", function (e) { if (e.key === "Enter") $("qaadd").click(); });

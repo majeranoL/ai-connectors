@@ -174,6 +174,14 @@ function findingKey(f: Finding): string {
 }
 
 /** Runs a recipe: each phase's author works, its reviewer checks, and the baton carries everything between them. */
+/**
+ * An answer that came back twice in a shape the app can't read, in plain words. What exactly was wrong
+ * stays in the run's "retry" event, where a bug report can find it.
+ */
+export function unreadable(name: string): string {
+  return `${name}'s answer came back twice in a form the app couldn't read. A small model often does this; a stronger model for ${name} on the Team page usually fixes it.`;
+}
+
 export class Runner {
   private readonly store: RunStore;
   private readonly usageStore: UsageStore;
@@ -623,7 +631,7 @@ export class Runner {
           await this.emit(state, { type: "retry", agent: crew.pm.agent, reason: issue, name: crew.pm.name, worker: crew.pm.worker });
           continue;
         }
-        await this.pmAsk(state, pm, "stuck", `${crew.pm.name}'s answer didn't match the expected format twice (${issue}). Go ahead to try again, or close the ticket.`);
+        await this.pmAsk(state, pm, "stuck", `${unreadable(crew.pm.name)} Go ahead to try again, or close the ticket.`);
         return false;
       }
       pm.tries = 0;
@@ -745,7 +753,7 @@ export class Runner {
           await this.emit(state, { type: "retry", agent: crew.pm.agent, reason: issue, name: crew.pm.name, worker: crew.pm.worker });
           continue;
         }
-        await this.pmAsk(state, pm, "stuck", `${crew.pm.name}'s answer didn't match the expected format twice (${issue}). Go ahead to try again, or close the ticket.`);
+        await this.pmAsk(state, pm, "stuck", `${unreadable(crew.pm.name)} Go ahead to try again, or close the ticket.`);
         return false;
       }
       pm.tries = 0;
@@ -870,6 +878,8 @@ export class Runner {
         work.filesChanged.length ? `Files: ${work.filesChanged.slice(0, 20).join(", ")}.` : "No files changed.",
         work.tests.command ? `Tests (\`${work.tests.command}\`): ${work.tests.passed === true ? "passed" : work.tests.passed === false ? "failed" : "not run"}.` : "",
         work.openQuestions.length ? `Questions: ${work.openQuestions.join(" ")}` : "",
+        // What the worker says still has to happen, so the PM doesn't finish without it.
+        work.next?.trim() ? `Next: ${work.next.trim()}` : "",
       ].filter(Boolean);
       pm.handoffDone.push(`- ${d.name} (on ${tool}): ${work.summary} ${extra.join(" ")}`.trim());
       await this.persist(state);
@@ -1544,7 +1554,7 @@ export class Runner {
           await this.emit(state, { type: "retry", agent, reason: issue, ...(desk.worker > 1 ? { worker: desk.worker } : {}), ...(desk.name ? { name: desk.name } : {}) });
           continue;
         }
-        return { kind: "format", message: `${desk.name ?? agentLabel(agent, desk.worker)}'s answer did not match the expected format twice (${issue}).` };
+        return { kind: "format", message: unreadable(desk.name ?? agentLabel(agent, desk.worker)) };
       }
       return { kind: "ok", report: parsed.data, ...(outcome.subagents ? { subagents: outcome.subagents } : {}) };
     }
@@ -2157,7 +2167,7 @@ export class Runner {
       .sort((a, b) => a.at.localeCompare(b.at))[0];
     state.resumeAt = free?.at ?? null;
     const when = free
-      ? ` ${this.label(state, { agent: free.agent, worker: 1 })}'s limit resets ${timeText(free.at)}, and the app picks the task back up by itself then if it's open.`
+      ? ` ${AGENT_LABEL[free.agent]}'s limit resets ${timeText(free.at)}, and the app picks the task back up by itself then if it's open.`
       : "";
     await this.finish(state, "paused", `${who}.${when} Run \`ai-connectors resume ${state.id}\` once a limit resets.`);
   }
