@@ -1,0 +1,522 @@
+// PM mode: the project manager is the only main agent. It reads a ticket, picks a size, and calls the
+// devs, QA and anyone else as Claude Code subagents, only when the ticket needs them. The app watches
+// the PM's session live: it counts tokens, sees each subagent start and finish, and holds the rules
+// (the token limit, QA on normal and big tickets, at most a few devs at once) so the PM can't skip them.
+import { z } from "zod";
+import { agentInfo } from "./agents.js";
+import { splitModel } from "./models.js";
+import type { Recipe } from "./recipe.js";
+import { PmSettings } from "./pmsettings.js";
+import { jsonSchemaFor, type AgentName } from "./schemas.js";
+import { formatTokens } from "./saving.js";
+import { membersFor, teamDesks, type TeamDesk } from "./team.js";
+
+import { SIZES, type Size } from "./pmsettings.js";
+export { SIZES, type Size } from "./pmsettings.js";
+
+/** What a size reads as. */
+export const SIZE_LABEL: Record<Size, string> = { small: "Small", normal: "Normal", big: "Big" };
+
+export { ALWAYS_QA, PmSettings } from "./pmsettings.js";
+
+export function pmSettings(recipe: { pm?: PmSettings | undefined }): PmSettings {
+  return recipe.pm ?? PmSettings.parse({});
+}
+
+/** What the PM answers first, after reading the ticket and the code it needs, before anyone changes a file. */
+export const SizingReport = z.object({
+  size: z.enum(SIZES),
+  /** Why this size, in one or two sentences. */
+  why: z.string(),
+  /** What is missing from the ticket that the work needs. Empty when the PM can start. */
+  questions: z.array(z.string()),
+  /** The plan, step by step. */
+  plan: z.string(),
+  /** The files the work touches, so the workers don't search the code again. */
+  files: z.array(z.string()),
+  /** What the PM found in the code that the workers need to know. */
+  findings: z.array(z.string()),
+  /** The PM's guess at the whole ticket's tokens, every worker included. */
+  estimateTokens: z.number().int().min(0),
+  /** Which of the always-checked topics the ticket touches, in the words given, or none. */
+  touches: z.array(z.string()),
+  /** Jobs beyond dev and QA the ticket needs, like "designer" or "devops". Empty when none. */
+  needs: z.array(z.string()),
+  summary: z.string(),
+});
+export type SizingReport = z.infer<typeof SizingReport>;
+
+/** What the PM answers when the work is over, or when it stops to ask you. */
+export const PmReport = z.object({
+  /** done: built and checked. bigger: the ticket is bigger than its size, so it stopped. stuck: a worker kept failing or QA still fails. */
+  outcome: z.enum(["done", "bigger", "stuck"]),
+  summary: z.string(),
+  filesChanged: z.array(z.string()),
+  /** What QA said, if QA was called. */
+  qa: z.object({ called: z.boolean(), passed: z.boolean().nullable(), findings: z.array(z.string()) }),
+  /** For bigger or stuck: what the PM asks you, in one or two sentences. */
+  question: z.string().nullable(),
+  decisions: z.array(z.string()),
+  /** Things the team should remember next time; saved to the shared brain. */
+  lessons: z.array(z.string()),
+});
+export type PmReport = z.infer<typeof PmReport>;
+
+export const SIZING_SCHEMA = jsonSchemaFor(SizingReport);
+export const PM_REPORT_SCHEMA = jsonSchemaFor(PmReport);
+
+/** A job someone does on a PM ticket. */
+export type PmJob = "dev" | "qa" | "designer" | "devops";
+
+export interface CrewMember {
+  desk: TeamDesk;
+  job: PmJob;
+  /** The subagent's name as Claude Code knows it, like dev-alex. */
+  id: string;
+}
+
+export interface Crew {
+  pm: TeamDesk;
+  devs: CrewMember[];
+  qa: CrewMember | null;
+  extras: CrewMember[];
+}
+
+const DESIGNER = /\b(design(er)?|ux|ui\/ux|visual)\b/i;
+const DEVOPS = /\b(dev\s?ops|ops|infra(structure)?|deploy(ment)?|sre|platform|release)\b/i;
+const QA_WORDS = /\b(qa|test(er|ing)?|quality)\b/i;
+
+/** A subagent name Claude Code takes: lowercase letters, digits and dashes. */
+export function subagentId(job: PmJob, name: string, taken: Set<string>): string {
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 30) || "member";
+  let id = `${job}-${slug}`;
+  for (let n = 2; taken.has(id); n++) id = `${job}-${slug}-${n}`;
+  taken.add(id);
+  return id;
+}
+
+/** Who works a PM ticket in this (office's) team: the PM, its devs, QA, and anyone with a special job. */
+export function crewOf(recipe: Recipe): Crew | null {
+  const team = recipe.team;
+  if (!team?.members.length) return null;
+  const pm = membersFor(team, "plan")[0];
+  if (!pm) return null;
+  const taken = new Set<string>();
+  const others = teamDesks(team).filter((d) => d.name !== pm.name);
+  const words = (d: TeamDesk) => [d.title ?? "", ...d.focus].join(" ");
+  const extras: CrewMember[] = [];
+  for (const d of others) {
+    const w = words(d);
+    if (DESIGNER.test(w)) extras.push({ desk: d, job: "designer", id: subagentId("designer", d.name, taken) });
+    else if (DEVOPS.test(w) && !d.roles.includes("review")) extras.push({ desk: d, job: "devops", id: subagentId("devops", d.name, taken) });
+  }
+  const special = new Set(extras.map((e) => e.desk.name));
+  const reviewers = others.filter((d) => d.roles.includes("review") && !special.has(d.name));
+  const qaDesk = reviewers.find((d) => QA_WORDS.test(words(d))) ?? reviewers.find((d) => !d.roles.includes("code")) ?? reviewers[0] ?? null;
+  const qa = qaDesk ? { desk: qaDesk, job: "qa" as const, id: subagentId("qa", qaDesk.name, taken) } : null;
+  const devs = others
+    .filter((d) => d.roles.includes("code") && !special.has(d.name) && d.name !== qaDesk?.name)
+    .map((d) => ({ desk: d, job: "dev" as const, id: subagentId("dev", d.name, taken) }));
+  return { pm, devs, qa, extras };
+}
+
+/**
+ * Why this ticket can't run in PM mode, or null when it can. PM mode needs a team with a PM, at least one dev
+ * and a QA, all on one Claude Code account (Claude's own, or one provider through Claude Code): subagents run
+ * inside the PM's session, so they share its sign-in. Other teams keep the full team's way.
+ */
+export function pmProblem(recipe: Recipe): string | null {
+  const crew = crewOf(recipe);
+  if (!crew) return "PM mode needs a team with a planner, who acts as the PM";
+  if (!crew.devs.length) return `PM mode needs a developer besides ${crew.pm.name}: give someone the code role`;
+  if (!crew.qa) return `PM mode needs a QA besides ${crew.pm.name}: give someone the review role`;
+  if (agentInfo(crew.pm.agent).type !== "claude") return `PM mode runs on Claude Code for now, and ${crew.pm.name} runs on ${agentInfo(crew.pm.agent).label}`;
+  const apart = [...crew.devs, crew.qa, ...crew.extras].filter((m) => m.desk.agent !== crew.pm.agent);
+  if (apart.length) {
+    return `in PM mode everyone works inside ${crew.pm.name}'s Claude Code session, so they all need the same AI as ${crew.pm.name} (${agentInfo(crew.pm.agent).label}); ${apart.map((m) => m.desk.name).join(", ")} ${apart.length === 1 ? "uses" : "use"} another`;
+  }
+  return null;
+}
+
+/** The ticket is in PM mode when PM mode is on and the team fits it. */
+export function usesPm(recipe: Recipe): boolean {
+  return !!recipe.pm?.on && !pmProblem(recipe);
+}
+
+/** The token limit for a size. A big ticket gets the estimate you approved, and never less than a normal one. */
+export function limitFor(size: Size, settings: PmSettings, estimate: number | null): number {
+  if (size === "small") return settings.limits.small;
+  if (size === "normal") return settings.limits.normal;
+  return Math.max(settings.limits.normal, Math.ceil((estimate ?? 0) * 1.25));
+}
+
+/** The always-checked topics the PM says the ticket touches, as you named them in the settings. */
+export function sensitiveTopics(sizing: Pick<SizingReport, "touches">, settings: PmSettings): string[] {
+  const want = settings.alwaysQa.map((t) => t.toLowerCase());
+  return [...new Set(sizing.touches.map((t) => t.trim().toLowerCase()).filter((t) => want.some((w) => t.includes(w) || w.includes(t))))];
+}
+
+/** Whether QA has to check this ticket before the PM may finish. */
+export function needsQa(size: Size, sizing: Pick<SizingReport, "touches">, settings: PmSettings): boolean {
+  return size !== "small" || sensitiveTopics(sizing, settings).length > 0;
+}
+
+/** Built-in tools only: no MCP servers and nothing else to load. */
+const READ = ["Read", "Grep", "Glob"];
+const EDIT = ["Edit", "Write", "MultiEdit"];
+
+/** Each job's tools, and nothing more. Nobody but the PM may call another subagent. */
+export const JOB_TOOLS: Record<PmJob, string[]> = {
+  dev: [...READ, ...EDIT, "Bash"],
+  qa: [...READ, "Bash"],
+  designer: [...READ, ...EDIT],
+  devops: [...READ, ...EDIT, "Bash"],
+};
+
+const JOB_WORDS: Record<PmJob, string> = {
+  dev: "developer",
+  qa: "QA",
+  designer: "designer",
+  devops: "DevOps engineer",
+};
+
+/** A Claude Code subagent definition, as --agents takes it. */
+export interface SubagentDef {
+  description: string;
+  prompt: string;
+  tools: string[];
+  model: string;
+}
+
+/** A model Claude Code takes for a subagent: an alias or a full Claude id; anything else runs on the PM's model. */
+export function subagentModel(member: string | null, fallback: string, agent: AgentName): string {
+  if (agentInfo(agent).provider) return "inherit";
+  const m = splitModel(member).model ?? splitModel(fallback).model;
+  if (!m) return "inherit";
+  return /^(opus|sonnet|haiku|fable|inherit)$/i.test(m) || /^claude-/i.test(m) ? m.toLowerCase() : "inherit";
+}
+
+/** The model the PM's own session runs: its member's, else the PM default. */
+export function pmModel(crew: Crew, settings: PmSettings): string {
+  return crew.pm.model ?? settings.pmModel;
+}
+
+function oneLine(s: string, max = 200): string {
+  const t = s.replace(/\s+/g, " ").trim();
+  return t.length > max ? `${t.slice(0, max - 1)}…` : t;
+}
+
+/** What one crew member's subagent knows about its job. Short: it is loaded every time the subagent starts. */
+function memberPrompt(m: CrewMember, about: string | null, skills: string[], testCommand: string | null): string {
+  const lines = [
+    `You are ${m.desk.name}, the ${m.desk.title || JOB_WORDS[m.job]} on this team. The project manager (PM) gives you one job at a time.`,
+    "Start from the files and findings the PM gives you. Don't search the whole repository again; open other files only when the job needs them.",
+  ];
+  if (m.job === "qa") {
+    lines.push(
+      "Check the change against the ticket's acceptance criteria with fresh eyes. Don't edit files.",
+      testCommand ? `Run the tests with \`${testCommand}\`.` : "If the project has tests, say how they could be run; don't guess at commands.",
+      "End with PASS, or FAIL and each problem with its file.",
+    );
+  } else {
+    lines.push("Change only the files your job is about. Another dev may be working on other files at the same time.");
+    if (testCommand) lines.push(`You may run the tests with \`${testCommand}\`.`);
+    lines.push("End with the files you changed and anything the PM should know, in a few lines.");
+  }
+  if (about) lines.push(`What you do, in the team's words: ${oneLine(about, 600)}`);
+  if (skills.length) lines.push(`Your skills: ${skills.join(", ")}.`);
+  return lines.join("\n");
+}
+
+/** The subagents a ticket of this size may call. Small tickets get only QA, and only for an always-checked topic. */
+export function subagentsFor(
+  crew: Crew,
+  size: Size,
+  sizing: Pick<SizingReport, "touches" | "needs">,
+  settings: PmSettings,
+  profile: (name: string) => { about: string | null; skills: string[] },
+  testCommand: string | null,
+): Record<string, SubagentDef> {
+  const out: Record<string, SubagentDef> = {};
+  const add = (m: CrewMember) => {
+    const p = profile(m.desk.name);
+    out[m.id] = {
+      description: `${m.desk.name}, ${m.desk.title || JOB_WORDS[m.job]}. ${m.job === "qa" ? "Checks a finished change with fresh eyes." : "Builds what the PM assigns."}`,
+      prompt: memberPrompt(m, p.about, p.skills, testCommand),
+      tools: JOB_TOOLS[m.job],
+      model: subagentModel(m.desk.model, settings.workerModel, m.desk.agent),
+    };
+  };
+  if (size !== "small") {
+    const devs = size === "big" ? crew.devs.slice(0, settings.maxDevs) : crew.devs.slice(0, 1);
+    devs.forEach(add);
+    const wanted = sizing.needs.map((n) => n.toLowerCase());
+    for (const e of crew.extras) if (!settings.extrasWhenNeeded || wanted.some((w) => w.includes(e.job) || (e.job === "devops" && /ops|deploy|infra/.test(w)))) add(e);
+  }
+  if (crew.qa && needsQa(size, sizing, settings)) add(crew.qa);
+  return out;
+}
+
+/** The tools the PM's own session gets: reading, calling its crew, and on a small ticket editing itself. */
+export function pmTools(size: Size | null, hasCrew: boolean): string[] {
+  const tools = [...READ];
+  if (size === "small") tools.push(...EDIT, "Bash");
+  if (hasCrew) tools.push("Agent");
+  return tools;
+}
+
+/** Claude Code's own subagents the PM may not call: its crew is the only team. */
+export const BUILT_IN_SUBAGENTS = ["general-purpose", "Explore", "Plan", "statusline-setup", "claude-code-guide"];
+
+
+/** The PM's first look at a ticket: read it and the code, pick a size, plan it, and ask what's missing. */
+export function sizingPrompt(o: {
+  task: string;
+  crew: Crew;
+  settings: PmSettings;
+  memory: string;
+  forced: Size | null;
+  feedback: string | null;
+}): string {
+  const s = o.settings;
+  const lines = [
+    `You are ${o.crew.pm.name}, the project manager (PM) of this AI office. You are the only main agent: you read each ticket, pick its size and plan it, and you call your team as subagents only when the ticket needs them.`,
+    "",
+    "This step is reading only: don't change any file. Read the ticket and only the code you need to plan it.",
+    "",
+    "Sizes:",
+    `- small: you make the change alone (a few lines, one or two files). Limit ${formatTokens(s.limits.small)} tokens.`,
+    `- normal: one dev builds it and QA checks it. Limit ${formatTokens(s.limits.normal)} tokens.`,
+    `- big: up to ${s.maxDevs} devs at once, each on different files, then QA. It waits for the person's approval of your plan and estimate first.`,
+    o.forced ? `The person set this ticket's size to ${o.forced}: use it, and say in why if you think it's wrong.` : "Pick the smallest size that does the job well.",
+    "",
+    "Your team:",
+    ...o.crew.devs.map((d) => `- ${d.desk.name} (${d.desk.title || "developer"})`),
+    ...(o.crew.qa ? [`- ${o.crew.qa.desk.name} (${o.crew.qa.desk.title || "QA"})`] : []),
+    ...o.crew.extras.map((e) => `- ${e.desk.name} (${e.desk.title || JOB_WORDS[e.job]}, only when the ticket needs a ${e.job})`),
+    "",
+    "Answer with:",
+    "- questions: anything important the ticket leaves out, which the work can't go on without. Ask before any work starts; empty when you can start.",
+    "- files and findings: the exact files the work touches and what you found in them, so the workers don't search the code again.",
+    `- touches: which of these the ticket touches, if any: ${s.alwaysQa.length ? s.alwaysQa.join(", ") : "(none are listed)"}.`,
+    "- needs: other jobs it needs, like designer or devops. Empty when none.",
+    "- estimateTokens: your honest guess for the whole ticket, every worker included.",
+  ];
+  if (o.feedback) lines.push("", `What the person said: ${o.feedback}`);
+  if (o.memory.trim()) lines.push("", "<memory>", o.memory.trim(), "</memory>");
+  lines.push("", "<ticket>", o.task, "</ticket>");
+  return lines.join("\n");
+}
+
+/** The PM's work step: call the crew, follow the rules, and report. */
+export function workPrompt(o: {
+  task: string;
+  crew: Crew;
+  size: Size;
+  sizing: SizingReport;
+  settings: PmSettings;
+  agents: Record<string, SubagentDef>;
+  limit: number;
+  qaRequired: boolean;
+  testCommand: string | null;
+  note: string | null;
+}): string {
+  const s = o.settings;
+  const ids = Object.keys(o.agents);
+  const devs = ids.filter((id) => id.startsWith("dev-"));
+  const qa = ids.find((id) => id.startsWith("qa-"));
+  const extras = ids.filter((id) => id.startsWith("designer-") || id.startsWith("devops-"));
+  const lines = [
+    `You are ${o.crew.pm.name}, the PM. Work this ${o.size} ticket to the end now, on this branch. Nothing reaches the person's main code until they keep it.`,
+    "",
+    "Rules (the app checks them):",
+  ];
+  if (o.size === "small") lines.push("- Make the change yourself. Keep it small.");
+  else {
+    lines.push(`- Don't edit files yourself: give the build to ${devs.length > 1 ? `your devs (${devs.join(", ")}), up to ${s.maxDevs} at once and only on different files` : `your dev (${devs[0]})`} with the Agent tool.`);
+    lines.push("- In each job, give the exact files and your findings, so the worker doesn't search the code again.");
+  }
+  if (extras.length) lines.push(`- ${extras.join(" and ")} ${extras.length === 1 ? "is" : "are"} here because this ticket needs ${extras.length === 1 ? "that job" : "those jobs"}; call them only for that part.`);
+  if (o.qaRequired && qa) lines.push(`- When the change is built, call ${qa} to check it with fresh eyes. You can't finish without QA's check.`);
+  lines.push(
+    `- If QA finds a problem, give the dev ${s.fixRounds === 1 ? "one round" : `${s.fixRounds} rounds`} of fixes${s.fixRounds ? "" : " (none: stop)"}, then call QA again. If it still fails, stop with outcome stuck and say what's wrong.`,
+    `- If a worker fails, try it ${s.retries === 1 ? "once more" : `${s.retries} more times`}. If it still fails, stop with outcome stuck.`,
+    "- If the ticket turns out bigger than its size, don't add workers: stop with outcome bigger and say why.",
+    `- This ticket's token limit is ${formatTokens(o.limit)}, every worker included. Work lean: don't reread what you already know.`,
+    "- Put anything the team should remember next time in lessons.",
+  );
+  if (o.testCommand) lines.push(`- The project's tests: \`${o.testCommand}\`.`);
+  lines.push("", "Your plan:", o.sizing.plan, "", `Files: ${o.sizing.files.join(", ") || "(none named)"}`);
+  if (o.sizing.findings.length) lines.push("Findings:", ...o.sizing.findings.map((f) => `- ${f}`));
+  if (o.note) lines.push("", `From the person: ${o.note}`);
+  lines.push("", "<ticket>", o.task, "</ticket>");
+  return lines.join("\n");
+}
+
+/** What the PM is told when it tried to finish without the QA check the ticket needs. */
+export function qaMissingPrompt(qa: string): string {
+  return `You finished without calling ${qa}, and this ticket needs QA's check. Call ${qa} now on the finished change, fix what it finds as the rules say, then answer again.`;
+}
+
+// ---- Watching the PM's session live ----------------------------------------------------------
+
+/** Something the PM's session did, read from Claude Code's stream as it happens. */
+export type WatchEvent =
+  | { kind: "tokens"; total: number }
+  | { kind: "assigned"; callId: string; subagent: string; job: string }
+  | { kind: "reported"; callId: string; subagent: string; ok: boolean; text: string; tokens: number };
+
+interface StreamMessage {
+  type?: string;
+  parent_tool_use_id?: string | null;
+  message?: {
+    id?: string;
+    content?: Array<{ type?: string; id?: string; name?: string; input?: Record<string, unknown>; tool_use_id?: string; is_error?: boolean; content?: unknown }>;
+    usage?: { input_tokens?: number; output_tokens?: number; cache_creation_input_tokens?: number; cache_read_input_tokens?: number };
+  };
+}
+
+function textOf(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) return content.map((c) => (c && typeof c === "object" && "text" in c ? String((c as { text: unknown }).text) : "")).join("\n");
+  return "";
+}
+
+/**
+ * Reads Claude Code's stream-json lines as they come: the running token total (every API call the PM and its
+ * subagents make, each counted once), and each subagent the PM calls and when it reports back.
+ */
+export class SessionWatch {
+  total = 0;
+  private seen = new Set<string>();
+  private open = new Map<string, { subagent: string; tokens: number }>();
+  /** Every subagent call so far, in order. */
+  readonly calls: Array<{ callId: string; subagent: string; ok: boolean | null }> = [];
+
+  constructor(private readonly onEvent: (e: WatchEvent) => void = () => undefined) {}
+
+  /** Subagents running right now, by name. */
+  running(): string[] {
+    return [...this.open.values()].map((o) => o.subagent);
+  }
+
+  feed(line: string): void {
+    let m: StreamMessage;
+    try {
+      m = JSON.parse(line) as StreamMessage;
+    } catch {
+      return;
+    }
+    if (!m || typeof m !== "object") return;
+    const content = Array.isArray(m.message?.content) ? m.message!.content! : [];
+    if (m.type === "assistant") {
+      const u = m.message?.usage;
+      const id = m.message?.id;
+      // Claude Code repeats a message's usage on every block of it, so each message counts once.
+      if (u && (!id || !this.seen.has(id))) {
+        if (id) this.seen.add(id);
+        const n = (u.input_tokens ?? 0) + (u.output_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0);
+        if (n) {
+          this.total += n;
+          const parent = m.parent_tool_use_id ? this.open.get(m.parent_tool_use_id) : undefined;
+          if (parent) parent.tokens += n;
+          this.onEvent({ kind: "tokens", total: this.total });
+        }
+      }
+      // A call the PM itself makes: subagents can't call others.
+      if (!m.parent_tool_use_id) {
+        for (const c of content) {
+          if (c?.type !== "tool_use" || (c.name !== "Agent" && c.name !== "Task") || !c.id) continue;
+          const subagent = String(c.input?.subagent_type ?? "general-purpose");
+          const job = oneLine(String(c.input?.description ?? c.input?.prompt ?? ""), 80);
+          this.open.set(c.id, { subagent, tokens: 0 });
+          this.calls.push({ callId: c.id, subagent, ok: null });
+          this.onEvent({ kind: "assigned", callId: c.id, subagent, job });
+        }
+      }
+    }
+    if (m.type === "user" && !m.parent_tool_use_id) {
+      for (const c of content) {
+        if (c?.type !== "tool_result" || !c.tool_use_id) continue;
+        const open = this.open.get(c.tool_use_id);
+        if (!open) continue;
+        this.open.delete(c.tool_use_id);
+        const text = textOf(c.content);
+        const ok = !c.is_error;
+        const call = this.calls.find((x) => x.callId === c.tool_use_id);
+        if (call) call.ok = ok;
+        this.onEvent({ kind: "reported", callId: c.tool_use_id, subagent: open.subagent, ok, text: oneLine(text, 300), tokens: open.tokens });
+      }
+    }
+  }
+}
+
+/** The member a subagent name belongs to. */
+export function memberOf(crew: Crew, subagent: string): CrewMember | null {
+  return [...crew.devs, ...(crew.qa ? [crew.qa] : []), ...crew.extras].find((m) => m.id === subagent) ?? null;
+}
+
+// ---- Where a PM ticket stands, saved with its run ---------------------------------------------
+
+/** Why a PM ticket stopped to ask you. */
+export type PmAskKind = "plan" | "limit" | "bigger" | "stuck";
+
+export interface PmState {
+  /** size: the PM reads and plans. work: the PM and its crew build and check. check: the app runs the tests. */
+  stage: "size" | "work" | "check";
+  size: Size | null;
+  /** Who picked the size: the PM, or you on the ticket. */
+  sizeBy: "pm" | "you" | null;
+  /** The size you set on the ticket, kept when the PM plans again. */
+  forced: Size | null;
+  sizing: SizingReport | null;
+  /** The ticket's token limit, every worker included. null until it is sized. */
+  limit: number | null;
+  /** Tokens the ticket has used so far, every worker included. */
+  tokens: number;
+  /** Tokens by member name. */
+  workers: Record<string, number>;
+  /** Every subagent call so far. */
+  calls: Array<{ name: string; job: PmJob | "other"; task: string; ok: boolean | null; tokens: number }>;
+  /** What the PM asks you while the ticket waits, or null. */
+  ask: { kind: PmAskKind; text: string } | null;
+  /** What you said for the PM's next step. */
+  note: string | null;
+  /** The PM's own session failed this many times in a row. */
+  tries: number;
+  /** The PM was already told to call QA once. */
+  qaNudged: boolean;
+  /** The app's test run failed this many times. */
+  testFails: number;
+  /** You answered the PM's questions, or let it go on without answers. */
+  questionsDone: boolean;
+  /** You approved a big ticket's plan and estimate. */
+  planOk: boolean;
+  /** What the PM is told next in place of the usual work prompt, like a nudge to call QA. */
+  nextPrompt: string | null;
+  /** The size was already shown for this plan. */
+  announced: boolean;
+}
+
+export function newPmState(forced: Size | null): PmState {
+  return {
+    stage: "size",
+    size: null,
+    sizeBy: null,
+    forced,
+    sizing: null,
+    limit: null,
+    tokens: 0,
+    workers: {},
+    calls: [],
+    ask: null,
+    note: null,
+    tries: 0,
+    qaNudged: false,
+    testFails: 0,
+    questionsDone: false,
+    planOk: false,
+    nextPrompt: null,
+    announced: false,
+  };
+}

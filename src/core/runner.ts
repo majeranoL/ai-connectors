@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, join as join_ } from "node:path";
-import type { Adapters, AgentAdapter } from "../adapters/types.js";
+import type { Adapters, AgentAdapter, StepOutcome } from "../adapters/types.js";
 import { capabilitiesOf, looksTransient } from "../adapters/types.js";
 import { applyReview, applyWork, blockingFindings, emptyBaton, type StepInfo } from "./baton.js";
 import { agentFilesCurrent, syncAgentFiles } from "./agentfiles.js";
@@ -23,6 +23,32 @@ import { findSkills, skillsForPrompt, type Skill } from "./skills.js";
 import { agentSettings, type Phase, type Recipe, type TeamRole } from "./recipe.js";
 import { assignParts } from "./presets.js";
 import { describeEstimate, estimateRun, fitOrder, formatTokens, lean, LEAN, overBudget, spentSoFar, tokensPerStep } from "./saving.js";
+import {
+  crewOf,
+  limitFor,
+  memberOf,
+  newPmState,
+  needsQa,
+  PM_REPORT_SCHEMA,
+  pmModel,
+  pmProblem,
+  pmSettings,
+  PmReport,
+  pmTools,
+  qaMissingPrompt,
+  SessionWatch,
+  SIZE_LABEL,
+  SIZING_SCHEMA,
+  SizingReport,
+  sizingPrompt,
+  subagentsFor,
+  workPrompt,
+  type Crew as PmCrew,
+  type PmAskKind,
+  type PmState,
+  type Size,
+  type SubagentDef,
+} from "./pm.js";
 import { AGENT_LABEL, agentsUsed, fallbackOrder, solo } from "./solo.js";
 import { BACKUP_WORDS, readyToRun, deskModelFor, deskName, findDesk, isReviewed, membersFor, pickMember, ROLE_WORDS, roleFor, type TeamDesk } from "./team.js";
 import {
@@ -79,7 +105,13 @@ export interface ResumeOptions {
   feedback?: string;
   /** A new token budget for the whole run; null takes the budget off. Left out after a budget stop, the run gets its first budget again. */
   budget?: number | null;
+  /** PM mode: the size you picked for the ticket, in place of the PM's. */
+  size?: Size;
 }
+
+/** The steps of a PM ticket, as the baton and the office name them. */
+const PM_PLAN: Phase = { name: "plan", kind: "plan", reviewer: null, maxRounds: 1, worktree: false };
+const PM_BUILD: Phase = { name: "build", kind: "build", reviewer: null, maxRounds: 1, worktree: true };
 
 /** Why a run paused with a plan to approve. */
 export const PLAN_READY_REASON = "the plan is ready. Approve it to start changing files, or say what to change";
@@ -158,7 +190,11 @@ export class Runner {
     }
   }
 
-  async start(task: string, given: Recipe, extra: { conversation?: string | null; office?: string; workDir?: string | null } = {}): Promise<RunState> {
+  async start(
+    task: string,
+    given: Recipe,
+    extra: { conversation?: string | null; office?: string; workDir?: string | null; pm?: { size: Size | null } | null } = {},
+  ): Promise<RunState> {
     readyToRun(given);
     const recipe = solo(lean(given));
     // An office that may not touch the checkout gets a branch for every build step, or doesn't start.
@@ -198,6 +234,12 @@ export class Runner {
       ...(extra.office ? { office: extra.office, workDir: extra.workDir ?? null } : {}),
       budgetStep: recipe.saving?.runTokens ?? null,
     };
+    // PM mode is for a development office's tickets, with a team that fits it.
+    if (extra.pm && !extra.workDir && recipe.pm?.on) {
+      const problem = pmProblem(recipe);
+      if (problem) throw new Error(`This ticket can't run in PM mode: ${problem}. Fix the team, or turn PM mode off in Settings.`);
+      state.pm = newPmState(extra.pm.size);
+    }
     await this.emit(state, { type: "run.started", task });
     if (recipe.saving?.on || recipe.saving?.runTokens) {
       await this.loadPerStep();
@@ -238,6 +280,11 @@ export class Runner {
     state.reason = null;
     state.pid = process.pid;
     await this.emit(state, { type: "run.resumed" });
+    if (state.pm) {
+      this.settlePm(state, options);
+      await this.persist(state);
+      return this.advance(state);
+    }
     if (state.approval) await this.settleApproval(state, options.feedback);
     if (state.plans?.length) {
       if (options.pick !== undefined && !(options.pick >= 1 && options.pick <= state.plans.length)) {
@@ -249,6 +296,487 @@ export class Runner {
     }
     await this.persist(state);
     return this.advance(state);
+  }
+
+  // ---- PM mode ---------------------------------------------------------------------------------
+
+  /** Your answer to a PM ticket that waited: go ahead, a note for the PM, or another size. */
+  private settlePm(state: RunState, o: ResumeOptions): void {
+    const pm = state.pm!;
+    const settings = pmSettings(state.recipe);
+    const note = o.feedback?.trim() || null;
+    const ask = pm.ask;
+    pm.ask = null;
+    state.approval = null;
+    if (o.size) {
+      pm.forced = o.size;
+      if (pm.sizing && pm.stage === "size") {
+        pm.size = o.size;
+        pm.sizeBy = "you";
+        pm.limit = limitFor(o.size, settings, pm.sizing.estimateTokens);
+        pm.announced = false;
+      }
+    }
+    const replan = (why: string) => {
+      state.task = `${state.task}\n\n${why}`;
+      pm.sizing = null;
+      pm.stage = "size";
+      pm.announced = false;
+    };
+    if (!ask) {
+      // Questions the PM asked, or a plain pick-up after Stop or a crash.
+      if (pm.stage === "size" && pm.sizing?.questions.length) {
+        if (note) replan(note);
+        else pm.questionsDone = true;
+      } else if (note) pm.note = note;
+      return;
+    }
+    if (ask.kind === "plan") {
+      // A note on its own changes the plan; with your go-ahead, it goes to the PM as it builds.
+      if (note && !o.approve) replan(`Changes you asked for to the plan: ${note}`);
+      else {
+        pm.planOk = true;
+        pm.note = note;
+      }
+      return;
+    }
+    if (ask.kind === "limit") {
+      // Go ahead gives it as much again as it started with.
+      const step = pm.size ? limitFor(pm.size, settings, pm.sizing?.estimateTokens ?? null) : settings.limits.normal;
+      pm.limit = Math.max(pm.limit ?? 0, pm.tokens) + step;
+    } else if (ask.kind === "bigger") {
+      pm.size = "big";
+      pm.sizeBy = "you";
+      pm.planOk = true;
+      pm.limit = Math.max(pm.tokens + settings.limits.normal, limitFor("big", settings, pm.sizing?.estimateTokens ?? null));
+      pm.note = "The person agreed the ticket is bigger: carry on as a big ticket.";
+    } else {
+      pm.tries = 0;
+      pm.qaNudged = false;
+      pm.testFails = 0;
+      pm.note = "The person asked you to try again.";
+      if (pm.stage === "check") pm.stage = "work";
+    }
+    if (note) pm.note = note;
+  }
+
+  private async advancePm(state: RunState, pm: PmState): Promise<RunState> {
+    const brain = new Brain(this.opts.repoDir, state.recipe.brain);
+    const crew = crewOf(state.recipe);
+    while (state.status === "running") {
+      if (this.stopped) {
+        await this.finish(state, "paused", STOPPED_REASON);
+        break;
+      }
+      if (!crew) {
+        await this.finish(state, "failed", `This ticket can't run in PM mode: ${pmProblem(state.recipe) ?? "the team changed"}.`);
+        break;
+      }
+      if (pm.stage === "size") {
+        if (!pm.sizing && !(await this.pmSize(state, pm, crew, brain))) break;
+        if (!(await this.pmDecide(state, pm, crew))) break;
+      } else if (pm.stage === "work") {
+        if (!(await this.pmWork(state, pm, crew, brain))) break;
+      } else {
+        const checked = await this.pmCheck(state, pm);
+        if (checked === "stop") break;
+        if (checked === "done") await this.finish(state, "done", null);
+      }
+      await this.persist(state);
+    }
+    await this.persist(state);
+    return state;
+  }
+
+  /** The PM stops and asks you. The ticket waits with the question; going ahead picks it up. */
+  private async pmAsk(state: RunState, pm: PmState, kind: PmAskKind, text: string): Promise<void> {
+    pm.ask = { kind, text };
+    if (kind === "plan" && pm.sizing) state.approval = { plan: pm.sizing.plan, summary: pm.sizing.summary, planPhase: 0 };
+    await this.emit(state, { type: "pm.asked", kind, text });
+    await this.finish(state, "paused", text);
+  }
+
+  /**
+   * One call to the PM's Claude Code session, watched live: the running token total, each subagent it calls
+   * and when that one reports back. The app stops the session at the token limit, and when the PM runs more
+   * devs at once than allowed or keeps calling a worker that fails.
+   */
+  private async pmCall(
+    state: RunState,
+    pm: PmState,
+    crew: PmCrew,
+    req: { prompt: string; access: "read" | "write"; schema: Record<string, unknown>; tools: string[]; agents: Record<string, SubagentDef>; cap: number | null },
+  ): Promise<{ outcome: StepOutcome; over: "limit" | "devs" | "fails" | null; watch: SessionWatch }> {
+    const settings = pmSettings(state.recipe);
+    const agent = crew.pm.agent;
+    const adapter = this.opts.adapters[agent];
+    if (!adapter) return { outcome: { kind: "error", message: `No agent called "${agent}" is set up.` }, over: null, watch: new SessionWatch() };
+    const controller = new AbortController();
+    const onStop = () => controller.abort();
+    this.opts.signal?.addEventListener("abort", onStop, { once: true });
+    if (this.stopped) controller.abort();
+    const base = pm.tokens;
+    let over: "limit" | "devs" | "fails" | null = null;
+    let chain: Promise<unknown> = Promise.resolve();
+    const later = (fn: () => Promise<unknown>) => {
+      chain = chain.then(fn).catch(() => undefined);
+    };
+    let shown = base;
+    let subTokens = 0;
+    const steps = new Map<string, number>();
+    const fails = new Map<string, number>();
+    const stopFor = (why: "limit" | "devs" | "fails") => {
+      if (over) return;
+      over = why;
+      controller.abort();
+    };
+    const watch: SessionWatch = new SessionWatch((e) => {
+      if (e.kind === "tokens") {
+        pm.tokens = base + e.total;
+        if (req.cap !== null && pm.tokens > req.cap) stopFor("limit");
+        if (pm.tokens - shown >= 50_000) {
+          shown = pm.tokens;
+          const tokens = pm.tokens;
+          later(() => this.emit(state, { type: "pm.tokens", tokens, limit: pm.limit }));
+        }
+        return;
+      }
+      const m = memberOf(crew, e.subagent);
+      if (e.kind === "assigned") {
+        if (m?.job === "dev" && watch.running().filter((id) => id.startsWith("dev-")).length > settings.maxDevs) stopFor("devs");
+        pm.calls.push({ name: m?.desk.name ?? e.subagent, job: m?.job ?? "other", task: e.job, ok: null, tokens: 0 });
+        if (!m) return;
+        const step = (state.step += 1);
+        steps.set(e.callId, step);
+        later(() =>
+          this.emit(state, {
+            type: "step.started",
+            step,
+            phase: "build",
+            role: m.job === "qa" ? "review" : "author",
+            agent: m.desk.agent,
+            round: 0,
+            worker: m.desk.worker,
+            name: m.desk.name,
+            lead: true,
+            ...(m.job !== "qa" && e.job ? { part: e.job } : {}),
+          }),
+        );
+        return;
+      }
+      // reported
+      const call = [...pm.calls].reverse().find((c) => c.ok === null && c.name === (m?.desk.name ?? e.subagent));
+      if (call) {
+        call.ok = e.ok;
+        call.tokens = e.tokens;
+      }
+      subTokens += e.tokens;
+      if (m) pm.workers[m.desk.name] = (pm.workers[m.desk.name] ?? 0) + e.tokens;
+      if (!e.ok) {
+        const n = (fails.get(e.subagent) ?? 0) + 1;
+        fails.set(e.subagent, n);
+        if (n > settings.retries) stopFor("fails");
+      }
+      const step = steps.get(e.callId);
+      if (!m || step === undefined) return;
+      for (const bucket of [this.workerBucket(state, m.desk.agent, m.desk.worker)]) {
+        bucket.steps += 1;
+        bucket.tokens += e.tokens;
+      }
+      later(() =>
+        this.emit(state, {
+          type: "step.finished",
+          step,
+          phase: "build",
+          role: m.job === "qa" ? "review" : "author",
+          agent: m.desk.agent,
+          round: 0,
+          summary: e.text || (e.ok ? `${m.desk.name} reported back.` : `${m.desk.name} couldn't finish.`),
+          worker: m.desk.worker,
+          name: m.desk.name,
+          lead: true,
+        }),
+      );
+    });
+    const key = sessionKey(agent, crew.pm.worker);
+    const test = this.testCommand(state);
+    let outcome: StepOutcome;
+    try {
+      outcome = await adapter.run({
+        prompt: req.prompt,
+        cwd: this.workDir(state),
+        access: req.access,
+        schema: req.schema,
+        sessionId: state.sessions[key],
+        allowedCommands: test && req.access === "write" ? [test] : [],
+        model: pmModel(crew, settings),
+        agents: req.agents,
+        tools: req.tools,
+        light: settings.lightStart,
+        onLine: (line) => watch.feed(line),
+        signal: controller.signal,
+      });
+    } finally {
+      this.opts.signal?.removeEventListener("abort", onStop);
+    }
+    await chain;
+    if (outcome.sessionId) state.sessions[key] = outcome.sessionId;
+    // A stand-in that doesn't stream still says what it used.
+    const used = watch.total || (outcome.kind === "ok" ? (outcome.tokens ?? 0) : 0);
+    if (!watch.total && used) {
+      pm.tokens = base + used;
+      if (req.cap !== null && pm.tokens > req.cap && !over) over = "limit";
+    }
+    const mine = Math.max(0, used - subTokens);
+    const cost = this.costOf(state, agent);
+    cost.steps += 1;
+    cost.tokens += used;
+    cost.usd += outcome.kind === "ok" ? (outcome.costUsd ?? 0) : 0;
+    const own = this.workerBucket(state, agent, crew.pm.worker);
+    own.steps += 1;
+    own.tokens += mine;
+    pm.workers[crew.pm.name] = (pm.workers[crew.pm.name] ?? 0) + mine;
+    await this.recordLimits(state, agent, outcome.limits);
+    await this.emit(state, { type: "pm.tokens", tokens: pm.tokens, limit: pm.limit });
+    return { outcome, over, watch };
+  }
+
+  /**
+   * What to do when the PM's session didn't answer: the person stopped it, a plan limit, or a failure. A failure
+   * is tried again as the settings say, then the PM asks you. Returns "again" to try once more.
+   */
+  private async pmTrouble(state: RunState, pm: PmState, crew: PmCrew, outcome: StepOutcome): Promise<"again" | "stop"> {
+    if (this.stopped) {
+      await this.finish(state, "paused", STOPPED_REASON);
+      return "stop";
+    }
+    if (outcome.kind === "limit") {
+      if (!state.exhausted.includes(crew.pm.agent)) state.exhausted.push(crew.pm.agent);
+      await this.pauseForLimits(state);
+      return "stop";
+    }
+    const message = outcome.kind === "error" ? outcome.message : "it gave no answer";
+    if (pm.tries < pmSettings(state.recipe).retries) {
+      pm.tries += 1;
+      await this.emit(state, { type: "retry", agent: crew.pm.agent, reason: firstLine(message), name: crew.pm.name, worker: crew.pm.worker });
+      if (outcome.kind === "error" && (outcome.transient || looksTransient(message))) {
+        const wait = (this.opts.retryWaitsMs ?? RETRY_WAITS_MS)[0] ?? 0;
+        if (!(await this.waitFor(Math.min(outcome.retryAfterMs ?? wait, MAX_RETRY_WAIT_MS)))) {
+          await this.finish(state, "paused", STOPPED_REASON);
+          return "stop";
+        }
+      }
+      return "again";
+    }
+    await this.pmAsk(state, pm, "stuck", `${crew.pm.name}'s session failed ${pm.tries + 1} times (${firstLine(message).replace(/\.$/, "")}). Go ahead to try again, or close the ticket.`);
+    return "stop";
+  }
+
+  /** The PM reads the ticket and the code it needs, picks a size, plans, and lists what it has to ask. */
+  private async pmSize(state: RunState, pm: PmState, crew: PmCrew, brain: Brain): Promise<boolean> {
+    const settings = pmSettings(state.recipe);
+    const stepNo = state.step + 1;
+    await this.emit(state, { type: "step.started", step: stepNo, phase: "plan", role: "author", agent: crew.pm.agent, round: 0, worker: crew.pm.worker, name: crew.pm.name, lead: true, model: pmModel(crew, settings) });
+    const memory = await this.readMemory(state, brain);
+    const cap = pm.limit ?? (pm.forced ? limitFor(pm.forced, settings, null) : settings.limits.normal);
+    let formatIssue: string | null = null;
+    for (;;) {
+      const prompt =
+        sizingPrompt({ task: state.task, crew, settings, memory, forced: pm.forced, feedback: null }) +
+        (formatIssue ? `\n\nYour last answer didn't match the format asked (${formatIssue}). Answer again in that format.` : "");
+      const { outcome, over } = await this.pmCall(state, pm, crew, { prompt, access: "read", schema: SIZING_SCHEMA, tools: pmTools(null, false), agents: {}, cap });
+      if (over === "limit") {
+        pm.limit = cap;
+        await this.pmAsk(state, pm, "limit", `${crew.pm.name} used the ${formatTokens(cap)}-token limit while still sizing the ticket. Go ahead to give it ${formatTokens(settings.limits.normal)} more, or close the ticket.`);
+        return false;
+      }
+      if (outcome.kind !== "ok") {
+        if ((await this.pmTrouble(state, pm, crew, outcome)) === "again") continue;
+        return false;
+      }
+      const parsed = SizingReport.safeParse(outcome.output);
+      if (!parsed.success) {
+        const issue = parsed.error.issues.slice(0, 3).map((i) => `${i.path.join(".") || "answer"}: ${i.message}`).join("; ");
+        if (!formatIssue) {
+          formatIssue = issue;
+          await this.emit(state, { type: "retry", agent: crew.pm.agent, reason: issue, name: crew.pm.name, worker: crew.pm.worker });
+          continue;
+        }
+        await this.pmAsk(state, pm, "stuck", `${crew.pm.name}'s answer didn't match the expected format twice (${issue}). Go ahead to try again, or close the ticket.`);
+        return false;
+      }
+      pm.tries = 0;
+      pm.sizing = parsed.data;
+      pm.announced = false;
+      const size = pm.forced ?? parsed.data.size;
+      await this.record(state, PM_PLAN, "author", 0, stepNo, { agent: crew.pm.agent, worker: crew.pm.worker, name: crew.pm.name }, {
+        summary: `${SIZE_LABEL[size]} ticket. ${parsed.data.summary}`,
+        plan: parsed.data.plan,
+        parts: null,
+        decisions: [],
+        filesChanged: [],
+        tests: { command: null, passed: null },
+        openQuestions: parsed.data.questions,
+        next: parsed.data.questions.length ? "Answer the PM's questions." : "Build it.",
+        lessons: [],
+      }, undefined, brain);
+      return true;
+    }
+  }
+
+  /** After sizing: ask the PM's questions, wait for your go-ahead on a big ticket, or start the work. */
+  private async pmDecide(state: RunState, pm: PmState, crew: PmCrew): Promise<boolean> {
+    const settings = pmSettings(state.recipe);
+    const s = pm.sizing!;
+    pm.size = pm.forced ?? s.size;
+    pm.sizeBy = pm.forced ? "you" : "pm";
+    pm.limit = Math.max(limitFor(pm.size, settings, s.estimateTokens), pm.limit ?? 0);
+    if (!pm.announced) {
+      pm.announced = true;
+      await this.emit(state, { type: "pm.sized", size: pm.size, by: pm.sizeBy ?? "pm", why: s.why, estimate: s.estimateTokens, limit: pm.limit, name: crew.pm.name });
+    }
+    if (s.questions.length && !pm.questionsDone) {
+      state.approval = { plan: s.plan, summary: s.summary, planPhase: 0 };
+      await this.finish(state, "paused", `${crew.pm.name} has ${s.questions.length === 1 ? "a question" : `${s.questions.length} questions`} before the team starts`);
+      return false;
+    }
+    if (pm.size === "big" && !pm.planOk) {
+      await this.pmAsk(
+        state,
+        pm,
+        "plan",
+        `It's a big ticket, so it waits for your go-ahead. ${crew.pm.name} estimates ${formatTokens(s.estimateTokens)} tokens, with up to ${settings.maxDevs} devs at once; the limit would be ${formatTokens(pm.limit)}. Go ahead to build it, pick a smaller size, or say what to change in the plan.`,
+      );
+      return false;
+    }
+    pm.stage = "work";
+    return true;
+  }
+
+  /** The PM and its crew build and check the ticket on its branch. */
+  private async pmWork(state: RunState, pm: PmState, crew: PmCrew, brain: Brain): Promise<boolean> {
+    const settings = pmSettings(state.recipe);
+    const s = pm.sizing!;
+    const size = pm.size ?? s.size;
+    if (!state.worktree) await this.setUpWorktree(state);
+    const test = this.testCommand(state);
+    const profile = (name: string) => {
+      const m = state.recipe.team?.members.find((x) => x.name === name);
+      return { about: m?.about ?? null, skills: m?.skills ?? [] };
+    };
+    const agents = subagentsFor(crew, size, s, settings, profile, test);
+    const qaId = crew.qa && agents[crew.qa.id] ? crew.qa.id : null;
+    const qaRequired = needsQa(size, s, settings) && !!qaId;
+    const stepNo = state.step + 1;
+    await this.emit(state, { type: "step.started", step: stepNo, phase: "build", role: "author", agent: crew.pm.agent, round: 0, worker: crew.pm.worker, name: crew.pm.name, lead: true, model: pmModel(crew, settings) });
+    let formatIssue: string | null = null;
+    for (;;) {
+      const base = pm.nextPrompt ?? workPrompt({ task: state.task, crew, size, sizing: s, settings, agents, limit: pm.limit ?? limitFor(size, settings, s.estimateTokens), qaRequired, testCommand: test, note: pm.note });
+      const prompt = formatIssue ? `${base}\n\nYour last answer didn't match the format asked (${formatIssue}). Answer again in that format.` : base;
+      const callsBefore = pm.calls.length;
+      const { outcome, over } = await this.pmCall(state, pm, crew, { prompt, access: "write", schema: PM_REPORT_SCHEMA, tools: pmTools(size, Object.keys(agents).length > 0), agents, cap: pm.limit });
+      // Your note and any nudge were heard once the PM's session ran; a session that never started hears them again.
+      if (outcome.kind === "ok" || over) {
+        pm.note = null;
+        pm.nextPrompt = null;
+      }
+      if (over === "limit") {
+        const step = limitFor(size, settings, s.estimateTokens);
+        await this.pmAsk(state, pm, "limit", `It reached its ${formatTokens(pm.limit ?? 0)}-token limit after using ${formatTokens(pm.tokens)}. The work so far is kept on its branch. Go ahead to give it ${formatTokens(step)} more, or close the ticket.`);
+        return false;
+      }
+      if (over === "devs") {
+        await this.pmAsk(state, pm, "stuck", `${crew.pm.name} started more than ${settings.maxDevs} devs at once, so I stopped it. Go ahead to let it carry on with at most ${settings.maxDevs}, or close the ticket.`);
+        return false;
+      }
+      if (over === "fails") {
+        const failed = pm.calls.slice(callsBefore).filter((c) => c.ok === false).map((c) => c.name);
+        await this.pmAsk(state, pm, "stuck", `${[...new Set(failed)].join(" and ") || "A worker"} kept failing, so ${crew.pm.name} stopped after ${settings.retries === 1 ? "one more try" : `${settings.retries} more tries`}. Go ahead to try again, or close the ticket.`);
+        return false;
+      }
+      if (outcome.kind !== "ok") {
+        if ((await this.pmTrouble(state, pm, crew, outcome)) === "again") continue;
+        return false;
+      }
+      const parsed = PmReport.safeParse(outcome.output);
+      if (!parsed.success) {
+        const issue = parsed.error.issues.slice(0, 3).map((i) => `${i.path.join(".") || "answer"}: ${i.message}`).join("; ");
+        if (!formatIssue) {
+          formatIssue = issue;
+          await this.emit(state, { type: "retry", agent: crew.pm.agent, reason: issue, name: crew.pm.name, worker: crew.pm.worker });
+          continue;
+        }
+        await this.pmAsk(state, pm, "stuck", `${crew.pm.name}'s answer didn't match the expected format twice (${issue}). Go ahead to try again, or close the ticket.`);
+        return false;
+      }
+      pm.tries = 0;
+      const r = parsed.data;
+      await this.record(state, PM_BUILD, "author", 0, Math.max(stepNo, state.step + 1), { agent: crew.pm.agent, worker: crew.pm.worker, name: crew.pm.name }, {
+        summary: r.summary,
+        plan: null,
+        parts: null,
+        decisions: r.decisions,
+        filesChanged: r.filesChanged,
+        tests: { command: test, passed: r.qa.passed },
+        openQuestions: r.question ? [r.question] : [],
+        next: r.outcome === "done" ? "Keep it or throw it away." : (r.question ?? "Decide how to go on."),
+        lessons: r.lessons,
+      }, undefined, brain);
+      if (r.outcome === "bigger") {
+        await this.pmAsk(state, pm, "bigger", `${crew.pm.name} found it's bigger than a ${size} ticket: ${r.question ?? r.summary} Go ahead to carry on as a big ticket, or close it.`);
+        return false;
+      }
+      if (r.outcome === "stuck") {
+        await this.pmAsk(state, pm, "stuck", `${crew.pm.name} is stuck: ${r.question ?? r.summary} Go ahead to try again, add a note, or close the ticket.`);
+        return false;
+      }
+      if (qaRequired) {
+        // QA has to have checked it after the last change it made, and passed it.
+        const lastBuild = pm.calls.map((c) => c.job !== "qa" && c.job !== "other").lastIndexOf(true);
+        const qaAfter = pm.calls.slice(lastBuild + 1).filter((c) => c.job === "qa" && c.ok);
+        if (!qaAfter.length) {
+          if (!pm.qaNudged) {
+            pm.qaNudged = true;
+            pm.nextPrompt = qaMissingPrompt(qaId!);
+            return true;
+          }
+          await this.pmAsk(state, pm, "stuck", `${crew.pm.name} finished twice without ${crew.qa!.desk.name}'s QA check, which this ticket needs. Go ahead to try again, or close the ticket.`);
+          return false;
+        }
+        if (r.qa.passed === false) {
+          await this.pmAsk(state, pm, "stuck", `QA still finds problems after the fixes: ${r.qa.findings.slice(0, 3).join("; ") || r.summary}. Go ahead for another try, or close the ticket.`);
+          return false;
+        }
+      }
+      pm.stage = "check";
+      return true;
+    }
+  }
+
+  /** The app runs the project's tests on the branch (no tokens). A failure goes back to the PM's team, then to you. */
+  private async pmCheck(state: RunState, pm: PmState): Promise<"done" | "again" | "stop"> {
+    const qa = state.recipe.qa;
+    const command = qa?.tests ? this.testCommand(state) : null;
+    if (!qa || !command || this.stopped) return this.stopped ? (await this.finish(state, "paused", STOPPED_REASON), "stop") : "done";
+    if (state.worktree) await linkDependencies(state.worktree.path, this.opts.repoDir).catch(() => false);
+    await this.emit(state, { type: "qa.started", what: "tests", command });
+    const res = await runCommand(command, this.workDir(state), qa.timeoutMinutes * 60_000);
+    state.qa = { tests: { ...res, at: this.now().toISOString() }, page: null };
+    const note = res.missing ? `\`${command}\` couldn't run on this computer, so QA skipped the tests.` : res.passed ? `\`${command}\` passed in ${formatMs(res.ms)}.` : res.timedOut ? `\`${command}\` took longer than ${qa.timeoutMinutes} minutes, so QA stopped it.` : `\`${command}\` failed (exit code ${res.code}).`;
+    await this.emit(state, { type: "qa.finished", what: "tests", command, passed: res.missing ? null : res.passed, note, ms: res.ms });
+    state.baton.tests = { command, passed: res.missing ? null : res.passed };
+    if (res.passed || res.missing) return "done";
+    pm.testFails += 1;
+    const settings = pmSettings(state.recipe);
+    if (pm.testFails <= settings.fixRounds) {
+      const tail = res.output.split("\n").slice(-40).join("\n");
+      pm.nextPrompt = `The app ran \`${command}\` on the branch and it failed:\n${tail}\n\nHave the dev fix the code (not the tests), call QA again, then answer.`;
+      pm.qaNudged = false;
+      pm.stage = "work";
+      return "again";
+    }
+    await this.pmAsk(state, pm, "stuck", `${note} The team's fix didn't make it pass. Go ahead for another try, or close the ticket.`);
+    return "stop";
   }
 
   /** For a run in a simple office's own folder: the office's name and purpose, and that folder. */
@@ -264,6 +792,7 @@ export class Runner {
   }
 
   private async advance(state: RunState): Promise<RunState> {
+    if (state.pm) return this.advancePm(state, state.pm);
     const brain = new Brain(this.opts.repoDir, state.recipe.brain);
     while (state.status === "running") {
       if (this.stopped) {

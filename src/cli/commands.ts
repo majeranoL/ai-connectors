@@ -116,6 +116,12 @@ export function describeEvent(e: RunEvent): string | null {
       return `  Shared memory copied into ${e.files.join(" and ")}.`;
     case "run.finished":
       return e.status === "done" ? "Done." : `Run ${e.status}: ${e.reason ?? ""}`;
+    case "pm.sized":
+      return `  ${e.name} sized it ${e.size}${e.by === "you" ? " (your pick)" : ""}: ${e.why} Estimate ${formatTokens(e.estimate)} tokens, limit ${formatTokens(e.limit)}.`;
+    case "pm.tokens":
+      return null;
+    case "pm.asked":
+      return `? ${e.text}`;
   }
 }
 

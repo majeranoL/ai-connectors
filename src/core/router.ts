@@ -26,7 +26,7 @@ export interface Route {
 const NAME = AGENT_LABEL;
 
 type RouteRecipe = Pick<Recipe, "chat" | "usage"> &
-  Partial<Pick<Recipe, "team" | "swapOnLimit" | "only">> & { agents?: Record<string, { provider?: string | undefined }> };
+  Partial<Pick<Recipe, "team" | "swapOnLimit" | "only" | "pm">> & { agents?: Record<string, { provider?: string | undefined }> };
 
 /** The agent ids this recipe sets up: Claude and Codex first, then any the person added. */
 function agentIds(recipe: RouteRecipe): AgentName[] {
@@ -142,7 +142,9 @@ export function route(
     why.push(`this project uses only ${NAME[only]}, so ${NAME[only]} takes it instead of ${NAME[pinned]}`);
     pinned = null;
   }
-  if (team) return teamRoute(team, { kind, text, why, pinned, pinnedMember, chat, over, pct, used, swap: recipe.swapOnLimit ?? true });
+  // PM mode: chat questions go to the PM alone, unless you name someone.
+  const pmFirst = team && recipe.pm?.on && recipe.pm.chatAlone ? (membersFor(team, "plan")[0] ?? null) : null;
+  if (team) return teamRoute(team, { kind, text, why, pinned, pinnedMember, chat, over, pct, used, swap: recipe.swapOnLimit ?? true, pmFirst });
 
   let agent: AgentName;
   if (only && !pinned) {
@@ -185,6 +187,8 @@ export function route(
 }
 
 interface TeamRouteInput {
+  /** PM mode: the PM, who answers chat questions alone. */
+  pmFirst?: TeamDesk | null;
   kind: MessageKind;
   text: string;
   why: string[];
@@ -220,6 +224,10 @@ function teamRoute(team: Team, t: TeamRouteInput): Route {
     desk = side.find((d) => d.roles.includes(role)) ?? side[0] ?? null;
     if (desk) why.push(`you asked for ${NAME[t.pinned]}, so ${desk.name} takes it`);
     else why.push(`nobody in the team uses ${toolName(t.pinned)}`);
+  }
+  if (!desk && kind === "question" && t.pmFirst && !out(t.pmFirst.agent) && !t.over(t.pmFirst.agent)) {
+    desk = t.pmFirst;
+    why.push(`${desk.name} is the PM, who answers questions in PM mode`);
   }
   if (!desk) {
     // Job titles: frontend work goes to the frontend developer, if more than one member has the role.

@@ -1,0 +1,519 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it } from "vitest";
+import { ClaudeAdapter } from "../src/adapters/claude.js";
+import type { StepOutcome, StepRequest } from "../src/adapters/types.js";
+import { initCommand } from "../src/cli/commands.js";
+import {
+  crewOf,
+  JOB_TOOLS,
+  limitFor,
+  needsQa,
+  PmSettings,
+  pmProblem,
+  pmTools,
+  SessionWatch,
+  subagentModel,
+  subagentsFor,
+  type SizingReport,
+  type WatchEvent,
+} from "../src/core/pm.js";
+import { loadRecipe, parseRecipe, Recipe, recipeToYaml, RECIPE_FILE } from "../src/core/recipe.js";
+import { route } from "../src/core/router.js";
+import { Runner } from "../src/core/runner.js";
+import type { RunEvent } from "../src/core/store.js";
+import { checkTicket, type Ticket } from "../src/core/tickets.js";
+import { startApp, type AppServer } from "../src/desktop/server.js";
+import { APP_PAGE } from "../src/desktop/ui.js";
+import { FakeAgent, ok, tempDir, tempGitRepo } from "./helpers.js";
+
+const TEAM = {
+  members: [
+    { name: "Mia", title: "Project manager", agent: "claude", roles: ["plan", "answer"] },
+    { name: "Dev", title: "Full-stack developer", agent: "claude", roles: ["code"] },
+    { name: "Rex", title: "Backend developer", agent: "claude", roles: ["code"] },
+    { name: "Quinn", title: "QA engineer", agent: "claude", roles: ["review"] },
+    { name: "Ada", title: "UI designer", agent: "claude", roles: ["code"] },
+    { name: "Ops", title: "DevOps", agent: "claude", roles: ["code"] },
+  ],
+};
+
+function recipe(extra: Record<string, unknown> = {}): Recipe {
+  return Recipe.parse({ team: TEAM, pm: { on: true }, ...extra });
+}
+
+function sizing(over: Partial<SizingReport> = {}): SizingReport {
+  return {
+    size: "normal",
+    why: "One screen and its test.",
+    questions: [],
+    plan: "1. Change login.tsx\n2. QA checks it",
+    files: ["src/login.tsx"],
+    findings: ["The form posts to /api/login"],
+    estimateTokens: 900_000,
+    touches: [],
+    needs: [],
+    summary: "Change the login screen.",
+    ...over,
+  };
+}
+
+function report(over: Record<string, unknown> = {}) {
+  return {
+    outcome: "done",
+    summary: "Built and checked.",
+    filesChanged: ["notes.txt"],
+    qa: { called: true, passed: true, findings: [] },
+    question: null,
+    decisions: [],
+    lessons: ["Run the tests from the root"],
+    ...over,
+  };
+}
+
+// Claude Code's stream-json lines, as the PM's session prints them.
+const asst = (id: string, tokens: number, content: unknown[] = [], parent: string | null = null) =>
+  JSON.stringify({ type: "assistant", parent_tool_use_id: parent, message: { id, usage: { input_tokens: tokens, output_tokens: 0 }, content } });
+const call = (id: string, subagent: string, description: string) => ({ type: "tool_use", id, name: "Agent", input: { subagent_type: subagent, description, prompt: "go" } });
+const result = (id: string, text: string, isError = false) =>
+  JSON.stringify({ type: "user", parent_tool_use_id: null, message: { content: [{ type: "tool_result", tool_use_id: id, is_error: isError, content: [{ type: "text", text }] }] } });
+
+/** A PM session that calls each subagent in turn, each using `each` tokens, and the PM `own` tokens. */
+function crewRun(req: StepRequest, calls: Array<{ id: string; who: string; ok?: boolean }>, each = 10_000, own = 5_000): void {
+  let n = 0;
+  req.onLine?.(asst(`m${n++}`, own));
+  for (const c of calls) {
+    req.onLine?.(asst(`m${n++}`, 100, [call(c.id, c.who, `Job for ${c.who}`)]));
+    req.onLine?.(asst(`s${n++}`, each, [], c.id));
+    req.onLine?.(result(c.id, c.ok === false ? "It broke" : `${c.who} done`, c.ok === false));
+  }
+}
+
+const isSizing = (req: StepRequest) => "size" in ((req.schema as { properties?: object }).properties ?? {});
+
+function runnerFor(repoDir: string, pm: FakeAgent) {
+  const events: RunEvent[] = [];
+  const runner = new Runner({ repoDir, adapters: { claude: pm, codex: new FakeAgent("codex") }, onEvent: (e) => events.push(e), retryWaitsMs: [0, 0] });
+  return { runner, events };
+}
+
+describe("PM mode: who works a ticket", () => {
+  it("picks the PM, devs, QA, and a designer and DevOps who are called only when needed", () => {
+    const crew = crewOf(recipe())!;
+    expect(crew.pm.name).toBe("Mia");
+    expect(crew.devs.map((d) => d.desk.name)).toEqual(["Dev", "Rex"]);
+    expect(crew.qa?.desk.name).toBe("Quinn");
+    expect(crew.extras.map((e) => [e.desk.name, e.job])).toEqual([
+      ["Ada", "designer"],
+      ["Ops", "devops"],
+    ]);
+    expect(crew.devs[0]!.id).toBe("dev-dev");
+    expect(pmProblem(recipe())).toBeNull();
+  });
+
+  it("says why a team doesn't fit PM mode, so it keeps the full team's way", () => {
+    expect(pmProblem(Recipe.parse({ team: { members: [TEAM.members[0], TEAM.members[3]] } }))).toMatch(/needs a developer/);
+    expect(pmProblem(Recipe.parse({ team: { members: [TEAM.members[0], TEAM.members[1]] } }))).toMatch(/needs a QA/);
+    const codex = Recipe.parse({ team: { members: [TEAM.members[0], { ...TEAM.members[1], agent: "codex" }, TEAM.members[3]] } });
+    expect(pmProblem(codex)).toMatch(/same AI as Mia/);
+    expect(pmProblem(Recipe.parse({ team: { members: [{ ...TEAM.members[0], agent: "codex" }, TEAM.members[1], TEAM.members[3]] } }))).toMatch(/Claude Code for now/);
+  });
+
+  it("gives each size its subagents: small alone, normal one dev and QA, big up to two devs", () => {
+    const r = recipe();
+    const crew = crewOf(r)!;
+    const settings = PmSettings.parse({});
+    const prof = () => ({ about: null, skills: [] });
+    expect(Object.keys(subagentsFor(crew, "small", sizing(), settings, prof, null))).toEqual([]);
+    // Logins always get QA, even on a small ticket.
+    expect(Object.keys(subagentsFor(crew, "small", sizing({ touches: ["Logins"] }), settings, prof, null))).toEqual(["qa-quinn"]);
+    expect(needsQa("small", { touches: ["database changes"] }, settings)).toBe(true);
+    expect(needsQa("small", { touches: [] }, settings)).toBe(false);
+    expect(Object.keys(subagentsFor(crew, "normal", sizing(), settings, prof, "npm test"))).toEqual(["dev-dev", "qa-quinn"]);
+    const big = subagentsFor(crew, "big", sizing({ needs: ["designer"] }), settings, prof, "npm test");
+    expect(Object.keys(big)).toEqual(["dev-dev", "dev-rex", "designer-ada", "qa-quinn"]);
+    // Each gets only its job's tools, and none can call another subagent.
+    expect(big["qa-quinn"]!.tools).toEqual(JOB_TOOLS.qa);
+    expect(big["dev-dev"]!.tools).not.toContain("Agent");
+    expect(big["qa-quinn"]!.prompt).toMatch(/npm test/);
+    // Balanced models: Sonnet for workers unless the Team page says otherwise.
+    expect(big["dev-dev"]!.model).toBe("sonnet");
+    expect(subagentModel("opus:high", "sonnet", "claude")).toBe("opus");
+    expect(subagentModel("my-model", "sonnet", "claude")).toBe("inherit");
+    // With extrasWhenNeeded off, the designer and DevOps come on every normal ticket.
+    expect(Object.keys(subagentsFor(crew, "normal", sizing(), { ...settings, extrasWhenNeeded: false }, prof, null))).toContain("devops-ops");
+    expect(pmTools("small", true)).toEqual(expect.arrayContaining(["Edit", "Agent"]));
+    expect(pmTools("normal", true)).not.toContain("Edit");
+  });
+
+  it("starts with the plan's limits, and a big ticket's limit is the estimate you approve", () => {
+    const s = PmSettings.parse({});
+    expect(limitFor("small", s, null)).toBe(500_000);
+    expect(limitFor("normal", s, 9_000_000)).toBe(4_000_000);
+    expect(limitFor("big", s, 8_000_000)).toBe(10_000_000);
+    expect(limitFor("big", s, 100)).toBe(4_000_000);
+  });
+
+  it("keeps PM mode's settings out of the file until you change one, and reads your changes", () => {
+    const plain = recipeToYaml(Recipe.parse({ team: TEAM }));
+    expect(plain).not.toContain("pm:");
+    const text = recipeToYaml(Recipe.parse({ team: TEAM, pm: { on: true, limits: { small: 300000, normal: 2000000 }, maxDevs: 3, alwaysQa: ["payments"] } }));
+    const back = parseRecipe(text);
+    expect(back.pm).toMatchObject({ on: true, limits: { small: 300000, normal: 2000000 }, maxDevs: 3, alwaysQa: ["payments"], chatAlone: true, retries: 1 });
+    expect(() => parseRecipe("pm:\n  maxDevs: 9\n")).toThrow(/maxDevs/);
+  });
+});
+
+describe("PM mode: Claude Code", () => {
+  it("hands Claude Code the crew as subagents, with only the tools each needs and no built-in ones", () => {
+    const args = new ClaudeAdapter().buildArgs({
+      prompt: "x",
+      cwd: ".",
+      access: "write",
+      schema: {},
+      agents: { "dev-dev": { description: "Dev", prompt: "p", tools: ["Read"], model: "sonnet" } },
+      tools: ["Read", "Grep", "Glob", "Agent"],
+      light: true,
+      allowedCommands: ["npm test"],
+    });
+    const at = (flag: string) => args[args.indexOf(flag) + 1];
+    expect(JSON.parse(at("--agents")!)).toEqual({ "dev-dev": { description: "Dev", prompt: "p", tools: ["Read"], model: "sonnet" } });
+    expect(at("--tools")).toBe("Read,Grep,Glob,Agent");
+    expect(args).toContain("--strict-mcp-config");
+    expect(args).toContain("Agent(general-purpose)");
+    expect(args).toContain("Bash(npm test:*)");
+    expect(args.slice(args.indexOf("--allowedTools"), args.indexOf("--disallowedTools"))).toContain("Agent");
+  });
+
+  it("counts each message's tokens once and sees subagents start and report back", () => {
+    const seen: WatchEvent[] = [];
+    const w = new SessionWatch((e) => seen.push(e));
+    w.feed(asst("m1", 100));
+    w.feed(asst("m1", 100)); // the same message, repeated for its next block
+    w.feed(asst("m2", 50, [call("t1", "dev-dev", "Change login.tsx")]));
+    expect(w.running()).toEqual(["dev-dev"]);
+    w.feed(asst("s1", 1000, [], "t1"));
+    w.feed(result("t1", "Changed it"));
+    w.feed("not json");
+    expect(w.total).toBe(1150);
+    expect(seen.filter((e) => e.kind === "assigned")).toEqual([{ kind: "assigned", callId: "t1", subagent: "dev-dev", job: "Change login.tsx" }]);
+    expect(seen.find((e) => e.kind === "reported")).toMatchObject({ subagent: "dev-dev", ok: true, tokens: 1000, text: "Changed it" });
+    expect(w.running()).toEqual([]);
+  });
+});
+
+describe("PM mode: running a ticket", () => {
+  it("runs a ticket through Claude Code's stand-in, watching its subagents live", async () => {
+    const repo = tempGitRepo();
+    const claude = new ClaudeAdapter({ command: fileURLToPath(new URL("./fixtures/bin/fake-claude.mjs", import.meta.url)) });
+    const events: RunEvent[] = [];
+    const state = await new Runner({ repoDir: repo, adapters: { claude, codex: new FakeAgent("codex") }, onEvent: (e) => events.push(e) }).start("T-1 · Notes", recipe(), { pm: { size: null } });
+    expect(state.status).toBe("done");
+    expect(state.pm).toMatchObject({ size: "normal", workers: { Dev: 1100, Quinn: 1100 } });
+    expect(state.pm!.calls.map((c) => [c.name, c.ok])).toEqual([
+      ["Dev", true],
+      ["Quinn", true],
+    ]);
+    expect(existsSync(join(state.worktree!.path, "from-claude.txt"))).toBe(true);
+    expect(events.filter((e) => e.type === "step.finished").map((e) => (e as { summary: string }).summary)).toContain("qa-quinn is done.");
+  });
+
+  it("sizes a normal ticket, has the dev build and QA check it, and keeps the work on its branch", async () => {
+    const repo = tempGitRepo();
+    const pm = new FakeAgent("claude")
+      .then(ok(sizing(), { sessionId: "pm-1" }))
+      .then((req) => {
+        writeFileSync(join(req.cwd, "notes.txt"), "notes\n");
+        crewRun(req, [
+          { id: "t1", who: "dev-dev" },
+          { id: "t2", who: "qa-quinn" },
+        ]);
+        return ok(report(), { sessionId: "pm-1" });
+      });
+    const { runner, events } = runnerFor(repo, pm);
+    const state = await runner.start("T-1 · Notes", recipe(), { pm: { size: null } });
+
+    expect(state.status).toBe("done");
+    expect(state.pm).toMatchObject({ size: "normal", sizeBy: "pm", limit: 4_000_000, tokens: 5_000 + 2 * 10_100 });
+    expect(state.pm!.workers).toMatchObject({ Dev: 10_000, Quinn: 10_000, Mia: 5_200 });
+    expect(state.worktree).not.toBeNull();
+    expect(existsSync(join(repo, "notes.txt"))).toBe(false);
+    // The sizing step only reads; the PM's work resumes its own session, with its crew and no editing of its own.
+    expect(pm.calls[0]!.access).toBe("read");
+    expect(pm.calls[0]!.tools).not.toContain("Agent");
+    expect(pm.calls[1]!.sessionId).toBe("pm-1");
+    expect(Object.keys(pm.calls[1]!.agents!)).toEqual(["dev-dev", "qa-quinn"]);
+    expect(pm.calls[1]!.tools).not.toContain("Edit");
+    expect(pm.calls[1]!.model).toBe("opus");
+    expect(pm.calls[1]!.prompt).toMatch(/src\/login\.tsx/);
+    expect(pm.calls[1]!.prompt).toMatch(/The form posts to \/api\/login/);
+    // The office sees the PM hand the job over and QA check it.
+    const started = events.filter((e) => e.type === "step.started") as Array<Extract<RunEvent, { type: "step.started" }>>;
+    expect(started.map((e) => [e.name, e.phase, e.role])).toEqual([
+      ["Mia", "plan", "author"],
+      ["Mia", "build", "author"],
+      ["Dev", "build", "author"],
+      ["Quinn", "build", "review"],
+    ]);
+    expect(events.find((e) => e.type === "pm.sized")).toMatchObject({ size: "normal", by: "pm", estimate: 900_000 });
+    expect(state.baton.filesChanged).toContain("notes.txt");
+  });
+
+  it("stops at the token limit with the work kept, and goes on when you give it more", async () => {
+    const repo = tempGitRepo();
+    const pm = new FakeAgent("claude")
+      .then(ok(sizing({ size: "small", estimateTokens: 100_000 }), { sessionId: "pm-1" }))
+      .then((req) => {
+        writeFileSync(join(req.cwd, "half.txt"), "half\n");
+        req.onLine?.(asst("m1", 300_000));
+        req.onLine?.(asst("m2", 300_000));
+        return { kind: "error", message: "Stopped." } satisfies StepOutcome;
+      })
+      .then(() => ok(report({ qa: { called: false, passed: null, findings: [] } })));
+    const { runner } = runnerFor(repo, pm);
+    const paused = await runner.start("T-1 · Small", recipe(), { pm: { size: null } });
+    expect(paused.status).toBe("paused");
+    expect(paused.pm!.ask).toMatchObject({ kind: "limit" });
+    expect(paused.reason).toMatch(/500k-token limit after using 600k/);
+    expect(existsSync(join(paused.worktree!.path, "half.txt"))).toBe(true);
+    // A small ticket can edit alone and calls nobody.
+    expect(pm.calls[1]!.tools).toContain("Edit");
+    expect(pm.calls[1]!.agents).toEqual({});
+
+    const done = await runnerFor(repo, pm).runner.resume(paused.id, { approve: true });
+    expect(done.status).toBe("done");
+    expect(done.pm!.limit).toBe(1_100_000);
+  });
+
+  it("waits for your go-ahead on a big ticket, then lets at most two devs work at once", async () => {
+    const repo = tempGitRepo();
+    const pm = new FakeAgent("claude")
+      .then(ok(sizing({ size: "big", estimateTokens: 6_000_000 })))
+      .then((req) => {
+        // Three devs at once is one too many: the app stops it.
+        req.onLine?.(asst("m1", 100, [call("a", "dev-dev", "Part A"), call("b", "dev-rex", "Part B"), call("c", "dev-dev", "Part C")]));
+        return { kind: "error", message: "Stopped." } satisfies StepOutcome;
+      });
+    const { runner, events } = runnerFor(repo, pm);
+    const asked = await runner.start("T-2 · Big", recipe(), { pm: { size: null } });
+    expect(asked.status).toBe("paused");
+    expect(asked.pm!.ask?.kind).toBe("plan");
+    expect(asked.reason).toMatch(/estimates 6M tokens.*limit would be 7\.5M/);
+    expect(pm.calls).toHaveLength(1);
+    expect(events.some((e) => e.type === "pm.asked" && e.kind === "plan")).toBe(true);
+
+    const stopped = await runnerFor(repo, pm).runner.resume(asked.id, { approve: true });
+    expect(Object.keys(pm.calls[1]!.agents!)).toEqual(["dev-dev", "dev-rex", "qa-quinn"]);
+    expect(stopped.pm!.ask).toMatchObject({ kind: "stuck" });
+    expect(stopped.reason).toMatch(/more than 2 devs at once/);
+  });
+
+  it("lets you make a big ticket smaller instead of approving its estimate", async () => {
+    const repo = tempGitRepo();
+    const pm = new FakeAgent("claude")
+      .then(ok(sizing({ size: "big", estimateTokens: 6_000_000 })))
+      .then((req) => {
+        crewRun(req, [
+          { id: "t1", who: "dev-dev" },
+          { id: "t2", who: "qa-quinn" },
+        ]);
+        return ok(report());
+      });
+    const asked = await runnerFor(repo, pm).runner.start("T-3", recipe(), { pm: { size: null } });
+    const done = await runnerFor(repo, pm).runner.resume(asked.id, { approve: true, size: "normal" });
+    expect(done.status).toBe("done");
+    expect(done.pm).toMatchObject({ size: "normal", sizeBy: "you", limit: 4_000_000 });
+    expect(Object.keys(pm.calls[1]!.agents!)).toEqual(["dev-dev", "qa-quinn"]);
+  });
+
+  it("won't let the PM finish a normal ticket without QA: it reminds it once, then asks you", async () => {
+    const repo = tempGitRepo();
+    const devOnly = (req: StepRequest) => {
+      crewRun(req, [{ id: `t${req.prompt.length}`, who: "dev-dev" }]);
+      return ok(report());
+    };
+    const pm = new FakeAgent("claude").then(ok(sizing())).then(devOnly).then(devOnly);
+    const state = await runnerFor(repo, pm).runner.start("T-4", recipe(), { pm: { size: null } });
+    expect(pm.calls[2]!.prompt).toMatch(/without calling qa-quinn/);
+    expect(state.status).toBe("paused");
+    expect(state.pm!.ask?.kind).toBe("stuck");
+    expect(state.reason).toMatch(/finished twice without Quinn's QA check/);
+  });
+
+  it("stops a worker that keeps failing after one more try, and asks you", async () => {
+    const repo = tempGitRepo();
+    const pm = new FakeAgent("claude")
+      .then(ok(sizing()))
+      .then((req) => {
+        crewRun(req, [
+          { id: "t1", who: "dev-dev", ok: false },
+          { id: "t2", who: "dev-dev", ok: false },
+        ]);
+        return { kind: "error", message: "Stopped." } satisfies StepOutcome;
+      });
+    const state = await runnerFor(repo, pm).runner.start("T-5", recipe(), { pm: { size: null } });
+    expect(state.pm!.ask?.kind).toBe("stuck");
+    expect(state.reason).toMatch(/Dev kept failing/);
+  });
+
+  it("asks the PM's questions before any work starts, and plans again with your answer", async () => {
+    const repo = tempGitRepo();
+    const pm = new FakeAgent("claude")
+      .then(ok(sizing({ questions: ["Which login page?"] })))
+      .then(ok(sizing()))
+      .then((req) => {
+        crewRun(req, [
+          { id: "t1", who: "dev-dev" },
+          { id: "t2", who: "qa-quinn" },
+        ]);
+        return ok(report());
+      });
+    const first = await runnerFor(repo, pm).runner.start("T-6", recipe(), { pm: { size: null } });
+    expect(first.status).toBe("paused");
+    expect(first.baton.openQuestions).toEqual(["Which login page?"]);
+    expect(first.approval).not.toBeNull();
+    expect(first.pm!.ask).toBeNull();
+    const done = await runnerFor(repo, pm).runner.resume(first.id, { feedback: "The admin one" });
+    expect(pm.calls[1]!.prompt).toMatch(/The admin one/);
+    expect(done.status).toBe("done");
+  });
+
+  it("takes the size you set on the ticket, and stops to ask when the ticket turns out bigger", async () => {
+    const repo = tempGitRepo();
+    const pm = new FakeAgent("claude")
+      .then(ok(sizing({ size: "big" })))
+      .then(ok(report({ outcome: "bigger", question: "It touches three services, not one." })))
+      .then((req) => {
+        crewRun(req, [
+          { id: "t1", who: "dev-dev" },
+          { id: "t2", who: "qa-quinn" },
+        ]);
+        return ok(report());
+      });
+    const asked = await runnerFor(repo, pm).runner.start("T-7", recipe(), { pm: { size: "normal" } });
+    expect(asked.pm).toMatchObject({ size: "normal", sizeBy: "you", ask: { kind: "bigger" } });
+    expect(asked.reason).toMatch(/three services/);
+    const done = await runnerFor(repo, pm).runner.resume(asked.id, { approve: true });
+    expect(done.status).toBe("done");
+    expect(done.pm!.size).toBe("big");
+    expect(Object.keys(pm.calls[2]!.agents!)).toContain("dev-rex");
+  });
+
+  it("refuses PM mode for a team it doesn't fit", async () => {
+    const r = Recipe.parse({ team: { members: [TEAM.members[0], TEAM.members[1]] }, pm: { on: true } });
+    await expect(runnerFor(tempGitRepo(), new FakeAgent("claude")).runner.start("x", r, { pm: { size: null } })).rejects.toThrow(/needs a QA/);
+  });
+});
+
+describe("PM mode: chat", () => {
+  it("sends chat questions to the PM alone, unless you turn that off or name someone", () => {
+    const team = { ...TEAM, members: [...TEAM.members.slice(0, 4), { name: "Helper", agent: "claude", roles: ["answer"] }] };
+    const r = Recipe.parse({ team, pm: { on: true } });
+    expect(route("How does login work?", r).name).toBe("Mia");
+    expect(route("@Helper how does login work?", r).name).toBe("Helper");
+    const off = Recipe.parse({ team: { ...team, members: [team.members[4], ...team.members.slice(0, 4)] }, pm: { on: true, chatAlone: false } });
+    expect(route("How does login work?", off).name).toBe("Helper");
+  });
+});
+
+let app: AppServer | undefined;
+afterEach(async () => {
+  await app?.close();
+  app = undefined;
+});
+
+const good = {
+  title: "Add a notes file",
+  type: "feature",
+  description: "We need a notes file at the top of the repo so the team has one place to write things down.",
+  acceptance: "- notes.txt exists at the top",
+  area: "repo root",
+  priority: "normal",
+};
+
+async function appProject(pm: FakeAgent, team: unknown = TEAM, on = true) {
+  app = await startApp({ configDir: tempDir(), key: "k", adapters: () => ({ claude: pm, codex: new FakeAgent("codex") }) });
+  const dir = tempGitRepo();
+  await initCommand(dir, { classic: true }, () => {});
+  const recipe = await loadRecipe(dir);
+  writeFileSync(join(dir, RECIPE_FILE), recipeToYaml(Recipe.parse({ ...JSON.parse(JSON.stringify(recipe)), team, pm: { on } })));
+  execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@e.com", "add", "-A"], { cwd: dir });
+  execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@e.com", "commit", "-qm", "setup"], { cwd: dir });
+  const p = await app.engine.addProject(dir);
+  return { dir, id: p.id };
+}
+
+describe("PM mode in the app", () => {
+  it("shows a ticket's size, estimate and tokens, waits for your go-ahead on a big one, then waits for your approval", async () => {
+    const pm = new FakeAgent("claude")
+      .then(ok(sizing({ size: "big", estimateTokens: 5_000_000 })))
+      .then((req) => {
+        writeFileSync(join(req.cwd, "notes.txt"), "notes\n");
+        crewRun(req, [
+          { id: "t1", who: "dev-dev" },
+          { id: "t2", who: "qa-quinn" },
+        ]);
+        return ok(report());
+      });
+    const { dir, id } = await appProject(pm);
+    const engine = app!.engine;
+    const t = await engine.createTicket(id, good);
+    await engine.settle(id);
+    let now = (await engine.tickets(id)).tickets[0]!;
+    expect(now.status).toBe("needs-go-ahead");
+    expect(now.pm).toMatchObject({ size: "big", sizeBy: "pm", estimate: 5_000_000, limit: 6_250_000, ask: { kind: "plan" } });
+    expect(now.history.at(-1)!.note).toMatch(/waits for your go-ahead/);
+    expect((await engine.projects()).find((p) => p.id === id)!.tickets?.waiting).toBe(1);
+
+    await expect(engine.goAheadTicket(id, t.id, { size: "huge" })).rejects.toThrow(/Pick a size/);
+    await engine.goAheadTicket(id, t.id, { note: "Keep it plain" });
+    await engine.settle(id);
+    now = (await engine.tickets(id)).tickets[0]!;
+    expect(now.status).toBe("needs-approval");
+    expect(now.pm!.tokens).toBe(5_000 + 2 * 10_100);
+    expect(now.pm!.workers).toMatchObject({ Dev: 10_000, Quinn: 10_000 });
+    expect(pm.calls[1]!.prompt).toMatch(/Keep it plain/);
+    expect(now.history.map((h) => h.status)).toEqual(expect.arrayContaining(["planning", "planned", "needs-go-ahead", "in-progress", "in-qa", "needs-approval"]));
+    expect(existsSync(join(dir, "notes.txt"))).toBe(false);
+    await expect(engine.goAheadTicket(id, t.id, {})).rejects.toThrow(/isn't waiting for your go-ahead/);
+  });
+
+  it("takes a size on the ticket form", () => {
+    expect(checkTicket({ ...good, size: "small" }).size).toBe("small");
+    expect(checkTicket({ ...good, size: "auto" }).size).toBeUndefined();
+    expect(() => checkTicket({ ...good, size: "tiny" })).toThrow(/Pick a size/);
+  });
+
+  it("keeps the full team's way, and says so, when PM mode is on but the team doesn't fit it", async () => {
+    const pm = new FakeAgent("claude");
+    const codex = new FakeAgent("codex");
+    for (let i = 0; i < 10; i++) {
+      pm.then((req) => ok(isSizing(req) ? sizing() : { summary: "plan", plan: "1. x", parts: null, decisions: [], filesChanged: [], tests: { command: null, passed: null }, openQuestions: [], next: "go", lessons: [] }));
+    }
+    app = await startApp({ configDir: tempDir(), key: "k", adapters: () => ({ claude: pm, codex }) });
+    const { id } = await (async () => {
+      const dir = tempGitRepo();
+      await initCommand(dir, { classic: true }, () => {});
+      const recipe = await loadRecipe(dir);
+      const team = { members: [TEAM.members[0], { ...TEAM.members[1], agent: "codex" }, TEAM.members[3]] };
+      writeFileSync(join(dir, RECIPE_FILE), recipeToYaml(Recipe.parse({ ...JSON.parse(JSON.stringify(recipe)), team, pm: { on: true } })));
+      execFileSync("git", ["add", "-A"], { cwd: dir });
+      execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@e.com", "commit", "-qm", "setup"], { cwd: dir });
+      return { dir, id: (await app!.engine.addProject(dir)).id };
+    })();
+    const t = await app!.engine.createTicket(id, good);
+    const first = (await app!.engine.tickets(id)).tickets.find((x) => x.id === t.id)! as Ticket;
+    expect(first.history.some((h) => /PM mode is on, but .*full team works this ticket/.test(h.note))).toBe(true);
+    await app!.engine.closeTicket(id, t.id).catch(() => undefined);
+  });
+
+  it("has the Tickets page show the size, the tokens and a go-ahead button, and Settings turn PM mode on", () => {
+    expect(APP_PAGE).toContain('id="tksize"');
+    expect(APP_PAGE).toContain('data-act="go"');
+    expect(APP_PAGE).toContain('id="pmon"');
+    expect(APP_PAGE).toContain("needs-go-ahead");
+    expect(readFileSync(join(process.cwd(), "README.md"), "utf8")).toMatch(/PM mode/);
+  });
+});
