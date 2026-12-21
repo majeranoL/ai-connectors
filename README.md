@@ -540,7 +540,7 @@ pm:
   chatAlone: true         # the PM answers chat questions alone
   retries: 1              # tries again after a worker fails, then asks you
   fixRounds: 1            # rounds of fixes after QA finds a problem, then asks you
-  pmModel: opus           # for members with no model on the Team page
+  pmModel: sonnet         # for members with no model on the Team page; opus for a stronger PM
   workerModel: sonnet
   lightStart: true        # no MCP servers, only each job's own tools
   qaDiffOnly: true        # QA reads the git diff, not whole files, and the app runs the tests after

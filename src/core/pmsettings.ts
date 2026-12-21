@@ -37,8 +37,11 @@ export const PmSettings = z
     retries: z.number().int().min(0).max(3).default(1),
     /** Rounds of fixes a dev gets after QA finds a problem, before the PM asks you. */
     fixRounds: z.number().int().min(0).max(3).default(1),
-    /** Models for members that have none set on the Team page: balanced is Opus for the PM, Sonnet for everyone else. */
-    pmModel: z.string().trim().min(1).default("opus"),
+    /**
+     * Models for members that have none set on the Team page: Sonnet for the PM and everyone else, so a ticket
+     * doesn't spend an Opus share of a Pro plan's limit. Set opus here, or on the Team page, for a stronger PM.
+     */
+    pmModel: z.string().trim().min(1).default("sonnet"),
     workerModel: z.string().trim().min(1).default("sonnet"),
     /** Start each session with only the tools its job needs: no MCP servers, only the built-in tools listed for it. */
     lightStart: z.boolean().default(true),

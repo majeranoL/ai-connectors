@@ -271,7 +271,7 @@ describe("PM mode: who works a ticket", () => {
     expect(outsideQa(crew)).toBe(true);
     // Claude's PM-mode models don't go to Codex.
     expect(pmModel(crew, settings)).toBeUndefined();
-    expect(pmModel(crewOf(recipe())!, settings)).toBe("opus");
+    expect(pmModel(crewOf(recipe())!, settings)).toBe("sonnet");
   });
 
   it("starts with the plan's limits, and a big ticket's limit is the estimate you approve", () => {
@@ -376,7 +376,7 @@ describe("PM mode: running a ticket", () => {
     expect(pm.calls[1]!.prompt).toMatch(/Keep every reply and report short/);
     expect(pm.calls[1]!.prompt).toMatch(/smallest change that meets the acceptance criteria/);
     expect(pm.calls[1]!.agents!["qa-quinn"]!.prompt).toMatch(/Keep every reply and report short/);
-    expect(pm.calls[1]!.model).toBe("opus");
+    expect(pm.calls[1]!.model).toBe("sonnet");
     expect(pm.calls[1]!.prompt).toMatch(/src\/login\.tsx/);
     expect(pm.calls[1]!.prompt).toMatch(/The form posts to \/api\/login/);
     // The office sees the PM hand the job over and QA check it.
