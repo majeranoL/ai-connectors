@@ -108,6 +108,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   .skillpick .chip:has(input:checked) { border-color: #3d6b86; background: #10232e; }
   .skillpick .chip.gone { opacity: .7; text-decoration: line-through; }
   .skillpick .help { margin: 0; }
+  .skillpick .sz { color: var(--muted); font-size: 11px; }
   tr.memmore td { padding-top: 0; border-top: none; }
   .jobline { display: grid; grid-template-columns: minmax(160px, 1fr) minmax(200px, 2fr); gap: 8px; margin-top: 6px; }
   .jobline label { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
@@ -1852,13 +1853,16 @@ export const APP_PAGE = String.raw`<!doctype html>
     var all = (settings && settings.skills) || [], picked = (p && p.skills) || [];
     var names = all.map(function (k) { return k.name; });
     var chips = all.map(function (k) {
-      return '<label class="chip" title="' + esc((k.description || "No description") + " (from " + k.from + ")") + '"><input type="checkbox" data-skill="' + esc(k.name) + '"' + (picked.indexOf(k.name) >= 0 ? " checked" : "") + "> " + esc(k.name) + "</label>";
+      // About four characters to a token: what the skill adds each time this member starts.
+      var tok = k.size ? Math.max(1, Math.round(k.size / 4)) : 0, size = tok ? (tok >= 1000 ? (Math.round(tok / 100) / 10) + "k" : String(tok)) : "";
+      return '<label class="chip" title="' + esc((k.description || "No description") + " (from " + k.from + (size ? "; about " + size + " tokens each time it loads" : "") + ")") + '"><input type="checkbox" data-skill="' + esc(k.name) + '"' + (picked.indexOf(k.name) >= 0 ? " checked" : "") + "> " + esc(k.name) +
+        (size ? ' <small class="sz">~' + esc(size) + "</small>" : "") + "</label>";
     }).concat(picked.filter(function (n) { return names.indexOf(n) < 0; }).map(function (n) {
       return '<label class="chip gone" title="Not found on this computer"><input type="checkbox" data-skill="' + esc(n) + '" checked> ' + esc(n) + "</label>";
     }));
     return '<div class="profile" id="' + esc(id) + '"><label class="gitpick"><input type="checkbox" data-k="git"' + (p && p.git ? " checked" : "") + "> Handles git: writes the commit message when you keep changes. Pushing to GitHub always waits for your press.</label>" +
       '<label>What it does and may do<textarea data-k="about" maxlength="600" placeholder="For example: Plans the database changes and writes the migrations. Leaves the payment code alone.">' + esc((p && p.about) || "") + "</textarea></label>" +
-      '<div class="skillpick"><span class="lbl">Skills</span>' + (chips.length ? chips.join("") :
+      '<div class="skillpick"><span class="lbl">Skills</span>' + (chips.length ? chips.join("") + '<span class="help">The number is about how many tokens a skill adds each time this member starts.</span>' :
         '<span class="help">No skills found yet. A skill is a folder with a SKILL.md file in ~/.claude/skills, ~/.codex/skills, ~/.agents/skills, this project\'s .claude/skills, or a Claude Code plugin you installed.</span>') + "</div></div>";
   }
   function readProfile(box) {
