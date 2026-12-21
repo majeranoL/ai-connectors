@@ -3,7 +3,7 @@
 // the PM's session live: it counts tokens, sees each subagent start and finish, and holds the rules
 // (the token limit, QA on normal and big tickets, at most a few devs at once) so the PM can't skip them.
 import { z } from "zod";
-import { agentInfo } from "./agents.js";
+import { agentInfo, canEdit, toolName } from "./agents.js";
 import { splitModel } from "./models.js";
 import type { Recipe } from "./recipe.js";
 import { PmSettings } from "./pmsettings.js";
@@ -48,8 +48,11 @@ export type SizingReport = z.infer<typeof SizingReport>;
 
 /** What the PM answers when the work is over, or when it stops to ask you. */
 export const PmReport = z.object({
-  /** done: built and checked. bigger: the ticket is bigger than its size, so it stopped. stuck: a worker kept failing or QA still fails. */
-  outcome: z.enum(["done", "bigger", "stuck"]),
+  /**
+   * done: built and checked. bigger: the ticket is bigger than its size, so it stopped. stuck: a worker kept failing or QA still fails.
+   * handoff: jobs for members on other AIs, listed in handoffs; the app runs them and the PM goes on with their reports.
+   */
+  outcome: z.enum(["done", "bigger", "stuck", "handoff"]),
   summary: z.string(),
   filesChanged: z.array(z.string()),
   /** What QA said, if QA was called. */
@@ -59,6 +62,8 @@ export const PmReport = z.object({
   decisions: z.array(z.string()),
   /** Things the team should remember next time; saved to the shared brain. */
   lessons: z.array(z.string()),
+  /** For handoff: each job for a member on another AI. Empty otherwise. */
+  handoffs: z.array(z.object({ to: z.string(), job: z.string(), files: z.array(z.string()) })).default([]),
 });
 export type PmReport = z.infer<typeof PmReport>;
 
@@ -122,27 +127,39 @@ export function crewOf(recipe: Recipe): Crew | null {
 
 /**
  * Why this ticket can't run in PM mode, or null when it can. PM mode needs a team with a PM, at least one dev
- * and a QA. The PM, devs, designer and DevOps share one Claude Code account (Claude's own, or one provider through
- * Claude Code): they run as subagents inside the PM's session, so they share its sign-in. QA may be on any AI:
- * then the app has it check the finished change in a step of its own. Other teams keep the full team's way.
+ * and a QA, and a PM that can open files (Claude Code or Codex). Members on the PM's AI run as subagents inside its
+ * Claude Code session; a PM on Codex has none. Members on any other AI work in
+ * steps of their own: QA checks the finished change after the tests, and devs, a designer and DevOps get the jobs the
+ * PM hands off. A dev or DevOps has to be on an AI that can change files. Other teams keep the full team's way.
  */
 export function pmProblem(recipe: Recipe): string | null {
   const crew = crewOf(recipe);
   if (!crew) return "PM mode needs a team with a planner, who acts as the PM";
   if (!crew.devs.length) return `PM mode needs a developer besides ${crew.pm.name}: give someone the code role`;
   if (!crew.qa) return `PM mode needs a QA besides ${crew.pm.name}: give someone the review role`;
-  if (agentInfo(crew.pm.agent).type !== "claude") return `PM mode runs on Claude Code for now, and ${crew.pm.name} runs on ${agentInfo(crew.pm.agent).label}`;
-  // QA may be on any AI: the app hands it the finished change in its own step.
-  const apart = [...crew.devs, ...crew.extras].filter((m) => m.desk.agent !== crew.pm.agent);
-  if (apart.length) {
-    return `in PM mode everyone works inside ${crew.pm.name}'s Claude Code session, so they all need the same AI as ${crew.pm.name} (${agentInfo(crew.pm.agent).label}); ${apart.map((m) => m.desk.name).join(", ")} ${apart.length === 1 ? "uses" : "use"} another`;
+  if (!canEdit(crew.pm.agent)) return `the PM reads the code and builds small tickets, and ${crew.pm.name} is on ${toolName(crew.pm.agent)}, which can't open files; put the PM on Claude Code or Codex`;
+  // Anyone may be on another AI: the app runs them in steps of their own. A dev or DevOps there has to be able to change files.
+  const cant = [...crew.devs, ...crew.extras].filter((m) => m.job !== "designer" && !canEdit(m.desk.agent));
+  if (cant.length) {
+    const m = cant[0]!;
+    return `${m.desk.name} is on ${toolName(m.desk.agent)}, which can't change files, so they can't build in PM mode; make them QA or a designer, or run them through Claude Code with that provider`;
   }
   return null;
 }
 
-/** True when QA is on another AI than the PM, so it checks the finished change in its own step, not as a subagent. */
+/** True when the PM runs on Claude Code (on any provider), whose sessions can call the crew as subagents. A PM on Codex hands every job off. */
+export function pmHasSubagents(crew: Crew): boolean {
+  return agentInfo(crew.pm.agent).type === "claude";
+}
+
+/** True when this member works inside the PM's own session as a subagent: the PM is on Claude Code and they share its AI. */
+export function inPmSession(crew: Crew, m: CrewMember): boolean {
+  return pmHasSubagents(crew) && m.desk.agent === crew.pm.agent;
+}
+
+/** True when QA works outside the PM's session, so it checks the finished change in its own step, not as a subagent. */
 export function outsideQa(crew: Crew): boolean {
-  return !!crew.qa && crew.qa.desk.agent !== crew.pm.agent;
+  return !!crew.qa && !inPmSession(crew, crew.qa);
 }
 
 /** The ticket is in PM mode when PM mode is on and the team fits it. */
@@ -215,7 +232,9 @@ export function subagentModel(member: string | null, fallback: string, agent: Ag
 }
 
 /** The model the PM's own session runs: its member's, else the PM default. */
-export function pmModel(crew: Crew, settings: PmSettings): string {
+export function pmModel(crew: Crew, settings: PmSettings): string | undefined {
+  // The PM-mode models are Claude's; a PM on Codex uses the model set on the Team page, or Codex's own.
+  if (!pmHasSubagents(crew)) return crew.pm.model ?? undefined;
   return crew.pm.model ?? settings.pmModel;
 }
 
@@ -270,7 +289,25 @@ function memberPrompt(m: CrewMember, about: string | null, preload: string[], ot
   return lines.join("\n");
 }
 
-/** The subagents a ticket of this size may call. Small tickets get only QA, and only for an always-checked topic. */
+/** Who may work this ticket besides the PM: small tickets get only QA, and only for an always-checked topic. */
+export function workersFor(crew: Crew, size: Size, sizing: Pick<SizingReport, "touches" | "needs">, settings: PmSettings): CrewMember[] {
+  const out: CrewMember[] = [];
+  if (size !== "small") {
+    const devs = size === "big" ? crew.devs.slice(0, settings.maxDevs) : settings.pmBuildsNormal ? [] : crew.devs.slice(0, 1);
+    out.push(...devs);
+    const wanted = sizing.needs.map((n) => n.toLowerCase());
+    for (const e of crew.extras) if (!settings.extrasWhenNeeded || wanted.some((w) => w.includes(e.job) || (e.job === "devops" && /ops|deploy|infra/.test(w)))) out.push(e);
+  }
+  if (crew.qa && !outsideQa(crew) && needsQa(size, sizing, settings)) out.push(crew.qa);
+  return out;
+}
+
+/** The workers on other AIs than the PM: the PM hands them jobs, and the app runs each in its own step. QA there checks on its own. */
+export function outsideWorkers(crew: Crew, size: Size, sizing: Pick<SizingReport, "touches" | "needs">, settings: PmSettings): CrewMember[] {
+  return workersFor(crew, size, sizing, settings).filter((m) => m.job !== "qa" && !inPmSession(crew, m));
+}
+
+/** The subagents a ticket of this size may call: its workers on the PM's own AI. */
 export function subagentsFor(
   crew: Crew,
   size: Size,
@@ -281,7 +318,8 @@ export function subagentsFor(
   check: QaCheck = NO_QA_CHECK,
 ): Record<string, SubagentDef> {
   const out: Record<string, SubagentDef> = {};
-  const add = (m: CrewMember) => {
+  for (const m of workersFor(crew, size, sizing, settings)) {
+    if (!inPmSession(crew, m)) continue;
     const p = profile(m.desk.name);
     out[m.id] = {
       description: `${m.desk.name}, ${m.desk.title || JOB_WORDS[m.job]}. ${m.job === "qa" ? "Checks a finished change with fresh eyes." : "Builds what the PM assigns."}`,
@@ -290,14 +328,7 @@ export function subagentsFor(
       model: subagentModel(m.desk.model, settings.workerModel, m.desk.agent),
       ...(p.preload.length ? { skills: p.preload } : {}),
     };
-  };
-  if (size !== "small") {
-    const devs = size === "big" ? crew.devs.slice(0, settings.maxDevs) : settings.pmBuildsNormal ? [] : crew.devs.slice(0, 1);
-    devs.forEach(add);
-    const wanted = sizing.needs.map((n) => n.toLowerCase());
-    for (const e of crew.extras) if (!settings.extrasWhenNeeded || wanted.some((w) => w.includes(e.job) || (e.job === "devops" && /ops|deploy|infra/.test(w)))) add(e);
   }
-  if (crew.qa && !outsideQa(crew) && needsQa(size, sizing, settings)) add(crew.qa);
   return out;
 }
 
@@ -331,7 +362,7 @@ export function sizingPrompt(o: {
 }): string {
   const s = o.settings;
   const lines = [
-    `You are ${o.crew.pm.name}, the project manager (PM) of this AI office. You are the only main agent: you read each ticket, pick its size and plan it, and you call your team as subagents only when the ticket needs them.`,
+    `You are ${o.crew.pm.name}, the project manager (PM) of this AI office. You are the only main agent: you read each ticket, pick its size and plan it, and you call on your team only when the ticket needs them.`,
     "",
     "This step is reading only: don't change any file. Read the ticket and only the code you need to plan it.",
     "",
@@ -380,6 +411,8 @@ export function workPrompt(o: {
   check?: QaCheck;
   /** QA on another AI, who checks the finished change in its own step after the PM finishes. */
   outsideQa?: { name: string; tool: string } | null;
+  /** Workers on other AIs, who get the jobs the PM hands off. */
+  outside?: CrewMember[];
 }): string {
   const s = o.settings;
   const ids = Object.keys(o.agents);
@@ -391,10 +424,22 @@ export function workPrompt(o: {
     "",
     "Rules (the app checks them):",
   ];
+  const outside = o.outside ?? [];
+  const outDevs = outside.filter((m) => m.job === "dev").map((m) => m.desk.name);
   if (pmEdits(o.size, s)) lines.push("- Make the change yourself. Keep it small, and don't reread files you already read.");
   else {
-    lines.push(`- Don't edit files yourself: give the build to ${devs.length > 1 ? `your devs (${devs.join(", ")}), up to ${s.maxDevs} at once and only on different files` : `your dev (${devs[0]})`} with the Agent tool.`);
+    const who: string[] = [];
+    if (devs.length) who.push(`${devs.length > 1 ? `your devs (${devs.join(", ")}), up to ${s.maxDevs} at once and only on different files,` : `your dev (${devs[0]})`} with the Agent tool`);
+    if (outDevs.length) who.push(`${outDevs.join(" and ")} by handing off`);
+    lines.push(`- Don't edit files yourself: give the build to ${who.join(", or ") || "your devs"}.`);
     lines.push("- In each job, give the exact files and your findings, so the worker doesn't search the code again.");
+  }
+  if (outside.length) {
+    const names = outside.map((m) => `${m.desk.name} (${JOB_WORDS[m.job]}, on ${toolName(m.desk.agent)})`);
+    lines.push(
+      `- ${names.join(", ")} ${outside.length === 1 ? "works" : "work"} on another AI, outside your session, so the Agent tool can't reach ${outside.length === 1 ? "them" : "any of them"}. To give them jobs, stop with outcome handoff and list each job in handoffs: to (the name), job (what to do, with your findings) and files. The app runs the jobs one after another on this branch and sends you each report; then go on. Leave handoffs empty otherwise.`,
+    );
+    for (const m of outside) if (!canEdit(m.desk.agent)) lines.push(`- ${m.desk.name} can't change files: hand off to them only for advice, then make the change yourself or give it to a dev.`);
   }
   if (extras.length) lines.push(`- ${extras.join(" and ")} ${extras.length === 1 ? "is" : "are"} here because this ticket needs ${extras.length === 1 ? "that job" : "those jobs"}; call them only for that part.`);
   const check = o.check ?? NO_QA_CHECK;
@@ -565,6 +610,12 @@ export interface PmState {
   testFails: number;
   /** QA on another AI found problems this many times. Left out by tickets saved before QA could be on another AI. */
   qaRounds?: number;
+  /** Jobs the PM handed to members on other AIs that haven't run yet. */
+  handoffs?: Array<{ to: string; job: string; files: string[] }>;
+  /** What those members reported, kept until the PM hears it. */
+  handoffDone?: string[];
+  /** The next handed-off job failed this many times in a row. */
+  handoffFails?: number;
   /** You answered the PM's questions, or let it go on without answers. */
   questionsDone: boolean;
   /** You approved a big ticket's plan and estimate. */

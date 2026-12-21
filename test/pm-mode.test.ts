@@ -12,6 +12,8 @@ import {
   limitFor,
   needsQa,
   outsideQa,
+  outsideWorkers,
+  pmModel,
   PmSettings,
   pmEdits,
   pmProblem,
@@ -121,8 +123,12 @@ describe("PM mode: who works a ticket", () => {
     expect(pmProblem(Recipe.parse({ team: { members: [TEAM.members[0], TEAM.members[3]] } }))).toMatch(/needs a developer/);
     expect(pmProblem(Recipe.parse({ team: { members: [TEAM.members[0], TEAM.members[1]] } }))).toMatch(/needs a QA/);
     const codex = Recipe.parse({ team: { members: [TEAM.members[0], { ...TEAM.members[1], agent: "codex" }, TEAM.members[3]] } });
-    expect(pmProblem(codex)).toMatch(/same AI as Mia/);
-    expect(pmProblem(Recipe.parse({ team: { members: [{ ...TEAM.members[0], agent: "codex" }, TEAM.members[1], TEAM.members[3]] } }))).toMatch(/Claude Code for now/);
+    // A dev on another AI works in steps of their own. (One on a plain API key can't have the code role at all.)
+    expect(pmProblem(codex)).toBeNull();
+    // The PM can be on Codex; on a plain API key it can't read the code.
+    expect(pmProblem(Recipe.parse({ team: { members: [{ ...TEAM.members[0], agent: "codex" }, TEAM.members[1], TEAM.members[3]] } }))).toBeNull();
+    const apiPm = Recipe.parse({ agents: { "kimi-api": { provider: "kimi", type: "custom-api" } }, team: { members: [{ ...TEAM.members[0], agent: "kimi-api" }, TEAM.members[1], TEAM.members[3]] } });
+    expect(pmProblem(apiPm)).toMatch(/Mia is on the Kimi API, which can't open files; put the PM on Claude Code or Codex/);
   });
 
   it("gives each size its subagents: small alone, normal only QA (the PM builds), big up to two devs", () => {
@@ -217,7 +223,7 @@ describe("PM mode: who works a ticket", () => {
     expect(oldQa).toMatch(/Run the tests with/);
   });
 
-  it("lets QA be on another AI, outside the PM's session, while devs still share the PM's AI", () => {
+  it("lets QA be on another AI, outside the PM's session", () => {
     const mixed = Recipe.parse({ team: { members: TEAM.members.map((m) => (m.name === "Quinn" ? { ...m, agent: "codex" } : m)) }, pm: { on: true } });
     expect(pmProblem(mixed)).toBeNull();
     const crew = crewOf(mixed)!;
@@ -232,9 +238,40 @@ describe("PM mode: who works a ticket", () => {
     const work = workPrompt({ task: "T-1", crew, size: "normal", sizing: sizing(), settings, agents, limit: 4_000_000, qaRequired: false, testCommand: null, note: null, outsideQa: { name: "Quinn", tool: "Codex" } });
     expect(work).toMatch(/finish with outcome done\. The app then has Quinn check it on Codex, a different AI/);
     expect(work).not.toMatch(/You can't finish without QA's check/);
-    // A dev on another AI still keeps the full team's way, for now.
-    const devApart = Recipe.parse({ team: { members: TEAM.members.map((m) => (m.name === "Rex" ? { ...m, agent: "codex" } : m)) }, pm: { on: true } });
-    expect(pmProblem(devApart)).toMatch(/Rex uses another/);
+    // QA on a plain API key works too: it checks from the diff the app hands it.
+    const apiQa = Recipe.parse({ agents: { "kimi-api": { provider: "kimi", type: "custom-api" } }, team: { members: TEAM.members.map((m) => (m.name === "Quinn" ? { ...m, agent: "kimi-api" } : m)) }, pm: { on: true } });
+    expect(pmProblem(apiQa)).toBeNull();
+  });
+
+  it("hands jobs to devs on another AI instead of calling them as subagents", () => {
+    const mixed = Recipe.parse({ team: { members: TEAM.members.map((m) => (m.name === "Rex" ? { ...m, agent: "codex" } : m)) }, pm: { on: true } });
+    expect(pmProblem(mixed)).toBeNull();
+    const crew = crewOf(mixed)!;
+    const settings = PmSettings.parse({});
+    const prof = () => ({ about: null, preload: [] as string[], other: [] as string[] });
+    const agents = subagentsFor(crew, "big", sizing(), settings, prof, "npm test");
+    expect(Object.keys(agents)).toEqual(["dev-dev", "qa-quinn"]);
+    const outside = outsideWorkers(crew, "big", sizing(), settings);
+    expect(outside.map((m) => m.desk.name)).toEqual(["Rex"]);
+    // A normal ticket the PM builds itself has nobody to hand off to.
+    expect(outsideWorkers(crew, "normal", sizing(), settings)).toEqual([]);
+    const work = workPrompt({ task: "T-1", crew, size: "big", sizing: sizing(), settings, agents, limit: 4_000_000, qaRequired: true, testCommand: null, note: null, outside });
+    expect(work).toMatch(/give the build to your dev \(dev-dev\) with the Agent tool, or Rex by handing off/);
+    expect(work).toMatch(/Rex \(developer, on Codex\) works on another AI, outside your session[\s\S]*stop with outcome handoff and list each job in handoffs/);
+    expect(work).toMatch(/You can't finish without QA's check/);
+  });
+
+  it("lets the PM run on Codex, handing every job off since Codex has no subagents for it", () => {
+    const allCodex = Recipe.parse({ team: { members: TEAM.members.map((m) => ({ ...m, agent: "codex" })) }, pm: { on: true } });
+    const crew = crewOf(allCodex)!;
+    const settings = PmSettings.parse({});
+    const prof = () => ({ about: null, preload: [] as string[], other: [] as string[] });
+    expect(subagentsFor(crew, "big", sizing(), settings, prof, null)).toEqual({});
+    expect(outsideWorkers(crew, "big", sizing(), settings).map((m) => m.desk.name)).toEqual(["Dev", "Rex"]);
+    expect(outsideQa(crew)).toBe(true);
+    // Claude's PM-mode models don't go to Codex.
+    expect(pmModel(crew, settings)).toBeUndefined();
+    expect(pmModel(crewOf(recipe())!, settings)).toBe("opus");
   });
 
   it("starts with the plan's limits, and a big ticket's limit is the estimate you approve", () => {
@@ -415,6 +452,102 @@ describe("PM mode: running a ticket", () => {
     const state2 = await new Runner({ repoDir: repo2, adapters: { claude: pm2, codex: codex2 }, retryWaitsMs: [0, 0] }).start("T-3", mixed, { pm: { size: null } });
     expect(state2.pm!.ask!.text).toMatch(/Quinn couldn't check the change on Codex \(codex is not signed in\)/);
     expect(state2.pm!.stage).toBe("qa");
+  });
+
+  it("runs the jobs the PM hands to a dev on another AI, then gives the PM their reports", async () => {
+    const repo = tempGitRepo();
+    const mixed = Recipe.parse({ team: { members: TEAM.members.map((m) => (m.name === "Dev" ? { ...m, agent: "codex" } : m)) }, pm: { on: true, pmBuildsNormal: false } });
+    const work = { summary: "Added the notes file.", plan: null, parts: null, decisions: [], filesChanged: ["notes.txt"], tests: { command: null, passed: null }, openQuestions: [], next: "QA", lessons: [] };
+    const pm = new FakeAgent("claude")
+      .then(ok(sizing(), { sessionId: "pm-1" }))
+      // First it names someone who isn't on another AI, and is asked again.
+      .then(ok(report({ outcome: "handoff", handoffs: [{ to: "Quinn", job: "Check it", files: [] }] }), { sessionId: "pm-1" }))
+      .then(ok(report({ outcome: "handoff", handoffs: [{ to: "dev", job: "Add notes.txt with one line", files: ["notes.txt"] }] }), { sessionId: "pm-1", tokens: 2_000 }))
+      .then((req) => {
+        crewRun(req, [{ id: "t9", who: "qa-quinn" }]);
+        return ok(report(), { sessionId: "pm-1" });
+      });
+    const codex = new FakeAgent("codex").then((req) => {
+      writeFileSync(join(req.cwd, "notes.txt"), "notes\n");
+      return ok(work, { tokens: 6_000 });
+    });
+    const events: RunEvent[] = [];
+    const runner = new Runner({ repoDir: repo, adapters: { claude: pm, codex }, onEvent: (e) => events.push(e), retryWaitsMs: [0, 0] });
+    const state = await runner.start("T-1 · Notes", mixed, { pm: { size: null } });
+
+    expect(state.status).toBe("done");
+    expect(Object.keys(pm.calls[1]!.agents!)).toEqual(["qa-quinn"]);
+    expect(pm.calls[1]!.prompt).toMatch(/Dev \(developer, on Codex\) works on another AI/);
+    expect(pm.calls[2]!.prompt).toMatch(/hand off only to Dev/);
+    // Dev builds on Codex in its own step, on the ticket's branch, with the PM's job and files.
+    expect(codex.calls).toHaveLength(1);
+    expect(codex.calls[0]!.access).toBe("write");
+    expect(codex.calls[0]!.cwd).toBe(state.worktree!.path);
+    expect(codex.calls[0]!.prompt).toMatch(/Add notes\.txt with one line/);
+    // The PM's session goes on with Dev's report, and QA checks after Dev's build.
+    expect(pm.calls[3]!.sessionId).toBe("pm-1");
+    expect(pm.calls[3]!.prompt).toMatch(/Your workers on other AIs reported back:\n- Dev \(on Codex\): Added the notes file\. Files: notes\.txt\./);
+    expect(state.pm!.calls.map((c) => [c.name, c.job])).toEqual([
+      ["Dev", "dev"],
+      ["Quinn", "qa"],
+    ]);
+    expect(state.pm!.workers.Dev).toBe(6_000);
+    expect(state.pm!.handoffs).toEqual([]);
+    const started = events.filter((e) => e.type === "step.started") as Array<Extract<RunEvent, { type: "step.started" }>>;
+    expect(started.map((e) => [e.name, e.agent])).toEqual([
+      ["Mia", "claude"],
+      ["Mia", "claude"],
+      ["Dev", "codex"],
+      ["Mia", "claude"],
+      ["Quinn", "claude"],
+    ]);
+    expect(existsSync(join(state.worktree!.path, "notes.txt"))).toBe(true);
+  });
+
+  it("asks you when a dev on another AI keeps failing its job, and keeps the job for the next try", async () => {
+    const repo = tempGitRepo();
+    const mixed = Recipe.parse({ team: { members: TEAM.members.map((m) => (m.name === "Dev" ? { ...m, agent: "codex" } : m)) }, pm: { on: true, pmBuildsNormal: false } });
+    const pm = new FakeAgent("claude").then(ok(sizing())).then(ok(report({ outcome: "handoff", handoffs: [{ to: "Dev", job: "Build it", files: [] }] })));
+    const codex = new FakeAgent("codex").then({ kind: "error", message: "codex crashed" }).then({ kind: "error", message: "codex crashed" });
+    const state = await new Runner({ repoDir: repo, adapters: { claude: pm, codex }, retryWaitsMs: [0, 0] }).start("T-2", mixed, { pm: { size: null } });
+    expect(state.status).toBe("paused");
+    expect(state.pm!.ask!.text).toMatch(/Dev couldn't do the job Mia gave them on Codex \(codex crashed\)/);
+    expect(state.pm!.handoffs).toEqual([{ to: "Dev", job: "Build it", files: [] }]);
+    expect(codex.calls).toHaveLength(2);
+  });
+
+  it("runs a ticket with the PM and QA on Codex: the PM builds it, then QA checks it in its own session", async () => {
+    const repo = tempGitRepo();
+    const team = { members: TEAM.members.map((m) => (m.name === "Mia" || m.name === "Quinn" ? { ...m, agent: "codex" } : m)) };
+    const codex = new FakeAgent("codex")
+      .then(ok(sizing(), { sessionId: "cx-pm", tokens: 4_000 }))
+      .then((req) => {
+        writeFileSync(join(req.cwd, "notes.txt"), "notes\n");
+        return ok(report({ qa: { called: false, passed: null, findings: [] } }), { sessionId: "cx-pm", tokens: 9_000 });
+      })
+      .then(ok({ summary: "Looks right.", findings: [], lessons: [] }, { sessionId: "cx-qa", tokens: 3_000 }));
+    const events: RunEvent[] = [];
+    const runner = new Runner({ repoDir: repo, adapters: { claude: new FakeAgent("claude"), codex }, onEvent: (e) => events.push(e), retryWaitsMs: [0, 0] });
+    const state = await runner.start("T-1 · Notes", Recipe.parse({ team, pm: { on: true } }), { pm: { size: null } });
+
+    expect(state.status).toBe("done");
+    expect(codex.calls).toHaveLength(3);
+    expect(codex.calls[0]!.model).toBeUndefined();
+    expect(codex.calls[1]!.sessionId).toBe("cx-pm");
+    expect(codex.calls[1]!.agents).toEqual({});
+    expect(codex.calls[1]!.prompt).toMatch(/Make the change yourself/);
+    expect(codex.calls[1]!.prompt).toMatch(/The app then has Quinn check it on Codex/);
+    // QA starts its own Codex session, with fresh eyes.
+    expect(codex.calls[2]!.sessionId).toBeUndefined();
+    expect(codex.calls[2]!.access).toBe("read");
+    expect(state.pm!.tokens).toBe(4_000 + 9_000 + 3_000);
+    expect(state.pm!.workers).toMatchObject({ Mia: 13_000, Quinn: 3_000 });
+    const started = events.filter((e) => e.type === "step.started") as Array<Extract<RunEvent, { type: "step.started" }>>;
+    expect(started.map((e) => [e.name, e.agent, e.model ?? null])).toEqual([
+      ["Mia", "codex", null],
+      ["Mia", "codex", null],
+      ["Quinn", "codex", null],
+    ]);
   });
 
   it("stops at the token limit with the work kept, and goes on when you give it more", async () => {
@@ -687,7 +820,7 @@ describe("PM mode in the app", () => {
       const dir = tempGitRepo();
       await initCommand(dir, { classic: true }, () => {});
       const recipe = await loadRecipe(dir);
-      const team = { members: [TEAM.members[0], { ...TEAM.members[1], agent: "codex" }, TEAM.members[3]] };
+      const team = { members: [TEAM.members[0], TEAM.members[1]] };
       writeFileSync(join(dir, RECIPE_FILE), recipeToYaml(Recipe.parse({ ...JSON.parse(JSON.stringify(recipe)), team, pm: { on: true } })));
       execFileSync("git", ["add", "-A"], { cwd: dir });
       execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@e.com", "commit", "-qm", "setup"], { cwd: dir });

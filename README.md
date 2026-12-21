@@ -546,7 +546,7 @@ pm:
   qaDiffOnly: true        # QA reads the git diff, not whole files, and the app runs the tests after
 ```
 
-PM mode needs a team with a PM (the plan role), at least one dev (code) and a QA (review). The PM, devs, designer and DevOps share one Claude Code account: Claude's own, or one provider through Claude Code. QA can be on any AI, Codex or a plain API key included: the app then has QA check the finished change in a step of its own, after the tests, from the diff and the test results, and sends what it finds back to the PM for the fix rounds you allow. A team with a dev on another AI keeps the full team's way for now, and the ticket says so. A designer or DevOps member is found by job title. Each office still works on one ticket at a time.
+PM mode needs a team with a PM (the plan role), at least one dev (code) and a QA (review). The PM has to be on an AI that can open files: Claude Code (on any provider) or Codex. With a PM on Claude Code, members on the PM's AI run as subagents inside its session; a PM on Codex has no subagents, so it hands every job off. Members on any other AI work in steps of their own: a dev, designer or DevOps on Codex or on Claude Code with another provider gets the jobs the PM hands off, one after another on the ticket's branch, and the PM goes on with their reports. QA can be on any AI, a plain API key included: it checks the finished change after the tests, from the diff and the test results, and what it finds goes back to the PM for the fix rounds you allow. Each member on another AI starts its own session, which costs more tokens than a subagent but spreads the usage over your plans. A designer or DevOps member is found by job title. Each office still works on one ticket at a time.
 
 ## Saving tokens
 

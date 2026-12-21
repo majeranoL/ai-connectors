@@ -31,6 +31,7 @@ import {
   newPmState,
   needsQa,
   outsideQa,
+  outsideWorkers,
   PM_REPORT_SCHEMA,
   pmEdits,
   pmModel,
@@ -360,6 +361,7 @@ export class Runner {
       pm.qaNudged = false;
       pm.testFails = 0;
       pm.qaRounds = 0;
+      pm.handoffFails = 0;
       pm.note = "The person asked you to try again.";
       // After QA on another AI found problems, the team fixes them; after QA couldn't check, QA tries again.
       if (pm.stage === "check" || (pm.stage === "qa" && pm.nextPrompt)) pm.stage = "work";
@@ -595,7 +597,7 @@ export class Runner {
   private async pmSize(state: RunState, pm: PmState, crew: PmCrew, brain: Brain): Promise<boolean> {
     const settings = pmSettings(state.recipe);
     const stepNo = state.step + 1;
-    await this.emit(state, { type: "step.started", step: stepNo, phase: "plan", role: "author", agent: crew.pm.agent, round: 0, worker: crew.pm.worker, name: crew.pm.name, lead: true, model: pmModel(crew, settings) });
+    await this.emit(state, { type: "step.started", step: stepNo, phase: "plan", role: "author", agent: crew.pm.agent, round: 0, worker: crew.pm.worker, name: crew.pm.name, lead: true, ...this.pmModelOf(crew, settings) });
     const memory = await this.readMemory(state, brain);
     const cap = pm.limit ?? (pm.forced ? limitFor(pm.forced, settings, null) : settings.limits.normal);
     let formatIssue: string | null = null;
@@ -697,15 +699,18 @@ export class Runner {
       };
     };
     const check: QaCheck = { diffOnly: settings.qaDiffOnly, appRunsTests: settings.qaDiffOnly && !!state.recipe.qa?.tests && !!test, base: state.worktree?.base ?? null };
+    const outside = outsideWorkers(crew, size, s, settings);
+    // Jobs the PM handed to members on other AIs run first; the PM hears their reports next.
+    if (pm.handoffs?.length && !(await this.pmHandoffs(state, pm, crew, brain))) return false;
     const agents = subagentsFor(crew, size, s, settings, profile, test, check);
     const qaId = crew.qa && agents[crew.qa.id] ? crew.qa.id : null;
-    const outside = this.pmOutsideQa(state, pm, crew) ? { name: crew.qa!.desk.name, tool: toolName(crew.qa!.desk.agent) } : null;
+    const outsideQaFor = this.pmOutsideQa(state, pm, crew) ? { name: crew.qa!.desk.name, tool: toolName(crew.qa!.desk.agent) } : null;
     const qaRequired = needsQa(size, s, settings) && !!qaId;
     const stepNo = state.step + 1;
-    await this.emit(state, { type: "step.started", step: stepNo, phase: "build", role: "author", agent: crew.pm.agent, round: 0, worker: crew.pm.worker, name: crew.pm.name, lead: true, model: pmModel(crew, settings) });
+    await this.emit(state, { type: "step.started", step: stepNo, phase: "build", role: "author", agent: crew.pm.agent, round: 0, worker: crew.pm.worker, name: crew.pm.name, lead: true, ...this.pmModelOf(crew, settings) });
     let formatIssue: string | null = null;
     for (;;) {
-      const base = pm.nextPrompt ?? workPrompt({ task: state.task, crew, size, sizing: s, settings, agents, limit: pm.limit ?? limitFor(size, settings, s.estimateTokens), qaRequired, testCommand: test, note: pm.note, check, outsideQa: outside });
+      const base = pm.nextPrompt ?? workPrompt({ task: state.task, crew, size, sizing: s, settings, agents, limit: pm.limit ?? limitFor(size, settings, s.estimateTokens), qaRequired, testCommand: test, note: pm.note, check, outsideQa: outsideQaFor, outside });
       const prompt = formatIssue ? `${base}\n\nYour last answer didn't match the format asked (${formatIssue}). Answer again in that format.` : base;
       const callsBefore = pm.calls.length;
       const { outcome, over } = await this.pmCall(state, pm, crew, { prompt, access: "write", schema: PM_REPORT_SCHEMA, tools: pmTools(size, Object.keys(agents).length > 0, pmEdits(size, settings)), agents, cap: pm.limit });
@@ -760,6 +765,24 @@ export class Runner {
         await this.pmAsk(state, pm, "bigger", `${crew.pm.name} found it's bigger than a ${size} ticket: ${r.question ?? r.summary} Go ahead to carry on as a big ticket, or close it.`);
         return false;
       }
+      if (r.outcome === "handoff") {
+        const byName = (n: string) => outside.find((m) => m.desk.name.toLowerCase() === n.trim().toLowerCase());
+        const bad = r.handoffs.filter((h) => !byName(h.to)).map((h) => h.to);
+        if (!r.handoffs.length || bad.length) {
+          const issue = !r.handoffs.length
+            ? "outcome handoff with no handoffs"
+            : `handoffs name ${bad.join(", ")}, who ${bad.length === 1 ? "isn't" : "aren't"} on another AI on this ticket; hand off only to ${outside.map((m) => m.desk.name).join(", ") || "nobody here"}`;
+          if (!formatIssue) {
+            formatIssue = issue;
+            continue;
+          }
+          await this.pmAsk(state, pm, "stuck", `${crew.pm.name} handed work to someone it can't (${issue}). Go ahead to try again, or close the ticket.`);
+          return false;
+        }
+        pm.handoffs = r.handoffs.map((h) => ({ to: byName(h.to)!.desk.name, job: h.job, files: h.files }));
+        pm.handoffFails = 0;
+        return true;
+      }
       if (r.outcome === "stuck") {
         await this.pmAsk(state, pm, "stuck", `${crew.pm.name} is stuck: ${r.question ?? r.summary} Go ahead to try again, add a note, or close the ticket.`);
         return false;
@@ -785,6 +808,88 @@ export class Runner {
       pm.stage = "check";
       return true;
     }
+  }
+
+  /**
+   * The jobs the PM handed to members on other AIs, one after another on the ticket's branch, each in a step of its
+   * own the way the full team's way runs a part of a split build. Their reports go to the PM's session next.
+   */
+  private async pmHandoffs(state: RunState, pm: PmState, crew: PmCrew, brain: Brain): Promise<boolean> {
+    const settings = pmSettings(state.recipe);
+    const shared = { memory: await this.readMemory(state, brain), batonPath: join(this.store.dir(state.id), "baton.md") };
+    const members = [...crew.devs, ...crew.extras];
+    pm.handoffDone ??= [];
+    while (pm.handoffs?.length) {
+      if (this.stopped) {
+        await this.finish(state, "paused", STOPPED_REASON);
+        return false;
+      }
+      const h = pm.handoffs[0]!;
+      const m = members.find((x) => x.desk.name === h.to);
+      if (!m) {
+        pm.handoffs.shift();
+        pm.handoffDone.push(`- ${h.to} isn't on the team any more, so nobody did: ${h.job}`);
+        continue;
+      }
+      const d = m.desk;
+      const tool = toolName(d.agent);
+      const title = firstLine(h.job).slice(0, 80);
+      const desk: Desk = { worker: d.worker, cwd: this.workDir(state), extra: { part: { part: { title, brief: h.job, files: h.files, owner: d.name }, index: 0, others: [] } }, lead: true, name: d.name };
+      const stepNo = state.step + 1;
+      await this.handoff(state, d.agent, PM_BUILD.name, `on to ${d.name}`);
+      await this.emit(state, { type: "step.started", step: stepNo, phase: PM_BUILD.name, role: "author", agent: d.agent, round: 0, worker: d.worker, name: d.name, lead: true, part: title, ...this.modelOf(state, d.agent, d.worker) });
+      const before = this.costOf(state, d.agent).tokens;
+      const result = await this.attempt(state, PM_BUILD, "author", 0, d.agent, desk, shared);
+      const used = this.costOf(state, d.agent).tokens - before;
+      pm.tokens += used;
+      pm.workers[d.name] = (pm.workers[d.name] ?? 0) + used;
+      pm.calls.push({ name: d.name, job: m.job, task: title, ok: result.kind === "ok", tokens: used });
+      await this.emit(state, { type: "pm.tokens", tokens: pm.tokens, limit: pm.limit });
+      if (this.stopped) {
+        await this.finish(state, "paused", STOPPED_REASON);
+        return false;
+      }
+      if (result.kind === "limit") {
+        if (!state.exhausted.includes(d.agent)) state.exhausted.push(d.agent);
+        await this.pauseForLimits(state);
+        return false;
+      }
+      if (result.kind !== "ok") {
+        pm.handoffFails = (pm.handoffFails ?? 0) + 1;
+        if (pm.handoffFails <= settings.retries) {
+          await this.emit(state, { type: "retry", agent: d.agent, reason: firstLine(result.message), name: d.name, worker: d.worker });
+          continue;
+        }
+        await this.pmAsk(state, pm, "stuck", `${d.name} couldn't do the job ${crew.pm.name} gave them on ${tool} (${firstLine(result.message).replace(/\.$/, "")}). Go ahead to have ${d.name} try again, or close the ticket.`);
+        return false;
+      }
+      pm.handoffFails = 0;
+      const work = (await this.record(state, PM_BUILD, "author", 0, stepNo, { agent: d.agent, worker: d.worker, name: d.name }, result.report, undefined, brain)) as WorkReport;
+      pm.handoffs.shift();
+      const extra = [
+        work.filesChanged.length ? `Files: ${work.filesChanged.slice(0, 20).join(", ")}.` : "No files changed.",
+        work.tests.command ? `Tests (\`${work.tests.command}\`): ${work.tests.passed === true ? "passed" : work.tests.passed === false ? "failed" : "not run"}.` : "",
+        work.openQuestions.length ? `Questions: ${work.openQuestions.join(" ")}` : "",
+      ].filter(Boolean);
+      pm.handoffDone.push(`- ${d.name} (on ${tool}): ${work.summary} ${extra.join(" ")}`.trim());
+      await this.persist(state);
+      if (pm.limit !== null && pm.tokens > pm.limit) {
+        const step = limitFor(pm.size ?? pm.sizing!.size, settings, pm.sizing?.estimateTokens ?? null);
+        await this.pmAsk(state, pm, "limit", `It reached its ${formatTokens(pm.limit)}-token limit after using ${formatTokens(pm.tokens)}. The work so far is kept on its branch. Go ahead to give it ${formatTokens(step)} more, or close the ticket.`);
+        return false;
+      }
+    }
+    if (pm.handoffDone.length) {
+      pm.nextPrompt = `Your workers on other AIs reported back:\n${pm.handoffDone.join("\n")}\n\nGo on with the ticket as the rules say: check their work, hand off more if needed, then finish.`;
+      pm.handoffDone = [];
+    }
+    return true;
+  }
+
+  /** The PM's model for its step.started event, when it has one. */
+  private pmModelOf(crew: PmCrew, settings: ReturnType<typeof pmSettings>): { model?: string } {
+    const m = pmModel(crew, settings);
+    return m ? { model: m } : {};
   }
 
   /** True when this ticket needs QA's check and QA is on another AI than the PM, so it checks in its own step. */
