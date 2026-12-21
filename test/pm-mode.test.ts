@@ -581,10 +581,7 @@ describe("PM mode: the skills you tick on the Team page", () => {
     const pm = new FakeAgent("claude")
       .then(ok(sizing()))
       .then((req) => {
-        crewRun(req, [
-          { id: "t1", who: "dev-dev" },
-          { id: "t2", who: "qa-quinn" },
-        ]);
+        crewRun(req, [{ id: "t2", who: "qa-quinn" }]);
         return ok(report());
       });
     const runner = new Runner({ repoDir: tempGitRepo(), home: home(), adapters: { claude: pm, codex: new FakeAgent("codex") } });
@@ -593,7 +590,8 @@ describe("PM mode: the skills you tick on the Team page", () => {
     const qa = Object.values(pm.calls[1]!.agents!).find((a) => a.description.startsWith("Quinn"))!;
     expect(qa.skills).toEqual(["superpowers:brainstorming"]);
     expect(qa.prompt).toMatch(/Your skills: codex-only/);
-    expect(Object.values(pm.calls[1]!.agents!).find((a) => a.description.startsWith("Dev"))!.skills).toBeUndefined();
+    // On a normal ticket the PM builds, so QA is the only subagent.
+    expect(Object.keys(pm.calls[1]!.agents!)).toEqual(["qa-quinn"]);
     // The PM's own skill is written out once, in its first step; its work step continues that session.
     expect(pm.calls[0]!.prompt).toMatch(/<skill name="caveman">[\s\S]*Talk short/);
     expect(pm.calls[1]!.prompt).not.toMatch(/Talk short/);
