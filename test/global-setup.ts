@@ -1,14 +1,30 @@
 // Everything a test run writes to the temp folder goes in one folder, removed when the run ends.
 // Left behind, these add up to thousands of folders a day, and Windows sign-in slows to minutes.
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const VARS = ["TEMP", "TMP", "TMPDIR"] as const;
+const PREFIX = "ai-connectors-run-";
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Removes folders left by runs that were cut off before they could tidy up. A day's wait spares a run that's still going. */
+export function removeOldRuns(dir: string, now = Date.now()): void {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !entry.name.startsWith(PREFIX)) continue;
+    const path = join(dir, entry.name);
+    try {
+      if (now - statSync(path).mtimeMs > DAY_MS) rmSync(path, { recursive: true, force: true });
+    } catch {
+      // Still in use, or another run got to it first. The next run tries again.
+    }
+  }
+}
 
 export default function setup(): () => void {
   const before = VARS.map((name) => [name, process.env[name]] as const);
-  const root = mkdtempSync(join(tmpdir(), "ai-connectors-run-"));
+  removeOldRuns(tmpdir());
+  const root = mkdtempSync(join(tmpdir(), PREFIX));
   // The test workers start after this and inherit it, so os.tmpdir() is this folder in every test.
   for (const name of VARS) process.env[name] = root;
 
