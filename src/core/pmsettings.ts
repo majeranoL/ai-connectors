@@ -42,6 +42,8 @@ export const PmSettings = z
     workerModel: z.string().trim().min(1).default("sonnet"),
     /** Start each session with only the tools its job needs: no MCP servers, only the built-in tools listed for it. */
     lightStart: z.boolean().default(true),
+    /** QA reads only the change (git diff), opening a file only when the diff isn't enough, and leaves the tests to the app, which runs them on the branch after the PM's session. */
+    qaDiffOnly: z.boolean().default(true),
   })
   .strict();
 export type PmSettings = z.infer<typeof PmSettings>;

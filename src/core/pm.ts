@@ -223,21 +223,37 @@ export const LEAN_LINES = [
   "Make the smallest change that meets the acceptance criteria: no extra options, layers or code nobody asked for.",
 ];
 
+/** How QA checks a change: from the diff alone, and whether the app runs the tests after the PM's session. */
+export interface QaCheck {
+  /** QA reads the change with git diff and opens a file only when the diff isn't enough. */
+  diffOnly: boolean;
+  /** The app runs the project's tests on the branch when the PM finishes, so nobody in the session needs to. */
+  appRunsTests: boolean;
+  /** The commit the ticket's branch started from, for git diff. */
+  base: string | null;
+}
+
+const NO_QA_CHECK: QaCheck = { diffOnly: false, appRunsTests: false, base: null };
+
 /** What one crew member's subagent knows about its job. Short: it is loaded every time the subagent starts. */
-function memberPrompt(m: CrewMember, about: string | null, preload: string[], other: string[], testCommand: string | null): string {
+function memberPrompt(m: CrewMember, about: string | null, preload: string[], other: string[], testCommand: string | null, check: QaCheck): string {
   const lines = [
     `You are ${m.desk.name}, the ${m.desk.title || JOB_WORDS[m.job]} on this team. The project manager (PM) gives you one job at a time.`,
     "Start from the files and findings the PM gives you. Don't search the whole repository again; open other files only when the job needs them.",
   ];
   if (m.job === "qa") {
-    lines.push(
-      "Check the change against the ticket's acceptance criteria with fresh eyes. Don't edit files.",
-      testCommand ? `Run the tests with \`${testCommand}\`.` : "If the project has tests, say how they could be run; don't guess at commands.",
-      "End with PASS, or FAIL and each problem with its file.",
-    );
+    lines.push("Check the change against the ticket's acceptance criteria with fresh eyes. Don't edit files.");
+    if (check.diffOnly) {
+      lines.push(
+        `Start with \`git diff ${check.base ?? "HEAD"}\` to see the whole change, and judge it from the diff. Open a file only when the diff alone isn't enough to tell, and then only the part you need.`,
+      );
+    }
+    if (check.appRunsTests && testCommand) lines.push(`Don't run the tests: the app runs \`${testCommand}\` on the branch after you.`);
+    else lines.push(testCommand ? `Run the tests with \`${testCommand}\`.` : "If the project has tests, say how they could be run; don't guess at commands.");
+    lines.push("End with PASS, or FAIL and each problem with its file.");
   } else {
     lines.push("Change only the files your job is about. Another dev may be working on other files at the same time.");
-    if (testCommand) lines.push(`You may run the tests with \`${testCommand}\`.`);
+    if (testCommand) lines.push(check.appRunsTests ? `The app runs \`${testCommand}\` on the branch when the PM finishes; run only the tests for what you changed, if any.` : `You may run the tests with \`${testCommand}\`.`);
     lines.push("End with the files you changed and anything the PM should know, in a few lines.");
   }
   lines.push(...LEAN_LINES);
@@ -255,13 +271,14 @@ export function subagentsFor(
   settings: PmSettings,
   profile: (name: string) => MemberProfile,
   testCommand: string | null,
+  check: QaCheck = NO_QA_CHECK,
 ): Record<string, SubagentDef> {
   const out: Record<string, SubagentDef> = {};
   const add = (m: CrewMember) => {
     const p = profile(m.desk.name);
     out[m.id] = {
       description: `${m.desk.name}, ${m.desk.title || JOB_WORDS[m.job]}. ${m.job === "qa" ? "Checks a finished change with fresh eyes." : "Builds what the PM assigns."}`,
-      prompt: memberPrompt(m, p.about, p.preload, p.other, testCommand),
+      prompt: memberPrompt(m, p.about, p.preload, p.other, testCommand, check),
       tools: JOB_TOOLS[m.job],
       model: subagentModel(m.desk.model, settings.workerModel, m.desk.agent),
       ...(p.preload.length ? { skills: p.preload } : {}),
@@ -352,6 +369,8 @@ export function workPrompt(o: {
   qaRequired: boolean;
   testCommand: string | null;
   note: string | null;
+  /** How QA checks the change; leave out for the old way (QA runs the tests itself). */
+  check?: QaCheck;
 }): string {
   const s = o.settings;
   const ids = Object.keys(o.agents);
@@ -369,7 +388,9 @@ export function workPrompt(o: {
     lines.push("- In each job, give the exact files and your findings, so the worker doesn't search the code again.");
   }
   if (extras.length) lines.push(`- ${extras.join(" and ")} ${extras.length === 1 ? "is" : "are"} here because this ticket needs ${extras.length === 1 ? "that job" : "those jobs"}; call them only for that part.`);
+  const check = o.check ?? NO_QA_CHECK;
   if (o.qaRequired && qa) lines.push(`- When the change is built, call ${qa} to check it with fresh eyes. You can't finish without QA's check.`);
+  if (qa && check.diffOnly) lines.push(`- When you call ${qa}, give it the acceptance criteria and a few lines on what changed; QA reads the diff itself, so don't paste code.`);
   lines.push(
     `- If QA finds a problem, ${pmEdits(o.size, s) ? "fix it yourself in" : "give the dev"} ${s.fixRounds === 1 ? "one round" : `${s.fixRounds} rounds`} of fixes${s.fixRounds ? "" : " (none: stop)"}, then call QA again. If it still fails, stop with outcome stuck and say what's wrong.`,
     `- If a worker fails, try it ${s.retries === 1 ? "once more" : `${s.retries} more times`}. If it still fails, stop with outcome stuck.`,
@@ -378,7 +399,13 @@ export function workPrompt(o: {
     "- Put anything the team should remember next time in lessons.",
     ...LEAN_LINES.map((l) => `- ${l}`),
   );
-  if (o.testCommand) lines.push(`- The project's tests: \`${o.testCommand}\`.`);
+  if (o.testCommand) {
+    lines.push(
+      check.appRunsTests
+        ? `- The app runs \`${o.testCommand}\` on the branch when you finish, at no token cost. Don't run the whole suite yourself; run only the tests for what you changed, if any.`
+        : `- The project's tests: \`${o.testCommand}\`.`,
+    );
+  }
   lines.push("", "Your plan:", o.sizing.plan, "", `Files: ${o.sizing.files.join(", ") || "(none named)"}`);
   if (o.sizing.findings.length) lines.push("Findings:", ...o.sizing.findings.map((f) => `- ${f}`));
   if (o.note) lines.push("", `From the person: ${o.note}`);

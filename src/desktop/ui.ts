@@ -610,6 +610,7 @@ export const APP_PAGE = String.raw`<!doctype html>
         <label for="pmchat">The PM answers chat questions alone</label><input id="pmchat" type="checkbox">
         <label for="pmretries">Tries again after a failure</label><input id="pmretries" type="number" min="0" max="3">
         <label for="pmfixes">Fix rounds after QA finds a problem</label><input id="pmfixes" type="number" min="0" max="3">
+        <label for="pmdiff">QA reads only the change, and the app runs the tests</label><input id="pmdiff" type="checkbox">
         <label for="pmmodel">PM's model, when the Team page sets none</label><input id="pmmodel" placeholder="opus">
         <label for="pmworkermodel">Everyone else's model</label><input id="pmworkermodel" placeholder="sonnet">
         <label for="pmlight">Light start: only the tools each job needs</label><input id="pmlight" type="checkbox">
@@ -1938,11 +1939,11 @@ export const APP_PAGE = String.raw`<!doctype html>
     $("autoship").checked = !!(r.tickets && r.tickets.autoShip);
     $("approvePlan").checked = r.approvePlan !== false;
     renderOnlyPick(r);
-    var pm = r.pm || { on: false, limits: { small: 500000, normal: 4000000 }, alwaysQa: ["logins", "payments", "deleting data", "database changes"], maxDevs: 2, extrasWhenNeeded: true, chatAlone: true, retries: 1, fixRounds: 1, pmModel: "opus", workerModel: "sonnet", lightStart: true };
+    var pm = r.pm || { on: false, limits: { small: 500000, normal: 4000000 }, alwaysQa: ["logins", "payments", "deleting data", "database changes"], maxDevs: 2, extrasWhenNeeded: true, chatAlone: true, retries: 1, fixRounds: 1, pmModel: "opus", workerModel: "sonnet", lightStart: true, qaDiffOnly: true };
     $("pmon").checked = !!pm.on; $("pmsmall").value = tokWord(pm.limits.small); $("pmnormal").value = tokWord(pm.limits.normal);
     $("pmalways").value = (pm.alwaysQa || []).join(", "); $("pmdevs").value = pm.maxDevs; $("pmbuilds").checked = pm.pmBuildsNormal !== false; $("pmextras").checked = pm.extrasWhenNeeded !== false;
     $("pmchat").checked = pm.chatAlone !== false; $("pmretries").value = pm.retries; $("pmfixes").value = pm.fixRounds;
-    $("pmmodel").value = pm.pmModel || ""; $("pmworkermodel").value = pm.workerModel || ""; $("pmlight").checked = pm.lightStart !== false;
+    $("pmmodel").value = pm.pmModel || ""; $("pmworkermodel").value = pm.workerModel || ""; $("pmlight").checked = pm.lightStart !== false; $("pmdiff").checked = pm.qaDiffOnly !== false;
     var sv = r.saving || { on: false, runTokens: null };
     $("savingOn").checked = !!sv.on; $("runTokens").value = sv.runTokens ? String(sv.runTokens) : "";
     $("vault").value = r.brain.vault || ""; $("folder").value = r.brain.folder; $("budget").value = r.brain.memoryBudget; $("agentFiles").checked = r.brain.agentFiles;
@@ -2012,7 +2013,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       alwaysQa: $("pmalways").value.split(",").map(function (x) { return x.trim(); }).filter(Boolean),
       maxDevs: Number($("pmdevs").value) || 2, pmBuildsNormal: $("pmbuilds").checked, extrasWhenNeeded: $("pmextras").checked, chatAlone: $("pmchat").checked,
       retries: Number($("pmretries").value) || 0, fixRounds: Number($("pmfixes").value) || 0,
-      pmModel: $("pmmodel").value.trim() || "opus", workerModel: $("pmworkermodel").value.trim() || "sonnet", lightStart: $("pmlight").checked
+      pmModel: $("pmmodel").value.trim() || "opus", workerModel: $("pmworkermodel").value.trim() || "sonnet", lightStart: $("pmlight").checked, qaDiffOnly: $("pmdiff").checked
     };
     save(r, "settingsmsg");
   });
