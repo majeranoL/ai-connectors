@@ -521,6 +521,9 @@ The app watches the PM's session live and holds the rules, so the PM can't skip 
 - **No extra workers:** more devs at once than allowed stops the session, and a ticket that turns out bigger than its size stops and asks you instead.
 - **Failures:** a worker that fails gets one more try, then the PM asks you. QA's problems get one round of fixes, then the PM asks you.
 - **Nothing reaches your main code** until you keep it, as with every ticket.
+- **Lean replies:** the PM and every worker are asked for short replies and the smallest change that meets the ticket (the ideas behind the caveman and Ponytail skills, as two lines, without loading either skill).
+
+**Skills:** tick a member's skills on the Team page, under its **Job, skills and what it may do**, from the skills in your Claude Code (`~/.claude/skills`, the project's `.claude/skills`, and your Claude Code plugins). In PM mode Claude Code loads each ticked skill whole into that member's subagent every time it starts, so the Team page shows about how many tokens each one adds; tick only what the job needs. The PM gets its own ticked skills once, in its first step. A skill only in a Codex folder is named in the prompt but not loaded.
 
 The ticket shows its size, the estimate, a running token total against its limit, and the tokens by member. You can set a ticket's size yourself on the form, and make a big ticket smaller when it waits for your go-ahead. In the chat, the PM answers questions alone.
 

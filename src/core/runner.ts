@@ -48,6 +48,7 @@ import {
   type PmAskKind,
   type PmState,
   type Size,
+  type MemberProfile,
   type SubagentDef,
 } from "./pm.js";
 import { AGENT_LABEL, agentsUsed, fallbackOrder, solo } from "./solo.js";
@@ -588,7 +589,7 @@ export class Runner {
     let formatIssue: string | null = null;
     for (;;) {
       const prompt =
-        sizingPrompt({ task: state.task, crew, settings, memory, forced: pm.forced, feedback: null }) +
+        sizingPrompt({ task: state.task, crew, settings, memory, forced: pm.forced, feedback: null, skills: this.profileFor(state, crew.pm.agent, crew.pm.name)?.skills ?? [] }) +
         (formatIssue ? `\n\nYour last answer didn't match the format asked (${formatIssue}). Answer again in that format.` : "");
       const { outcome, over } = await this.pmCall(state, pm, crew, { prompt, access: "read", schema: SIZING_SCHEMA, tools: pmTools(null, false), agents: {}, cap });
       if (over === "limit") {
@@ -666,9 +667,22 @@ export class Runner {
     const size = pm.size ?? s.size;
     if (!state.worktree) await this.setUpWorktree(state);
     const test = this.testCommand(state);
-    const profile = (name: string) => {
+    const profile = (name: string): MemberProfile => {
       const m = state.recipe.team?.members.find((x) => x.name === name);
-      return { about: m?.about ?? null, skills: m?.skills ?? [] };
+      const picked = m?.skills ?? [];
+      if (picked.length && !this.skillCache) {
+        try {
+          this.skillCache = findSkills(this.opts.repoDir, this.opts.home);
+        } catch {
+          this.skillCache = [];
+        }
+      }
+      const found = picked.map((n) => (this.skillCache ?? []).find((k) => k.name === n));
+      return {
+        about: m?.about ?? null,
+        preload: found.flatMap((k) => (k?.claudeName ? [k.claudeName] : [])),
+        other: picked.filter((_, i) => !found[i]?.claudeName),
+      };
     };
     const agents = subagentsFor(crew, size, s, settings, profile, test);
     const qaId = crew.qa && agents[crew.qa.id] ? crew.qa.id : null;

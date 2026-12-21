@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
@@ -23,6 +23,7 @@ import {
 } from "../src/core/pm.js";
 import { loadRecipe, parseRecipe, Recipe, recipeToYaml, RECIPE_FILE } from "../src/core/recipe.js";
 import { route } from "../src/core/router.js";
+import { findSkills } from "../src/core/skills.js";
 import { Runner } from "../src/core/runner.js";
 import type { RunEvent } from "../src/core/store.js";
 import { checkTicket, type Ticket } from "../src/core/tickets.js";
@@ -126,7 +127,7 @@ describe("PM mode: who works a ticket", () => {
     const r = recipe();
     const crew = crewOf(r)!;
     const settings = PmSettings.parse({});
-    const prof = () => ({ about: null, skills: [] });
+    const prof = () => ({ about: null, preload: [] as string[], other: [] as string[] });
     expect(Object.keys(subagentsFor(crew, "small", sizing(), settings, prof, null))).toEqual([]);
     // Logins always get QA, even on a small ticket.
     expect(Object.keys(subagentsFor(crew, "small", sizing({ touches: ["Logins"] }), settings, prof, null))).toEqual(["qa-quinn"]);
@@ -251,6 +252,10 @@ describe("PM mode: running a ticket", () => {
     expect(Object.keys(pm.calls[1]!.agents!)).toEqual(["qa-quinn"]);
     expect(pm.calls[1]!.tools).toEqual(expect.arrayContaining(["Edit", "Agent"]));
     expect(pm.calls[1]!.prompt).toMatch(/Make the change yourself/);
+    // Caveman's and Ponytail's ideas, as two lines, for the PM and for each worker.
+    expect(pm.calls[1]!.prompt).toMatch(/Keep every reply and report short/);
+    expect(pm.calls[1]!.prompt).toMatch(/smallest change that meets the acceptance criteria/);
+    expect(pm.calls[1]!.agents!["qa-quinn"]!.prompt).toMatch(/Keep every reply and report short/);
     expect(pm.calls[1]!.model).toBe("opus");
     expect(pm.calls[1]!.prompt).toMatch(/src\/login\.tsx/);
     expect(pm.calls[1]!.prompt).toMatch(/The form posts to \/api\/login/);
@@ -540,5 +545,63 @@ describe("PM mode in the app", () => {
     expect(APP_PAGE).toContain('id="pmon"');
     expect(APP_PAGE).toContain("needs-go-ahead");
     expect(readFileSync(join(process.cwd(), "README.md"), "utf8")).toMatch(/PM mode/);
+  });
+});
+
+describe("PM mode: the skills you tick on the Team page", () => {
+  function home() {
+    const h = tempDir();
+    const skill = (dir: string, name: string, body: string) => {
+      mkdirSync(join(h, dir, name), { recursive: true });
+      writeFileSync(join(h, dir, name, "SKILL.md"), `---\nname: ${name}\ndescription: ${name} things\n---\n${body}\n`);
+    };
+    skill(".claude/skills", "caveman", "Talk short.");
+    skill(".codex/skills", "codex-only", "Codex things.");
+    skill(".claude/plugins/cache/market/superpowers/1.0.0/skills", "brainstorming", "Think first. ".repeat(100));
+    return h;
+  }
+
+  it("finds each skill's size and the name Claude Code knows it by", () => {
+    const skills = findSkills(tempDir(), home());
+    const by = (n: string) => skills.find((k) => k.name === n)!;
+    expect(by("caveman").claudeName).toBe("caveman");
+    expect(by("brainstorming").claudeName).toBe("superpowers:brainstorming");
+    expect(by("codex-only").claudeName).toBeNull();
+    expect(by("brainstorming").size).toBeGreaterThan(1200);
+  });
+
+  it("loads a worker's ticked skills into its subagent, and gives the PM its own once", async () => {
+    const team = {
+      members: [
+        { ...TEAM.members[0], skills: ["caveman"] },
+        TEAM.members[1],
+        { ...TEAM.members[3], skills: ["brainstorming", "codex-only"] },
+      ],
+    };
+    const pm = new FakeAgent("claude")
+      .then(ok(sizing()))
+      .then((req) => {
+        crewRun(req, [{ id: "t2", who: "qa-quinn" }]);
+        return ok(report());
+      });
+    const runner = new Runner({ repoDir: tempGitRepo(), home: home(), adapters: { claude: pm, codex: new FakeAgent("codex") } });
+    const state = await runner.start("T-9", Recipe.parse({ team, pm: { on: true } }), { pm: { size: null } });
+    expect(state.status).toBe("done");
+    const qa = Object.values(pm.calls[1]!.agents!).find((a) => a.description.startsWith("Quinn"))!;
+    expect(qa.skills).toEqual(["superpowers:brainstorming"]);
+    expect(qa.prompt).toMatch(/Your skills: codex-only/);
+    // On a normal ticket the PM builds, so QA is the only subagent.
+    expect(Object.keys(pm.calls[1]!.agents!)).toEqual(["qa-quinn"]);
+    // The PM's own skill is written out once, in its first step; its work step continues that session.
+    expect(pm.calls[0]!.prompt).toMatch(/<skill name="caveman">[\s\S]*Talk short/);
+    expect(pm.calls[1]!.prompt).not.toMatch(/Talk short/);
+    // The Claude Code flag carries them.
+    const args = new ClaudeAdapter().buildArgs({ ...pm.calls[1]!, prompt: "x" });
+    expect(JSON.parse(args[args.indexOf("--agents") + 1]!)["qa-quinn"].skills).toEqual(["superpowers:brainstorming"]);
+  });
+
+  it("shows on the Team page about how many tokens each skill adds", () => {
+    expect(APP_PAGE).toContain('class="sz"');
+    expect(APP_PAGE).toContain("how many tokens a skill adds each time this member starts");
   });
 });

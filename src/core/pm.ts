@@ -186,6 +186,17 @@ export interface SubagentDef {
   prompt: string;
   tools: string[];
   model: string;
+  /** Skills Claude Code loads whole into the subagent when it starts: the ones ticked for its member on the Team page. */
+  skills?: string[];
+}
+
+/** What the Team page says about a member, for its subagent: its words, and its ticked skills. */
+export interface MemberProfile {
+  about: string | null;
+  /** Ticked skills that Claude Code can load, by the name it knows them by. */
+  preload: string[];
+  /** Ticked skills Claude Code can't load (a Codex-only folder, or not on this computer), named in the prompt only. */
+  other: string[];
 }
 
 /** A model Claude Code takes for a subagent: an alias or a full Claude id; anything else runs on the PM's model. */
@@ -206,8 +217,14 @@ function oneLine(s: string, max = 200): string {
   return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 }
 
+/** Two lines every PM-mode session gets, to save tokens: short replies (caveman's idea) and the smallest change (Ponytail's). */
+export const LEAN_LINES = [
+  "Keep every reply and report short: plain words, no preamble, no recap.",
+  "Make the smallest change that meets the acceptance criteria: no extra options, layers or code nobody asked for.",
+];
+
 /** What one crew member's subagent knows about its job. Short: it is loaded every time the subagent starts. */
-function memberPrompt(m: CrewMember, about: string | null, skills: string[], testCommand: string | null): string {
+function memberPrompt(m: CrewMember, about: string | null, preload: string[], other: string[], testCommand: string | null): string {
   const lines = [
     `You are ${m.desk.name}, the ${m.desk.title || JOB_WORDS[m.job]} on this team. The project manager (PM) gives you one job at a time.`,
     "Start from the files and findings the PM gives you. Don't search the whole repository again; open other files only when the job needs them.",
@@ -223,8 +240,10 @@ function memberPrompt(m: CrewMember, about: string | null, skills: string[], tes
     if (testCommand) lines.push(`You may run the tests with \`${testCommand}\`.`);
     lines.push("End with the files you changed and anything the PM should know, in a few lines.");
   }
+  lines.push(...LEAN_LINES);
   if (about) lines.push(`What you do, in the team's words: ${oneLine(about, 600)}`);
-  if (skills.length) lines.push(`Your skills: ${skills.join(", ")}.`);
+  if (preload.length) lines.push(`Use the skills loaded for you (${preload.join(", ")}) where the job fits them.`);
+  if (other.length) lines.push(`Your skills: ${other.join(", ")}.`);
   return lines.join("\n");
 }
 
@@ -234,7 +253,7 @@ export function subagentsFor(
   size: Size,
   sizing: Pick<SizingReport, "touches" | "needs">,
   settings: PmSettings,
-  profile: (name: string) => { about: string | null; skills: string[] },
+  profile: (name: string) => MemberProfile,
   testCommand: string | null,
 ): Record<string, SubagentDef> {
   const out: Record<string, SubagentDef> = {};
@@ -242,9 +261,10 @@ export function subagentsFor(
     const p = profile(m.desk.name);
     out[m.id] = {
       description: `${m.desk.name}, ${m.desk.title || JOB_WORDS[m.job]}. ${m.job === "qa" ? "Checks a finished change with fresh eyes." : "Builds what the PM assigns."}`,
-      prompt: memberPrompt(m, p.about, p.skills, testCommand),
+      prompt: memberPrompt(m, p.about, p.preload, p.other, testCommand),
       tools: JOB_TOOLS[m.job],
       model: subagentModel(m.desk.model, settings.workerModel, m.desk.agent),
+      ...(p.preload.length ? { skills: p.preload } : {}),
     };
   };
   if (size !== "small") {
@@ -282,6 +302,8 @@ export function sizingPrompt(o: {
   memory: string;
   forced: Size | null;
   feedback: string | null;
+  /** The PM's own ticked skills, written out once: its work step continues this session, so it still has them. */
+  skills?: Array<{ name: string; description: string; body: string }>;
 }): string {
   const s = o.settings;
   const lines = [
@@ -308,6 +330,11 @@ export function sizingPrompt(o: {
     "- estimateTokens: your honest guess for the whole ticket, every worker included.",
   ];
   if (o.feedback) lines.push("", `What the person said: ${o.feedback}`);
+  if (o.skills?.length) {
+    lines.push("", "<your-skills>", "These skills were given to you for this project. Use a skill when the work fits what it describes.");
+    for (const sk of o.skills) lines.push(`<skill name="${sk.name}">`, sk.description ? `When to use it: ${sk.description}` : "", sk.body.trim(), "</skill>");
+    lines.push("</your-skills>");
+  }
   if (o.memory.trim()) lines.push("", "<memory>", o.memory.trim(), "</memory>");
   lines.push("", "<ticket>", o.task, "</ticket>");
   return lines.join("\n");
@@ -349,6 +376,7 @@ export function workPrompt(o: {
     "- If the ticket turns out bigger than its size, don't add workers: stop with outcome bigger and say why.",
     `- This ticket's token limit is ${formatTokens(o.limit)}, every worker included. Work lean: don't reread what you already know.`,
     "- Put anything the team should remember next time in lessons.",
+    ...LEAN_LINES.map((l) => `- ${l}`),
   );
   if (o.testCommand) lines.push(`- The project's tests: \`${o.testCommand}\`.`);
   lines.push("", "Your plan:", o.sizing.plan, "", `Files: ${o.sizing.files.join(", ") || "(none named)"}`);
