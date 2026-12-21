@@ -2496,10 +2496,12 @@ export const APP_PAGE = String.raw`<!doctype html>
   // The jobs, with the one that office needs next first: each office plans, builds and checks on its own.
   function showQuickJobs() {
     var office = teamOffices().length > 1 ? $("qaoffice").value : "", inIt = officeMembers(qa.members, office);
-    var next = nextRoleId(inIt), sugg = roleById(next);
-    $("qajobs").innerHTML = (sugg ? roleCard(sugg, true) : "") + roles().filter(function (r) { return r.id !== next; }).map(function (r) { return roleCard(r, false); }).join("");
     var o = teamOffices().filter(function (x, i) { return (i ? x.id : "") === office; })[0];
-    var noPlan = teamOffices().length > 1 && !inIt.some(function (m) { return m.roles.indexOf("plan") >= 0; });
+    // A simple office works without a plan step, so it needs no planner: the next job skips the project manager.
+    var simple = !!o && o.flow === "simple";
+    var next = nextRoleId(simple ? inIt.concat([{ roles: ["plan"], title: "" }]) : inIt), sugg = roleById(next);
+    $("qajobs").innerHTML = (sugg ? roleCard(sugg, true) : "") + roles().filter(function (r) { return r.id !== next; }).map(function (r) { return roleCard(r, false); }).join("");
+    var noPlan = teamOffices().length > 1 && !simple && !inIt.some(function (m) { return m.roles.indexOf("plan") >= 0; });
     say("qamsg", noPlan ? (o ? o.name : "This office") + " has nobody who plans yet, so its tickets can't start. Add a project manager first." : "");
     return sugg;
   }

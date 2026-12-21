@@ -161,6 +161,8 @@ describe("tickets in the app", () => {
     expect(APP_PAGE).toContain("tkChangesHtml(t) + (shipFor");
     expect(APP_PAGE).toContain('"/changes?run=" + encodeURIComponent(t.run)');
     expect(APP_PAGE).toContain('id="pmnote"');
+    // + Worker asks for a planner only in an office that plans: a simple office works without one.
+    expect(APP_PAGE).toContain('var noPlan = teamOffices().length > 1 && !simple &&');
     const done = await engine.approveTicket(id, t.id, {});
     expect(done.status).toBe("shipped");
     expect(done.history.at(-1)!.note).toMatch(/You approved it\. Kept on main\. There's no remote to push to\. No deploy command is set\./);
