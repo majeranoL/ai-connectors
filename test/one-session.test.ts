@@ -8,7 +8,7 @@ import { commitFromReport } from "../src/core/gitops.js";
 import { crewOf } from "../src/core/pm.js";
 import { parseRecipe, Recipe, recipeToYaml } from "../src/core/recipe.js";
 import { Runner } from "../src/core/runner.js";
-import type { RunEvent } from "../src/core/store.js";
+import { RunStore, type RunEvent } from "../src/core/store.js";
 import { FakeAgent, ok, review, blocking, tempGitRepo, work } from "./helpers.js";
 
 const TEAM = {
@@ -77,6 +77,17 @@ describe("one session for the whole team", () => {
     const fay = events.find((e) => e.type === "step.finished" && e.name === "Fay");
     expect(fay).toMatchObject({ summary: "Changed src/components/Nav.tsx and src/styles/nav.css.", files: ["src/components/Nav.tsx", "src/styles/nav.css"] });
     expect(events.filter((e) => e.type === "pm.sized")).toHaveLength(1);
+  });
+
+  it("shows the ticket as being built while the session works, not as being sized", async () => {
+    const repo = tempGitRepo();
+    let stage = "";
+    const claude = new FakeAgent("claude").then(async () => {
+      stage = (await new RunStore(repo).list())[0]!.pm!.stage;
+      return ok(answer({ size: "small", filesChanged: [] }), { sessionId: "one" });
+    });
+    await run(claude, repo).runner.start("T-1 · Nav", recipe(), { pm: { size: null } });
+    expect(stage).toBe("work");
   });
 
   it("goes on in the same session with the same tools and answer format, so its cache holds", async () => {
