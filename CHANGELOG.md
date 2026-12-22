@@ -38,6 +38,8 @@ The whole office from the app, on any AI you bring.
 
 - **Light start**, under Token saving: every Claude Code step starts with only the tools it needs and no MCP servers, which are in every session's first tokens.
 
+- **One session for the whole team**, under Token saving: in PM mode, one Claude session sizes a ticket, plans it and does every member's part itself, so the session's start and the code it reads are paid for once. The office still shows whose part is being done, going by the files. Only QA checks apart, from the change, and can run on Haiku; logins, payments, deleting data and database changes always get that check, on the stronger model. In the chat, a follow-up question goes on in the session that answered the last one, bigger work runs as one such ticket, and commit messages come from the work's own report.
+
 ### PM mode
 - A ticket's token limits can count tokens by price (`pm.countBy: cost`), so one read again from Claude's cache counts a twentieth of a new one.
 - Tickets can run in PM mode: one PM sizes each ticket (small, normal or big) and calls the devs, QA, designer and DevOps as Claude Code subagents only when it needs them, each with its own model and only its job's tools. The app counts the ticket's tokens live and holds the rules: token limits per size, QA on normal and big tickets (and on logins, payments, deleting data and database changes), at most two devs at once, one more try after a failure, and a go-ahead from you on big tickets. Every rule is a setting.
@@ -52,6 +54,7 @@ The whole office from the app, on any AI you bring.
 - A member can run on a provider's plain API, text only, from the Team page and + Worker (like DeepSeek API: plans, reviews and answers), with no editing of ai-connectors.yaml.
 
 ### Steadier and safer
+- With token saving on, a chat message goes to the member the chat says it went to, `@name` included. It could go to another member whose job fit its words better.
 - Runs ride out a dropped connection, a busy server or a CLI that falls over, with two more tries before they pause. Closing the app pauses running tasks and ends the agents' programs. A pause for usage limits says when they reset, and the app picks the task back up then. The office uses next to no CPU while it's quiet or out of sight (#19).
 - A safety check before Keep names files that look like they hold a password or key, key-looking lines, huge files and node_modules. The app keeps a problem log with **Copy a problem report**, encrypts saved keys with the system's key store, and the command line's office page only answers to this computer (#20).
 - The shared memory isn't sent twice to Claude Code and Codex, and when it grows past its budget the oldest notes are left out first (#21).
