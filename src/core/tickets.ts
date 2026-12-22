@@ -68,6 +68,29 @@ export function ticketLabel(t: Pick<Ticket, "status" | "shipWhenFree">, soon = t
   return shipsItself(t, soon) ? WAITING_TO_SHIP : STATUS_LABEL[t.status];
 }
 
+/** The board's columns, left to right. */
+export type Column = "todo" | "building" | "qa" | "you" | "done";
+const COLUMN: Record<TicketStatus, Column> = {
+  new: "todo",
+  planning: "building",
+  planned: "building",
+  "in-progress": "building",
+  "in-qa": "qa",
+  "pm-review": "qa",
+  "needs-info": "you",
+  "needs-approval": "you",
+  "needs-go-ahead": "you",
+  failed: "you",
+  shipped: "done",
+  deployed: "done",
+  closed: "done",
+};
+
+/** The one column a ticket is in. One that ships by itself is past its review and needs nothing from you. */
+export function columnOf(t: Pick<Ticket, "status" | "shipWhenFree">, soon = true): Column {
+  return shipsItself(t, soon) ? "qa" : COLUMN[t.status];
+}
+
 /** The statuses where nothing more happens unless you start it again. */
 export const FINISHED: TicketStatus[] = ["shipped", "deployed", "closed"];
 
@@ -118,6 +141,8 @@ export interface Ticket extends TicketInput {
   shipWhenFree?: boolean;
   /** PM mode: how the ticket is going, from its run. */
   pm?: TicketPm;
+  /** Its place among the tickets still to do, once you put them in your own order. */
+  rank?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -186,18 +211,22 @@ export function ticketTask(t: Ticket): string {
   return lines.join("\n");
 }
 
-function byUrgency(list: Ticket[]): Ticket | null {
-  const order = (p: Priority) => PRIORITIES.indexOf(p);
-  return list.sort((a, b) => order(b.priority) - order(a.priority) || a.createdAt.localeCompare(b.createdAt))[0] ?? null;
+/**
+ * The tickets still to do, in the order they run: critical first, then the order you gave them, then the ones
+ * you gave no place, high before normal before low and the oldest first within each.
+ */
+export function inLine(tickets: Ticket[]): Ticket[] {
+  const critical = (t: Ticket) => (t.priority === "critical" ? 0 : 1);
+  const urgency = (t: Ticket) => PRIORITIES.indexOf(t.priority);
+  return tickets
+    .filter((t) => t.status === "new")
+    .sort((a, b) => critical(a) - critical(b) || (a.rank ?? Infinity) - (b.rank ?? Infinity) || urgency(b) - urgency(a) || a.createdAt.localeCompare(b.createdAt));
 }
 
-/**
- * Which ticket goes next in an office (the main one by default): critical first, then high, normal and
- * low, oldest first within each. A ticket without an office belongs to the main office, `mainId`.
- */
+/** Which ticket goes next in an office (the main one by default). A ticket without an office belongs to the main office, `mainId`. */
 export function nextUp(tickets: Ticket[], office?: string | null, mainId: string = MAIN_OFFICE_ID): Ticket | null {
   const want = office ?? mainId;
-  return byUrgency(tickets.filter((t) => t.status === "new" && (t.office ?? mainId) === want));
+  return inLine(tickets).find((t) => (t.office ?? mainId) === want) ?? null;
 }
 
 function ticketsDir(repoDir: string): string {
@@ -285,6 +314,17 @@ export class TicketStore {
     return inTurn(join(this.dir, id), () => this.moveNow(id, status, note, change));
   }
 
+  /** Put the tickets still to do in this order. One that has started meanwhile, or isn't there, is left out. */
+  async order(ids: string[]): Promise<void> {
+    for (const [i, id] of ids.entries()) {
+      if (!/^T-\d+$/.test(id)) continue;
+      await inTurn(join(this.dir, id), async () => {
+        const t = await this.get(id);
+        if (t?.status === "new") await this.save({ ...t, rank: i + 1 });
+      });
+    }
+  }
+
   private async moveNow(id: string, status: TicketStatus, note: string, change: Partial<Ticket>): Promise<Ticket | null> {
     const t = await this.get(id);
     if (!t || t.status === "closed") return t;
@@ -294,6 +334,8 @@ export class TicketStore {
       t.history.push({ at: new Date().toISOString(), status, note });
       if (t.history.length > 60) t.history.splice(0, t.history.length - 60);
     }
+    // Its place among the tickets to do was for that turn only.
+    if (status !== "new") delete t.rank;
     t.status = status;
     t.updatedAt = new Date().toISOString();
     await this.save(t);

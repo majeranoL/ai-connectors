@@ -53,11 +53,26 @@ export const APP_PAGE = String.raw`<!doctype html>
   .view.on { display: block; }
   #view-office.on { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px 0; }
   nav .count { background: var(--warn); color: #1d1405; border-radius: 9px; padding: 0 6px; font-size: 11px; font-weight: 700; margin-left: 2px; }
-  .tkcols { display: grid; grid-template-columns: minmax(300px, 420px) 1fr; gap: 16px; align-items: start; }
-  @media (max-width: 1000px) { .tkcols { grid-template-columns: 1fr; } }
+  .tkbar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+  .tkbar .tkauto { flex: 1 1 320px; }
+  .tkboard { display: grid; grid-template-columns: repeat(5, minmax(184px, 1fr)); gap: 12px; align-items: stretch; overflow-x: auto; min-height: calc(100% - 60px); }
+  .tkboard .empty { grid-column: 1 / -1; align-self: start; color: var(--muted); padding: 32px 12px; text-align: center; border: 1px dashed var(--line); border-radius: 12px; }
+  .tkcol { background: var(--side); border-radius: 12px; padding: 12px 8px; min-width: 0; }
+  .tkcol h3 { font-size: 14px; font-weight: 600; margin: 0 4px 8px; } .tkcol h3 span { color: var(--muted); font-weight: 400; margin-left: 4px; }
+  .tkcol .hint { color: var(--muted); font-size: 12px; margin: 0 4px 8px; }
+  .tkcol ul { list-style: none; margin: 0; padding: 0; min-height: 24px; }
+  .tc { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin-bottom: 8px; cursor: pointer; }
+  .tc:hover { border-color: #3a5566; } .tc.wait { border-color: var(--warn); }
+  .tc[draggable="true"] { cursor: grab; } .tc.lift { opacity: .45; }
+  .tc.spot::before, .tkcol ul.spot::after { content: ""; display: block; height: 2px; border-radius: 1px; background: var(--accent); }
+  .tc.spot::before { position: absolute; left: 0; right: 0; top: -6px; }
+  .tc button.open { display: block; width: 100%; border: 0; background: transparent; padding: 0; text-align: left; font-weight: 600; cursor: inherit; overflow-wrap: anywhere; }
+  .tc .by { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 4px; font-size: 12px; color: var(--muted); }
+  .tc .by .id { font: 12px ui-monospace, Menlo, monospace; }
+  .tc .why { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .tc .mv { margin-left: auto; display: flex; gap: 4px; } .tc .mv button { padding: 0; width: 24px; height: 24px; line-height: 1; }
   .tklabel { display: block; color: var(--muted); margin: 10px 0 4px; }
   .tkauto { color: var(--muted); font-size: 13px; margin: 0 4px; }
-  .tklist .empty { color: var(--muted); padding: 30px 10px; text-align: center; border: 1px dashed var(--line); border-radius: 12px; }
   .tk { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; margin-bottom: 10px; }
   .tk.wait { border-color: var(--warn); }
   .tk > .head { display: flex; gap: 10px; align-items: center; padding: 10px 14px; cursor: pointer; }
@@ -78,9 +93,11 @@ export const APP_PAGE = String.raw`<!doctype html>
   .tk .tkbox { background: var(--panel2); border-radius: 10px; padding: 10px 12px; margin-bottom: 6px; }
   .tk .tkbox ul, .tk .tkbox ol { margin: 4px 0 8px; padding-left: 20px; }
   .tk .tkbox textarea { min-height: 56px; box-sizing: border-box; }
-  .tkcols .grid { grid-template-columns: 110px minmax(0, 1fr); }
-  .tkcols .grid input, .tkcols .grid select, .tkcols textarea { width: 100%; box-sizing: border-box; }
-  .tk .ship pre { font-size: 12px; background: #0b151b; border-radius: 8px; padding: 6px 8px; overflow: auto; }
+  #tkform .grid { grid-template-columns: 110px minmax(0, 1fr); }
+  #tkform .grid input, #tkform .grid select { width: 100%; }
+  #tkbox .sheet { padding: 0; border: 0; overflow: hidden; } #tkbox .tk { margin: 0; overflow: auto; } #tkbox .tk > .head { cursor: default; position: sticky; top: 0; background: var(--panel); z-index: 1; } #tkbox .ttl { white-space: normal; }
+  .tk .ship pre { font-size: 12px; background: #0b151b; border-radius: 8px; padding: 6px 8px; margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .tk .ship .does { margin: 8px 0 0; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 14px; }
   .card h2 { font-size: 15px; margin: 0 0 10px; }
   .card p.help { color: var(--muted); margin: -4px 0 12px; }
@@ -126,6 +143,11 @@ export const APP_PAGE = String.raw`<!doctype html>
   .rolepick h3 { margin: 0 0 4px; font-size: 14px; }
   .rolegrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; margin: 10px 0; }
   .rolecard { display: grid; gap: 4px; text-align: left; border: 1px solid var(--line); border-radius: 10px; padding: 10px; background: transparent; color: inherit; cursor: pointer; font: inherit; }
+  .planpick { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px; }
+  .planpick button { display: grid; gap: 4px; align-content: start; text-align: left; padding: 12px; background: transparent; }
+  .planpick button span { color: var(--muted); font-size: 12.5px; }
+  .planpick button[aria-pressed="true"] { border-color: var(--accent); background: var(--panel2); }
+  .card p.plannote { margin: 12px 0 0; }
   .rolecard:hover, .rolecard:focus-visible { border-color: #3d6b86; }
   .rolecard.sugg { border-color: #3d6b86; background: #10232e; }
   .rolecard .tagline { font-size: 11px; color: #8fd0f0; text-transform: uppercase; letter-spacing: .04em; }
@@ -186,16 +208,18 @@ export const APP_PAGE = String.raw`<!doctype html>
   .start .num { flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--panel2); border: 1px solid var(--line); font-weight: 700; }
   .start li.done .num { background: var(--ok); border-color: var(--ok); color: #06210f; }
   .start .help { color: var(--muted); font-size: 13px; margin-top: 2px; }
-  .work { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-height: 0; }
-  @media (min-width: 1250px) { .work { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); } }
+  /* The office is the main view; the chat is a panel beside it that you can hide. */
+  .work { flex: 1; display: grid; grid-template-columns: minmax(280px, 25vw) minmax(0, 1fr); gap: 12px; min-height: 0; }
+  body.nochat .work { grid-template-columns: minmax(0, 1fr); }
+  body.nochat #chat { display: none; }
   /* The office at full size: everything else steps aside until you press Shrink or Escape. */
   body.officebig aside, body.officebig nav, body.officebig #view-office > .banner, body.officebig .flow, body.officebig #chat { display: none !important; }
   body.officebig #view-office.on { padding: 8px; }
   body.officebig .work { grid-template-columns: minmax(0, 1fr) !important; }
   body.officebig #office { min-height: 0; }
-  #chat { display: flex; flex-direction: column; min-height: 460px; margin: 0; padding: 0; overflow: hidden; }
-  .chathead { display: flex; gap: 8px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--line); }
-  .chathead select { flex: 1; min-width: 0; }
+  #chat { display: flex; flex-direction: column; min-height: 360px; margin: 0; padding: 0; overflow: hidden; }
+  .chathead { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  .chathead select { flex: 1 1 120px; min-width: 0; }
   #offices { border-bottom: 1px solid var(--line); padding: 4px 12px; font-size: 13px; }
   .oline { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 3px 0; }
   .oline.bad { color: var(--bad); }
@@ -218,8 +242,9 @@ export const APP_PAGE = String.raw`<!doctype html>
   .hello { color: var(--muted); margin: auto; text-align: center; max-width: 420px; }
   #composer { border-top: 1px solid var(--line); padding: 10px 12px; }
   #composer textarea { min-height: 58px; max-height: 220px; }
+  #composer select { flex: 1 1 150px; min-width: 0; }
   #composer .row { margin-top: 8px; color: var(--muted); }
-  #office { width: 100%; height: 100%; min-height: 460px; border: 1px solid var(--line); border-radius: 12px; background: #0d171d; }
+  #office { width: 100%; height: 100%; min-height: 360px; border: 1px solid var(--line); border-radius: 12px; background: #0d171d; }
   .note { border: 1px solid var(--line); border-radius: 10px; margin-bottom: 12px; }
   .note summary { padding: 9px 12px; cursor: pointer; display: flex; justify-content: space-between; }
   .note summary small { color: var(--muted); }
@@ -251,7 +276,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   #toolsbtn:hover { color: var(--ink); }
   .modal { position: fixed; inset: 0; background: rgba(4, 9, 12, .72); display: flex; align-items: flex-start; justify-content: center; padding: 6vh 16px; z-index: 10; }
   .modal[hidden] { display: none; }
-  #quickadd .sheet { overflow: auto; }
+  #quickadd .sheet, #tknew .sheet { overflow: auto; }
   #quickadd .rolecard[aria-pressed="true"] { border-color: #8fd0f0; background: #10232e; }
   #quickadd .qarow { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .sheet { width: min(760px, 100%); max-height: 86vh; display: flex; flex-direction: column; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
@@ -271,6 +296,8 @@ export const APP_PAGE = String.raw`<!doctype html>
   .folders .none { color: var(--muted); cursor: default; justify-content: center; }
   .folders .none:hover { background: transparent; }
   .flow { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+  .chatshow { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; font-size: 12.5px; }
+  .chatshow .count { background: var(--warn); color: #1d1405; border-radius: 9px; padding: 0 6px; font-size: 11px; font-weight: 700; }
   .flowsteps { display: flex; gap: 4px; list-style: none; margin: 0; padding: 0; flex-wrap: wrap; }
   .flowsteps li { border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; color: var(--muted); font-size: 12.5px; }
   .flowsteps li b { color: var(--ink); margin-right: 4px; }
@@ -288,6 +315,11 @@ export const APP_PAGE = String.raw`<!doctype html>
   .review ul.files li { padding: 2px 0; }
   .review .qa { margin: 6px 0; font-size: 13px; } .review .qa.ok { color: var(--ok); } .review .qa.bad { color: var(--bad); }
   .ln-add { color: var(--ok); } .ln-del { color: var(--bad); } .review .by, .tk .by { color: var(--muted); }
+  /* A ticket's approval box over the office. */
+  #office { grid-row: 1; grid-column: -2; } #chat { grid-row: 1; }
+  #shipbox { grid-row: 1; grid-column: -2; align-self: end; justify-self: start; width: min(520px, calc(100% - 24px)); max-height: calc(100% - 72px); margin: 12px; overflow: auto; z-index: 2; box-shadow: 0 8px 24px rgba(0, 0, 0, .4); }
+  #shipbox .head { cursor: default; } #shipbox .head button { padding: 2px 10px; }
+  .tk .chg ul.files { max-height: 180px; overflow: auto; }
   .tk .chg ul.files { list-style: none; margin: 6px 0; padding: 0; font-size: 13px; } .tk .chg ul.files li { padding: 2px 0; }
   .tk .chg .qa { margin: 6px 0; font-size: 13px; } .tk .chg .qa.ok { color: var(--ok); } .tk .chg .qa.bad { color: var(--bad); }
   /* One place for what waits on you, just above where you type: one card open, the rest one line each. */
@@ -380,6 +412,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       <button id="dosetup" class="primary">Set it up</button>
     </div>
     <div class="flow">
+      <button id="chatshow" class="chatshow" type="button" aria-controls="chat"><span id="chattoggle">Hide chat</span><span id="chatcount" class="count" title="Waiting on you in the chat" hidden></span></button>
       <ol class="flowsteps" aria-label="How it works">
         <li id="fl-1" title="Ask a question or say what to change"><b>1</b>Ask</li>
         <li id="fl-2" title="Read the plan, then approve it or ask for changes"><b>2</b>Approve the plan</li>
@@ -397,7 +430,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       <div id="chat" class="card">
         <div class="chathead">
           <select id="convs" aria-label="Conversation"></select>
-          <button id="newconv" type="button">New conversation</button>
+          <button id="newconv" type="button" title="Start a new conversation">New chat</button>
           <button id="resume" type="button" hidden>Pick up where it stopped</button>
           <button id="stop" type="button" class="stop" hidden>Stop</button>
         </div>
@@ -415,13 +448,13 @@ export const APP_PAGE = String.raw`<!doctype html>
             <select id="toOffice" aria-label="Which office it goes to" hidden></select>
             <select id="who" aria-label="Who handles it"><option value="">Let ai-connectors pick</option><option value="claude">Claude</option><option value="codex">Codex</option></select>
             <select id="kind" aria-label="What kind of message"><option value="">Work out what I need</option><option value="ask">Just answer, no changes</option><option value="do">Make the change</option><option value="plan">Big task: plan, build and review</option></select>
-            <span style="flex:1"></span>
             <button id="send" class="primary" type="submit">Send</button>
           </div>
           <div id="chatmsg" class="msg"></div>
         </form>
       </div>
       <iframe id="office" title="AI Office"></iframe>
+      <div id="shipbox" class="tk wait" role="dialog" aria-label="Approve this ticket" hidden></div>
     </div>
   </section>
 
@@ -498,7 +531,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       <p class="help">Claude Code and Codex read this before every step.</p>
       <form id="remember" class="row">
         <input id="line" placeholder="For example: Use pnpm, not npm" style="flex:1;min-width:240px" aria-label="Line to remember">
-        <select id="kind" aria-label="Kind"><option value="rule">Project rule</option><option value="lesson">Lesson</option></select>
+        <select id="linekind" aria-label="Kind"><option value="rule">Project rule</option><option value="lesson">Lesson</option></select>
         <button class="primary" type="submit">Save</button>
       </form>
       <div id="remembermsg" class="msg"></div>
@@ -520,36 +553,22 @@ export const APP_PAGE = String.raw`<!doctype html>
   </section>
 
   <section id="view-tickets" class="view">
-    <div class="tkcols">
-      <div>
-        <div class="card">
-          <h2>New ticket</h2>
-          <p class="help">Say what it's for and how you'll know it's done.</p>
-          <form id="tkform" autocomplete="off">
-            <div class="grid">
-              <label for="tktitle">Title</label><input id="tktitle" maxlength="120" placeholder="Like: Members can reset their password">
-              <label for="tktype">Type</label><select id="tktype"><option value="feature">Feature</option><option value="bug">Bug</option><option value="change">Change</option><option value="chore">Chore</option></select>
-              <label for="tkpriority">Priority</label><select id="tkpriority"><option value="low">Low</option><option value="normal" selected>Normal</option><option value="high">High</option><option value="critical">Critical: waits for my approval</option></select>
-              <label for="tkoffice" id="tkofficelbl" hidden>Office</label><select id="tkoffice" hidden></select>
-              <label for="tksize">Size</label><select id="tksize"><option value="">Let the PM pick</option><option value="small">Small: the PM alone</option><option value="normal">Normal: the PM builds, QA checks</option><option value="big">Big: waits for my go-ahead</option></select>
-              <label for="tkarea">Affected area</label><input id="tkarea" placeholder="Optional, like the login page or the billing API">
-            </div>
-            <label class="tklabel" for="tkdesc">Description</label>
-            <textarea id="tkdesc" rows="5" placeholder="What should happen, who it's for, and what happens now. For a bug, the steps to see it."></textarea>
-            <label class="tklabel" for="tkacceptance">Acceptance criteria, one per line</label>
-            <textarea id="tkacceptance" rows="4" placeholder="A member gets a reset email within a minute&#10;The old password stops working"></textarea>
-            <div class="row" style="margin-top:10px"><button id="tksubmit" class="primary" type="submit">Submit ticket</button><span id="tkmsg" class="msg"></span></div>
-          </form>
-        </div>
-        <p id="tkauto" class="help tkauto"></p>
-      </div>
-      <div>
-        <div id="tklist" class="tklist"></div>
-      </div>
-    </div>
+    <div class="tkbar"><button id="tkadd" class="primary" type="button">+ Ticket</button><p id="tkauto" class="tkauto"></p><span id="tkdone" class="msg" role="status"></span></div>
+    <div id="tkboard" class="tkboard"></div>
   </section>
 
   <section id="view-settings" class="view">
+    <div class="card">
+      <h2 id="planh">Your plan</h2>
+      <p class="help">How many tokens the team may use. A press saves it.</p>
+      <div id="planpick" class="planpick" role="group" aria-labelledby="planh">
+        <button id="plan-pro" type="button" data-plan="pro" aria-pressed="false"><b>Pro</b><span>Saves tokens. Everyone on Sonnet. Up to 300k tokens for a small ticket, 2M for a normal one.</span></button>
+        <button id="plan-max" type="button" data-plan="max" aria-pressed="false"><b>Max</b><span>The whole team. The PM on Opus, the others on Sonnet. Up to 500k and 4M.</span></button>
+        <button id="plan-own" type="button" data-plan="own" aria-pressed="false"><b>My own</b><span>What the boxes under Advanced say, in PM mode and Token saving.</span></button>
+      </div>
+      <p class="help plannote">Models and ticket limits count in PM mode. A model set on the Team page wins.</p>
+      <div id="planmsg" class="msg" role="status"></div>
+    </div>
     <div class="card">
       <h2>Which AI does the work</h2>
       <p class="help" id="onlyhelp">Use both, or only one if that's your plan.</p>
@@ -671,6 +690,30 @@ export const APP_PAGE = String.raw`<!doctype html>
     <div id="findmsg" class="msg"></div>
   </div>
 </div>
+<div id="tkbox" class="modal" hidden role="dialog" aria-modal="true" aria-label="Ticket">
+  <div id="tklist" class="sheet"></div>
+</div>
+<div id="tknew" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="tknewtitle">
+  <div class="sheet">
+    <div class="row"><h2 id="tknewtitle">New ticket</h2><button id="tknewclose" type="button">Close</button></div>
+    <div class="help">Say what it's for and how you'll know it's done.</div>
+    <form id="tkform" autocomplete="off">
+      <div class="grid">
+        <label for="tktitle">Title</label><input id="tktitle" maxlength="120" placeholder="Like: Members can reset their password">
+        <label for="tktype">Type</label><select id="tktype"><option value="feature">Feature</option><option value="bug">Bug</option><option value="change">Change</option><option value="chore">Chore</option></select>
+        <label for="tkpriority">Priority</label><select id="tkpriority"><option value="low">Low</option><option value="normal" selected>Normal</option><option value="high">High</option><option value="critical">Critical: waits for my approval</option></select>
+        <label for="tkoffice" id="tkofficelbl" hidden>Office</label><select id="tkoffice" hidden></select>
+        <label for="tksize">Size</label><select id="tksize"><option value="">Let the PM pick</option><option value="small">Small: the PM alone</option><option value="normal">Normal: the PM builds, QA checks</option><option value="big">Big: waits for my go-ahead</option></select>
+        <label for="tkarea">Affected area</label><input id="tkarea" placeholder="Optional, like the login page or the billing API">
+      </div>
+      <label class="tklabel" for="tkdesc">Description</label>
+      <textarea id="tkdesc" rows="5" placeholder="What should happen, who it's for, and what happens now. For a bug, the steps to see it."></textarea>
+      <label class="tklabel" for="tkacceptance">Acceptance criteria, one per line</label>
+      <textarea id="tkacceptance" rows="4" placeholder="A member gets a reset email within a minute&#10;The old password stops working"></textarea>
+      <div class="row" style="margin-top:10px"><button id="tksubmit" class="primary" type="submit">Submit ticket</button><span id="tkmsg" class="msg"></span></div>
+    </form>
+  </div>
+</div>
 <div id="quickadd" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="qatitle">
   <div class="sheet">
     <div class="row"><h2 id="qatitle">Add a worker</h2><button id="qaclose" type="button" aria-label="Close">Close</button></div>
@@ -755,7 +798,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     fresh.forEach(function (f) {
       try {
         var note = new Notification(f.title, { body: f.body, tag: "aic-" + f.p.id + "-" + f.view + (f.office ? "-" + f.office : "") });
-        note.onclick = function () { window.focus(); if (current !== f.p.id) select(f.p.id); wantOffice = f.office || null; show(f.view); note.close(); };
+        note.onclick = function () { window.focus(); if (current !== f.p.id) select(f.p.id); wantOffice = f.office || null; show(f.view); if (f.view === "office") setChat(true); note.close(); };
       } catch (e) {}
     });
   }
@@ -822,7 +865,8 @@ export const APP_PAGE = String.raw`<!doctype html>
     pushShown = null; deployShown = null;
     renderPlans(null); renderReview(null, null);
     resumeRun = null; $("resume").hidden = true;
-    tkData = null; tkSeen = ""; tkOpen = null; tkChg = {}; tkDiffOpen = {}; $("tklist").innerHTML = "";
+    closeOfficeTicket(); tkData = null; tkSeen = ""; tkOpen = null; tkChg = {}; tkShip = {}; tkDiffOpen = {}; tkAll = false;
+    ["tklist", "tkboard"].forEach(function (b) { $(b).innerHTML = ""; }); $("tkbox").hidden = true; say("tkdone", "");
     say("chatmsg", "");
   }
   // What to put before a line about a project that isn't the one on screen any more.
@@ -1018,14 +1062,17 @@ export const APP_PAGE = String.raw`<!doctype html>
   document.addEventListener("keydown", function (e) {
     if (e.key !== "Escape") return;
     if (!$("quickadd").hidden) closeQuickAdd();
+    else if (!$("tknew").hidden) closeTicketForm();
+    else if (!$("tkbox").hidden) closeTicket();
     else if (document.body.classList.contains("officebig")) officeBig(false, true);
   });
 
   function show(v) {
     // The old agents tab now lives in Team, and the checks in Settings.
     v = ({ agents: "team", checks: "settings" })[v] || v;
-    if (v !== "office") officeBig(false, true);
+    if (v !== "office") { officeBig(false, true); closeOfficeTicket(); }
     view = v;
+    if (v !== "tickets") closeTicket();
     document.querySelectorAll("nav button[data-view]").forEach(function (b) { b.classList.toggle("on", b.getAttribute("data-view") === v); });
     renderProjects();
     if (!current) return;
@@ -1164,6 +1211,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       .catch(function (err) { say("chatmsg", err.message); });
   });
   $("dosetup").addEventListener("click", function () {
+    setChat(true);
     api("POST", "/api/projects/" + current + "/setup", {}).then(function (d) {
       say("chatmsg", "Set up. Next, pick who does the work just above.", true); settings = null; return loadProjects();
     }).catch(function (err) { say("chatmsg", err.message); });
@@ -1213,11 +1261,23 @@ export const APP_PAGE = String.raw`<!doctype html>
       paintVault();
     }).catch(function () {});
   }
+  // ---- the chat panel: hidden or shown, as you left it last time ----
+  var chatOpen = true;
+  function setChat(open) {
+    chatOpen = open;
+    document.body.classList.toggle("nochat", !open);
+    $("chattoggle").textContent = open ? "Hide chat" : "Show chat";
+    $("chatshow").setAttribute("aria-expanded", open ? "true" : "false");
+    syncNeeds();
+  }
+  $("chatshow").addEventListener("click", function () { setChat(!chatOpen); localStorage.setItem("aic.chat", chatOpen ? "shown" : "hidden"); });
+
   // ---- the bar above the composer: whatever waits on you, one card open at a time ----
   var NEEDS = ["review", "plans", "pushcard", "deploycard"], needOpen = null;
   function syncNeeds(opened) {
     var shown = NEEDS.map($).filter(function (c) { return !c.hidden; });
     $("needs").hidden = !shown.length;
+    $("chatcount").textContent = shown.length; $("chatcount").hidden = chatOpen || !shown.length;
     if (opened && !opened.hidden) needOpen = opened;
     if (!needOpen || needOpen.hidden) needOpen = shown[0] || null;
     NEEDS.map($).forEach(function (c) { c.classList.toggle("folded", !c.hidden && c !== needOpen); });
@@ -1228,6 +1288,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     list.forEach(function (m) { if (!m.target.hidden && m.oldValue !== null) opened = m.target; });
     syncNeeds(opened);
   });
+  setChat(localStorage.getItem("aic.chat") !== "hidden");
   NEEDS.forEach(function (id) { needsWatch.observe($(id), { attributes: true, attributeFilter: ["hidden"], attributeOldValue: true }); });
   $("needs").addEventListener("click", function (e) {
     var card = e.target.closest(".folded");
@@ -1269,9 +1330,9 @@ export const APP_PAGE = String.raw`<!doctype html>
   var shownReview = "", drafts = {}, cardOffice = "";
   // Files the safety check named for the changes on show: keeping them takes a second, plain yes.
   var reviewWarnings = [];
-  function keepAnyway() {
-    if (!reviewWarnings.length) return null;
-    var names = reviewWarnings.slice(0, 5).map(function (w) { return w.path; }).join(", ") + (reviewWarnings.length > 5 ? " and " + (reviewWarnings.length - 5) + " more" : "");
+  function keepAnyway(list) {
+    if (!list.length) return null;
+    var names = list.slice(0, 5).map(function (w) { return w.path; }).join(", ") + (list.length > 5 ? " and " + (list.length - 5) + " more" : "");
     return confirm("These files may hold a key or a password, or may not belong in git: " + names + ". Keep them anyway?");
   }
   // Changes that clash with your branch: one press merges your branch into theirs, and the member who built them sorts out the clash.
@@ -1419,7 +1480,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (b.id === "kpgo" && kp) {
       var st = kp;
       say("reviewmsg", "Keeping the changes, then pushing…", true);
-      var anywayPush = keepAnyway();
+      var anywayPush = keepAnyway(reviewWarnings);
       if (anywayPush === false) return;
       reviewPost(b, "/keeppush", { run: run, remote: st.remote.name, branch: st.branch, head: st.head, anyway: anywayPush === true }, "Couldn't keep and push the changes", function (r, about, here) {
         var kept = about + "Kept. The changes are merged into " + r.target + (r.messageBy ? ", with a commit message by " + r.messageBy : "") + ". ";
@@ -1432,7 +1493,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     }
     if (b.id === "keepchanges") {
       var target = b.getAttribute("data-target");
-      var anyway = keepAnyway();
+      var anyway = keepAnyway(reviewWarnings);
       if (anyway === false) return;
       if (anyway === null && !confirm("Merge these changes into " + (target || "your branch") + "?")) return;
       reviewPost(b, "/keep", { run: run, anyway: anyway === true }, "Couldn't keep the changes", function (r, about, here) {
@@ -1465,6 +1526,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   var pushShown = null;
   function openPush() {
     var box = $("pushcard"), id = current;
+    setChat(true);
     box.hidden = false;
     box.innerHTML = "<h3>Push to GitHub</h3><p class=\"help\">Checking what would be pushed…</p>";
     api("GET", "/api/projects/" + id + "/push").then(function (st) {
@@ -1512,6 +1574,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   var deployShown = null;
   function openDeploy() {
     var box = $("deploycard"), id = current;
+    setChat(true);
     box.hidden = false;
     box.innerHTML = "<h3>Deploy</h3><p class=\"help\">Checking what would run…</p>";
     api("GET", "/api/projects/" + id + "/deploy").then(function (d) {
@@ -1579,6 +1642,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     else openFinder("vault");
   }
   function setVault(path) {
+    if (view === "office") setChat(true);
     var go = settings ? Promise.resolve(settings) : api("GET", "/api/projects/" + current + "/settings");
     go.then(function (s) {
       settings = s;
@@ -1594,7 +1658,8 @@ export const APP_PAGE = String.raw`<!doctype html>
   $("vaultchoose").addEventListener("click", chooseVault);
 
   // ---- tickets ----
-  var tkOpen = null, tkSeen = "", tkData = null;
+  // tkOpen: the ticket open over the board. tkAll: every finished ticket shows. tkDrag: the card being dragged.
+  var tkOpen = null, tkSeen = "", tkData = null, tkAll = false, tkDrag = null;
   var TK_TONE = { "needs-info": "st-ask", "needs-approval": "st-ask", "needs-go-ahead": "st-ask", shipped: "st-ok", deployed: "st-ok", failed: "st-bad", closed: "st-off", "new": "", planning: "st-go", planned: "st-go", "in-progress": "st-go", "in-qa": "st-go", "pm-review": "st-go" };
   function loadTickets() {
     if (!current) return;
@@ -1605,11 +1670,13 @@ export const APP_PAGE = String.raw`<!doctype html>
       $("tkauto").innerHTML = d.autoShip
         ? "Autopilot shipping is on: once QA and the project manager sign a ticket off, it's kept, pushed and deployed on its own. <b>Critical</b> tickets still wait for you."
         : "Autopilot shipping is off, so every finished ticket waits for your approval before it's kept, pushed or deployed. You can turn it on in Settings, under Tests and deploy.";
-      var sig = JSON.stringify(d.tickets) + tkOpen;
+      // The board holds still under a card that's being dragged; the next look draws it.
+      if (tkDrag) return;
+      var sig = JSON.stringify([d.tickets, d.line]) + tkOpen;
       if (sig === tkSeen) return;
       tkSeen = sig;
       paintTickets();
-    }).catch(function (e) { if (id === current) $("tklist").innerHTML = '<div class="empty">' + esc(e.message) + "</div>"; });
+    }).catch(function (e) { if (id === current) $(tkOffice ? "shipbox" : "tkboard").innerHTML = '<div class="empty">' + esc(e.message) + "</div>"; });
   }
   function tkWaits(t) { return t.status === "needs-info" || t.status === "needs-go-ahead" || (t.status === "needs-approval" && !t.shipsItself); }
   function tokWord(n) { return n >= 1000000 ? (Math.round(n / 100000) / 10) + "m" : n >= 1000 ? Math.round(n / 1000) + "k" : String(n || 0); }
@@ -1646,89 +1713,208 @@ export const APP_PAGE = String.raw`<!doctype html>
         '<div class="diff">' + esc(c.diff + (c.truncated ? "\n… (cut short; the rest is on the branch)" : "")) + "</div></details>" : "") +
       "</div>";
   }
-  function tkKept(t) { return "Its changes are already kept on " + (t.kept.target || "your branch"); }
-  function paintTickets() {
-    var list = tkData ? tkData.tickets : [];
-    // Typing in an answer box survives a refresh.
-    var kept = {};
-    document.querySelectorAll("#tklist textarea[data-answer]").forEach(function (a) { kept[a.getAttribute("data-answer")] = a.value; });
-    var shipBox = $("tkship");
-    var shipFor = shipBox ? shipBox.getAttribute("data-for") : null, shipHtml = shipBox ? shipBox.outerHTML : null;
-    if (!list.length) { $("tklist").innerHTML = '<div class="empty">No tickets yet. Fill in a ticket and the project manager takes it from there: plan, build, QA, review, then ship.</div>'; return; }
-    var order = list.slice().sort(function (a, b) { return (tkWaits(b) ? 1 : 0) - (tkWaits(a) ? 1 : 0) || Number(b.id.slice(2)) - Number(a.id.slice(2)); });
-    $("tklist").innerHTML = order.map(function (t) {
-      var last = t.history[t.history.length - 1] || { note: "" };
-      var open = tkOpen === t.id || (tkOpen === null && tkWaits(t));
-      var h = '<div class="tk' + (tkWaits(t) ? " wait" : "") + '" data-tk="' + esc(t.id) + '">' +
-        '<div class="head" data-toggle="' + esc(t.id) + '"><span class="id">' + esc(t.id) + '</span><span class="ttl">' + esc(t.title) + "</span>" +
-        (t.office && officesOf().length > 1 ? '<span class="tag">' + esc((officesOf().filter(function (o) { return o.id === t.office; })[0] || { name: t.office }).name) + "</span>" : "") +
-        (t.priority !== "normal" ? '<span class="pr ' + esc(t.priority) + '">' + esc(t.priority === "critical" ? "Critical" : t.priority === "high" ? "High" : "Low") + "</span>" : "") +
-        '<span class="st ' + (t.shipsItself ? "st-go" : TK_TONE[t.status] || "") + '">' + esc(t.shipsItself ? "Waiting to ship" : tkData.labels[t.status] || t.status) + "</span></div>" +
-        '<div class="tknote">' + esc(last.note) + "</div>" + tkPmLine(t);
-      if (open) {
-        h += '<div class="body">';
-        if (t.status === "needs-info") {
-          h += '<div class="tkbox"><b>The project manager asks:</b><ul>' + t.questions.map(function (q) { return "<li>" + esc(q) + "</li>"; }).join("") + "</ul>" +
-            '<textarea data-answer="' + esc(t.id) + '" placeholder="Your answer">' + esc(kept[t.id] || "") + "</textarea>" +
-            '<div class="row" style="margin-top:8px"><button class="primary" data-act="answer" data-id="' + esc(t.id) + '">Send answer</button><span class="msg" data-msg="' + esc(t.id) + '"></span></div></div>';
-        }
-        if (t.status === "needs-go-ahead") {
-          var plan = t.pm && t.pm.ask && t.pm.ask.kind === "plan";
-          h += '<div class="tkbox"><b>The project manager asks:</b> ' + esc(t.pm && t.pm.ask ? t.pm.ask.text : last.note) +
-            '<textarea data-answer="' + esc(t.id) + '" placeholder="A note for the PM (optional)">' + esc(kept[t.id] || "") + "</textarea>" +
-            '<div class="row" style="margin-top:8px">' +
-            (plan ? '<select data-size="' + esc(t.id) + '"><option value="">Keep it big</option><option value="normal">Make it normal</option><option value="small">Make it small</option></select>' : "") +
-            '<button class="primary" data-act="go" data-id="' + esc(t.id) + '">Go ahead</button><span class="msg" data-msg="' + esc(t.id) + '"></span></div></div>';
-        }
-        if (t.pm && t.pm.workers && Object.keys(t.pm.workers).length) {
-          h += "<h4>Tokens by member</h4><ul>" + Object.keys(t.pm.workers).map(function (n) { return "<li>" + esc(n) + ": " + esc(tokWord(t.pm.workers[n])) + "</li>"; }).join("") + "</ul>";
-        }
-        if (t.status === "needs-approval" && t.kept) {
-          h += '<div class="tkbox ship"><b>' + esc(tkKept(t)) + ".</b> Finishing the ticket pushes and deploys nothing." +
-            '<div class="row" style="margin-top:8px"><button class="primary" data-act="approve" data-id="' + esc(t.id) + '">Finish the ticket</button><span class="msg" data-msg="' + esc(t.id) + '"></span></div></div>';
-        } else if (t.status === "needs-approval") {
-          h += tkChangesHtml(t) + (shipFor === t.id && shipHtml ? shipHtml :
-            '<div class="tkbox ship"><b>QA and the project manager signed this off.</b> ' + (t.shipsItself ? "It ships on its own once the work on your checkout is done." : "Nothing has left the run yet.") +
-            '<div class="row" style="margin-top:8px"><button class="primary" data-act="preview" data-id="' + esc(t.id) + '">Approve and ship</button><button data-act="close" data-id="' + esc(t.id) + '">Throw it away</button><span class="msg" data-msg="' + esc(t.id) + '"></span></div></div>');
-        }
-        h += "<h4>" + esc(t.type.charAt(0).toUpperCase() + t.type.slice(1)) + (t.area ? " · " + esc(t.area) : "") + '</h4><div class="desc">' + esc(t.description) + "</div>" +
-          "<h4>Acceptance criteria</h4><ol>" + t.acceptance.map(function (a) { return "<li>" + esc(a) + "</li>"; }).join("") + "</ol>" +
-          (t.answers.length ? "<h4>Your answers</h4><ol>" + t.answers.map(function (a) { return "<li>" + esc(a) + "</li>"; }).join("") + "</ol>" : "") +
-          '<h4>History</h4><ul class="hist">' + t.history.slice().reverse().map(function (e) {
-            return "<li><time>" + esc(timeOf(e.at)) + "</time><span>" + esc(tkData.labels[e.status] || e.status) + "</span><span>" + esc(e.note) + "</span></li>";
-          }).join("") + "</ul>" +
-          '<div class="row" style="margin-top:10px">' +
-          (t.status === "failed" ? '<button data-act="retry" data-id="' + esc(t.id) + '">Try again</button>' : "") +
-          (t.status !== "closed" && t.status !== "shipped" && t.status !== "deployed" && t.status !== "needs-approval" ? '<button data-act="close" data-id="' + esc(t.id) + '">Close ticket</button>' : "") +
-          (t.run ? '<button data-act="run" data-id="' + esc(t.id) + '">See the work in the office</button>' : "") +
-          // The boxes above have a line of their own for what went wrong.
-          (t.status !== "needs-info" && t.status !== "needs-approval" && t.status !== "needs-go-ahead" ? '<span class="msg" data-msg="' + esc(t.id) + '"></span>' : "") +
-          "</div></div>";
-      }
-      return h + "</div>";
-    }).join("");
+  // What approving does: where it pushes and what it deploys. Read when the ticket opens, and again after an
+  // approval that was turned down. It never changes by itself under your press; the server turns down a press
+  // on something that has moved on since.
+  var tkShip = {}, TK_SHIPPING = "Keeping, pushing and deploying...";
+  function tkLook(t, note) {
+    var pid = tkData.project, got = tkShip[t.id] = { run: t.run, st: null, dp: null, err: null, deploy: true, note: note || "" };
+    Promise.all([api("GET", "/api/projects/" + pid + "/push"), api("GET", "/api/projects/" + pid + "/deploy")])
+      .then(function (r) { got.st = r[0]; got.dp = r[1]; }, function (x) { got.err = x.message; })
+      .then(function () { if (tkShip[t.id] === got && tkData && tkData.project === pid) paintTickets(); });
+    return got;
   }
-  function tkSay(id, text, good) { var el = document.querySelector('#tklist [data-msg="' + id + '"]'); if (el) { el.textContent = text || ""; el.className = "msg " + (good ? "good" : text ? "bad" : ""); } }
-  function tkPreview(pid, id) {
-    tkSay(id, "Looking at what would go out...", true);
-    Promise.all([api("GET", "/api/projects/" + pid + "/push"), api("GET", "/api/projects/" + pid + "/deploy")]).then(function (r) {
-      if (pid !== current) return;
-      var st = r[0], dp = r[1];
-      var canPush = st.remote && st.head && (!st.blocked || st.ahead === 0);
-      if (st.remote && !canPush) return tkSay(id, st.blocked + " Fix that, then approve again.");
-      var lines = "<b>Approving does this, in order:</b><ol>" +
+  // The approval box, the same in the office and on the Tickets page.
+  function tkApproveHtml(t) {
+    var id = esc(t.id), msg = function (text, good) { return '<span class="msg ' + (good ? "good" : "bad") + '" data-msg="' + id + '">' + esc(text || "") + "</span>"; };
+    if (t.kept) return '<div class="tkbox ship"><b>' + esc(tkKept(t)) + ".</b> Finishing the ticket pushes and deploys nothing." +
+      '<div class="row" style="margin-top:8px"><button class="primary" data-act="approve" data-id="' + id + '">Finish the ticket</button>' + msg() + "</div></div>";
+    var e = tkShip[t.id]; if (!e || e.run !== t.run) e = tkLook(t);
+    var chg = tkChangesHtml(t), c = tkChg[t.id], st = e.st, dp = e.dp, read = !t.run || !!(c && (c.c || c.err));
+    var stuck = e.stuck = e.err || (st && st.remote && !(st.head && (!st.blocked || st.ahead === 0)) ? st.blocked + " Fix that, then look again." : "");
+    var away = '<button data-act="close" data-id="' + id + '">Throw it away</button>';
+    return chg + '<div class="tkbox ship"><b>QA and the project manager signed this off.</b> ' + (t.shipsItself ? "It ships on its own once the work on your checkout is done." : "Nothing has left the run yet.") +
+      (stuck ? '<div class="row" style="margin-top:8px"><button data-act="look" data-id="' + id + '">Look again</button>' + away + msg(stuck) + "</div>" :
+      !st ? '<p class="tknote">Looking at what would go out...</p>' :
+        '<p class="does"><b>Approving does this, in order:</b></p><ol>' +
         "<li>Keeps the changes on <b>" + esc(st.branch || "your branch") + "</b>.</li>" +
         (st.remote ? "<li>Pushes to <b>" + esc(st.remote.name + "/" + (st.branch || "")) + "</b> (" + esc(st.remote.url) + "), never forced" +
           (st.ahead ? ", with the " + st.ahead + " commit" + (st.ahead === 1 ? "" : "s") + " already waiting" : "") + ".</li>" : "<li>There's no remote, so nothing is pushed.</li>") +
-        (dp.command ? '<li><label><input type="checkbox" id="tkdeploy" checked> Then deploys with</label><pre>' + esc(dp.command) + "</pre></li>" : "<li>No deploy command is set, so nothing is deployed.</li>") +
-        "</ol>";
-      var box = '<div class="tkbox ship" id="tkship" data-for="' + esc(id) + '" data-remote="' + esc(st.remote ? st.remote.name : "") + '" data-branch="' + esc(st.branch || "") +
-        '" data-head="' + esc(st.head || "") + '" data-command="' + esc(dp.command || "") + '">' + lines +
-        '<div class="row"><button class="primary" data-act="approve" data-id="' + esc(id) + '">Approve and ship</button><button data-act="cancelship" data-id="' + esc(id) + '">Cancel</button><span class="msg" data-msg="' + esc(id) + '"></span></div></div>';
-      var old = document.querySelector('#tklist [data-tk="' + id + '"] .ship');
-      if (old) old.outerHTML = box;
-    }).catch(function (e) { if (pid === current) tkSay(id, e.message); });
+        (dp.command ? '<li><label><input type="checkbox" data-tkdeploy="' + id + '"' + (e.deploy ? " checked" : "") + "> Then deploys with</label><pre>" + esc(dp.command) + "</pre></li>" : "<li>No deploy command is set, so nothing is deployed.</li>") +
+        '</ol><div class="row"><button class="primary" data-act="approve" data-id="' + id + '"' + (read && !e.busy ? "" : " disabled") + ">Approve and ship</button>" + away + (e.busy ? msg(TK_SHIPPING, true) : msg(e.note)) + "</div>") + "</div>";
   }
+  function tkKept(t) { return "Its changes are already kept on " + (t.kept.target || "your branch"); }
+  function paintTickets() {
+    var list = tkData ? tkData.tickets : [];
+    if (tkOffice) return paintOfficeTicket(list);
+    paintBoard(list);
+    var t = list.filter(function (x) { return x.id === tkOpen; })[0];
+    // Typing in an answer box survives a refresh.
+    var kept = {};
+    document.querySelectorAll("#tklist textarea[data-answer]").forEach(function (a) { kept[a.getAttribute("data-answer")] = a.value; });
+    $("tkbox").hidden = !t;
+    if (!t) { $("tklist").innerHTML = ""; return; }
+    var last = t.history[t.history.length - 1] || { note: "" };
+    var h = '<div class="tk' + (tkWaits(t) ? " wait" : "") + '" data-tk="' + esc(t.id) + '">' +
+      '<div class="head"><span class="id">' + esc(t.id) + '</span><span class="ttl">' + esc(t.title) + "</span>" + tkTags(t) + tkState(t) +
+      '<button id="tkclose" type="button" data-act="shut">Close</button></div>' +
+      '<div class="tknote">' + esc(last.note) + "</div>" + tkPmLine(t);
+    h += '<div class="body">';
+    if (t.status === "needs-info") {
+      h += '<div class="tkbox"><b>The project manager asks:</b><ul>' + t.questions.map(function (q) { return "<li>" + esc(q) + "</li>"; }).join("") + "</ul>" +
+        '<textarea data-answer="' + esc(t.id) + '" placeholder="Your answer">' + esc(kept[t.id] || "") + "</textarea>" +
+        '<div class="row" style="margin-top:8px"><button class="primary" data-act="answer" data-id="' + esc(t.id) + '">Send answer</button><span class="msg" data-msg="' + esc(t.id) + '"></span></div></div>';
+    }
+    if (t.status === "needs-go-ahead") {
+      var plan = t.pm && t.pm.ask && t.pm.ask.kind === "plan";
+      h += '<div class="tkbox"><b>The project manager asks:</b> ' + esc(t.pm && t.pm.ask ? t.pm.ask.text : last.note) +
+        '<textarea data-answer="' + esc(t.id) + '" placeholder="A note for the PM (optional)">' + esc(kept[t.id] || "") + "</textarea>" +
+        '<div class="row" style="margin-top:8px">' +
+        (plan ? '<select data-size="' + esc(t.id) + '"><option value="">Keep it big</option><option value="normal">Make it normal</option><option value="small">Make it small</option></select>' : "") +
+        '<button class="primary" data-act="go" data-id="' + esc(t.id) + '">Go ahead</button><span class="msg" data-msg="' + esc(t.id) + '"></span></div></div>';
+    }
+    if (t.pm && t.pm.workers && Object.keys(t.pm.workers).length) {
+      h += "<h4>Tokens by member</h4><ul>" + Object.keys(t.pm.workers).map(function (n) { return "<li>" + esc(n) + ": " + esc(tokWord(t.pm.workers[n])) + "</li>"; }).join("") + "</ul>";
+    }
+    if (t.status === "needs-approval") h += tkApproveHtml(t);
+    h += "<h4>" + esc(t.type.charAt(0).toUpperCase() + t.type.slice(1)) + (t.area ? " · " + esc(t.area) : "") + '</h4><div class="desc">' + esc(t.description) + "</div>" +
+      "<h4>Acceptance criteria</h4><ol>" + t.acceptance.map(function (a) { return "<li>" + esc(a) + "</li>"; }).join("") + "</ol>" +
+      (t.answers.length ? "<h4>Your answers</h4><ol>" + t.answers.map(function (a) { return "<li>" + esc(a) + "</li>"; }).join("") + "</ol>" : "") +
+      '<h4>History</h4><ul class="hist">' + t.history.slice().reverse().map(function (e) {
+        return "<li><time>" + esc(timeOf(e.at)) + "</time><span>" + esc(tkData.labels[e.status] || e.status) + "</span><span>" + esc(e.note) + "</span></li>";
+      }).join("") + "</ul>" +
+      '<div class="row" style="margin-top:10px">' +
+      (t.status === "failed" ? '<button data-act="retry" data-id="' + esc(t.id) + '">Try again</button>' : "") +
+      (t.status !== "closed" && t.status !== "shipped" && t.status !== "deployed" && t.status !== "needs-approval" ? '<button data-act="close" data-id="' + esc(t.id) + '">Close ticket</button>' : "") +
+      (t.run ? '<button data-act="run" data-id="' + esc(t.id) + '">See the work in the office</button>' : "") +
+      // The boxes above have a line of their own for what went wrong.
+      (t.status !== "needs-info" && t.status !== "needs-approval" && t.status !== "needs-go-ahead" ? '<span class="msg" data-msg="' + esc(t.id) + '"></span>' : "") +
+      "</div></div>";
+    $("tklist").innerHTML = h + "</div>";
+  }
+  function tkTags(t) {
+    return (t.office && officesOf().length > 1 ? '<span class="tag">' + esc((officesOf().filter(function (o) { return o.id === t.office; })[0] || { name: t.office }).name) + "</span>" : "") +
+      (t.priority !== "normal" ? '<span class="pr ' + esc(t.priority) + '">' + esc(t.priority === "critical" ? "Critical" : t.priority === "high" ? "High" : "Low") + "</span>" : "");
+  }
+  function tkState(t) { return '<span class="st ' + (t.shipsItself ? "st-go" : TK_TONE[t.status] || "") + '">' + esc(t.shipsItself ? "Waiting to ship" : tkData.labels[t.status] || t.status) + "</span>"; }
+  // ---- the board: the server says which column each ticket is in, and the order of the ones to do ----
+  var TK_COLS = [["todo", "To do"], ["building", "Building"], ["qa", "QA"], ["you", "Needs you"], ["done", "Done"]], TK_DONE = 10;
+  function tkById(id) { return ((tkData && tkData.tickets) || []).filter(function (t) { return t.id === id; })[0]; }
+  function tkWhy(t) {
+    if (t.status === "needs-info" && t.questions.length) return t.questions[0];
+    if (t.pm && t.pm.ask && t.status === "needs-go-ahead") return t.pm.ask.text;
+    return (t.history[t.history.length - 1] || { note: "" }).note;
+  }
+  function tkCard(t, i, line) {
+    var id = esc(t.id), up = line && line[i - 1], down = line && line[i + 1], crit = t.priority === "critical";
+    // A critical ticket stays on top, so nothing moves past one.
+    var move = function (by, to, word, arrow) {
+      return '<button type="button" data-move="' + by + '" data-id="' + id + '" aria-label="Move ' + esc(t.title) + " " + word + '" title="Move ' + word + '"' + (to && (to.priority === "critical") === crit ? "" : " disabled") + ">" + arrow + "</button>";
+    };
+    return '<li class="tc' + (t.column === "you" ? " wait" : "") + '" data-card="' + id + '"' + (line ? ' draggable="true"' : "") + ">" +
+      '<button class="open" type="button" data-open="' + id + '">' + esc(t.title) + "</button>" +
+      '<div class="by"><span class="id">' + id + "</span>" + tkTags(t) + (line ? '<span class="mv">' + move("-1", up, "up", "&uarr;") + move("1", down, "down", "&darr;") + "</span>" : tkState(t)) + "</div>" +
+      (t.column === "you" ? '<p class="why">' + esc(tkWhy(t)) + "</p>" : "") + "</li>";
+  }
+  function paintBoard(list) {
+    if (!list.length) { $("tkboard").innerHTML = '<div class="empty">No tickets yet. Press + Ticket, and the project manager takes it from there: plan, build, QA, review, then ship.</div>'; return; }
+    var at = document.activeElement, on = at && at.getAttribute && $("tkboard").contains(at) ? [at.getAttribute("data-open"), at.getAttribute("data-move"), at.getAttribute("data-id")] : null;
+    var newest = list.slice().sort(function (a, b) { return String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")); });
+    $("tkboard").innerHTML = TK_COLS.map(function (c) {
+      var all = c[0] === "todo" ? tkData.line.map(tkById).filter(Boolean) : newest.filter(function (t) { return t.column === c[0]; });
+      var some = c[0] === "done" && !tkAll ? all.filter(function (t) { return t.status !== "closed"; }).slice(0, TK_DONE) : all, more = all.length - some.length;
+      return '<section class="tkcol" data-col="' + c[0] + '" aria-label="' + c[1] + '"><h3>' + c[1] + "<span>" + all.length + "</span></h3>" +
+        (c[0] === "todo" && all.length > 1 ? '<p class="hint">The top one runs next. Drag to change the order.</p>' : "") +
+        "<ul>" + some.map(function (t, i) { return tkCard(t, i, c[0] === "todo" ? all : null); }).join("") + "</ul>" +
+        (more ? '<button type="button" data-all="1">Show ' + more + " older or closed</button>" : c[0] === "done" && tkAll ? '<button type="button" data-all="">Show fewer</button>' : "") + "</section>";
+    }).join("");
+    if (!on) return;
+    var find = function (q) { return document.querySelector("#tkboard " + q); };
+    var back = on[0] ? find('[data-open="' + on[0] + '"]') : on[1] ? find('[data-move="' + on[1] + '"][data-id="' + on[2] + '"]:enabled') || find('[data-open="' + on[2] + '"]') : null;
+    if (back) back.focus();
+  }
+  // Put a ticket to do before another one, or last.
+  function tkPlace(id, before) {
+    var pid = tkData.project, ids = tkData.line.filter(function (x) { return x !== id; }), i = ids.indexOf(before);
+    ids.splice(i < 0 ? ids.length : i, 0, id);
+    if (ids.join() === tkData.line.join()) return;
+    say("tkdone", "");
+    api("POST", "/api/projects/" + pid + "/tickets/order", { ids: ids }).then(loadTickets, function (e) { if (pid === current) say("tkdone", e.message); });
+  }
+  function tkShow(id) { tkOpen = id; tkSeen = ""; paintTickets(); if (!$("tkbox").hidden && $("tkclose")) $("tkclose").focus(); }
+  function closeTicket() {
+    var id = tkOpen; tkOpen = null; tkSeen = "";
+    if ($("tkbox").hidden) return;
+    delete tkShip[id]; $("tkbox").hidden = true; $("tklist").innerHTML = "";
+    var card = document.querySelector('#tkboard [data-open="' + id + '"]'); if (card) card.focus();
+  }
+  $("tkbox").addEventListener("click", function (e) { if (e.target === $("tkbox")) closeTicket(); });
+  $("tkboard").addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-move], button[data-all]");
+    if (b && b.hasAttribute("data-all")) { tkAll = !!b.getAttribute("data-all"); paintBoard(tkData.tickets); b = document.querySelector("#tkboard [data-all]"); if (b) b.focus(); return; }
+    if (b) {
+      var id = b.getAttribute("data-id"), i = tkData.line.indexOf(id);
+      return tkPlace(id, tkData.line[b.getAttribute("data-move") === "1" ? i + 2 : i - 1]);
+    }
+    b = e.target.closest("button[data-open], [data-card]");
+    if (b) tkShow(b.getAttribute("data-open") || b.getAttribute("data-card"));
+  });
+  // Dragging, within To do only. The line shows where the card lands.
+  function tkSpot(e) {
+    var col = tkDrag && e.target.closest ? e.target.closest('[data-col="todo"]') : null;
+    document.querySelectorAll("#tkboard .spot").forEach(function (x) { x.classList.remove("spot"); });
+    if (!col) return null;
+    var next = Array.prototype.filter.call(col.querySelectorAll("[data-card]"), function (c) { var r = c.getBoundingClientRect(); return e.clientY < r.top + r.height / 2; })[0];
+    (next || col.querySelector("ul")).classList.add("spot");
+    return { before: next ? next.getAttribute("data-card") : null };
+  }
+  $("tkboard").addEventListener("dragstart", function (e) {
+    var c = e.target.closest('[data-card][draggable="true"]'); if (!c) return;
+    tkDrag = c.getAttribute("data-card"); c.classList.add("lift");
+    e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", tkDrag);
+  });
+  $("tkboard").addEventListener("dragover", function (e) { if (tkSpot(e)) e.preventDefault(); });
+  $("tkboard").addEventListener("dragleave", function (e) { if (e.target === $("tkboard")) tkSpot({ target: {} }); });
+  $("tkboard").addEventListener("drop", function (e) {
+    var id = tkDrag, to = tkSpot(e); if (!to) return;
+    e.preventDefault(); tkDrag = null;
+    if (to.before !== id) tkPlace(id, to.before);
+  });
+  $("tkboard").addEventListener("dragend", function () {
+    tkDrag = null;
+    document.querySelectorAll("#tkboard .spot, #tkboard .lift").forEach(function (x) { x.classList.remove("spot", "lift"); });
+  });
+  function closeTicketForm() { $("tknew").hidden = true; $("tkadd").focus(); }
+  $("tkadd").addEventListener("click", function () { say("tkmsg", ""); say("tkdone", ""); $("tknew").hidden = false; $("tktitle").focus(); });
+  $("tknewclose").addEventListener("click", closeTicketForm);
+  // ---- approving in the office: one ticket's box over the office, with the Tickets page's list put away meanwhile ----
+  var tkOffice = null;
+  function openOfficeTicket(id) {
+    tkOffice = id; delete tkShip[id]; delete tkChg[id];
+    tkSeen = "";
+    $("shipbox").innerHTML = '<div class="tknote">Reading the ticket…</div>'; $("shipbox").hidden = false;
+    return loadTickets();
+  }
+  function closeOfficeTicket() {
+    if (!tkOffice) return;
+    tkOffice = null; tkSeen = ""; $("shipbox").hidden = true; $("shipbox").innerHTML = "";
+  }
+  function paintOfficeTicket(list) {
+    var t = list.filter(function (x) { return x.id === tkOffice; })[0];
+    if (!t) return closeOfficeTicket();
+    var last = t.history[t.history.length - 1] || { note: "" };
+    $("shipbox").innerHTML = '<div class="head"><span class="id">' + esc(t.id) + '</span><span class="ttl">' + esc(t.title) + "</span>" +
+      '<button data-act="done" data-id="' + esc(t.id) + '" aria-label="Close this box">&times;</button></div>' +
+      '<div class="body">' + (t.status === "needs-approval" ? tkApproveHtml(t) : '<p class="desc">' + esc(last.note) + '</p><div class="row"><button data-act="done" data-id="' + esc(t.id) + '">Close</button></div>') + "</div>";
+  }
+  // The office's own notice asks for this; the press that approves is always in the box.
+  window.addEventListener("message", function (e) {
+    if (e.origin !== location.origin || e.source !== $("office").contentWindow || !e.data || e.data.type !== "ai-connectors:ticket" || !/^T-[0-9]+$/.test(e.data.id)) return;
+    if (e.data.ask === "approval" || e.data.ask === "finish") return openOfficeTicket(e.data.id);
+    officeBig(false, true); tkOpen = e.data.id; tkSeen = ""; show("tickets");
+  });
+  function tkRoot() { return tkOffice ? "#shipbox" : "#tklist"; }
+  function tkSay(id, text, good) { var el = document.querySelector(tkRoot() + ' [data-msg="' + id + '"]'); if (el) { el.textContent = text || ""; el.className = "msg " + (good ? "good" : text ? "bad" : ""); } }
   // While PM mode is ticked, say what it can't do with this team, before any ticket runs.
   function showPmNote() {
     var notes = (settings && settings.pmProblems) || [], on = $("pmon").checked && notes.length > 0;
@@ -1736,20 +1922,26 @@ export const APP_PAGE = String.raw`<!doctype html>
     $("pmnote").innerHTML = on ? notes.map(function (n) { return esc(n); }).join("<br>") : "";
   }
   $("pmon").addEventListener("change", showPmNote);
-  $("tklist").addEventListener("toggle", function (e) {
-    var d = e.target;
-    if (d && d.getAttribute && d.hasAttribute("data-tkdiff")) tkDiffOpen[d.getAttribute("data-tkdiff")] = d.open;
-  }, true);
-  $("tklist").addEventListener("click", function (e) {
-    var tg = e.target.closest("[data-toggle]");
-    if (tg && !e.target.closest("button")) { var tid = tg.getAttribute("data-toggle"); tkOpen = tkOpen === tid ? "" : tid; tkSeen = ""; paintTickets(); return; }
+  ["tklist", "shipbox"].forEach(function (box) {
+    $(box).addEventListener("toggle", function (e) {
+      var d = e.target;
+      if (d && d.getAttribute && d.hasAttribute("data-tkdiff")) tkDiffOpen[d.getAttribute("data-tkdiff")] = d.open;
+    }, true);
+    $(box).addEventListener("change", function (e) {
+      var k = e.target.getAttribute("data-tkdeploy");
+      if (k && tkShip[k]) tkShip[k].deploy = e.target.checked;
+    });
+    $(box).addEventListener("click", tkPress);
+  });
+  function tkPress(e) {
     var b = e.target.closest("button[data-act]"); if (!b) return;
     // The project these tickets were drawn for.
     var pid = tkData ? tkData.project : current, name = (proj() || {}).name;
     var id = b.getAttribute("data-id"), act = b.getAttribute("data-act");
-    tkOpen = id;
-    if (act === "preview") return tkPreview(pid, id);
-    if (act === "cancelship") { var sb = $("tkship"); if (sb) sb.removeAttribute("id"); tkSeen = ""; paintTickets(); return; }
+    if (act === "done") return closeOfficeTicket();
+    if (act === "shut") return closeTicket();
+    if (!tkOffice) tkOpen = id;
+    if (act === "look") { delete tkShip[id]; tkSeen = ""; return paintTickets(); }
     if (act === "run") { show("office"); return; }
     var body = {}, tk = ((tkData && tkData.tickets) || []).filter(function (t) { return t.id === id; })[0], kept = !!(tk && tk.kept);
     if (act === "answer") {
@@ -1763,27 +1955,37 @@ export const APP_PAGE = String.raw`<!doctype html>
       if (size && size.value) body.size = size.value;
     }
     if (act === "approve" && !kept) {
-      var box = $("tkship");
-      if (box.getAttribute("data-remote")) { body.remote = box.getAttribute("data-remote"); body.branch = box.getAttribute("data-branch"); body.head = box.getAttribute("data-head"); }
-      if (box.getAttribute("data-command") && $("tkdeploy") && $("tkdeploy").checked) body.deploy = box.getAttribute("data-command");
+      // The second half of a double click may land on a box that was just drawn again with something new in it.
+      if (e.detail > 1) return;
+      // Exactly what the box shows goes with the press.
+      var ship = tkShip[id], chg = tkChg[id];
+      if (!tk || !ship || !ship.st || ship.stuck || ship.busy) return;
+      if (ship.st.remote) { body.remote = ship.st.remote.name; body.branch = ship.st.branch || ""; body.head = ship.st.head || ""; }
+      if (ship.dp.command && ship.deploy) body.deploy = ship.dp.command;
+      var held = keepAnyway(chg && chg.run === tk.run && chg.c ? chg.c.warnings || [] : []);
+      if (held === false) return;
+      if (held) body.anyway = true;
+      ship.busy = true;
     }
     if (act === "close" && !confirm("Close " + id + "? " + (kept ? tkKept(tk) + " and stay there." :
       tk && tk.run && (tk.shipsItself || tkData.checkoutBusy) ? "Your checkout is in use, so its changes may stay on their branch." : "Any changes it made are thrown away."))) return;
     b.disabled = true;
-    tkSay(id, act !== "approve" ? "" : kept ? "Finishing the ticket..." : "Keeping, pushing and deploying...", true);
+    tkSay(id, act !== "approve" ? "" : kept ? "Finishing the ticket..." : TK_SHIPPING, true);
     api("POST", "/api/projects/" + pid + "/tickets/" + id + "/" + act, body).then(function () {
       if (pid !== current) return loadProjects();
       tkSeen = "";
       return Promise.all([loadTickets(), loadProjects()]).then(function () {
         if (pid !== current) return;
-        var sb = $("tkship"); if (sb && act === "approve" && !kept) sb.removeAttribute("id");
+        // Still waiting after the press: a file held it back, so what it holds is read again.
+        delete tkShip[id]; delete tkChg[id];
         tkSeen = ""; paintTickets();
       });
     }).catch(function (err) {
       if (pid !== current) return say("chatmsg", name + ", " + id + ": " + err.message);
+      if (act === "approve" && !kept) { tkLook(tk, err.message); tkSeen = ""; paintTickets(); return; }
       b.disabled = false; tkSay(id, err.message);
     });
-  });
+  }
   $("tkform").addEventListener("submit", function (e) {
     e.preventDefault();
     askToNotify();
@@ -1794,8 +1996,9 @@ export const APP_PAGE = String.raw`<!doctype html>
     api("POST", "/api/projects/" + current + "/tickets", body).then(function (t) {
       ["tktitle", "tkarea", "tkdesc", "tkacceptance"].forEach(function (k) { $(k).value = ""; });
       $("tkpriority").value = "normal"; $("tksize").value = "";
-      say("tkmsg", t.id + " is in. " + (t.status === "new" ? "It starts once the work before it is done." : "The project manager is on it."), true);
-      tkOpen = t.id; tkSeen = "";
+      closeTicketForm();
+      say("tkdone", t.id + " is in. " + (t.status === "new" ? "It starts once the work before it is done." : "The project manager is on it."), true);
+      tkSeen = "";
       return Promise.all([loadTickets(), loadProjects()]);
     }).catch(function (err) { say("tkmsg", err.message); }).then(function () { $("tksubmit").disabled = false; });
   });
@@ -1803,7 +2006,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   // Look every 4 seconds on any page, so the title and the sidebar say when something waits on you.
   setInterval(function () {
     if (!projects.length || firstrun) return;
-    loadProjects().then(function () { if (current && view === "office") refreshRuns(); if (current && view === "tickets") loadTickets(); }).catch(function () {});
+    loadProjects().then(function () { if (current && view === "office") refreshRuns(); if (current && (view === "tickets" || tkOffice)) loadTickets(); }).catch(function () {});
   }, 4000);
 
   // ---- model picker: family, version and effort, or any model name under Other ----
@@ -1996,7 +2199,27 @@ export const APP_PAGE = String.raw`<!doctype html>
     var sv = r.saving || { on: false, runTokens: null };
     $("savingOn").checked = !!sv.on; $("runTokens").value = sv.runTokens ? String(sv.runTokens) : "";
     $("vault").value = r.brain.vault || ""; $("folder").value = r.brain.folder; $("budget").value = r.brain.memoryBudget; $("agentFiles").checked = r.brain.agentFiles;
+    showPlan(boxesPlan());
   }
+  // ---- Pro, Max or My own: which one the boxes under Advanced come to ----
+  function boxesPlan() {
+    var plans = settings.plans || {};
+    return Object.keys(plans).filter(function (k) {
+      var p = plans[k];
+      return $("savingOn").checked === p.saving && readTokens($("pmsmall").value) === p.small && readTokens($("pmnormal").value) === p.normal &&
+        ($("pmmodel").value.trim() || "sonnet") === p.pmModel && ($("pmworkermodel").value.trim() || "sonnet") === p.workerModel;
+    })[0] || "own";
+  }
+  function showPlan(plan) { ["pro", "max", "own"].forEach(function (k) { $("plan-" + k).setAttribute("aria-pressed", String(k === plan)); }); }
+  ["savingOn", "pmsmall", "pmnormal", "pmmodel", "pmworkermodel"].forEach(function (b) { $(b).addEventListener("change", function () { if (settings) showPlan(boxesPlan()); }); });
+  $("planpick").addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-plan]"); if (!b || !settings) return;
+    var k = b.getAttribute("data-plan"), p = settings.plans[k];
+    if (!p) { say("planmsg", ""); showPlan("own"); $("settings-advanced").open = true; return; }
+    var r = clone(settings.recipe);
+    r.saving.on = p.saving; r.pm.limits = { small: p.small, normal: p.normal }; r.pm.pmModel = p.pmModel; r.pm.workerModel = p.workerModel;
+    save(r, "planmsg");
+  });
   // Both, only Claude, only Codex, and only each provider the project's added agents run on.
   function renderOnlyPick(r) {
     var opts = [["both", "Claude and Codex together"], ["claude", "Only Claude (no Codex needed)"], ["codex", "Only Codex (no Claude Code needed)"]];
@@ -2198,6 +2421,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (!settings) return;
     // Every saved change to the team ends up here, so the office seats it right away.
     if (!fresh) { try { $("office").contentWindow.postMessage({ type: "ai-connectors:team" }, location.origin); } catch (e) {} }
+    if (!fresh) teamChanged();
     var t = fresh || settings.recipe.team;
     draft = t ? clone(t) : { members: [], leadPlanner: null, mergePlans: "auto", maxAtOnce: 4, backups: {} };
     if (!fresh || fresh !== presetShown) { $("presetinfo").hidden = true; presetShown = null; }
@@ -2333,10 +2557,19 @@ export const APP_PAGE = String.raw`<!doctype html>
         skills: (r.skills || []).filter(function (k) { return k.ticked; }).map(function (k) { return k.name; }), about: r.about, git: !!r.git };
     }).filter(Boolean);
   }
+  var readyFor = null;
   function teamReady(text) {
+    setChat(true);
     say("chatmsg", text + " Say what to build in the chat, like: Add a contact page.", true);
+    readyFor = { line: $("chatmsg").textContent, team: JSON.stringify(settings.recipe.team) };
     firstTask = current; $("message").placeholder = "Try: Add a contact page";
     show("office"); try { $("message").focus(); } catch (err) {}
+  }
+  // The line names the team it was for, so it goes when the team changes.
+  function teamChanged() {
+    if (!readyFor || readyFor.team === JSON.stringify(settings.recipe.team)) return;
+    if ($("chatmsg").textContent === readyFor.line) say("chatmsg", "");
+    readyFor = null;
   }
   $("gTeam").addEventListener("click", function () {
     if (!settings || !guide.ai) return;
@@ -2765,7 +2998,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   });
   $("remember").addEventListener("submit", function (e) {
     e.preventDefault();
-    api("POST", "/api/projects/" + current + "/memory", { text: $("line").value, kind: $("kind").value }).then(function (d) {
+    api("POST", "/api/projects/" + current + "/memory", { text: $("line").value, kind: $("linekind").value }).then(function (d) {
       $("line").value = ""; say("remembermsg", d.lines.join(" "), true); return loadMemory();
     }).catch(function (err) { say("remembermsg", err.message); });
   });

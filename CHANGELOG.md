@@ -26,6 +26,13 @@ The whole office from the app, on any AI you bring.
 - A PM-mode ticket shows its own steps in the office (size, build, tests, QA, with who did each), and members it didn't call read "Not needed for this ticket" instead of Done.
 - + Office opens its form in a box of its own over the office, instead of halfway down the design panel, and the design panel no longer scrolls sideways.
 - Add this folder takes a path pasted in the folder box, without pressing Enter first.
+- The office is the main view. The chat is a panel on the left that you can hide, and its button says how many plans or changes wait for you while it's hidden. The step and your plan share stay in one line above the office, and status, desks, usage and history open in a Details drawer.
+- A ticket that waits for your approval opens in a box over the office, with its files, the test result, and where approving pushes and what it deploys. One press approves it, and the Tickets page uses the same box. A file that may hold a password or a key stops the approval until you say to keep it anyway.
+- Whoever is working shows one line under their name: what they do now and the tokens the work used so far, like "Building the login page, 120k". It goes away when they stop.
+- Settings opens with one choice, Pro, Max or My own, which sets token saving, PM mode's models and its ticket limits together. New projects start on Pro, so token saving is on and `ai-connectors run` takes a small task as a quick ask; projects from before keep their settings.
+- A line saved as a **Project rule** on the Memory page is a rule again; it was saved as a lesson.
+- The Tickets page is a board: To do, Building, QA, Needs you and Done. Drag the tickets to do into the order you want them run; critical ones stay on top. + Ticket opens the form, and pressing a card opens the ticket.
+- Each name tag in the office sits by its own worker, also in the small office beside the chat, with a thin line to the worker when the tag had to move. The brain's sign sits below the brain, the break room's sign says its name once, the run list is hidden until there is a run, and the "Your team is ready" line goes away when the team changes.
 
 ### PM mode
 - Tickets can run in PM mode: one PM sizes each ticket (small, normal or big) and calls the devs, QA, designer and DevOps as Claude Code subagents only when it needs them, each with its own model and only its job's tools. The app counts the ticket's tokens live and holds the rules: token limits per size, QA on normal and big tickets (and on logins, payments, deleting data and database changes), at most two devs at once, one more try after a failure, and a go-ahead from you on big tickets. Every rule is a setting.

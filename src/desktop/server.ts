@@ -243,6 +243,7 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
           case "POST tickets":
             return send(200, await engine.createTicket(id, await readJson(req)));
           case "POST tickets/*": {
+            if (extra === "order") return send(200, await engine.orderTickets(id, (await readJson(req)).ids));
             const t = /^(T-\d+)\/(answer|approve|close|retry|go)$/.exec(extra ?? "");
             if (!t) return send(404, { error: "not found" });
             const body = await readJson(req);

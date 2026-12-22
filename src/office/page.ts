@@ -50,6 +50,9 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   .lbl.agent .say { color: var(--muted); white-space: normal; font-size: 11px; margin-top: 2px; }
   .lbl.agent.helper { min-width: 90px; max-width: 150px; font-size: 11px; padding: 3px 7px; }
   .lbl.agent.helper .say { font-size: 10px; }
+  .lbl.agent .live { display: flex; max-width: 200px; margin-top: 2px; font-size: 11px; color: #ffd98a; }
+  .lbl.agent .live span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lbl.agent .live b { flex: none; font-weight: 600; }
   .lbl.agent .md { color: var(--muted); font-size: 10px; letter-spacing: .02em; overflow: hidden; text-overflow: ellipsis; }
   .lbl.agent .sk { font-size: 10px; color: #9fd3c7; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .lbl.agent .ab { font-size: 10px; color: var(--muted); font-style: italic; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -79,11 +82,12 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   .inapp .notice .where { display: none; }
   .notice b { color: #ffd27a; display: block; }
   .notice .where { color: #e9c98c; font-size: 12px; margin-top: 2px; }
-  .notice button { margin-left: auto; flex: none; }
+  .notice button { flex: none; } .notice > div { flex: 1; }
+  .btn.go { background: var(--accent); border-color: var(--accent); color: #1a0e05; }
   .notice code { color: #fff1cf; }
   .btn { font: inherit; font-weight: 600; min-height: 34px; padding: 0 12px; border-radius: 9px; border: 1px solid #2a3a46; background: #111a21; color: var(--ink); cursor: pointer; }
   .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .btn[aria-pressed="true"] { background: #23384a; border-color: #4f7ea3; }
+  .btn[aria-pressed="true"], .btn[aria-expanded="true"] { background: #23384a; border-color: #4f7ea3; }
   .desk { position: absolute; left: 12px; bottom: 44px; width: 330px; max-width: calc(100% - 24px); max-height: calc(100% - 120px); overflow: auto; z-index: 4;
     background: rgba(13, 22, 28, .97); border: 1px solid var(--line); border-left: 4px solid var(--claude); border-radius: 12px; padding: 12px 14px; }
   .desk.codex { border-left-color: var(--codex); }
@@ -171,6 +175,31 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   body.big header, body.big .side { display: none; }
   body.big main { grid-template-columns: 1fr; padding: 8px; }
   body.big .stage { height: calc(100vh - 16px); }
+  /* In the app the office fills its frame: one line on top, and the cards on the right in a Details drawer. */
+  .inapp, .inapp body { height: 100%; }
+  .inapp body { display: flex; flex-direction: column; overflow: hidden; }
+  .inapp header { padding: 8px 12px; flex-wrap: nowrap; }
+  .inapp header h1, .inapp header .task { display: none; }
+  .inapp header select { max-width: 160px; min-width: 0; }
+  /* The ticket says where it stands, so the run's own state steps aside for it. */
+  .inapp #status:has(~ #ticket:not([hidden])) { display: none; }
+  .inapp .nowline { flex: 1; min-width: 0; display: flex; gap: 10px; align-items: baseline; white-space: nowrap; overflow: hidden; color: var(--muted); font-size: 12.5px; }
+  .inapp #phaseTitle { color: var(--ink); font-weight: 600; font-size: 14px; }
+  .inapp #plan-box { overflow: hidden; text-overflow: ellipsis; }
+  .inapp #plan-box b { color: var(--ink); }
+  .inapp #app { flex: 1; min-height: 0; }
+  .inapp main { height: 100%; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 0; padding: 0; position: relative; }
+  .inapp .stage { height: 100%; min-height: 0; border: 0; border-radius: 0; }
+  .inapp .controls { flex-wrap: wrap; justify-content: flex-end; max-width: calc(100% - 20px); }
+  .inapp .controls button, .inapp .controls summary { white-space: nowrap; }
+  .inapp .side { display: none; }
+  .inapp body.details:not(.big) main { grid-template-columns: minmax(0, 1fr) 280px; }
+  .inapp body.details:not(.big) .side { display: flex; gap: 12px; overflow: auto; padding: 12px; border-left: 1px solid var(--line); background: var(--bg); }
+  /* Too narrow to share: the drawer lies over the office. */
+  @media (max-width: 560px) {
+    .inapp body.details:not(.big) main { grid-template-columns: minmax(0, 1fr); }
+    .inapp body.details:not(.big) .side { position: absolute; top: 0; right: 0; bottom: 0; width: min(280px, 100%); z-index: 6; }
+  }
   /* Designing the office */
   .stage canvas.designing { cursor: default; }
   .stage canvas.placing { cursor: crosshair; }
@@ -244,7 +273,9 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   <span class="task" id="task">Waiting for a run…</span>
   <span class="pill" id="status" hidden></span>
   <span class="tkpill" id="ticket" hidden></span>
+  <div class="nowline" id="nowline" hidden></div>
   <select id="runs" aria-label="Run"></select>
+  <button type="button" class="btn" id="details" aria-expanded="false" aria-controls="side" hidden>Details</button>
 </header>
 <div id="app" class="empty">No runs yet. Start one with <code>ai-connectors run "your task"</code>.</div>
 <template id="layout">
@@ -269,6 +300,7 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
       <div class="notice" id="ask" role="status" hidden>
         <div><b id="askText"></b><div class="where" id="askWhere"></div></div>
         <button type="button" class="btn" id="askShow">Show the desk</button>
+        <button type="button" class="btn go" id="askTicket" hidden></button>
       </div>
       <aside class="desk" id="desk" aria-label="Desk details" hidden></aside>
       <aside class="design" id="design" aria-label="Design the office" hidden>
@@ -332,7 +364,7 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
       </div>
       <div class="hint" id="hint">Drag to turn, Shift-drag to move, scroll to zoom. Click a desk for details.</div>
     </section>
-    <section class="side">
+    <section class="side" id="side">
       <div class="card">
         <h2>Where it stands</h2>
         <div id="phaseTitle"></div>
@@ -527,6 +559,17 @@ ${OFFICE_SCENE}
     if (role === "fix") return kind === "plan" ? "revising the plan" : "fixing review findings";
     return kind === "plan" ? "writing the plan" : kind === "answer" ? "answering" : "building";
   }
+  // The one line on a working person's tag: what they do now, and the tokens the run used so far. The number
+  // moves when an AI reports it, which some do only at the end of a step. A replay doesn't know it for each step.
+  function liveOf(s, e, events) {
+    var kind = kindOf(s, e.phase), task = clip(String(s.task).split("\n")[0].replace(/^T-\d+ · /, ""), 60);
+    var verb = e.role === "review" ? "Checking" : e.role === "fix" ? "Fixing" : kind === "plan" ? "Planning" : kind === "answer" ? "Answering" : "Building";
+    // A PM's session is saved when it ends; its count so far is in the events.
+    var told = s.pm ? events.filter(function (x) { return x.type === "pm.tokens"; }).pop() : null;
+    var n = rp.on ? 0 : s.pm ? Math.max(s.pm.tokens || 0, told ? told.tokens : 0) : Object.keys(s.cost || {}).reduce(function (sum, a) { return sum + (s.cost[a].tokens || 0); }, 0);
+    return { text: e.merge ? "Merging the plans" : e.part ? verb + " " + e.part : verb + ": " + task,
+      tokens: !n ? "" : n >= 1000000 ? Math.round(n / 100000) / 10 + "m" : n >= 1000 ? Math.round(n / 1000) + "k" : String(n) };
+  }
   function stepDone(role, phase) {
     if (role === "review") return "reviewed the " + phase;
     if (role === "fix") return "made fixes to the " + phase;
@@ -541,6 +584,14 @@ ${OFFICE_SCENE}
     app.innerHTML = "";
     app.appendChild($("layout").content.cloneNode(true));
     mounted = true;
+    if (inApp) {
+      // The step and the plan share stay in sight above the office, also with the drawer closed.
+      $("nowline").appendChild($("phaseTitle")); $("nowline").appendChild($("plan-box"));
+      $("nowline").hidden = $("details").hidden = false;
+      $("details").addEventListener("click", function () {
+        $("details").setAttribute("aria-expanded", document.body.classList.toggle("details") ? "true" : "false");
+      });
+    }
     scene = window.OfficeScene.mount($("stage"), {
       onPick: function (id) { openDesk(id === deskId ? null : id); },
       design: design, onDesign: saveDesign, onSelect: showPicked
@@ -732,6 +783,9 @@ ${OFFICE_SCENE}
     $("compact").addEventListener("click", function () { scene.setCompact(!scene.isCompact()); syncCompact(); });
     // Room for the desk panel on the left, on a stage wide enough to show both.
     function panelRoom() { var st = $("stage"); return st && st.clientWidth > 760 ? 170 : 0; }
+    $("askTicket").addEventListener("click", function () {
+      if (askTicket) { try { window.parent.postMessage({ type: "ai-connectors:ticket", id: askTicket.id, ask: askTicket.ask }, location.origin); } catch (e) {} }
+    });
     $("askShow").addEventListener("click", function () { if (askId) { scene.focus(askId, panelRoom()); openDesk(askId); } });
     $("desk").addEventListener("click", function (e) {
       var b = e.target.closest("button[data-act]"); if (!b) return;
@@ -1125,7 +1179,7 @@ ${OFFICE_SCENE}
       people.forEach(function (m) {
         var e = open[m.name.toLowerCase()], task = clip(String(s.task).split("\n")[0], 60);
         out[m.name.toLowerCase()] = e && s.status === "running"
-          ? { state: "working", doing: "Busy " + roleWord(e.role, phase ? phase.kind : "build"), say: "Busy " + roleWord(e.role, phase ? phase.kind : "build") + ": " + task }
+          ? { state: "working", doing: "Busy " + roleWord(e.role, phase ? phase.kind : "build"), say: "Busy " + roleWord(e.role, phase ? phase.kind : "build") + ": " + task, live: liveOf(s, e, d.events) }
           : { state: "waiting", doing: "Waiting for the baton", say: "On " + task };
       });
     });
@@ -1135,7 +1189,7 @@ ${OFFICE_SCENE}
   function memberDesk(m, s, usage, b) {
     var u = usage.filter(function (v) { return v.agent === m.cli; })[0], tool = u && u.tool ? u.tool : toolOf(m.cli, { agents: companyAgents });
     var lim = window.OfficeScene.limitOf(m.cli, s.exhausted, usage), doing = lim ? "Out of usage for now" : b ? b.doing : "Waiting for a task";
-    return { name: m.name, state: lim ? "out" : b ? b.state : "waiting", doing: doing, say: b && !lim ? b.say : doing,
+    return { name: m.name, state: lim ? "out" : b ? b.state : "waiting", doing: doing, say: b && !lim ? b.say : doing, live: b && !lim ? b.live || null : null,
       model: prettyModel(m.cli, m.model), role: m.roles.map(function (r) { return ROLE_WORD[r] || r; }).join(", "), title: m.title || null,
       skills: m.skills || [], about: m.about || null, git: !!m.git, percent: u && u.percent != null ? u.percent : null, level: u ? u.level : "unknown",
       tool: tool, billing: u && u.billing ? u.billing : m.cli === "claude" || m.cli === "codex" ? "plan" : "api", usd: u ? u.usd || 0 : 0,
@@ -1258,7 +1312,7 @@ ${OFFICE_SCENE}
       var model = w > 1 ? ((cfg.helperModels || [])[w - 2] || cfg.model) : cfg.model;
       var role = null, title = null, own = w === 1 ? cfg : null;
       if (s.recipe.team) { model = teamDesks[id] ? teamDesks[id].model : null; role = rolesOf(teamDesks[id], s.recipe.team); own = teamDesks[id] || null; title = own && own.title ? own.title : null; }
-      return { name: label(a, w), state: state, doing: doing, say: say, model: prettyModel(a, model), role: role, title: title,
+      return { name: label(a, w), state: state, doing: doing, say: say, live: state === "working" ? liveOf(s, o, events) : null, model: prettyModel(a, model), role: role, title: title,
         skills: own && own.skills ? own.skills : [], about: own && own.about ? own.about : null, git: !!(own && own.git), percent: u && u.percent != null ? u.percent : null, level: u ? u.level : "unknown",
         tool: u && u.tool ? u.tool : toolOf(a, s.recipe), billing: u && u.billing ? u.billing : (a === "claude" || a === "codex" ? "plan" : "api"), usd: u ? u.usd || 0 : 0,
         limit: lim ? { until: lim.until, label: lim.label, tool: (u && u.tool) || toolOf(a, s.recipe) } : null };
@@ -1313,7 +1367,7 @@ ${OFFICE_SCENE}
     $("feed").innerHTML = events.slice().reverse().map(feedItem).filter(Boolean).join("");
     syncCompact();
     view = { data: data, agents: agents, open: open, holder: holder };
-    renderAsk(data.waiting);
+    renderAsk(data.waiting, data.ticket);
     renderDesks();
     renderDesk();
     // A new agent shows up in the room list while you design, unless you are typing in it.
@@ -1384,8 +1438,13 @@ ${OFFICE_SCENE}
   var WHERE_CLI = { plan: "Answer it in the ai-connectors app, or run ai-connectors resume (add --change to ask for changes).",
     pick: "Pick one in the ai-connectors app, or run ai-connectors resume --pick with its number.",
     keep: "Keep or throw them away in the ai-connectors app.", push: "Push from the ai-connectors app, or run ai-connectors push. Nothing is pushed until you say so." };
-  function renderAsk(w) {
+  // In the app, a ticket that waits on you is answered from here: the app opens it.
+  var askTicket = null, ASK_BUTTON = { approval: "Review and approve", finish: "Finish it", info: "Answer" };
+  function renderAsk(w, ticket) {
     var box = $("ask");
+    askTicket = inApp && w && w.kind === "ticket" && ticket ? { id: ticket.id, ask: w.ticket } : null;
+    $("askTicket").hidden = !askTicket;
+    if (askTicket) $("askTicket").textContent = ASK_BUTTON[askTicket.ask];
     box.hidden = !w;
     document.title = (w ? "(1) " : "") + baseTitle;
     if (!w) return;
@@ -1643,7 +1702,7 @@ ${OFFICE_SCENE}
   function refreshList() {
     return fetch("api/runs").then(function (r) { return r.json(); }).then(function (runs) {
       runsList = runs;
-      var sel = $("runs");
+      var sel = $("runs"); sel.hidden = !runs.length;
       var current = selected || (runs[0] && runs[0].id);
       sel.innerHTML = runs.map(function (r) {
         return '<option value="' + esc(r.id) + '"' + (r.id === current ? " selected" : "") + ">" + esc(String(r.task).split("\n")[0]) + " (" + esc(r.status) + ")</option>";

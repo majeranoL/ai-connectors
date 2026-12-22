@@ -113,7 +113,7 @@ Whatever waits on you (a plan to approve, plans to pick from, changes to keep, a
 When something waits on you, the project in the list on the left says so ("Needs you: approve the plan"), the window's title counts how many projects are waiting, and if you're in another window the app shows a desktop notice and flashes its taskbar button. Pushes you haven't made yet don't count as waiting.
 
 Turn the approval step off in Settings. On the command line, `approvePlan: true` in the recipe does the same: `ai-connectors resume <run>` approves, and `--change "..."` sends the plan back.
-- **Office:** chat with Claude and Codex as one assistant, with the 3D office beside the chat so you can watch who is working. Pick who does it (or which team member) and what kind of work it is, or leave both on auto. Each step shows under your message while it works, and Stop pauses it. Older conversations are in the picker, and Resume picks up a message that stopped. With more than one office, a menu beside "who handles it" picks the office a message goes to, and only that office's people are offered. While offices work at the same time, each step that may change files is told what the other offices are working on and which files they've changed so far, so they stay out of each other's way.
+- **Office:** chat with Claude and Codex as one assistant, in a panel you can hide, beside the 3D office where you can watch who is working. **Details** opens the desks, usage and history. Pick who does it (or which team member) and what kind of work it is, or leave both on auto. Each step shows under your message while it works, and Stop pauses it. Older conversations are in the picker, and Resume picks up a message that stopped. With more than one office, a menu beside "who handles it" picks the office a message goes to, and only that office's people are offered. While offices work at the same time, each step that may change files is told what the other offices are working on and which files they've changed so far, so they stay out of each other's way.
 - **Agents and models:** each side's model, its extra agents (0 to 2) and their models, whether the CLI may use its own subagents, what it does in your own words, and the skills it uses (see Skills below). With a team on, these are set per member on the Team page instead.
 - **Memory:** read and edit the notes both agents share, add a rule or a lesson in one line, search the memory, decisions, runs and conversations, see notes that may disagree, and see who changed what, with an Undo button on each change.
 - **Settings:** your keys for DeepSeek, Kimi, MiMo and other providers (kept on this computer, never in the project, and encrypted with the system's own key store in the app; see [Bring your own AI](#bring-your-own-ai-deepseek-kimi-mimo-and-more)), the steps of a full run, when to warn and hand over on usage, the test command and the Obsidian vault.
@@ -492,15 +492,27 @@ After every build and every fix, ai-connectors runs your tests itself on the run
 
 ## Tickets: the project manager runs the work
 
-Instead of typing a task into the chat, open **Tickets** and fill in a ticket: a title, a type (feature, bug, change or chore), a description, acceptance criteria (one per line), the affected area and a priority. A ticket without a real description or at least one acceptance criterion is turned back with what's missing, so the project manager always gets a proper write-up.
+Instead of typing a task into the chat, open **Tickets**, press **+ Ticket** and fill in a ticket: a title, a type (feature, bug, change or chore), a description, acceptance criteria (one per line), the affected area and a priority. A ticket without a real description or at least one acceptance criterion is turned back with what's missing, so the project manager always gets a proper write-up.
 
 Each ticket then walks the same path, and its status shows on the ticket, in the sidebar and in a notice when you're away:
 
-1. **New:** it waits its turn. Tickets run one at a time, critical first, then high, normal and low, oldest first.
+1. **New:** it waits its turn. Tickets run one at a time, critical first, then high, normal and low, oldest first, until you put them in your own order on the board (below).
 2. **Planning:** the planner, acting as project manager, plans it. If the ticket leaves out something the plan needs, the PM lists its questions and the ticket goes to **Needs info**. Your answer goes to the PM, who plans again. After three rounds of questions it plans with what it has.
 3. **Planned, In progress, In QA, PM review:** the team builds it on its own branch, QA runs your tests, and the reviewers sign off for the PM by checking every acceptance criterion. An unmet criterion goes back to the builders as a blocking finding. This adds no extra AI steps, so a ticket costs about what the same task costs in the chat.
-4. **Needs your approval:** with autopilot shipping off (the default), every signed-off ticket stops here. Approve and ship shows what happens first: it keeps the changes, pushes them (never forced) and runs your deploy command if you leave it ticked. Throw it away discards the changes.
+4. **Needs your approval:** with autopilot shipping off (the default), every signed-off ticket stops here. The ticket shows its files, the test result and what approving does: it keeps the changes, pushes them (never forced) to the remote it names, and runs your deploy command if you leave it ticked. One press of Approve and ship does it, on the Tickets page or from **Review and approve** in the office. If a file may hold a password or a key, nothing is kept until you say to keep it anyway. Throw it away discards the changes.
 5. **Shipped or Deployed:** kept and pushed, and deployed if a deploy command is set. **Failed** says why, with Try again.
+
+The Tickets page is a board, and every ticket is in one of its five columns:
+
+| Column | What's in it |
+|---|---|
+| **To do** | New tickets. The top one runs next; with several offices, each office takes its own top one. |
+| **Building** | Planning, Planned and In progress. |
+| **QA** | In QA, PM review, and signed-off tickets that are about to ship on their own. |
+| **Needs you** | Questions, approvals and failed tickets, each with its reason. |
+| **Done** | The last 10 shipped. A button shows the older and closed ones. |
+
+Drag a card within **To do**, or use its arrows, to change what runs next. Critical tickets always stay on top, and a ticket that comes in later joins at the end of your order. The other columns change on their own as the work goes on. Press a card to open the ticket.
 
 **Autopilot shipping** is a switch in Settings, under Tests and deploy (`tickets: { autoShip: true }` in the recipe). With it on, a ticket that isn't critical is kept, pushed and deployed on its own once QA and the PM sign it off. **Critical tickets always wait for you.** While a ticket waits for your approval, the next one waits too, so nothing is built on a branch that's about to change. Tickets are kept in `.ai-connectors/local/tickets/`, which is never committed.
 
@@ -512,7 +524,7 @@ PM mode is a different way to work tickets, meant to use far fewer tokens. On a 
 |---|---|---|---|
 | Who works | the PM alone | the PM builds, 1 QA checks | the PM, up to 2 devs at once, 1 QA |
 | Waits for your go-ahead | no | no | yes, with the plan and the PM's estimate |
-| Token limit | 500k | 4 million | the estimate you approve |
+| Token limit | 500k (300k on Pro) | 4 million (2 million on Pro) | the estimate you approve |
 
 The app watches the PM's session live and holds the rules, so the PM can't skip them:
 
@@ -532,7 +544,7 @@ Every rule is a setting you can change, in Settings or under `pm:` in `ai-connec
 ```yaml
 pm:
   on: true
-  limits: { small: 500000, normal: 4000000 }
+  limits: { small: 500000, normal: 4000000 }  # a new project starts on the Pro plan: 300000 and 2000000
   alwaysQa: [logins, payments, deleting data, database changes]
   pmBuildsNormal: true    # the PM builds normal tickets itself; false has one dev build them
   maxDevs: 2              # devs at once on a big ticket, each on different files
@@ -550,7 +562,19 @@ PM mode needs a team with a PM (the plan role), at least one dev (code) and a QA
 
 ## Saving tokens
 
-More agents use more tokens, but only the members that work on a step spend any. On a small plan like Claude Pro, turn token saving on with `ai-connectors saving on`, the Save tokens box in the app's settings, or the low-usage team preset.
+More agents use more tokens, but only the members that work on a step spend any. On a small plan like Claude Pro, pick **Pro** in Settings, or turn token saving on with `ai-connectors saving on` or the low-usage team preset.
+
+**Your plan**, at the top of Settings, sets these together with one press:
+
+| | Pro | Max |
+|---|---|---|
+| Token saving | on | off |
+| The PM's model in PM mode | Sonnet | Opus |
+| Everyone else's model in PM mode | Sonnet | Sonnet |
+| Token limit, small ticket | 300k | 500k |
+| Token limit, normal ticket | 2 million | 4 million |
+
+The same settings are under Advanced, one by one. Any other mix of them reads **My own**. A new project starts on Pro (`init --classic` keeps the older defaults), and a project from before keeps its settings. The choice doesn't turn PM mode on or off, and a model set on the Team page wins.
 
 With token saving on, every run:
 

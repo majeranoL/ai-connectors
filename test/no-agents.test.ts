@@ -164,7 +164,7 @@ describe("the command line", () => {
     expect(teamGaps(r)).toEqual([expect.stringContaining("Nobody in the team plans yet, so the plan step can't run. Add a project manager")]);
     expect(teamNotes(r)[0]).toContain("Nobody in the team plans yet");
     expect(() => readyToRun(r)).toThrow(/Add a project manager/);
-    await expect(runCommand(dir, "Add a thing", { adapters: { claude: new FakeAgent("claude"), codex: new FakeAgent("codex") } }, () => {})).rejects.toThrow(/Nobody in the team plans yet/);
+    await expect(runCommand(dir, "Add a thing", { adapters: { claude: new FakeAgent("claude"), codex: new FakeAgent("codex") }, full: true }, () => {})).rejects.toThrow(/Nobody in the team plans yet/);
   });
 
   it("runs a task once you've added a planner, a builder and a reviewer", async () => {
@@ -176,7 +176,7 @@ describe("the command line", () => {
     const claude = new FakeAgent("claude").then(ok(work({ plan: "Plan" })), ok(review()), ok(review()));
     const codex = new FakeAgent("codex").then(ok(work({ summary: "Built it" })));
     const out: string[] = [];
-    const state = await runCommand(dir, "Add a thing", { adapters: { claude, codex } }, (l) => out.push(l));
+    const state = await runCommand(dir, "Add a thing", { adapters: { claude, codex }, full: true }, (l) => out.push(l));
     expect(state.status).toBe("done");
     expect(out.join("\n")).toContain("Sage");
   });

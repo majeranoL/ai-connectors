@@ -19,6 +19,7 @@ import { findSkills } from "../core/skills.js";
 import { applyProviderOffice, officeProviders, presetFor, providerOffice, SHORT_ID, softwareTeam, softwareTeamLean } from "../core/presets.js";
 import { agentsUsed, soloNote } from "../core/solo.js";
 import { setOnly } from "../core/useonly.js";
+import { PLANS } from "../core/plans.js";
 import { formatTokens, quickByDefault } from "../core/saving.js";
 import { describeDisagreement } from "../core/memory.js";
 import { FolderError, folderPlaces, listFolder, searchFolders, type FolderEntry, type FolderListing, type FolderPlace } from "../core/folders.js";
@@ -42,7 +43,7 @@ import { DeployError, deployInfo, deploySummary, runDeploy, type DeployInfo, typ
 import { gitHelperFor, isAncestor, pushBranch, PushError, pushStatus, recentSubjects, writeCommitMessage, type PushStatus } from "../core/gitops.js";
 import { waitingOn, type Waiting } from "../office/server.js";
 import { pmProblem, pmProblems, SIZES, type PmState, type Size } from "../core/pm.js";
-import { checkTicket, FINISHED, type TicketPm, MAX_INFO_ROUNDS, nextUp, shipsItself, STATUS_LABEL, TicketError, ticketLabel, TicketStore, ticketTask, WAITS_ON_YOU, type Ticket, type TicketStatus } from "../core/tickets.js";
+import { checkTicket, type Column, columnOf, FINISHED, type TicketPm, inLine, MAX_INFO_ROUNDS, nextUp, shipsItself, STATUS_LABEL, TicketError, ticketLabel, TicketStore, ticketTask, WAITS_ON_YOU, type Ticket, type TicketStatus } from "../core/tickets.js";
 
 /** A plain commit subject from a task, for when no agent writes the message. */
 function commitSubject(task: string): string {
@@ -122,6 +123,8 @@ export interface TicketGlance {
 
 /** A ticket as the Tickets page shows it. */
 export type ShownTicket = Ticket & {
+  /** The board column it is in. */
+  column: Column;
   /** It only waits for the checkout, and ships without you. */
   shipsItself: boolean;
   /** Where its changes were kept already, if they were: approving then only finishes the ticket. Not set while it ships. */
@@ -924,6 +927,8 @@ export class AppEngine {
       // What PM mode can't do with this team; the Settings card shows it while PM mode is ticked.
       pmProblems: recipe.team ? pmProblems(recipe) : [],
       fromAgents: teamFromAgents(recipe),
+      // What each plan choice sets.
+      plans: PLANS,
       // Skills on this computer that the agents and members can be given.
       skills,
       // Ready-made teams, with the skills found here ticked. Nothing is saved until you press Save.
@@ -1899,8 +1904,8 @@ export class AppEngine {
     };
   }
 
-  /** Your tickets, newest first, and whether finished tickets ship on their own. */
-  async tickets(id: string): Promise<{ tickets: ShownTicket[]; autoShip: boolean; labels: typeof STATUS_LABEL; checkoutBusy: boolean }> {
+  /** Your tickets, newest first, the ones to do in the order they run (`line`), and whether finished tickets ship on their own. */
+  async tickets(id: string): Promise<{ tickets: ShownTicket[]; line: string[]; autoShip: boolean; labels: typeof STATUS_LABEL; checkoutBusy: boolean }> {
     const p = await this.project(id);
     const recipe = await loadRecipe(p.path).catch(() => defaultRecipe());
     const runs = new RunStore(p.path);
@@ -1909,10 +1914,19 @@ export class AppEngine {
     const tickets = await Promise.all(
       all.map(async (t): Promise<ShownTicket> => {
         const changes = t.run && !FINISHED.includes(t.status) && this.taken.get(this.takeKey(p.id, t.id)) !== "ship" ? (await runs.load(t.run).catch(() => null))?.changes : null;
-        return { ...t, shipsItself: shipsItself(t, soon), kept: changes?.kept ? { target: changes.target, commit: changes.commit } : null };
+        return { ...t, column: columnOf(t, soon), shipsItself: shipsItself(t, soon), kept: changes?.kept ? { target: changes.target, commit: changes.commit } : null };
       }),
     );
-    return { tickets, autoShip: !!recipe.tickets?.autoShip, labels: STATUS_LABEL, checkoutBusy: this.mainBusy(id) };
+    return { tickets, line: inLine(all).map((t) => t.id), autoShip: !!recipe.tickets?.autoShip, labels: STATUS_LABEL, checkoutBusy: this.mainBusy(id) };
+  }
+
+  /** Put the tickets still to do in your order. Critical ones stay on top whatever it says. */
+  async orderTickets(id: string, ids: unknown): Promise<{ line: string[] }> {
+    const p = await this.project(id);
+    if (!Array.isArray(ids) || ids.length > 5000 || !ids.every((t) => typeof t === "string" && /^T-\d+$/.test(t))) throw new AppError("That isn't an order for the tickets to do.");
+    const store = new TicketStore(p.path);
+    await store.order(ids as string[]);
+    return { line: inLine(await store.list()).map((t) => t.id) };
   }
 
   private async ticketOf(p: Project, ticket: string): Promise<{ store: TicketStore; t: Ticket }> {
@@ -2014,6 +2028,7 @@ export class AppEngine {
   /**
    * Approve a ticket that QA and the PM signed off: keep its changes, push them if you were shown a
    * remote (never forced), then run the deploy command you were shown, if any. Nothing else runs.
+   * A file that looks like a key or a password holds it, unless you said to keep it anyway.
    */
   async approveTicket(id: string, ticket: string, confirmed: unknown): Promise<Ticket> {
     const p = await this.project(id);
@@ -2024,7 +2039,7 @@ export class AppEngine {
   private async approveTaken(p: Project, ticket: string, confirmed: unknown): Promise<void> {
     const { store, t } = await this.ticketOf(p, ticket);
     if (t.status !== "needs-approval" || !t.run) throw new AppError("That ticket isn't waiting for your approval.", 409);
-    const c = (confirmed ?? {}) as { remote?: unknown; branch?: unknown; head?: unknown; deploy?: unknown };
+    const c = (confirmed ?? {}) as { remote?: unknown; branch?: unknown; head?: unknown; deploy?: unknown; anyway?: unknown };
     const push = typeof c.remote === "string" && typeof c.branch === "string" && typeof c.head === "string" ? { remote: c.remote, branch: c.branch, head: c.head } : null;
     const deploy = typeof c.deploy === "string" && c.deploy.trim() ? c.deploy.trim() : null;
     // A ticket that was already kept is only finished, so there's nothing to look at first.
@@ -2037,7 +2052,7 @@ export class AppEngine {
       // Looked at again now that the checkout is held.
       const now = await store.get(t.id);
       if (now?.status !== "needs-approval" || !now.run) throw new AppError("That ticket isn't waiting for your approval.", 409);
-      await this.shipHeld(p, store, now, push, deploy, "You approved it.", true);
+      await this.shipHeld(p, store, now, push, deploy, "You approved it.", c.anyway === true);
     });
   }
 

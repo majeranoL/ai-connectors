@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { PLANS, usePlan } from "../src/core/plans.js";
+import { defaultRecipe, Recipe, starterRecipe } from "../src/core/recipe.js";
 import { APP_PAGE } from "../src/desktop/ui.js";
 
 const MARKUP = APP_PAGE.slice(0, APP_PAGE.indexOf("<script>"));
@@ -18,12 +20,16 @@ async function page(server: {
   chat?: Json;
   push?: Json | ((path: string) => Json);
   deploy?: Json | ((path: string) => Json);
+  changes?: Json;
+  settings?: Json;
   /** The answer to a press that changes something; a promise holds the request open. */
   post?: (path: string) => Promise<{ status: number; body: Json }>;
   /** Holds a read open. */
   hold?: (path: string) => Promise<void> | undefined;
   /** Whether the person says yes when the page asks. */
   yes?: boolean;
+  /** What the page kept from last time. */
+  kept?: Record<string, string>;
 }) {
   const els = new Map<string, El>();
   const sent: Array<{ method: string; path: string; body: Json | undefined }> = [];
@@ -83,22 +89,19 @@ async function page(server: {
     if (!el) throw new Error(`There is no #${id} in the page.`);
     return el;
   };
-  const store: Record<string, string> = { "aic.firstrun": "done", "aic.project": server.projects[0]!.id };
-  /** The two things the tickets page looks up by selector: a ticket's message line and its ship box. */
+  const store: Record<string, string> = { "aic.firstrun": "done", "aic.project": server.projects[0]!.id, ...server.kept };
+  /** What the tickets page looks up by selector: a ticket's message line, in the list or in the office's box. */
   const query = (sel: string): Json | null => {
-    const list = byId("tklist")!;
-    const msg = /^#tklist \[data-msg="(.+)"\]$/.exec(sel), ship = /^#tklist \[data-tk="(.+)"\] \.ship$/.exec(sel);
-    if (msg && list.innerHTML.includes(`data-msg="${msg[1]}"`)) return { set textContent(v: string) { said[msg[1]!] = v; } };
-    const at = ship ? list.innerHTML.indexOf('<div class="tkbox ship"', list.innerHTML.indexOf(`data-tk="${ship[1]}"`)) : -1;
-    if (at < 0) return null;
-    const end = list.innerHTML.indexOf("</div></div>", at) + "</div></div>".length;
-    return { set outerHTML(v: string) { list.innerHTML = list.innerHTML.slice(0, at) + v + list.innerHTML.slice(end); } };
+    const msg = /^#(tklist|shipbox) \[data-msg="(.+)"\]$/.exec(sel);
+    const at = msg && byId(msg[1]!)!;
+    return at && at.innerHTML.includes(`data-msg="${msg[2]}"`) ? { set textContent(v: string) { said[msg[2]!] = v; } } : null;
   };
   const said: Record<string, string> = {};
   const given = (x: Json | ((path: string) => Json) | undefined, path: string) => (typeof x === "function" ? x(path) : x);
   const document: Json = { getElementById: byId, querySelector: query, querySelectorAll: () => [], addEventListener: (type: string, f: (e: Json) => void) => void (type === "keydown" && keys.push(f)), createElement: () => make("new"), title: "", hidden: false, hasFocus: () => true, activeElement: null };
   document.body = make("body");
-  const window: Json = { addEventListener() {}, focus() {} };
+  const heard: Array<(e: Json) => void> = [];
+  const window: Json = { addEventListener: (type: string, f: (e: Json) => void) => void (type === "message" && heard.push(f)), focus() {} };
   const fetch = async (path: string, init: { method: string; body?: string }) => {
     if (init.method !== "GET") sent.push({ method: init.method, path, body: init.body ? JSON.parse(init.body) : undefined });
     if (init.method !== "GET" && server.post) {
@@ -112,7 +115,8 @@ async function page(server: {
       : /\/chat/.test(path) ? server.chat ?? { conversations: [], current: null, pending: null, pendingByOffice: {}, error: null }
       : path.endsWith("/push") ? given(server.push, path) ?? {}
       : path.endsWith("/deploy") ? given(server.deploy, path) ?? {}
-      : /\/changes/.test(path) ? { files: [], diff: "", by: {}, target: "main" }
+      : path.endsWith("/settings") ? server.settings ?? {}
+      : /\/changes/.test(path) ? server.changes ?? { files: [], diff: "", by: {}, target: "main" }
       : {};
     return { ok: true, status: 200, json: async () => structuredClone(answer) };
   };
@@ -131,16 +135,18 @@ async function page(server: {
   );
   await settle();
   /** Press the button with these data attributes in a box that listens for its clicks. */
-  const press = async (box: string, attrs: Record<string, string>) => {
+  const press = async (box: string, attrs: Record<string, string>, more: Json = {}) => {
     const b = make("button");
     for (const [k, v] of Object.entries(attrs)) b.setAttribute(k, v);
     b.closest = (sel: string) => (/button/.test(sel) && Object.keys(attrs).some((k) => sel.includes(`[${k}]`)) ? b : null);
-    $(box).fire("click", { target: b });
+    $(box).fire("click", { target: b, ...more });
     await settle();
   };
   const choose = async (id: string) => { $("projects").fire("click", { target: { closest: () => ({ getAttribute: () => id }) } }); await settle(); };
+  /** A message as the office inside the page sends it, or as something else would. */
+  const message = async (data: Json, from: Json = {}) => { heard.forEach((f) => f({ origin: "http://app", source: $("office").contentWindow, data, ...from })); await settle(); };
   const ctrlEnter = async () => { keys.forEach((f) => f({ key: "Enter", ctrlKey: true, preventDefault() {} })); await settle(); };
-  return { $, byId, choose, ctrlEnter, document, said, sent, asked, press, tick: async () => { ticks.forEach((f) => f()); await settle(); }, settle };
+  return { $, byId, store, choose, message, ctrlEnter, document, said, sent, asked, press, tick: async () => { ticks.forEach((f) => f()); await settle(); }, settle };
 }
 
 const office = (id: string, name: string, more: Json = {}) => ({ id, name, running: null, stopping: false, error: null, waiting: null, ...more });
@@ -148,6 +154,11 @@ const project = (more: Json = {}): Json => ({ id: "p1", name: "Shop", path: "C:/
 const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
 
 describe("the app page with offices", () => {
+  it("uses each id once, so a button is never wired to another card", () => {
+    const ids = [...MARKUP.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]!);
+    expect(ids.filter((id, i) => ids.indexOf(id) !== i)).toEqual([]);
+  });
+
   it("says what each busy office is doing, with a Stop for each", async () => {
     const p = await page({ projects: [project({ running: "r1", offices: [office("dev", "Development", { running: "r1" }), office("social", "Social media", { running: "r2" }), office("news", "News")] })] });
     expect(words(p.$("projects").innerHTML)).toContain("Development is building Social media is working");
@@ -430,26 +441,91 @@ describe("several offices waiting on you", () => {
 });
 
 describe("the tickets page", () => {
-  const ticket = (more: Json = {}): Json => ({ id: "T-1", title: "Notes", type: "feature", description: "d", acceptance: ["a"], area: "", priority: "normal", status: "needs-approval", run: "r1", questions: [], asked: [], answers: [], history: [{ at: "2026-12-20T00:00:00Z", status: "needs-approval", note: "Signed off." }], shipsItself: false, kept: null, ...more });
+  const ticket = (more: Json = {}): Json => ({ id: "T-1", title: "Notes", type: "feature", description: "d", acceptance: ["a"], area: "", priority: "normal", status: "needs-approval", column: "you", run: "r1", questions: [], asked: [], answers: [], history: [{ at: "2026-12-20T00:00:00Z", status: "needs-approval", note: "Signed off." }], shipsItself: false, kept: null, ...more });
   const labels = { "needs-approval": "Needs your approval", failed: "Failed" };
   async function open(t: Json, checkoutBusy: boolean) {
-    const p = await page({ projects: [project()], tickets: { tickets: [t], labels, autoShip: true, checkoutBusy } });
+    const p = await page({ projects: [project()], tickets: { tickets: [t], line: [], labels, autoShip: true, checkoutBusy } });
     p.$("nav").fire("click", { target: { closest: () => ({ getAttribute: () => "tickets" }), getAttribute: () => "tickets" } });
     return p;
   }
   /** The tickets page is loaded by any ticket action that asks first and is turned down. */
   async function painted(t: Json, checkoutBusy = false) {
     const p = await open(t, checkoutBusy);
-    await p.press("tklist", { "data-act": "cancelship", "data-id": "T-1" });
+    await p.press("tklist", { "data-act": "look", "data-id": "T-1" });
     return { p, html: p.$("tklist").innerHTML };
   }
+
+  const board = async (tickets: Json[], more: Json = {}, server: Json = {}) => {
+    const p = await page({ projects: [project()], tickets: { tickets, line: tickets.filter((t) => t.column === "todo").map((t) => t.id), labels: { ...labels, new: "New" }, autoShip: false, checkoutBusy: false, ...more }, ...server });
+    p.$("nav").fire("click", { target: { closest: () => ({ getAttribute: () => "tickets" }), getAttribute: () => "tickets" } });
+    await p.settle();
+    return p;
+  };
+  /** The ids in one column, top first. */
+  const inColumn = (html: string, col: string) => [...(html.split(`data-col="${col}"`)[1] ?? "").split("data-col=")[0]!.matchAll(/data-card="(T-\d+)"/g)].map((m) => m[1]);
+  const todo = (id: string, more: Json = {}) => ticket({ id, title: `Ticket ${id}`, status: "new", column: "todo", ...more });
+
+  it("sorts the tickets into five columns, with the line to run on the left and a reason on what needs you", async () => {
+    const p = await board([
+      todo("T-1"), todo("T-2"),
+      ticket({ id: "T-3", status: "in-progress", column: "building" }),
+      ticket({ id: "T-4", status: "in-qa", column: "qa" }),
+      ticket({ id: "T-5", status: "needs-info", column: "you", questions: ["Which <page>?"] }),
+      ticket({ id: "T-6", status: "failed", column: "you", history: [{ at: "2026-12-20T00:00:00Z", status: "failed", note: "The tests broke." }] }),
+      ticket({ id: "T-7", status: "shipped", column: "done" }),
+    ], { line: ["T-2", "T-1"] });
+    const html = p.$("tkboard").innerHTML;
+    expect([...html.matchAll(/data-col="(\w+)"/g)].map((m) => m[1])).toEqual(["todo", "building", "qa", "you", "done"]);
+    expect(["todo", "building", "qa", "you", "done"].map((c) => inColumn(html, c).join())).toEqual(["T-2,T-1", "T-3", "T-4", "T-5,T-6", "T-7"]);
+    expect(html).toContain("Which &lt;page&gt;?");
+    expect(html).toContain("The tests broke.");
+    // Only the tickets to do can be dragged.
+    expect(html.match(/draggable="true"/g)).toHaveLength(2);
+    // Nothing is open until a card is pressed, and Close puts it away.
+    expect(p.$("tkbox").hidden).toBe(true);
+    await p.press("tkboard", { "data-open": "T-6" });
+    expect([p.$("tkbox").hidden, p.$("tklist").innerHTML.includes('data-act="retry" data-id="T-6"')]).toEqual([false, true]);
+    await p.press("tklist", { "data-act": "shut" });
+    expect(p.$("tkbox").hidden).toBe(true);
+  });
+
+  it("moves a ticket to do up or down with its buttons, never past a critical one", async () => {
+    const p = await board([todo("T-1", { priority: "critical" }), todo("T-2"), todo("T-3")]);
+    const off = (id: string, by: string) => new RegExp(`data-move="${by}" data-id="${id}"[^>]* disabled`).test(p.$("tkboard").innerHTML);
+    expect([off("T-1", "-1"), off("T-1", "1"), off("T-2", "-1"), off("T-2", "1"), off("T-3", "-1"), off("T-3", "1")]).toEqual([true, true, true, false, false, true]);
+    await p.press("tkboard", { "data-move": "-1", "data-id": "T-3" });
+    expect(p.sent).toEqual([{ method: "POST", path: "/api/projects/p1/tickets/order", body: { ids: ["T-1", "T-3", "T-2"] } }]);
+    expect(p.$("tkbox").hidden).toBe(true);
+  });
+
+  it("shows the last 10 done, and the older and closed ones on a press", async () => {
+    const done = Array.from({ length: 12 }, (_, i) => ticket({ id: `T-${i + 1}`, status: "shipped", column: "done", updatedAt: `2026-12-${10 + i}T00:00:00Z` }));
+    const p = await board([...done, ticket({ id: "T-13", status: "closed", column: "done", updatedAt: "2026-12-30T00:00:00Z" })]);
+    const shown = () => inColumn(p.$("tkboard").innerHTML, "done");
+    expect(shown()).toEqual(["T-12", "T-11", "T-10", "T-9", "T-8", "T-7", "T-6", "T-5", "T-4", "T-3"]);
+    expect(words(p.$("tkboard").innerHTML)).toContain("Show 3 older or closed");
+    await p.press("tkboard", { "data-all": "1" });
+    expect(shown()).toHaveLength(13);
+    await p.press("tkboard", { "data-all": "" });
+    expect(shown()).toHaveLength(10);
+  });
+
+  it("opens the form from + Ticket, and closes it once the ticket is in", async () => {
+    const p = await board([], {}, { post: async () => ({ status: 200, body: { id: "T-1", status: "new" } }) });
+    expect(p.$("tknew").hidden).toBe(true);
+    p.$("tkadd").fire("click", {});
+    expect(p.$("tknew").hidden).toBe(false);
+    p.$("tkform").fire("submit", { preventDefault() {} });
+    await p.settle();
+    expect([p.$("tknew").hidden, p.$("tkdone").textContent]).toEqual([true, "T-1 is in. It starts once the work before it is done."]);
+  });
 
   it("says a waiting autopilot ticket ships on its own, and still lets you approve it", async () => {
     const { html } = await painted(ticket({ shipWhenFree: true, shipsItself: true }));
     expect(html).toContain('<span class="st st-go">Waiting to ship</span>');
     expect(html).not.toContain('class="tk wait"');
     expect(words(html)).toContain("It ships on its own once the work on your checkout is done.");
-    expect(html).toContain('data-act="preview"');
+    expect(html).toContain('data-act="approve"');
   });
 
   it("only finishes a ticket that is already kept", async () => {
@@ -457,7 +533,6 @@ describe("the tickets page", () => {
     expect(words(html)).toContain("Its changes are already kept on main.");
     expect(html).not.toContain("Nothing has left the run yet");
     expect(html).not.toContain("Throw it away");
-    expect(html).not.toContain('data-act="preview"');
     expect(html).toContain('data-act="approve" data-id="T-1">Finish the ticket</button>');
     await p.press("tklist", { "data-act": "approve", "data-id": "T-1" });
     expect(p.sent).toEqual([{ method: "POST", path: "/api/projects/p1/tickets/T-1/approve", body: {} }]);
@@ -466,7 +541,7 @@ describe("the tickets page", () => {
   it("keeps the approval card as it was otherwise", async () => {
     const { html } = await painted(ticket());
     expect(html).toContain('class="tk wait"');
-    expect(words(html)).toContain("Nothing has left the run yet. Approve and ship Throw it away");
+    expect(words(html)).toContain("Nothing has left the run yet. Approving does this, in order: Keeps the changes on your branch . There's no remote, so nothing is pushed. No deploy command is set, so nothing is deployed. Approve and ship Throw it away");
   });
 
   it("asks before closing with what really happens to the changes", async () => {
@@ -586,8 +661,8 @@ describe("changing to another project", () => {
   });
 
   const waits = (path: string): Json => ({
-    labels: {}, autoShip: false, checkoutBusy: false,
-    tickets: [{ id: "T-1", title: `Ticket of ${letter(path)}`, type: "feature", description: "d", acceptance: ["a"], area: "", priority: "normal", status: "needs-approval", run: "r1", questions: [], asked: [], answers: [], history: [{ at: "2026-12-20T00:00:00Z", status: "needs-approval", note: "Signed off." }], shipsItself: false, kept: null }],
+    labels: {}, line: [], autoShip: false, checkoutBusy: false,
+    tickets: [{ id: "T-1", title: `Ticket of ${letter(path)}`, type: "feature", description: "d", acceptance: ["a"], area: "", priority: "normal", status: "needs-approval", column: "you", run: "r1", questions: [], asked: [], answers: [], history: [{ at: "2026-12-20T00:00:00Z", status: "needs-approval", note: "Signed off." }], shipsItself: false, kept: null }],
   });
   const toTickets = async (p: Awaited<ReturnType<typeof page>>) => {
     p.$("nav").fire("click", { target: { closest: () => ({ getAttribute: () => "tickets" }), getAttribute: () => "tickets" } });
@@ -598,44 +673,45 @@ describe("changing to another project", () => {
     const slow = gate();
     const p = await page({ projects: two(), push, deploy, tickets: waits, hold: (path) => (path === "/api/projects/p2/tickets" ? slow.opened : undefined) });
     await toTickets(p);
-    await p.press("tklist", { "data-act": "preview", "data-id": "T-1" });
-    expect(p.byId("tkship")!.getAttribute("data-head")).toBe("A");
+    await p.press("tkboard", { "data-open": "T-1" });
+    expect(p.$("tklist").innerHTML).toContain("Approve and ship");
     await p.choose("p2");
     // Nothing of the shop is left while the blog's tickets load.
-    expect(p.$("tklist").innerHTML).toBe("");
+    expect([p.$("tklist").innerHTML, p.$("tkboard").innerHTML, p.$("tkbox").hidden]).toEqual(["", "", true]);
     slow.open();
     await p.settle();
+    await p.press("tkboard", { "data-open": "T-1" });
     expect(p.$("tklist").innerHTML).toContain("Ticket of B");
-    expect(p.byId("tkship")).toBeNull();
-    await p.press("tklist", { "data-act": "preview", "data-id": "T-1" });
     await p.press("tklist", { "data-act": "approve", "data-id": "T-1" });
-    expect(p.sent).toEqual([{ method: "POST", path: "/api/projects/p2/tickets/T-1/approve", body: { remote: "origin", branch: "main", head: "B" } }]);
+    expect(p.sent).toEqual([{ method: "POST", path: "/api/projects/p2/tickets/T-1/approve", body: { remote: "origin", branch: "main", head: "B", deploy: "npm run deploy" } }]);
   });
 
   it("drops a late answer to what approving would do", async () => {
     const late = gate();
     const p = await page({ projects: two(), push, deploy, tickets: waits, hold: (path) => (path === "/api/projects/p1/push" ? late.opened : undefined) });
     await toTickets(p);
-    await p.press("tklist", { "data-act": "preview", "data-id": "T-1" });
+    await p.press("tkboard", { "data-open": "T-1" });
     await p.choose("p2");
+    await p.press("tkboard", { "data-open": "T-1" });
     late.open();
     await p.settle();
     expect(p.$("tklist").innerHTML).toContain("Ticket of B");
-    expect(p.byId("tkship")).toBeNull();
+    await p.press("tklist", { "data-act": "approve", "data-id": "T-1" });
+    expect(p.sent.map((s) => [s.path, s.body!.head])).toEqual([["/api/projects/p2/tickets/T-1/approve", "B"]]);
   });
 
   it.each([200, 409])("keeps the end of an approval (%s) away from the next project's ticket", async (status) => {
     const held = gate();
     const p = await page({ projects: two(), push, deploy, tickets: waits, post: async () => { await held.opened; return { status, body: { error: "It is busy." } }; } });
     await toTickets(p);
-    await p.press("tklist", { "data-act": "preview", "data-id": "T-1" });
+    await p.press("tkboard", { "data-open": "T-1" });
     await p.press("tklist", { "data-act": "approve", "data-id": "T-1" });
     await p.choose("p2");
-    await p.press("tklist", { "data-act": "preview", "data-id": "T-1" });
+    await p.press("tkboard", { "data-open": "T-1" });
     delete p.said["T-1"];
     held.open();
     await p.settle();
-    expect(p.byId("tkship")!.getAttribute("data-head")).toBe("B");
+    expect(p.$("tklist").innerHTML).toMatch(/data-act="approve" data-id="T-1">/);
     expect(p.said["T-1"]).toBeUndefined();
     expect(p.$("chatmsg").textContent).toBe(status === 200 ? "" : "Shop, T-1: It is busy.");
   });
@@ -645,7 +721,7 @@ describe("changing to another project", () => {
     const p = await page({ projects: two(), tickets, yes: true, post: async () => ({ status: 409, body: { error: "This ticket is being shipped right now." } }) });
     await toTickets(p);
     // Opens the ticket, whatever its status.
-    await p.press("tklist", { "data-act": "cancelship", "data-id": "T-1" });
+    await p.press("tklist", { "data-act": "look", "data-id": "T-1" });
     await p.press("tklist", { "data-act": "close", "data-id": "T-1" });
     expect(p.said["T-1"]).toBe("This ticket is being shipped right now.");
     expect(p.$("tklist").innerHTML).toContain('data-act="close"');
@@ -662,5 +738,154 @@ describe("changing to another project", () => {
     slow.open();
     await p.settle();
     expect(p.$("review").hidden).toBe(false);
+  });
+});
+
+describe("the chat beside the office", () => {
+  const ready = { id: "d1", office: null, status: "done", branch: "ai/d1", changes: null, plans: null, approval: null, ticket: null };
+
+  it("hides in one press, stays hidden next time, and says on its button what waits", async () => {
+    const p = await page({ projects: [project()], runs: [ready] });
+    expect([p.$("chattoggle").textContent, p.$("chatcount").hidden]).toEqual(["Hide chat", true]);
+    p.$("chatshow").click();
+    expect([p.$("chattoggle").textContent, p.$("chatcount").hidden, p.$("chatcount").textContent]).toEqual(["Show chat", false, 1]);
+
+    const next = await page({ projects: [project()], runs: [ready], kept: p.store });
+    expect(next.$("chattoggle").textContent).toBe("Show chat");
+    next.$("chatshow").click();
+    expect([next.$("chattoggle").textContent, next.$("chatcount").hidden]).toEqual(["Hide chat", true]);
+    expect(next.store["aic.chat"]).not.toBe("hidden");
+  });
+
+  it("comes back when you press something that answers in it", async () => {
+    const p = await page({ projects: [project()], kept: { "aic.chat": "hidden" } });
+    p.$("pushopen").click();
+    expect(p.$("chattoggle").textContent).toBe("Hide chat");
+  });
+});
+
+describe("approving a ticket in the office", () => {
+  const ticket: Json = { id: "T-1", title: "Notes", type: "feature", description: "d", acceptance: ["a"], area: "", priority: "normal", status: "needs-approval", column: "you", run: "r1", questions: [], asked: [], answers: [], history: [{ at: "2026-12-20T00:00:00Z", status: "needs-approval", note: "Signed off." }], shipsItself: false, kept: null };
+  const push = { branch: "main", head: "abc", ahead: 0, commits: [], remote: { name: "origin", url: "git@example.com:me/shop.git" }, upstream: "origin/main", blocked: "Nothing to push yet." };
+  const deploy = { command: "npm run deploy", head: "abc", branch: "main", uncommitted: 0, notKept: [], last: null };
+  const files = [{ path: "notes.txt", status: "added", added: 1, removed: 0 }];
+  const changes = { files, diff: "", by: {}, target: "main", qa: { tests: { command: "npm test", passed: true, ms: 2000 } }, warnings: [] as Json[] };
+  const ask = { type: "ai-connectors:ticket", id: "T-1", ask: "approval" };
+  const approve = "/api/projects/p1/tickets/T-1/approve";
+  const open = async (more: Partial<Parameters<typeof page>[0]> = {}) => {
+    const p = await page({ projects: [project()], tickets: { tickets: [ticket], labels: {}, autoShip: false, checkoutBusy: false }, push, deploy, changes, ...more });
+    await p.message(ask);
+    return p;
+  };
+
+  it("shows the files, the tests and where it goes in one box, and approves in one press", async () => {
+    const p = await open();
+    expect(p.$("shipbox").hidden).toBe(false);
+    const box = words(p.$("shipbox").innerHTML);
+    for (const part of ["notes.txt", "Tests passed", "Keeps the changes on main", "Pushes to origin/main (git@example.com:me/shop.git), never forced", "Then deploys with npm run deploy"]) expect(box).toContain(part);
+    await p.press("shipbox", { "data-act": "approve", "data-id": "T-1" });
+    expect(p.asked).toEqual([]);
+    expect(p.sent).toEqual([{ method: "POST", path: approve, body: { remote: "origin", branch: "main", head: "abc", deploy: "npm run deploy" } }]);
+  });
+
+  it("leaves the deploy out once you untick it, also after the box is drawn again", async () => {
+    const p = await open();
+    p.$("shipbox").fire("change", { target: { getAttribute: () => "T-1", checked: false } });
+    await p.tick();
+    await p.press("shipbox", { "data-act": "approve", "data-id": "T-1" });
+    expect(p.sent[0]!.body).toEqual({ remote: "origin", branch: "main", head: "abc" });
+  });
+
+  it("stops at a file that may hold a key, and goes on only on your yes", async () => {
+    const warned = { ...changes, warnings: [{ path: ".env", why: "looks like a file of secrets" }] };
+    const no = await open({ changes: warned });
+    await no.press("shipbox", { "data-act": "approve", "data-id": "T-1" });
+    expect(no.asked[0]).toMatch(/may hold a key or a password[\s\S]*\.env[\s\S]*Keep them anyway\?/);
+    expect(no.sent).toEqual([]);
+    const yes = await open({ changes: warned, yes: true });
+    await yes.press("shipbox", { "data-act": "approve", "data-id": "T-1" });
+    expect(yes.sent[0]!.body!.anyway).toBe(true);
+  });
+
+  it("reads again what would go out after an approval that was turned down, and says why", async () => {
+    let head = "abc";
+    const p = await open({ push: () => ({ ...push, head }), post: async () => ({ status: 409, body: { error: "Your branch moved on since you looked." } }) });
+    head = "def";
+    await p.press("shipbox", { "data-act": "approve", "data-id": "T-1" });
+    expect(p.$("shipbox").innerHTML).toContain("Your branch moved on since you looked.");
+    // A double click's second half doesn't approve what was only just drawn.
+    await p.press("shipbox", { "data-act": "approve", "data-id": "T-1" }, { detail: 2 });
+    expect(p.sent).toHaveLength(1);
+    await p.press("shipbox", { "data-act": "approve", "data-id": "T-1" });
+    expect(p.sent.map((s) => s.body!.head)).toEqual(["abc", "def"]);
+  });
+
+  it("can't be approved while the remote can't be pushed to", async () => {
+    const p = await open({ push: { ...push, head: null, ahead: 0, blocked: "You're not on a branch." } });
+    expect(words(p.$("shipbox").innerHTML)).toContain("You&#39;re not on a branch. Fix that, then look again.");
+    expect(p.$("shipbox").innerHTML).not.toContain('data-act="approve"');
+    await p.press("shipbox", { "data-act": "approve", "data-id": "T-1" });
+    expect(p.sent).toEqual([]);
+  });
+
+  it("listens only to the office inside the page, and never approves on a message", async () => {
+    const p = await page({ projects: [project()], tickets: { tickets: [ticket], labels: {} }, push, deploy, changes });
+    await p.message(ask, { origin: "http://evil.example" });
+    await p.message(ask, { source: {} });
+    await p.message({ ...ask, id: "T-1\"]<b>" });
+    expect(p.$("shipbox").hidden).toBe(true);
+    await p.message(ask);
+    expect(p.$("shipbox").hidden).toBe(false);
+    expect(p.sent).toEqual([]);
+    await p.press("shipbox", { "data-act": "done", "data-id": "T-1" });
+    expect(p.$("shipbox").hidden).toBe(true);
+  });
+});
+
+describe("the Memory page", () => {
+  it("saves a project rule as a rule, whatever the chat's own menu says", async () => {
+    const p = await page({ projects: [project()] });
+    p.$("line").value = "Use pnpm";
+    p.$("linekind").value = "rule";
+    p.$("remember").fire("submit", { preventDefault() {} });
+    await p.settle();
+    expect(p.sent).toEqual([{ method: "POST", path: "/api/projects/p1/memory", body: { text: "Use pnpm", kind: "rule" } }]);
+  });
+});
+
+describe("the plan choice in Settings", () => {
+  const open = async (recipe: Recipe) => {
+    const p = await page({ projects: [project()], settings: { recipe, plans: PLANS, agentList: [], newAgents: [], skills: [], keys: [], providers: [], offices: [], roles: [], desks: [], teamNotes: [], pmProblems: [], presets: {}, models: { catalog: {}, efforts: {} } } });
+    p.$("nav").fire("click", { target: { closest: () => ({ getAttribute: () => "settings" }), getAttribute: () => "settings" } });
+    await p.settle();
+    return p;
+  };
+  const picked = (p: Awaited<ReturnType<typeof open>>) => ["pro", "max", "own"].filter((k) => p.$(`plan-${k}`).getAttribute("aria-pressed") === "true").join();
+
+  it("shows Pro on a new project, Max, and My own for any other mix, like a project from before", async () => {
+    expect(picked(await open(starterRecipe()))).toBe("pro");
+    expect(picked(await open(usePlan(defaultRecipe(), "max")))).toBe("max");
+    expect(picked(await open(defaultRecipe()))).toBe("own");
+  });
+
+  it("changes all five settings with one press, and nothing else", async () => {
+    const mine = Recipe.parse({ ...defaultRecipe(), pm: { on: true, maxDevs: 3 }, saving: { on: false, runTokens: 400000 } });
+    const p = await open(mine);
+    await p.press("planpick", { "data-plan": "pro" });
+    expect(p.sent).toEqual([{ method: "PUT", path: "/api/projects/p1/settings", body: { recipe: { ...mine, saving: { on: true, runTokens: 400000 }, pm: { ...mine.pm, limits: { small: 300000, normal: 2000000 }, pmModel: "sonnet", workerModel: "sonnet" } } } }]);
+    await p.press("planpick", { "data-plan": "max" });
+    expect(p.sent[1]!.body!.recipe).toMatchObject({ saving: { on: false, runTokens: 400000 }, pm: { on: true, maxDevs: 3, limits: { small: 500000, normal: 4000000 }, pmModel: "opus", workerModel: "sonnet" } });
+  });
+
+  it("turns to My own when one of its boxes changes, and My own itself changes nothing", async () => {
+    for (const [box, value] of [["pmsmall", "350k"], ["pmnormal", "3m"], ["pmmodel", "opus"], ["pmworkermodel", "haiku"], ["savingOn", false]] as const) {
+      const p = await open(starterRecipe());
+      if (typeof value === "string") p.$(box).value = value; else p.$(box).checked = value;
+      p.$(box).fire("change", {});
+      expect([box, picked(p)]).toEqual([box, "own"]);
+    }
+    const p = await open(starterRecipe());
+    await p.press("planpick", { "data-plan": "own" });
+    expect([p.sent, picked(p), (p.$("settings-advanced") as Json).open]).toEqual([[], "own", true]);
   });
 });

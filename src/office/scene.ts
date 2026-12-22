@@ -1967,6 +1967,43 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     return best;
   }
 
+  // ---------- name tags ----------
+  // The spots a tag may move to from right above its head, nearest first; beside it before above it.
+  var TAG_SPOTS = [];
+  for (var ty = 0; ty >= -160; ty -= 8) for (var tx = -120; tx <= 120; tx += 8) TAG_SPOTS.push([tx, ty]);
+  TAG_SPOTS.sort(function (p, q) { return Math.hypot(p[0], p[1] * 1.5) - Math.hypot(q[0], q[1] * 1.5); });
+  // Where each tag goes: the free spot nearest its own head (x, y), off everyone's face (r is half a head).
+  // What someone says stays put. Then people at their desks, front ones first, then the signs, and last anyone
+  // walking, so a walk past the desks doesn't push the other tags around.
+  function placeTags(tags, w, h, r) {
+    var out = {}, placed = [];
+    var heads = tags.filter(function (t) { return !t.sign && !t.walks; }).map(function (t) { return { id: t.id, x0: t.x - r, x1: t.x + r, y0: t.y, y1: t.y + r * 2 }; });
+    function rank(t) { return t.talks ? 0 : t.walks ? 3 : t.sign ? 2 : 1; }
+    function hits(b, list, gap) { return list.some(function (o) { return b.x0 < o.x1 + gap && b.x1 > o.x0 - gap && b.y0 < o.y1 + gap && b.y1 > o.y0 - gap; }); }
+    tags.slice().sort(function (p, q) { return rank(p) - rank(q) || q.y - p.y; }).forEach(function (t) {
+      function at(d) { var x = t.x + d[0], y = t.y + d[1]; return { x0: x - t.w / 2, x1: x + t.w / 2, y0: y - t.h, y1: y }; }
+      var home = at([0, 0]), box = home;
+      if (!t.talks && t.x > 0 && t.x < w && t.y > 0 && t.y < h) {
+        var spot = function (faces) {
+          for (var i = 0; i < TAG_SPOTS.length; i++) {
+            var b = at(TAG_SPOTS[i]);
+            if (b.x0 >= 0 && b.x1 <= w && b.y0 >= 0 && !hits(b, placed, 3) && !hits(b, faces, 0)) return b;
+          }
+        };
+        box = spot(heads.filter(function (o) { return o.id !== t.id; })) || spot([]) || home;
+      }
+      out[t.id] = box; placed.push(box);
+    });
+    return out;
+  }
+  // A thin line from a tag that had to move back to its person's head.
+  function stem(ctx, t, b) {
+    var x = clamp(t.x, b.x0 + 4, b.x1 - 4), y = clamp(t.y, b.y0, b.y1);
+    if (Math.hypot(x - t.x, y - t.y) < 6) return;
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(t.x, t.y);
+    ctx.strokeStyle = "rgba(231,238,242,0.75)"; ctx.lineWidth = 1.25; ctx.stroke();
+  }
+
   // ---------- the live view ----------
   var ANCHORS = {
     office: [0, R.h + 0.45, R.z0 + R.t],
@@ -2082,7 +2119,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
         var id = "room:" + r.id;
         if (!tags[id]) tag(id, "sign room", "");
         tags[id].className = "lbl sign room" + (r.kind === "break" ? " break" : "");
-        var sub = r.about ? clip(r.about, 60) : r.kind === "break" ? "Break room" : "";
+        var sub = r.about ? clip(r.about, 60) : r.kind === "break" && r.name !== "Break room" ? "Break room" : "";
         tags[id].innerHTML = esc(r.name || "Room " + (i + 1)) + (sub ? "<small>" + esc(sub) + "</small>" : "");
       });
     }
@@ -2258,7 +2295,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
         ease();
         if (ctx) { ctx.setTransform(dpr, 0, 0, dpr, 0, 0); cam = draw(ctx, w, h, view, model, t, an, motion, designOn ? { sel: sel } : null); }
         else cam = makeCam(view, w, h);
-        var desks = [], signs = [], now = layout(model.agents);
+        var list = [], now = layout(model.agents);
         syncSigns();
         ANCHORS.office[0] = (M.x0 + M.x1) / 2; ANCHORS.office[2] = M.z0 + R.t; ANCHORS.board[2] = R.z0 + R.t;
         PLAN.rooms.forEach(function (pr) { ANCHORS["room:" + pr.id] = [(pr.x0 + pr.x1) / 2, R.h + 0.45, pr.z0 + R.t]; });
@@ -2269,59 +2306,34 @@ export const OFFICE_SCENE = String.raw`(function (root) {
         Object.keys(tags).forEach(function (id) { if (tags[id].classList.contains("agent")) sayAloud(tags[id], (an.talk && an.talk[id]) || ""); });
         Object.keys(ANCHORS).forEach(function (id) {
           if (!tags[id]) return;
-          var p = proj(cam, (an.at && an.at[id]) || ANCHORS[id]);
-          if (tags[id].classList.contains("agent") && !tags[id].hidden) { desks.push({ id: id, x: p[0], y: p[1] }); return; }
-          tags[id].style.transform = "translate(" + p[0].toFixed(1) + "px," + p[1].toFixed(1) + "px) translate(-50%,-100%)";
-          if (!tags[id].hidden) signs.push({ id: id, x: p[0], y: p[1] });
+          var el = tags[id], walks = !!(an.at && an.at[id]), p = proj(cam, walks ? an.at[id] : ANCHORS[id]);
+          // The brain's own sign goes under it, clear of the people around it.
+          if (id === "brain") p[1] = proj(cam, [BRAIN.x, 0, BRAIN.z])[1] + 1.75 * cam.s * cam.sp + el.offsetHeight;
+          if (!el.hidden && el.offsetWidth) list.push({ id: id, x: p[0], y: p[1], w: el.offsetWidth, h: el.offsetHeight, sign: !el.classList.contains("agent"), walks: walks, talks: !!(an.talk && an.talk[id]) });
         });
-        unstack(desks, signs).forEach(function (d) {
-          tags[d.id].style.transform = "translate(" + d.x.toFixed(1) + "px," + d.y.toFixed(1) + "px) translate(-50%,-100%)";
+        var boxes = placeTags(list, w, h, cam.s * 0.3);
+        list.forEach(function (t) {
+          var b = boxes[t.id];
+          tags[t.id].style.transform = "translate(" + b.x0.toFixed(1) + "px," + b.y0.toFixed(1) + "px)";
+          if (ctx && !t.sign) stem(ctx, t, b);
         });
-        fadeOver(cam, desks, signs);
+        fadeOver(cam, list, boxes);
       }
       raf(frame);
     }
     raf(frame);
-    // Desk tags that would cover each other or a sign: the one nearer the front stays, the one behind moves up.
-    function unstack(desks, signs) {
-      var placed = [], gap = 4;
-      // What someone says goes where they stand; signs under it fade, and the other tags make room.
-      desks.filter(talks).forEach(function (d) { placed.push(boxOf(d)); });
-      (signs || []).forEach(function (d) {
-        var el = tags[d.id], bw = el.offsetWidth || 0, bh = el.offsetHeight || 0;
-        if (bw && bh) placed.push({ x0: d.x - bw / 2, x1: d.x + bw / 2, y0: d.y - bh, y1: d.y });
-      });
-      desks.sort(function (a, b) { return b.y - a.y; });
-      desks.forEach(function (d) {
-        var el = tags[d.id], bw = el.offsetWidth || 0, bh = el.offsetHeight || 0;
-        if (!bw || !bh || talks(d)) return;
-        for (var tries = 0; tries < 24; tries++) {
-          var hit = null;
-          for (var i = 0; i < placed.length; i++) {
-            var b = placed[i];
-            if (d.x - bw / 2 < b.x1 + gap && d.x + bw / 2 > b.x0 - gap && d.y - bh < b.y1 + gap && d.y > b.y0 - gap) { hit = b; break; }
-          }
-          if (!hit) break;
-          d.y = hit.y0 - gap;
-        }
-        placed.push({ x0: d.x - bw / 2, x1: d.x + bw / 2, y0: d.y - bh, y1: d.y });
-      });
-      return desks;
-    }
-    function talks(d) { return !!(an.talk && an.talk[d.id]); }
-    function boxOf(d) { var el = tags[d.id], bw = el.offsetWidth || 0, bh = el.offsetHeight || 0; return { x0: d.x - bw / 2, x1: d.x + bw / 2, y0: d.y - bh, y1: d.y }; }
     // Labels step back (fade) where they would hide someone walking a hand-off over, or what they say.
-    function fadeOver(cam, desks, signs) {
+    function fadeOver(cam, list, boxes) {
       var show = [];
       (an.walks || []).forEach(function (w) {
         var p = w.visit && an.at[w.seat]; if (!p) return;
         var top = proj(cam, [p[0], 1.8, p[2]]), foot = proj(cam, [p[0], 0, p[2]]), r = 0.34 * cam.s;
         show.push({ id: w.seat, x0: top[0] - r, x1: top[0] + r, y0: top[1], y1: foot[1] });
       });
-      desks.filter(talks).forEach(function (d) { var b = boxOf(d); b.id = d.id; show.push(b); });
-      desks.concat(signs).forEach(function (d) {
-        var b = boxOf(d);
-        tags[d.id].classList.toggle("faded", !talks(d) && show.some(function (s) { return s.id !== d.id && b.x0 < s.x1 && b.x1 > s.x0 && b.y0 < s.y1 && b.y1 > s.y0; }));
+      list.forEach(function (t) { var b = boxes[t.id]; if (t.talks) show.push({ id: t.id, x0: b.x0, x1: b.x1, y0: b.y0, y1: b.y1 }); });
+      list.forEach(function (t) {
+        var b = boxes[t.id];
+        tags[t.id].classList.toggle("faded", !t.talks && show.some(function (s) { return s.id !== t.id && b.x0 < s.x1 && b.x1 > s.x0 && b.y0 < s.y1 && b.y1 > s.y0; }));
       });
     }
     function anchorOf(seat) { return seat.away ? [seat.away.x, seat.away.sit ? 1.95 : 2.2, seat.away.z] : [seat.x, 2.3, DESK.chairZ + seat.dz]; }
@@ -2335,6 +2347,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     }
     // Under an agent at its usage limit: where it waits and when the limit resets, in place of what it last said.
     function sayOf(st, seat) {
+      if (st.live) return '<div class="live"><span>' + esc(st.live.text) + "</span>" + (st.live.tokens ? '<b title="Tokens this work used so far">, ' + esc(st.live.tokens) + "</b>" : "") + "</div>";
       if (!st.limit) return '<div class="say">' + esc(st.say || st.doing || "") + "</div>";
       var br = seat && seat.away ? designRoom(seat.away.room) : null;
       return '<div class="say">' + esc(br ? "On a break in " + (br.name || "the break room") : st.doing || "Out of usage for now") + '</div><div class="brk">' + esc(breakText(st.limit)) + "</div>";
@@ -2448,6 +2461,6 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     floors: Object.keys(FLOORS).map(function (k) { return { id: k, name: FLOORS[k] }; }),
     desks: Object.keys(DESK_LOOKS).map(function (k) { return { id: k, name: DESK_LOOKS[k].name }; })
   };
-  root.OfficeScene = { draw: draw, mount: mount, setDesign: setDesign, cleanDesign: cleanDesign, followOffices: followOffices, kinds: KIND_LIST, themes: THEME_LIST, rooms: ROOM_LIST, room: function () { return room; }, extraSpots: extraSpots, makeCam: makeCam, project: proj, newAnim: newAnim, layout: layout, pickSeat: pickSeat, walkPath: walkPath, batonPos: batonPos, walkAt: walkAt, rounded: rounded, legTime: legTime, legGo: legGo, DEF: DEF, ANCHORS: ANCHORS, plan: plan, breakText: breakText, limitOf: limitOf, placed: placedItems, breakSpots: breakSpots, maxRooms: MAX_ROOMS, games: GAME_LIST, looks: LOOKS, sides: SIDES, sizes: { min: MIN_SIZE, max: MAX_SIZE }, freeSpot: freeSpot, roomSpots: roomSpots };
+  root.OfficeScene = { draw: draw, mount: mount, setDesign: setDesign, cleanDesign: cleanDesign, followOffices: followOffices, kinds: KIND_LIST, themes: THEME_LIST, rooms: ROOM_LIST, room: function () { return room; }, extraSpots: extraSpots, placeTags: placeTags, makeCam: makeCam, project: proj, newAnim: newAnim, layout: layout, pickSeat: pickSeat, walkPath: walkPath, batonPos: batonPos, walkAt: walkAt, rounded: rounded, legTime: legTime, legGo: legGo, DEF: DEF, ANCHORS: ANCHORS, plan: plan, breakText: breakText, limitOf: limitOf, placed: placedItems, breakSpots: breakSpots, maxRooms: MAX_ROOMS, games: GAME_LIST, looks: LOOKS, sides: SIDES, sizes: { min: MIN_SIZE, max: MAX_SIZE }, freeSpot: freeSpot, roomSpots: roomSpots };
 })(typeof window !== "undefined" ? window : globalThis);
 `;

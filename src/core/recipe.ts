@@ -8,6 +8,7 @@ import { z } from "zod";
 import { AgentName } from "./schemas.js";
 import { ADAPTER_TYPES, AGENT_LABEL, agentType, registerAgents, type AdapterType } from "./agents.js";
 import { ProviderSettings, providerProblems, resolveProvider } from "./providers.js";
+import { usePlan } from "./plans.js";
 import { PmSettings } from "./pmsettings.js";
 
 export const Phase = z
@@ -505,9 +506,10 @@ export function defaultRecipe(): Recipe {
 /**
  * What a new project starts with: no AI agents, only the shared brain. You add each agent yourself,
  * with its own name, job, skills and the AI that runs it (the app suggests jobs, like a front-end developer).
+ * Its plan choice is Pro, the one that uses the fewest tokens.
  */
 export function starterRecipe(): Recipe {
-  return Recipe.parse({ phases: defaultPhases(), team: { members: [] } });
+  return usePlan(Recipe.parse({ phases: defaultPhases(), team: { members: [] } }), "pro");
 }
 
 /** True when the project has a team with nobody in it yet: only the brain. */
