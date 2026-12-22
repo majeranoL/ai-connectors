@@ -66,6 +66,8 @@ describe("one session for the whole team", () => {
     expect(claude.calls[0]!.tools).toEqual(expect.arrayContaining(["Read", "Edit", "Bash"]));
     expect(claude.calls[0]!.tools).not.toContain("Agent");
     expect(claude.calls[0]!.prompt).toMatch(/Fay \(Frontend developer\)[\s\S]*Ben \(Backend developer\)/);
+    // Work that goes on without a break pays less for a cache of five minutes than for one of an hour.
+    expect(claude.calls.map((c) => c.short)).toEqual([true, true]);
     expect(claude.calls[1]).toMatchObject({ access: "read", light: true, model: "haiku" });
     expect(claude.calls[1]!.sessionId).toBeUndefined();
 
@@ -208,6 +210,8 @@ describe("the chat with one session", () => {
     await ask(repo, claude, "And where is it tested?", first.conversation.id, "2026-12-22T10:30:00Z");
     await ask(repo, claude, "What about logout?", first.conversation.id, "2026-12-22T11:40:00Z");
     expect(claude.calls.map((c) => c.sessionId)).toEqual([undefined, "s1", undefined]);
+    // The next question may take a while, so an answer keeps the hour.
+    expect(claude.calls.every((c) => !c.short)).toBe(true);
     // The session has the conversation already; a new one gets it as text.
     expect(claude.calls.map((c) => c.prompt.includes("How does login work?"))).toEqual([true, false, true]);
     // And the rules, the memory and the format, so it only hears the new question.

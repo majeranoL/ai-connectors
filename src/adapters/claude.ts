@@ -141,7 +141,8 @@ export class ClaudeAdapter implements AgentAdapter {
     const res = await this.exec(this.command, this.buildArgs(req), {
       cwd: req.cwd,
       input: req.prompt,
-      ...(p ? { env: providerEnv(p, this.model(req), this.env, this.settings.contextWindow) } : {}),
+      // Claude Code before 2.1.242 doesn't know this setting and keeps the hour.
+      ...(p ? { env: providerEnv(p, this.model(req), this.env, this.settings.contextWindow) } : req.short ? { env: { CLAUDE_CODE_PROMPT_CACHE_TTL: "5m", ...this.env } } : {}),
       timeoutMs: (this.settings.timeoutMinutes ?? 30) * 60_000,
       ...(req.signal ? { signal: req.signal } : {}),
       ...(req.onLine ? { onLine: req.onLine } : {}),

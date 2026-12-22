@@ -607,6 +607,7 @@ export class Runner {
         agents: req.agents,
         tools: req.tools,
         light: settings.lightStart,
+        short: req.parts === true,
         onLine: (line) => watch.feed(line),
         signal: controller.signal,
       });
@@ -1714,6 +1715,7 @@ export class Runner {
         allowedCommands: testCmd && can.runCommands ? [testCmd] : [],
         model,
         light: state.recipe.saving?.lightStart === true,
+        short: state.recipe.saving?.oneSession === true && phase.kind !== "answer",
         ...(this.opts.signal ? { signal: this.opts.signal } : {}),
       });
       if (lead && outcome.sessionId) state.sessions[key] = outcome.sessionId;
