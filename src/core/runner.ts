@@ -75,7 +75,7 @@ import {
   workerKey,
   type JoinInfo,
   type NewRunEvent, type RunEvent, type RunState, type RunStatus } from "./store.js";
-import { computeUsage, freeAgainAt, timeText, usageSettings, UsageStore, type LimitReading, type UsageView } from "./usage.js";
+import { computeUsage, freeAgainAt, newestLimits, timeText, usageSettings, UsageStore, type LimitReading, type UsageView } from "./usage.js";
 
 export interface RunnerOptions {
   repoDir: string;
@@ -289,7 +289,7 @@ export class Runner {
     // Limits may have reset since the run paused; try both agents again.
     state.exhausted = [];
     state.resumeAt = null;
-    state.limits = await this.newestLimits(state.limits);
+    state.limits = newestLimits(state.limits, await this.usageStore.load());
     state.status = "running";
     state.reason = null;
     state.pid = process.pid;
@@ -1282,20 +1282,6 @@ export class Runner {
       };
     }
     return { agent: assigned };
-  }
-
-  /** Keep the newest reading per agent from the run and from usage.json. */
-  private async newestLimits(
-    current: Partial<Record<AgentName, LimitReading>> | undefined,
-  ): Promise<Partial<Record<AgentName, LimitReading>>> {
-    const saved = await this.usageStore.load();
-    const merged: Partial<Record<AgentName, LimitReading>> = { ...current };
-    for (const agent of ["claude", "codex"] as const) {
-      const s = saved[agent];
-      const c = merged[agent];
-      if (s && (!c || Date.parse(s.at) > Date.parse(c.at))) merged[agent] = s;
-    }
-    return merged;
   }
 
   private async recordLimits(state: RunState, agent: AgentName, reading: LimitReading | undefined): Promise<void> {

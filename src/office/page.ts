@@ -772,6 +772,11 @@ ${OFFICE_SCENE}
     if (e.origin === location.origin && e.data && e.data.type === "ai-connectors:office-big" && e.data.from === "app" && $("expand")) setBig(!!e.data.on);
   });
 
+  // The app says when the team changed, so new people sit down at once instead of at the next look.
+  window.addEventListener("message", function (e) {
+    if (e.origin === location.origin && e.data && e.data.type === "ai-connectors:team") refreshCompany();
+  });
+
   // ---- designing the office ----
   // Saved for this project by the app, or in this browser for the office you open from the terminal.
   var design = null, designing = false, DKEY = "ai-connectors-office-design", saveTimer = null;

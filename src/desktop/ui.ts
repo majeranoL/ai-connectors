@@ -2196,6 +2196,8 @@ export const APP_PAGE = String.raw`<!doctype html>
   }
   function renderTeam(fresh) {
     if (!settings) return;
+    // Every saved change to the team ends up here, so the office seats it right away.
+    if (!fresh) { try { $("office").contentWindow.postMessage({ type: "ai-connectors:team" }, location.origin); } catch (e) {} }
     var t = fresh || settings.recipe.team;
     draft = t ? clone(t) : { members: [], leadPlanner: null, mergePlans: "auto", maxAtOnce: 4, backups: {} };
     if (!fresh || fresh !== presetShown) { $("presetinfo").hidden = true; presetShown = null; }

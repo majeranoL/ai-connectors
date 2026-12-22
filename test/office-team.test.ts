@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { APP_PAGE } from "../src/desktop/ui.js";
 import { OFFICE_PAGE } from "../src/office/page.js";
 
 type Json = Record<string, any>;
@@ -17,7 +18,8 @@ async function office(server: { team: Json | null; runs: Json[]; agents?: Json; 
   const document: Json = { getElementById: $, querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, createElement: make, title: "", hidden: false, activeElement: null, documentElement: make(), body: make() };
   let design: Json = { rooms: [], items: [], desks: {}, main: { name: "", about: "" }, theme: "classic", room: "auto", classic: true };
   const scene = new Proxy({ update: (m: Json) => void drawn.push(m), design: () => design, setDesign: (d: Json) => (design = d) } as Json, { get: (t, k: string) => t[k] ?? (() => undefined) });
-  const window: Json = { innerWidth: 1200, innerHeight: 800, addEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }) };
+  const heard: Array<(e: Json) => void> = [];
+  const window: Json = { innerWidth: 1200, innerHeight: 800, addEventListener: (type: string, f: (e: Json) => void) => void (type === "message" && heard.push(f)), matchMedia: () => ({ matches: false, addEventListener() {} }) };
   window.parent = window;
   window.OfficeScene = { mount: () => scene, followOffices: (d: Json) => d, limitOf: () => null, layout: () => ({}), kinds: [], themes: [], rooms: [], games: [], sides: [], looks: { colors: [], floors: [], desks: [] }, sizes: { min: 6, max: 20 }, maxRooms: 8, plan: () => ({ rooms: [] }) };
   const fetch = async (path: string) => {
@@ -31,14 +33,16 @@ async function office(server: { team: Json | null; runs: Json[]; agents?: Json; 
   const settle = async () => { for (let i = 0; i < 12; i++) await new Promise((r) => setTimeout(r, 0)); };
   const later: Array<() => void> = [];
   new Function("window", "document", "localStorage", "location", "history", "fetch", "setInterval", "setTimeout", "clearInterval", "clearTimeout", SCRIPT)(
-    window, document, { getItem: () => null, setItem() {} }, { search: "" }, { replaceState() {} }, fetch,
+    window, document, { getItem: () => null, setItem() {} }, { search: "", origin: "app" }, { replaceState() {} }, fetch,
     (f: () => void) => ticks.push(f), (f: () => void) => later.push(f), () => {}, () => {},
   );
   await settle();
   /** Lets the page look again: the team every few seconds, then the run. */
   const look = async () => { ticks.forEach((f) => f()); await settle(); later.splice(0).forEach((f) => f()); await settle(); };
   await look();
-  return { last: () => drawn.at(-1)!, look, $ };
+  /** A message from the app's window, with no time for the page to look again by itself. */
+  const tell = async (data: Json) => { heard.forEach((f) => f({ origin: "app", data })); await settle(); };
+  return { last: () => drawn.at(-1)!, look, tell, $ };
 }
 
 const member = (name: string, roles: string[], more: Json = {}): Json => ({ name, cli: "claude", roles, title: null, model: null, skills: [], about: null, git: false, ...more });
@@ -68,6 +72,18 @@ describe("who sits in the office", () => {
       await o.look();
       expect(seated(o.last())).toHaveLength(6);
     }
+  });
+
+  it("seats a team the app just saved at once, without waiting for its next look", async () => {
+    const server = { team: { members: [] } as Json, runs: [], agents: { claude: {}, codex: {} } };
+    const o = await office(server);
+    expect(seated(o.last())).toEqual([]);
+    expect(o.$("next").textContent).toContain("No AI agents yet");
+    server.team = SOFTWARE;
+    await o.tell({ type: "ai-connectors:team" });
+    expect(seated(o.last())).toHaveLength(6);
+    expect(o.$("next").innerHTML).toContain("Start a run");
+    expect(APP_PAGE).toContain('postMessage({ type: "ai-connectors:team" }');
   });
 
   it("keeps a run's own desk while it works, next to the team", async () => {

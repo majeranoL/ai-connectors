@@ -233,6 +233,28 @@ describe("the status text and the office", () => {
     expect((out.body as unknown[]).length).toBe(views.length);
   });
 
+  it("shows the plan as it is now on every run, also one from before or one Claude had no part in", async () => {
+    const dir = tempDir();
+    const live = (usedPercent: number, at: string): LimitReading => ({ ...planReading, at, windows: [{ ...planReading.windows[0]!, usedPercent, resetsAt: "2999-01-01T00:00:00Z" }] });
+    await new UsageStore(join(dir, ".ai-connectors")).record("claude", live(46, "2026-12-15T09:00:00Z"));
+    const store = new RunStore(dir);
+    const claudeAt = async (r: RunState) => {
+      mkdirSync(join(dir, ".ai-connectors", "runs", r.id), { recursive: true });
+      writeFileSync(join(dir, ".ai-connectors", "runs", r.id, "run.json"), JSON.stringify(r));
+      const { usage } = (await officeApi(store, `api/runs/${r.id}`)).body as { usage: Array<{ agent: string; percent: number | null }> };
+      const claude = usage.filter((v) => v.agent === "claude");
+      expect(claude).toHaveLength(1);
+      return claude[0]!.percent;
+    };
+    const both = parseRecipe("phases: [{ name: build, kind: build, author: codex, reviewer: claude }]\n");
+    const codexOnly = parseRecipe("only: codex\nphases: [{ name: build, kind: build, author: codex, reviewer: codex }]\n");
+    // Its own reading is from a window that has reset since.
+    expect(await claudeAt(runState({ id: "2026-12-14-old", recipe: both, limits: { claude: { ...planReading, at: "2026-12-14T09:00:00Z", windows: [{ ...planReading.windows[0]!, resetsAt: "2026-12-14T12:00:00Z" }] } } }))).toBe(46);
+    expect(await claudeAt(runState({ id: "2026-12-14-codex", recipe: codexOnly }))).toBe(46);
+    // A run that saw more than usage.json holds keeps its own number.
+    expect(await claudeAt(runState({ id: "2026-12-15-new", recipe: both, limits: { claude: live(52, "2026-12-15T09:30:00Z") } }))).toBe(52);
+  });
+
   it("serves a DeepSeek project's members by their own names", async () => {
     const dir = tempDir();
     writeFileSync(join(dir, "ai-connectors.yaml"), "phases: [{ name: build, kind: build, author: ds-pro }]\nagents:\n  ds-pro: { provider: deepseek }\n");

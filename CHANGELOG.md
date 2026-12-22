@@ -20,6 +20,8 @@ The whole office from the app, on any AI you bring.
 - The office always seats your whole team as it is now, also when the last run was before you set the team up, and grows from five people on. A team on one AI spreads over the whole room.
 - Workers walk their hand-offs over: the planner picks a ticket up at the whiteboard and brings each coder its part, coders take their work to the reviewers, and a reviewer walks back with what to fix. The baton follows the person, also in a team on one AI.
 - The share of your Claude plan shows again with newer Claude Code versions, which report it in a new form.
+- The plan share in the office is the newest one any run reported, also when you look at an older run or one that AI had no part in.
+- A team you save, like with **Use this team** or a preset, sits down in the office right away instead of a few seconds later.
 - Workers move smoothly: they speed up and slow down, turn through a curve at corners and face the way they walk. An agent that runs out of usage walks from its desk to the break room through the doorways, and walks back when the limit resets, instead of jumping there; a whole team at its limit leaves one after another.
 - A PM-mode ticket shows its own steps in the office (size, build, tests, QA, with who did each), and members it didn't call read "Not needed for this ticket" instead of Done.
 - + Office opens its form in a box of its own over the office, instead of halfway down the design panel, and the design panel no longer scrolls sideways.
