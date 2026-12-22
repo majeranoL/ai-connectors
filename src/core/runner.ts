@@ -164,6 +164,11 @@ export function couldNotReach(who: string, message: string): string {
   return `${who} kept running into a passing problem (${firstLine(message).replace(/\.$/, "")}), even after waiting and trying again. Your work so far is saved, so pick the task back up when the connection or the service is back`;
 }
 
+/** Why a run failed: who stopped, at what, and what the program said. */
+export function unfinished(who: string, phase: string, role: string, message: string): string {
+  return `${who} couldn't finish ${role === "review" ? "the review" : `the ${phase} step`}: ${message}`;
+}
+
 function firstLine(text: string): string {
   const line = text.split("\n").map((l) => l.trim()).find(Boolean) ?? "";
   return line.length > 200 ? line.slice(0, 199) + "…" : line;
@@ -1661,7 +1666,7 @@ export class Runner {
       return null;
     }
     if (result.kind === "error") {
-      await this.finish(state, "failed", `${agent} could not finish the ${phase.name} ${role} step: ${result.message}`);
+      await this.finish(state, "failed", unfinished(this.label(state, { agent, worker: 1 }), phase.name, role, result.message));
       return null;
     }
     if (result.kind !== "ok") {
@@ -1746,7 +1751,7 @@ export class Runner {
       return null;
     }
     if (result.kind === "error") {
-      await this.finish(state, "failed", `${lead.name} could not finish the ${phase.name} ${role} step: ${result.message}`);
+      await this.finish(state, "failed", unfinished(lead.name, phase.name, role, result.message));
       return null;
     }
     if (result.kind !== "ok") {

@@ -26,6 +26,8 @@ export interface Turn {
   reason?: string;
   /** done, or why it didn't finish (paused, failed, stopped). */
   status?: string;
+  /** The reply is a plan that waits for your yes. */
+  waits?: "plan";
 }
 
 export interface Conversation {

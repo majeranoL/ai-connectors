@@ -34,7 +34,7 @@ import { AGENTS, type AgentName } from "../core/schemas.js";
 import { RunStore, type RunEvent, type RunState } from "../core/store.js";
 import { checkChanges, describeWarnings, type SafetyWarning } from "../core/safety.js";
 import { logFile, logProblem, problemReport } from "../core/applog.js";
-import { abortCatchUp, catchUp, changedFiles, conflictsLeft, conflictsWithoutMarkers, discardChanges, finishCatchUp, KeepError, KeepRefused, keepChanges, runChanges, wouldClash, type RunChanges } from "../core/git.js";
+import { abortCatchUp, catchUp, changedFiles, conflictsLeft, conflictsWithoutMarkers, discardChanges, finishCatchUp, hasCommits, KeepError, KeepRefused, keepChanges, runChanges, wouldClash, type RunChanges } from "../core/git.js";
 import { jsonSchemaFor } from "../core/schemas.js";
 import { WorkReport } from "../core/schemas.js";
 import type { OtherWork } from "../core/prompts.js";
@@ -692,7 +692,7 @@ export class AppEngine {
 
   async projects(): Promise<
     Array<
-      Project & { exists: boolean; setUp: boolean; noAgents: boolean; isApp: boolean; running: string | null; stopping: boolean; error: string | null; waiting: Waiting | null; tickets: TicketGlance | null; offices: OfficeGlance[]; unlisted: { id: string; stopping: boolean } | null }
+      Project & { exists: boolean; setUp: boolean; noAgents: boolean; noHistory: boolean; isApp: boolean; running: string | null; stopping: boolean; error: string | null; waiting: Waiting | null; tickets: TicketGlance | null; offices: OfficeGlance[]; unlisted: { id: string; stopping: boolean } | null }
     >
   > {
     return Promise.all(
@@ -722,6 +722,7 @@ export class AppEngine {
           isApp: exists && isAppSource(p.path),
           setUp,
           noAgents,
+          noHistory: setUp && !(await this.hasHistory(p.path)),
           running: main.running,
           stopping: main.stopping,
           error: main.error,
@@ -732,6 +733,13 @@ export class AppEngine {
         };
       }),
     );
+  }
+
+  private withHistory = new Set<string>();
+  /** Whether builds get their own branch here: a git project with a commit. Asked until it's true, as it stays so. */
+  private async hasHistory(path: string): Promise<boolean> {
+    if (!this.withHistory.has(path) && (await hasCommits(path))) this.withHistory.add(path);
+    return this.withHistory.has(path);
   }
 
   /** What the newest run (of one office, when given) waits on you for: a plan to approve, plans to pick from or changes to keep. A push you can make any time isn't counted. */

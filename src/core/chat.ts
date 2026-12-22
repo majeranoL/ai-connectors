@@ -130,7 +130,7 @@ function replyText(r: Route, state: RunState, events: RunEvent[]): string {
         ? `Stopped, as you asked. Say "go on" when you want me to pick it back up.`
         : state.status === "paused"
         ? `I had to stop: ${why}. Say "go on" later and I'll pick it up.`
-        : `This didn't finish (${state.status}): ${why}.`,
+        : `This didn't finish: ${why}.`,
     );
   }
   return parts.filter(Boolean).join("\n\n") || "I couldn't get an answer this time.";
@@ -278,6 +278,7 @@ export async function chatTurn(message: string, opts: ChatOptions): Promise<Chat
     run: state.id,
     reason: r.reason,
     status: state.status,
+    ...(state.status === "paused" && state.approval ? { waits: "plan" as const } : {}),
   };
   conversation.turns.push(reply);
   conversation.updatedAt = reply.at;

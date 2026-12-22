@@ -290,7 +290,8 @@ export function parseClaudeOutput(stdout: string, stderr: string, code: number |
   const rejected = limits?.windows.some((w) => w.usedPercent >= 100) ?? false;
 
   if (!parsed) {
-    const message = withSignInHint(stderr.trim() || text || `Claude Code exited with code ${code}`);
+    const said = stderr.trim() || text || `Claude Code exited with code ${code}`;
+    const message = provider ? said : withSignInHint(said);
     return looksLikeLimit(message) || rejected ? { kind: "limit", message, limits } : { kind: "error", message, limits };
   }
 
@@ -340,6 +341,9 @@ export function withProviderHint(message: string, label: string): string {
  * is signed in with an API key or a Console account that has no credit. Say how to switch.
  */
 export function withSignInHint(message: string): string {
+  if (/please run \/login|oauth token (?:has )?(?:expired|been revoked)/i.test(message)) {
+    return "Claude Code isn't signed in on this computer. Open a terminal, run claude, sign in with your Claude account, then try again";
+  }
   if (!/credit balance is too low/i.test(message)) return message;
   return (
     `${message}. Claude Code is using an Anthropic API key or Console account, not your Claude plan. ` +

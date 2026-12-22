@@ -20,6 +20,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   button, input, select, textarea { font: inherit; color: inherit; }
   button { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; cursor: pointer; }
   button:hover { border-color: #3a5566; }
+  button.link { border: 0; padding: 0; background: transparent; color: var(--accent); text-decoration: underline; }
   button.primary { background: var(--accent); border-color: var(--accent); color: #1a0f08; font-weight: 600; }
   button.stop { border-color: var(--bad); color: var(--bad); }
   button:disabled { opacity: .5; cursor: default; }
@@ -383,10 +384,10 @@ export const APP_PAGE = String.raw`<!doctype html>
     <h2>Start here</h2>
     <p>A team of AI agents works in your code project and shares one memory, the brain. Four steps:</p>
     <ol>
-      <li id="st-tools"><span class="num">1</span><div><b>Claude Code and Codex</b><div id="st-toolsmsg" class="help">Checking this computer...</div></div><button id="st-toolsbtn" type="button" hidden>How to install</button></li>
+      <li id="st-tools"><span class="num">1</span><div><b>Claude Code or Codex</b><div id="st-toolsmsg" class="help">Checking this computer...</div></div><button id="st-toolsbtn" type="button" hidden>How to install</button></li>
       <li><span class="num">2</span><div><b>Pick your project folder</b><div class="help">Search by name or browse. Pick your own project, not ai-connectors itself.</div></div><button id="st-pick" class="primary" type="button">Choose a folder</button></li>
-      <li><span class="num">3</span><div><b>Add your AI agents</b><div class="help">Press + Worker in the office, name it and pick a job. The Team page has more.</div></div></li>
-      <li><span class="num">4</span><div><b>Say what to build</b><div class="help">Type a task in the chat. The office shows who is working.</div></div></li>
+      <li><span class="num">3</span><div><b>Set up your team</b><div class="help">Pick the AI and take the suggested team. Change it any time on the Team page.</div></div></li>
+      <li><span class="num">4</span><div><b>Say what to build</b><div class="help">Type it in the chat. You approve the plan first, then keep the changes or throw them away.</div></div></li>
     </ol>
   </div>
 
@@ -399,6 +400,10 @@ export const APP_PAGE = String.raw`<!doctype html>
       <div style="flex:1"><b>This folder is ai-connectors' own code.</b> Its package.json is named ai-connectors, so tasks here would change it. Add your own project's folder instead.</div>
       <button id="isapp-pick" type="button">Choose another folder</button>
       <button id="isapp-remove" type="button">Remove from the list</button>
+    </div>
+    <div id="nohistory" class="banner" hidden>
+      <div style="flex:1"><b>The team changes your files directly here.</b> This folder has no git history, so there's no Keep or Throw away step. Make a first commit, for example with GitHub Desktop, to get it.</div>
+      <button id="nohistorylater" type="button">Got it</button>
     </div>
     <div id="noagents" class="banner guide" hidden>
       <div><b>Set up your team.</b> Memory already works: say "remember that ..." in the chat.</div>
@@ -856,11 +861,13 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (p) {
       $("pname").textContent = p.name; $("ppath").textContent = p.path; $("ppath").title = p.path; $("setpath").textContent = p.path;
       $("setup").hidden = p.setUp; $("isapp").hidden = !p.isApp; $("noagents").hidden = !p.noAgents || p.isApp || !p.setUp; renderGuide();
+      $("nohistory").hidden = !p.noHistory || p.noAgents || p.isApp || !!localStorage.getItem("aic.nohistory." + p.id);
       // Right after the first-run guide, the box suggests a first task until you send one.
       $("message").placeholder = firstTask === p.id ? "Try: Add a contact page" : "Ask about " + p.name + " or say what to change. Enter sends, Shift+Enter adds a line.";
     } else if (!firstrun) startStatus();
     if ($("stop")) showStop();
   }
+  $("nohistorylater").addEventListener("click", function () { localStorage.setItem("aic.nohistory." + current, "seen"); $("nohistory").hidden = true; });
   $("projects").addEventListener("click", function (e) {
     var li = e.target.closest("li"); if (!li) return;
     select(li.getAttribute("data-id"));
@@ -939,10 +946,12 @@ export const APP_PAGE = String.raw`<!doctype html>
   }
   function paintStart(r) {
     var missing = r.tools.filter(function (t) { return !t.ok && t.required; }).map(function (t) { return t.label; });
-    $("st-tools").classList.toggle("done", r.ok);
+    var noGit = r.tools.some(function (t) { return t.name === "git" && !t.ok; });
+    $("st-tools").classList.toggle("done", r.ok && !noGit);
     $("st-toolsmsg").textContent = !r.ok ? "Not found yet: " + missing.join(" and ") + "." :
       r.alone ? (r.alone === "claude" ? "Claude Code is here. ai-connectors will use only Claude." : "Codex is here. ai-connectors will use only Codex.") : "Both are on this computer.";
-    $("st-toolsbtn").hidden = r.ok;
+    if (r.ok && noGit) $("st-toolsmsg").textContent += " Git isn't: without it you can't look changes over before they reach your files.";
+    $("st-toolsbtn").hidden = r.ok && !noGit;
   }
 
   // ---- the project finder: browse from familiar places, or search by name ----
@@ -1030,7 +1039,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   // ---- first run: are Claude Code, Codex and Git here? ----
   function loadTools(again) {
     return api("GET", "/api/tools" + (again ? "?again=1" : "")).then(function (r) {
-      toolsKnown = r; if (!current) paintStart(r);
+      toolsKnown = r; if (!current) paintStart(r); else renderGuide();
       var shell = r.platform === "win32" ? "PowerShell" : "a terminal";
       var missing = r.tools.filter(function (t) { return !t.ok && t.required; }).map(function (t) { return t.label; });
       $("toolsum").className = "msg " + (r.ok ? "good" : "bad");
@@ -1092,6 +1101,19 @@ export const APP_PAGE = String.raw`<!doctype html>
     else if (document.body.classList.contains("officebig")) officeBig(false, true);
   });
 
+  // A button that names a setting takes you to it, inside Advanced.
+  function openSetting(id) {
+    show("settings");
+    loadSettings().then(function () {
+      $("settings-advanced").open = true;
+      $(id).scrollIntoView({ block: "center" }); $(id).focus();
+    });
+  }
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest("[data-setting]");
+    if (b) openSetting(b.getAttribute("data-setting"));
+  });
+
   function show(v) {
     // The old agents tab now lives in Team, and the checks in Settings.
     v = ({ agents: "team", checks: "settings" })[v] || v;
@@ -1122,11 +1144,18 @@ export const APP_PAGE = String.raw`<!doctype html>
   }
   function tag(a, name) { return '<span class="' + (a === "codex" ? "x" : "c") + '">' + esc(name || AG[a]) + "</span>"; }
   var KIND = { question: "answered", change: "changed it", big: "planned, built and reviewed" };
+  // What a reply says its writer did: a plan, or work that didn't finish, isn't "changed it".
+  function didWord(t) {
+    if (t.waits === "plan") return "wrote the plan";
+    if (t.status === "paused") return "paused";
+    if (t.status && t.status !== "done") return "couldn't finish";
+    return KIND[t.kind] || "answered";
+  }
   function renderChat() {
     var turns = conv ? conv.turns : [];
     var html = turns.map(function (t) {
       if (t.from === "you") return '<div class="bubble you">' + esc(t.text) + "</div>";
-      var who = t.kind === "memory" ? "Shared memory" : tag(t.agent, t.name) + " " + (KIND[t.kind] || "answered") + (t.reviewer ? " · checked by " + tag(t.reviewer, t.reviewerName) : "");
+      var who = t.kind === "memory" ? "Shared memory" : tag(t.agent, t.name) + " " + didWord(t) + (t.reviewer ? " · checked by " + tag(t.reviewer, t.reviewerName) : "");
       return '<div class="bubble ai">' + md(t.text) + '<div class="who" title="' + esc(t.reason || "") + '">' + who + "</div></div>";
     }).join("");
     if (pending && (!conv || pending.conversation === conv.id)) {
@@ -1164,6 +1193,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     var q = which ? "?conversation=" + encodeURIComponent(which) : "";
     return api("GET", "/api/projects/" + id + "/chat" + q).then(function (d) {
       if (id !== current) return;
+      var worked = !!pending;
       conv = d.current; pending = d.pending;
       var by = d.pendingByOffice || {};
       pendingOffice = pending ? Object.keys(by).filter(function (o) { return by[o].conversation === pending.conversation; })[0] || null : null;
@@ -1174,6 +1204,8 @@ export const APP_PAGE = String.raw`<!doctype html>
       if (d.error && !pending) say("chatmsg", d.error);
       renderChat();
       clearTimeout(chatTimer);
+      // The work just ended: show what it waits on now, not at the next look.
+      if (worked && !pending) loadProjects().then(refreshRuns, function () {});
       if (pending) chatTimer = setTimeout(function () { if (pending) loadChat(pending.conversation); }, 1500);
     }).catch(function (err) { if (id === current) say("chatmsg", err.message); });
   }
@@ -1182,6 +1214,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   $("message").addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("composer").requestSubmit ? $("composer").requestSubmit() : send(); } });
   function send() {
     var text = $("message").value.trim(); if (!text || pending) return;
+    if (!(proj() || {}).setUp) return say("chatmsg", "Press Set it up above first. Your message stays here.");
     var prefix = ($("who").value ? "@" + $("who").value + " " : "") + ($("kind").value ? "/" + $("kind").value + " " : "");
     say("chatmsg", ""); $("send").disabled = true; askToNotify();
     firstTask = null;
@@ -1236,7 +1269,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   });
   var resumeRun = null;
   $("resume").addEventListener("click", function () {
-    api("POST", "/api/projects/" + current + "/resume", resumeRun ? { run: resumeRun } : {}).then(function () { say("chatmsg", "Picked the last task back up. Watch it in the office.", true); return loadProjects(); })
+    api("POST", "/api/projects/" + current + "/resume", resumeRun ? { run: resumeRun } : {}).then(function () { sayUnderWay("Picked the last task back up. Watch it in the office."); return loadProjects(); })
       .catch(function (err) { say("chatmsg", err.message); });
   });
   $("dosetup").addEventListener("click", function () {
@@ -1356,6 +1389,9 @@ export const APP_PAGE = String.raw`<!doctype html>
     }).catch(function (err) { say("chatmsg", err.message); });
   });
   // ---- the main flow: a plan to approve, then changes to keep or throw away ----
+  // The line that says work is under way, until there's something to show for it.
+  var underWay = "";
+  function sayUnderWay(text) { say("chatmsg", text, true); underWay = text; }
   var shownReview = "", drafts = {}, cardOffice = "";
   // Files the safety check named for the changes on show: keeping them takes a second, plain yes.
   var reviewWarnings = [];
@@ -1383,11 +1419,14 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (document.activeElement === box) box.blur();
     box.hidden = !key;
     if (!key) { box.innerHTML = ""; return; }
+    // This card is the news now, so "the team is making the changes" has had its day.
+    if (underWay && $("chatmsg").textContent === underWay) say("chatmsg", "");
     if (approving) {
       box.innerHTML = "<h3>The plan is ready</h3>" +
         '<p class="help">Nothing in your files has changed yet. Read it, then approve it or say what to change.</p>' +
         '<div class="md">' + md(approving.approval.plan) + "</div>" +
         '<textarea id="planfix" placeholder="What should change in the plan? For example: keep the old API, and add tests first." aria-label="What to change in the plan"></textarea>' +
+        ((proj() || {}).noHistory ? '<div class="safety">Approving changes your files directly. There is no Keep step in this folder.</div>' : "") +
         '<div class="row"><button id="planok" class="primary" type="button" data-run="' + esc(approving.id) + '" title="Ctrl+Enter in this card">Approve and make the changes</button>' +
         '<button id="planchange" type="button" data-run="' + esc(approving.id) + '">Change the plan</button><span class="keyhint">In this card, Ctrl+Enter approves, or sends what you typed</span></div>' +
         '<div id="reviewmsg" class="msg"></div>';
@@ -1465,7 +1504,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       out += '<p class="qa ' + (t.passed ? "ok" : "bad") + '">Tests ' + word + ": <code>" + esc(t.command) + "</code>" + (t.missing ? "" : " (" + secs + "s)") + "</p>";
       if (!t.passed && t.output) out += "<details><summary>What the tests printed</summary><div class=\"diff\">" + esc(t.output.slice(-6000)) + "</div></details>";
     } else if (qa.noTests) {
-      out += '<p class="qa">No tests ran: no test command was set or found. Set one in Settings, under Tests and deploy.</p>';
+      out += '<p class="qa">No tests ran: no test command was set or found. <button type="button" data-setting="testcmd">Set one</button></p>';
     }
     if (qa.page) out += '<p class="qa ' + (qa.page.ok ? "ok" : "bad") + '">App check: ' + esc(plain(qa.page.note)) + "</p>";
     return out;
@@ -1489,17 +1528,22 @@ export const APP_PAGE = String.raw`<!doctype html>
     }).catch(function (err) { say("chatmsg", err.message); });
   }
   // The push card opens by itself only when it doesn't fold another card you may be answering.
-  function offerPush(here) { if (here && $("review").hidden && $("plans").hidden) openPush(); }
+  function offerPush(here) {
+    if (!here || !$("review").hidden || !$("plans").hidden) return;
+    var id = current;
+    // Nothing to offer in a project that isn't on GitHub.
+    api("GET", "/api/projects/" + id + "/push").then(function (st) { if (id === current && !st.blocked) openPush(); }, function () {});
+  }
   $("review").addEventListener("click", function (e) {
     var b = e.target.closest("button[data-run]"); if (!b) return;
     var run = b.getAttribute("data-run");
     if (b.id === "planok" || b.id === "planchange") {
-      var fix = $("planfix").value.trim();
+      var fix = $("planfix").value.trim(), noHistory = (proj() || {}).noHistory;
       if (b.id === "planchange" && !fix) { say("reviewmsg", "Type what should change in the plan first."); $("planfix").focus(); return; }
       reviewPost(b, "/approve", { run: run, feedback: b.id === "planchange" ? fix : null }, "Couldn't send your answer to the plan", function (r, about, here) {
         delete drafts["plan:" + run];
         var id = current;
-        say("chatmsg", about + (b.id === "planok" ? "Approved. The team is making the changes on their own branch." : "Sent back. The planner is redoing the plan with your changes."), true);
+        sayUnderWay(about + (b.id === "planok" ? (noHistory ? "Approved. The team is changing your files now." : "Approved. The team is making the changes on their own branch.") : "Sent back. The planner is redoing the plan with your changes."));
         return loadProjects().then(function () { if (r.conversation && here && id === current) loadChat(r.conversation); });
       });
       return;
@@ -1528,6 +1572,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       reviewPost(b, "/keep", { run: run, anyway: anyway === true }, "Couldn't keep the changes", function (r, about, here) {
         say("chatmsg", about + "Kept. The changes are committed and merged into " + r.target + (r.messageBy ? ", with a commit message by " + r.messageBy : "") + ". Nothing has gone to GitHub; push when you're ready.", true);
         if (here) refreshRuns();
+        loadProjects();
         offerPush(here);
       });
       return;
@@ -1546,6 +1591,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       reviewPost(b, "/discard", { run: run }, "Couldn't throw the changes away", function (r, about, here) {
         say("chatmsg", about + "Thrown away. Your files are as they were.", true);
         if (here) refreshRuns();
+        loadProjects();
       });
     }
   });
@@ -1610,8 +1656,8 @@ export const APP_PAGE = String.raw`<!doctype html>
       if (id !== current) return;
       deployShown = { id: id, name: (proj() || {}).name, d: d };
       if (!d.command) {
-        box.innerHTML = "<h3>Deploy</h3><p class=\"help\">No deploy command yet. Add one in Settings, under Tests and deploy.</p>" +
-          '<div class="row"><button id="deploycancel" type="button">Close</button></div>';
+        box.innerHTML = "<h3>Deploy</h3><p class=\"help\">No deploy command yet.</p>" +
+          '<div class="row"><button type="button" class="primary" data-setting="deploycmd">Add a deploy command</button><button id="deploycancel" type="button">Close</button></div>';
         return;
       }
       var warn = "";
@@ -1688,7 +1734,7 @@ export const APP_PAGE = String.raw`<!doctype html>
 
   // ---- tickets ----
   // tkOpen: the ticket open over the board. tkAll: every finished ticket shows. tkDrag: the card being dragged.
-  var tkOpen = null, tkSeen = "", tkData = null, tkAll = false, tkDrag = null;
+  var tkOpen = null, tkSeen = "", tkData = null, tkAll = false, tkDrag = null, tkNew = null;
   var TK_TONE = { "needs-info": "st-ask", "needs-approval": "st-ask", "needs-go-ahead": "st-ask", shipped: "st-ok", deployed: "st-ok", failed: "st-bad", closed: "st-off", "new": "", planning: "st-go", planned: "st-go", "in-progress": "st-go", "in-qa": "st-go", "pm-review": "st-go" };
   function loadTickets() {
     if (!current) return;
@@ -1697,8 +1743,10 @@ export const APP_PAGE = String.raw`<!doctype html>
       if (id !== current) return;
       tkData = d; tkData.project = id;
       $("tkauto").innerHTML = d.autoShip
-        ? "Autopilot shipping is on: once QA and the project manager sign a ticket off, it's kept, pushed and deployed on its own. <b>Critical</b> tickets still wait for you."
-        : "Autopilot shipping is off, so every finished ticket waits for your approval before it's kept, pushed or deployed. You can turn it on in Settings, under Tests and deploy.";
+        ? "Autopilot shipping is on: once QA and the project manager sign a ticket off, it's kept, pushed and deployed on its own. <b>Critical</b> tickets still wait for you. <button type=\"button\" class=\"link\" data-setting=\"autoship\">Change this</button>"
+        : "Autopilot shipping is off, so every finished ticket waits for your approval before it's kept, pushed or deployed. <button type=\"button\" class=\"link\" data-setting=\"autoship\">Change this</button>";
+      var nu = tkNew && tkById(tkNew);
+      if (nu && (nu.column === "you" || nu.column === "done")) { tkNew = null; say("tkdone", ""); }
       // The board holds still under a card that's being dragged; the next look draws it.
       if (tkDrag) return;
       var sig = JSON.stringify([d.tickets, d.line]) + tkOpen;
@@ -2028,6 +2076,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       if (id !== current) return loadProjects();
       $("tkpriority").value = "normal"; $("tksize").value = "";
       closeTicketForm();
+      tkNew = t.id;
       say("tkdone", t.id + " is in. " + (t.status === "new" ? "It starts once the work before it is done." : "The project manager is on it."), true);
       tkSeen = "";
       return Promise.all([loadTickets(), loadProjects()]);
@@ -2595,7 +2644,12 @@ export const APP_PAGE = String.raw`<!doctype html>
   // ---- the first-run guide: pick the AI, paste its key if it needs one, take a starter team, then a first task ----
   var guide = { ai: null, project: null }, firstTask = null;
   function guideChoices() {
-    var out = [{ id: "both", label: "Claude Code and Codex" }, { id: "claude", label: "Claude Code only" }, { id: "codex", label: "Codex only" }];
+    // With only one of them on this computer, the other choices wait until you install it.
+    var alone = toolsKnown && toolsKnown.alone, no = alone === "claude" ? "Codex" : "Claude Code";
+    var out = [{ id: "both", label: "Claude Code and Codex" }, { id: "claude", label: "Claude Code only" }, { id: "codex", label: "Codex only" }].map(function (c) {
+      if (alone && c.id !== alone) { c.off = no + " isn't on this computer"; }
+      return c;
+    }).sort(function (a, b) { return (a.off ? 1 : 0) - (b.off ? 1 : 0); });
     ((settings && settings.offices) || []).forEach(function (o) { out.push({ id: o.id, label: o.label, provider: o }); });
     return out;
   }
@@ -2607,8 +2661,9 @@ export const APP_PAGE = String.raw`<!doctype html>
       api("GET", "/api/projects/" + id + "/settings").then(function (s) { if (id === current) { settings = s; renderGuide(); } }).catch(function () {});
       return;
     }
+    if (!guide.ai && toolsKnown && toolsKnown.alone) guide.ai = toolsKnown.alone;
     var list = guideChoices(), pick = list.filter(function (c) { return c.id === guide.ai; })[0] || null;
-    $("gAI").innerHTML = list.map(function (c) { return '<button type="button" data-ai="' + esc(c.id) + '" aria-pressed="' + (c.id === guide.ai ? "true" : "false") + '">' + esc(c.label) + "</button>"; }).join("");
+    $("gAI").innerHTML = list.map(function (c) { return '<button type="button" data-ai="' + esc(c.id) + '" aria-pressed="' + (c.id === guide.ai ? "true" : "false") + '"' + (c.off ? ' disabled title="' + esc(c.off) + '"' : "") + ">" + esc(c.label) + "</button>"; }).join("");
     var needsKey = !!(pick && pick.provider && !pick.provider.keyReady);
     $("gKeyStep").hidden = !needsKey;
     if (needsKey) { $("gKeyTitle").textContent = "2. Paste your " + pick.label + " API key"; $("gKey").placeholder = "Your " + pick.label + " API key, kept on this computer"; }
@@ -3126,9 +3181,8 @@ export const APP_PAGE = String.raw`<!doctype html>
   $("livechecks").addEventListener("click", function () { runChecks(true); });
   loadProjects().then(function () {
     if (current) select(current);
-    // First launch, or a tool went missing since: show what's here and how to get the rest.
-    if (!projects.length) return openFirstRun(true);
-    return loadTools(false).then(function (r) { if (!r.ok && localStorage.getItem("aic.firstrun") !== "done") openFirstRun(true); });
+    // Only when an AI is missing: what's here and how to get the rest. Otherwise the start screen says it in a line.
+    return loadTools(false).then(function (r) { if (!r.ok && (!projects.length || localStorage.getItem("aic.firstrun") !== "done")) openFirstRun(true); });
   }).catch(function (err) { say("addmsg", err.message); });
 })();
 </script>
