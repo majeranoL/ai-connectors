@@ -186,7 +186,7 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
           }
           case "PUT memory/*": {
             const b = await readJson(req);
-            return send(200, { lines: await engine.saveMemoryFile(id, decodeURIComponent(extra!), String(b.text ?? "")) });
+            return send(200, await engine.saveMemoryFile(id, decodeURIComponent(extra!), String(b.text ?? ""), typeof b.base === "string" ? b.base : null));
           }
           case "GET chat": {
             const c = url.searchParams.get("conversation");

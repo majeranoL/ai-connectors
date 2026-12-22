@@ -905,7 +905,7 @@ describe("the plan choice in Settings", () => {
     const press = pressPlan(defaultRecipe(), "pro", []);
     const saved = { recipe: defaultRecipe(), plans: PLANS, agentList: [], newAgents: [], skills: [], keys: [], providers: [], offices: [], roles: [], desks: [], teamNotes: [], pmProblems: [], presets: {}, models: { catalog: {}, efforts: {} } };
     const p = await open(defaultRecipe(), async (path) => ({ status: 200, body: structuredClone(path.endsWith("/plan") ? press : saved) }));
-    const typed = (inKeys: boolean) => p.$("settings-advanced").fire("input", { target: { closest: (q: string) => (inKeys && q === "#keyscard" ? {} : null) } });
+    const typed = (inKeys: boolean) => p.$("settings-advanced").fire("input", { target: { id: "pmsmall", value: "350k", closest: (q: string) => (inKeys && q === "#keyscard" ? {} : null) } });
     await p.press("planpick", { "data-plan": "pro" });
     // A key saves with a button of its own, so typing one leaves the plan's changes on the page.
     typed(true);

@@ -12,6 +12,7 @@ The whole office from the app, on any AI you bring.
 - A new project starts with no agents, only the brain. Add named agents with a job, skills and a description, and the app suggests the job your team needs next (#6, #8, #10).
 - Offices: several teams in one project, each with its own chat, ticket queue and run slot, working at the same time (#13, #14, #15). The 3D picture draws one room per office (#16), and the chat, tickets, Team page and + Worker each pick an office (#17).
 - A first-run guide: pick the AI, paste the key, set up a suggested team and send a first task, with no terminal (#18).
+- What you type stays put. Settings, team changes and memory notes you haven't saved are still there after a look at another tab, with **Not saved yet** and **Undo my changes** beside Save, and the app asks before you leave the project. A chat message or half-written ticket stays with its own project instead of following you into the next one. Saving a memory note keeps any lesson the team added while you were typing.
 
 ### The AI Office
 - Usage shown as a share of your plan, and cost only for members on a paid key (#4).

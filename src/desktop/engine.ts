@@ -1129,18 +1129,22 @@ export class AppEngine {
     return lines;
   }
 
-  async saveMemoryFile(id: string, name: string, text: string): Promise<string[]> {
+  async saveMemoryFile(id: string, name: string, text: string, base: string | null = null): Promise<{ lines: string[]; text: string }> {
     if (!MEMORY_FILE.test(name)) throw new AppError("A memory note's name can use letters, numbers, spaces, dots, dashes and underscores, and must end in .md.");
     if (typeof text !== "string" || text.length > MAX_NOTE) throw new AppError("That note is too long.");
     const p = await this.project(id);
     const recipe = await loadRecipe(p.path);
     const brain = new Brain(p.path, recipe.brain);
     await brain.ensure();
-    const done = await brain.writeMemoryFile(name, text.endsWith("\n") ? text : text + "\n", "you");
-    if (!done) return [`${name} hasn't changed.`];
-    if (!recipe.brain.agentFiles) return [`Saved ${name}.`];
-    const { changed } = await syncAgentFiles(p.path, brain);
-    return [`Saved ${name}.`, ...(changed.length ? [`Copied the shared memory into ${changed.join(" and ")}.`] : [])];
+    const done = await brain.saveMemoryEdit(name, text, base);
+    if (!done.change) return { lines: [`${name} hasn't changed.`], text: done.text };
+    const lines = [`Saved ${name}.`];
+    if (done.added) lines.push(`Kept ${done.added} ${done.added === 1 ? "line" : "lines"} added while you were editing.`);
+    if (recipe.brain.agentFiles) {
+      const { changed } = await syncAgentFiles(p.path, brain);
+      if (changed.length) lines.push(`Copied the shared memory into ${changed.join(" and ")}.`);
+    }
+    return { lines, text: done.text };
   }
 
   async remember(id: string, text: string, kind: "lesson" | "rule"): Promise<string[]> {
