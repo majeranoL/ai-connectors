@@ -47,6 +47,12 @@ describe("pressing Pro", () => {
     expect(recipe.team!.members.slice(3).map((m) => m.model)).toEqual(["haiku:medium", "haiku:medium"]);
   });
 
+  it("names the model of Claude's own that it replaces", () => {
+    const { recipe, changes } = pressPlan(Recipe.parse({ team: { members }, agents: { claude: { model: "opus:high" } } }), "pro", []);
+    expect(changes).toContain("Claude's own model, for anyone with none set, goes from Opus to Sonnet.");
+    expect(recipe.agents.claude.model).toBe("sonnet:medium");
+  });
+
   it("says why tickets can't run in one session yet when the team doesn't fit", () => {
     const { changes } = pressPlan(Recipe.parse({ team: { members: [members[2]] } }), "pro", []);
     expect(changes.find((c) => /PM mode/.test(c))).toBe("PM mode can't run the tickets: PM mode needs a team with a planner, who acts as the PM. Until then the full team works them.");

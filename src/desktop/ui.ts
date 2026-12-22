@@ -2198,7 +2198,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   function renderSettings() {
     var r = settings.recipe;
     // A plan's changes were worked out from the settings as they were.
-    planFor = null; $("planbox").hidden = true;
+    planFor = null; $("planbox").hidden = true; unsaved = false;
     renderKeys();
     $("phasehead").innerHTML = r.team
       ? "<tr><th>Name</th><th>Kind</th><th>Reviewed by the team</th><th>Review rounds</th><th>Own branch</th><th></th></tr>"
@@ -2235,14 +2235,25 @@ export const APP_PAGE = String.raw`<!doctype html>
   }
   function showPlan(plan) { ["pro", "max", "own"].forEach(function (k) { $("plan-" + k).setAttribute("aria-pressed", String(k === plan)); }); }
   ["savingOn", "savingLight", "savingOne", "pmsmall", "pmnormal", "pmcount", "pmmodel", "pmworkermodel", "pmqamodel"].forEach(function (b) { $(b).addEventListener("change", function () { if (settings) showPlan(boxesPlan()); }); });
+  // Changed under Advanced and not saved yet: a plan saves the settings as they were, so it waits until these are.
+  var unsaved = false;
+  function edited() {
+    unsaved = true;
+    if (planFor) { planFor = null; $("planbox").hidden = true; saveFirst(); }
+  }
+  function saveFirst() { say("planmsg", "You changed something under Advanced. Press Save settings first, then pick the plan again."); }
+  // Keys save with buttons of their own.
+  $("settings-advanced").addEventListener("input", function (e) { if (!e.target.closest("#keyscard")) edited(); });
   $("planpick").addEventListener("click", function (e) {
     var b = e.target.closest("button[data-plan]"); if (!b || !settings) return;
     var k = b.getAttribute("data-plan"), p = settings.plans[k];
     say("planmsg", ""); planFor = null; $("planbox").hidden = true;
     if (!p) { showPlan("own"); $("settings-advanced").open = true; return; }
+    if (unsaved) return saveFirst();
     var from = current, name = k === "pro" ? "Pro" : "Max";
     api("POST", "/api/projects/" + from + "/plan", { plan: k }).then(function (res) {
       if (current !== from) return;
+      if (unsaved) return saveFirst();
       if (!res.changes.length) return say("planmsg", "This project is on " + name + " already.", true);
       planFor = { project: from, recipe: res.recipe };
       $("planboxh").textContent = name + " changes this:";
@@ -2284,8 +2295,9 @@ export const APP_PAGE = String.raw`<!doctype html>
   });
   $("addphase").addEventListener("click", function () {
     $("phases").insertAdjacentHTML("beforeend", phaseRow({ name: "review", kind: "build", author: "claude", reviewer: "codex", maxRounds: 2, worktree: true }));
+    edited();
   });
-  $("phases").addEventListener("click", function (e) { if (e.target.hasAttribute("data-remove")) e.target.closest("tr").remove(); });
+  $("phases").addEventListener("click", function (e) { if (e.target.hasAttribute("data-remove")) { e.target.closest("tr").remove(); edited(); } });
   $("savesettings").addEventListener("click", function () {
     if (!settings) return;
     var r = clone(settings.recipe);
