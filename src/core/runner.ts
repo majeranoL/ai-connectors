@@ -728,7 +728,9 @@ export class Runner {
     const boss = { agent: crew.pm.agent, worker: crew.pm.worker, name: crew.pm.name };
     // It asked you something, or showed you a big ticket's plan, and you answered.
     if (pm.stage === "size" && pm.sizing && !(await this.pmDecide(state, pm, crew))) return false;
+    pm.stage = "work";
     if (!state.worktree) await this.setUpWorktree(state);
+    await this.persist(state);
     const test = this.testCommand(state);
     const started = !!state.sessions[sessionKey(boss.agent, boss.worker)];
     const cap = pm.limit ?? limitFor(pm.forced ?? "normal", settings, null);
