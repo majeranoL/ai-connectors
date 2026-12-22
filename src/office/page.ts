@@ -79,7 +79,8 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   .inapp .notice .where { display: none; }
   .notice b { color: #ffd27a; display: block; }
   .notice .where { color: #e9c98c; font-size: 12px; margin-top: 2px; }
-  .notice button { margin-left: auto; flex: none; }
+  .notice button { flex: none; } .notice > div { flex: 1; }
+  .btn.go { background: var(--accent); border-color: var(--accent); color: #1a0e05; }
   .notice code { color: #fff1cf; }
   .btn { font: inherit; font-weight: 600; min-height: 34px; padding: 0 12px; border-radius: 9px; border: 1px solid #2a3a46; background: #111a21; color: var(--ink); cursor: pointer; }
   .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -176,7 +177,9 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   .inapp body { display: flex; flex-direction: column; overflow: hidden; }
   .inapp header { padding: 8px 12px; flex-wrap: nowrap; }
   .inapp header h1, .inapp header .task { display: none; }
-  .inapp header select { max-width: 200px; min-width: 0; }
+  .inapp header select { max-width: 160px; min-width: 0; }
+  /* The ticket says where it stands, so the run's own state steps aside for it. */
+  .inapp #status:has(~ #ticket:not([hidden])) { display: none; }
   .inapp .nowline { flex: 1; min-width: 0; display: flex; gap: 10px; align-items: baseline; white-space: nowrap; overflow: hidden; color: var(--muted); font-size: 12.5px; }
   .inapp #phaseTitle { color: var(--ink); font-weight: 600; font-size: 14px; }
   .inapp #plan-box { overflow: hidden; text-overflow: ellipsis; }
@@ -294,6 +297,7 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
       <div class="notice" id="ask" role="status" hidden>
         <div><b id="askText"></b><div class="where" id="askWhere"></div></div>
         <button type="button" class="btn" id="askShow">Show the desk</button>
+        <button type="button" class="btn go" id="askTicket" hidden></button>
       </div>
       <aside class="desk" id="desk" aria-label="Desk details" hidden></aside>
       <aside class="design" id="design" aria-label="Design the office" hidden>
@@ -765,6 +769,9 @@ ${OFFICE_SCENE}
     $("compact").addEventListener("click", function () { scene.setCompact(!scene.isCompact()); syncCompact(); });
     // Room for the desk panel on the left, on a stage wide enough to show both.
     function panelRoom() { var st = $("stage"); return st && st.clientWidth > 760 ? 170 : 0; }
+    $("askTicket").addEventListener("click", function () {
+      if (askTicket) { try { window.parent.postMessage({ type: "ai-connectors:ticket", id: askTicket.id, ask: askTicket.ask }, location.origin); } catch (e) {} }
+    });
     $("askShow").addEventListener("click", function () { if (askId) { scene.focus(askId, panelRoom()); openDesk(askId); } });
     $("desk").addEventListener("click", function (e) {
       var b = e.target.closest("button[data-act]"); if (!b) return;
@@ -1346,7 +1353,7 @@ ${OFFICE_SCENE}
     $("feed").innerHTML = events.slice().reverse().map(feedItem).filter(Boolean).join("");
     syncCompact();
     view = { data: data, agents: agents, open: open, holder: holder };
-    renderAsk(data.waiting);
+    renderAsk(data.waiting, data.ticket);
     renderDesks();
     renderDesk();
     // A new agent shows up in the room list while you design, unless you are typing in it.
@@ -1417,8 +1424,13 @@ ${OFFICE_SCENE}
   var WHERE_CLI = { plan: "Answer it in the ai-connectors app, or run ai-connectors resume (add --change to ask for changes).",
     pick: "Pick one in the ai-connectors app, or run ai-connectors resume --pick with its number.",
     keep: "Keep or throw them away in the ai-connectors app.", push: "Push from the ai-connectors app, or run ai-connectors push. Nothing is pushed until you say so." };
-  function renderAsk(w) {
+  // In the app, a ticket that waits on you is answered from here: the app opens it.
+  var askTicket = null, ASK_BUTTON = { approval: "Review and approve", finish: "Finish it", info: "Answer" };
+  function renderAsk(w, ticket) {
     var box = $("ask");
+    askTicket = inApp && w && w.kind === "ticket" && ticket ? { id: ticket.id, ask: w.ticket } : null;
+    $("askTicket").hidden = !askTicket;
+    if (askTicket) $("askTicket").textContent = ASK_BUTTON[askTicket.ask];
     box.hidden = !w;
     document.title = (w ? "(1) " : "") + baseTitle;
     if (!w) return;

@@ -79,13 +79,14 @@ afterEach(async () => {
  * Stand-ins for both CLIs that answer by what each step asks for: a review, a build (write access)
  * or a plan. The planner asks one question the first time.
  */
-function team(opts: { question?: string; reviewFindings?: () => ReturnType<typeof review>["findings"] } = {}) {
+function team(opts: { question?: string; secret?: boolean; reviewFindings?: () => ReturnType<typeof review>["findings"] } = {}) {
   let plans = 0;
   const answer = (req: StepRequest): StepOutcome => {
     const props = (req.schema as { properties?: Record<string, unknown> }).properties ?? {};
     if ("findings" in props) return ok(review(opts.reviewFindings?.() ?? [], "Meets every criterion."));
     if (req.access === "write") {
       writeFileSync(join(req.cwd, "notes.txt"), "notes\n");
+      if (opts.secret) writeFileSync(join(req.cwd, ".env"), "TOKEN=abc\n");
       return ok(work({ summary: "Added notes.txt", filesChanged: ["notes.txt"] }));
     }
     plans += 1;
@@ -158,7 +159,6 @@ describe("tickets in the app", () => {
     const changes = await engine.changes(id, now.run!);
     expect(changes.files.map((f) => f.path)).toContain("notes.txt");
     expect(changes.diff).toContain("notes.txt");
-    expect(APP_PAGE).toContain("tkChangesHtml(t) + (shipFor");
     expect(APP_PAGE).toContain('"/changes?run=" + encodeURIComponent(t.run)');
     expect(APP_PAGE).toContain('id="pmnote"');
     // + Worker asks for a planner only in an office that plans: a simple office works without one.
@@ -168,6 +168,22 @@ describe("tickets in the app", () => {
     expect(done.history.at(-1)!.note).toMatch(/You approved it\. Kept on main\. There's no remote to push to\. No deploy command is set\./);
     expect(readFileSync(join(dir, "notes.txt"), "utf8").trim()).toBe("notes");
     expect(((await officeApi(new RunStore(dir), `api/runs/${now.run}`)).body as { waiting: unknown }).waiting).toBeNull();
+  });
+
+  it("stops an approval at a file that may hold a password or a key, until you say to keep it anyway", async () => {
+    const { dir, id } = await project(team({ secret: true }));
+    const engine = app!.engine;
+    const t = await engine.createTicket(id, good);
+    await engine.settle(id);
+    expect((await engine.changes(id, (await engine.tickets(id)).tickets[0]!.run!)).warnings!.map((w) => w.path)).toEqual([".env"]);
+    const held = await engine.approveTicket(id, t.id, {});
+    expect(held.status).toBe("needs-approval");
+    expect(held.history.at(-1)!.note).toMatch(/\.env[\s\S]*Approve it to keep it anyway, or throw it away\./);
+    expect(existsSync(join(dir, "notes.txt"))).toBe(false);
+    // Only a plain yes counts, not just anything that is there.
+    expect((await engine.approveTicket(id, t.id, { anyway: "no" })).status).toBe("needs-approval");
+    expect((await engine.approveTicket(id, t.id, { anyway: true })).status).toBe("shipped");
+    expect(existsSync(join(dir, ".env"))).toBe(true);
   });
 
   it("ships a signed-off ticket on its own with autopilot on, but holds a critical one for you", async () => {

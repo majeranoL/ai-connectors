@@ -2014,6 +2014,7 @@ export class AppEngine {
   /**
    * Approve a ticket that QA and the PM signed off: keep its changes, push them if you were shown a
    * remote (never forced), then run the deploy command you were shown, if any. Nothing else runs.
+   * A file that looks like a key or a password holds it, unless you said to keep it anyway.
    */
   async approveTicket(id: string, ticket: string, confirmed: unknown): Promise<Ticket> {
     const p = await this.project(id);
@@ -2024,7 +2025,7 @@ export class AppEngine {
   private async approveTaken(p: Project, ticket: string, confirmed: unknown): Promise<void> {
     const { store, t } = await this.ticketOf(p, ticket);
     if (t.status !== "needs-approval" || !t.run) throw new AppError("That ticket isn't waiting for your approval.", 409);
-    const c = (confirmed ?? {}) as { remote?: unknown; branch?: unknown; head?: unknown; deploy?: unknown };
+    const c = (confirmed ?? {}) as { remote?: unknown; branch?: unknown; head?: unknown; deploy?: unknown; anyway?: unknown };
     const push = typeof c.remote === "string" && typeof c.branch === "string" && typeof c.head === "string" ? { remote: c.remote, branch: c.branch, head: c.head } : null;
     const deploy = typeof c.deploy === "string" && c.deploy.trim() ? c.deploy.trim() : null;
     // A ticket that was already kept is only finished, so there's nothing to look at first.
@@ -2037,7 +2038,7 @@ export class AppEngine {
       // Looked at again now that the checkout is held.
       const now = await store.get(t.id);
       if (now?.status !== "needs-approval" || !now.run) throw new AppError("That ticket isn't waiting for your approval.", 409);
-      await this.shipHeld(p, store, now, push, deploy, "You approved it.", true);
+      await this.shipHeld(p, store, now, push, deploy, "You approved it.", c.anyway === true);
     });
   }
 
