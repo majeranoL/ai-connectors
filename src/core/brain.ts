@@ -295,6 +295,24 @@ export class Brain {
     return this.changing(() => this.writeMemoryNow(name, text, who, what, undoOf));
   }
 
+  /**
+   * Saves a note a person edited. `base` is the note as it read when they opened it: lines the agents added
+   * since then are kept at the end, so a long edit can't wipe a lesson nobody has seen.
+   */
+  saveMemoryEdit(name: string, text: string, base: string | null): Promise<{ change: MemoryChange | null; text: string; added: number }> {
+    return this.changing(async () => {
+      const path = join(this.baseDir, "Memory", name);
+      const current = existsSync(path) ? await readFile(path, "utf8") : null;
+      let added: string[] = [];
+      if (base != null && current != null && current !== base) {
+        const known = new Set([...base.split(/\r?\n/), ...text.split(/\r?\n/)]);
+        added = current.split(/\r?\n/).filter((l) => l.trim() && !known.has(l));
+      }
+      const out = text.replace(/\n*$/, "\n") + added.map((l) => l + "\n").join("");
+      return { change: await this.writeMemoryNow(name, out, "you"), text: out, added: added.length };
+    });
+  }
+
   private async writeMemoryNow(name: string, text: string | null, who: string, what?: string, undoOf?: number): Promise<MemoryChange | null> {
     const path = join(this.baseDir, "Memory", name);
     const current = existsSync(path) ? await readFile(path, "utf8") : null;

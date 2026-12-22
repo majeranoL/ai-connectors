@@ -56,6 +56,7 @@ The whole office from the app, on any AI you bring.
 - A ticket that waits out a usage limit stays in line with one note saying whose limit resets when, and goes on by itself; it no longer shows as failed and paused at once.
 - Tickets say what's wrong before they run: the Team page and the PM mode switch say when PM mode can't run a team's tickets, and an office with nobody to plan asks for a project manager, also in + Worker.
 - An answer that comes back unreadable is said in plain words, with what usually fixes it, and a worker on another AI passes its next step on to the PM with its report.
+- What you type stays put. Settings, team changes and memory notes you haven't saved are still there after a look at another tab, with **Not saved yet** and **Undo my changes** beside Save, and the app asks before you leave the project. A chat message or half-written ticket stays with its own project instead of following you into the next one. Saving a memory note keeps any lesson the team added while you were typing.
 
 ## 0.1.0 (2026-12-17)
 

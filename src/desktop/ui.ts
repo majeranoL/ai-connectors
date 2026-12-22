@@ -107,6 +107,9 @@ export const APP_PAGE = String.raw`<!doctype html>
   .q { display: inline-block; position: relative; width: 16px; height: 16px; line-height: 16px; margin-left: 6px; border-radius: 50%; border: 1px solid var(--line); color: var(--muted); font-size: 11px; font-weight: 600; text-align: center; cursor: help; vertical-align: middle; }
   .q:hover::after, .q:focus::after { content: attr(data-tip); position: absolute; left: 0; top: 22px; z-index: 20; width: 280px; max-width: 70vw; padding: 8px 10px; border-radius: 8px; background: #0b151b; border: 1px solid var(--line); color: var(--ink); font-size: 12px; font-weight: 400; line-height: 1.4; text-align: left; white-space: normal; box-shadow: 0 6px 18px rgba(0,0,0,.4); }
   .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  /* Save stays in sight while something isn't saved. */
+  .savebar .help { color: var(--warn); }
+  .savebar.on { position: sticky; bottom: -18px; z-index: 5; margin: 0 -18px; padding: 12px 18px; background: var(--bg); border-top: 1px solid var(--line); }
   .grid { display: grid; grid-template-columns: 190px 1fr; gap: 8px 14px; align-items: center; }
   .mpick { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; min-width: 0; }
   .mpick select { min-width: 0; flex: 1 1 110px; }
@@ -481,9 +484,11 @@ export const APP_PAGE = String.raw`<!doctype html>
       </details>
       <ul id="teamnotes" class="help"></ul>
     </div>
-    <div class="row">
+    <div id="teambar" class="row savebar">
       <button id="saveteam" class="primary">Save team</button>
+      <button id="teamundo" type="button" hidden>Undo my changes</button>
       <button id="teamoff" type="button">Go back to classic Claude and Codex</button>
+      <span id="teamunsaved" class="help" role="status" hidden>Not saved yet</span>
     </div>
     <div id="teammsg" class="msg"></div>
     <details id="team-advanced" class="advanced">
@@ -670,14 +675,18 @@ export const APP_PAGE = String.raw`<!doctype html>
         <div id="reportmsg" class="msg"></div>
       </div>
     </details>
-    <div class="row"><button id="savesettings" class="primary">Save settings</button></div>
+    <div id="setbar" class="row savebar">
+      <button id="savesettings" class="primary">Save settings</button>
+      <button id="setundo" type="button" hidden>Undo my changes</button>
+      <span id="setunsaved" class="help" role="status" hidden>Not saved yet</span>
+    </div>
+    <div id="settingsmsg" class="msg"></div>
     <div class="card" style="margin-top:18px">
       <h2>This project</h2>
       <p class="help">Folder: <code id="setpath"></code></p>
       <p class="help">Removing it only takes it off this list. Its files and memory stay.</p>
       <button id="removeproj" class="stop" type="button">Remove from the list</button>
     </div>
-    <div id="settingsmsg" class="msg"></div>
   </section>
 </main>
 <div id="finder" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="findertitle">
@@ -798,7 +807,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     fresh.forEach(function (f) {
       try {
         var note = new Notification(f.title, { body: f.body, tag: "aic-" + f.p.id + "-" + f.view + (f.office ? "-" + f.office : "") });
-        note.onclick = function () { window.focus(); if (current !== f.p.id) select(f.p.id); wantOffice = f.office || null; show(f.view); if (f.view === "office") setChat(true); note.close(); };
+        note.onclick = function () { window.focus(); if (current !== f.p.id && !select(f.p.id)) return; wantOffice = f.office || null; show(f.view); if (f.view === "office") setChat(true); note.close(); };
       } catch (e) {}
     });
   }
@@ -856,26 +865,42 @@ export const APP_PAGE = String.raw`<!doctype html>
     var li = e.target.closest("li"); if (!li) return;
     select(li.getAttribute("data-id"));
   });
+  // What you typed and haven't sent yet stays with its project, so it can't go out in another one.
+  var TYPED = ["message", "tktitle", "tkarea", "tkdesc", "tkacceptance"], typed = {};
+  function keepTyped(from, to) {
+    if (from) typed[from] = TYPED.map(function (k) { return $(k).value; });
+    TYPED.forEach(function (k, i) { $(k).value = (typed[to] || [])[i] || ""; });
+  }
+  // It went out: empty those boxes, also when another project is on screen by now.
+  function sent(id, boxes) {
+    boxes.forEach(function (k) { if (id === current) $(k).value = ""; else if (typed[id]) typed[id][TYPED.indexOf(k)] = ""; });
+  }
   // Another project on screen: nothing drawn for the one before may stay, as two projects can have the same
   // ticket ids, branch and deploy command. Answers still on their way check for themselves that they aren't late.
   function setCurrent(id) {
     if (id === current) return;
+    keepTyped(current, id);
+    forgetUnsaved();
     current = id;
     ["pushcard", "deploycard"].forEach(function (c) { $(c).hidden = true; $(c).innerHTML = ""; });
     pushShown = null; deployShown = null;
     renderPlans(null); renderReview(null, null);
     resumeRun = null; $("resume").hidden = true;
+    $("notes").innerHTML = "";
     closeOfficeTicket(); tkData = null; tkSeen = ""; tkOpen = null; tkChg = {}; tkShip = {}; tkDiffOpen = {}; tkAll = false;
     ["tklist", "tkboard"].forEach(function (b) { $(b).innerHTML = ""; }); $("tkbox").hidden = true; say("tkdone", "");
     say("chatmsg", "");
   }
   // What to put before a line about a project that isn't the one on screen any more.
   function elsewhere(id, name) { return id === current ? "" : name + ": "; }
+  // False when you'd rather stay and save first.
   function select(id) {
+    if (id !== current && unsavedWhere() && !confirm("Leave " + ((proj() || {}).name || "this project") + " without saving your changes on " + unsavedWhere() + "?")) return false;
     if (firstrun) { firstrun = false; localStorage.setItem("aic.firstrun", "done"); }
     setCurrent(id); localStorage.setItem("aic.project", id); settings = null; conv = null; pending = null; wantOffice = null;
     officeBig(false, false);
     renderProjects(); $("office").src = "/p/" + encodeURIComponent(id) + "/office/"; show(view);
+    return true;
   }
   function addPath(path) {
     say("addmsg", ""); say("findmsg", "");
@@ -1135,8 +1160,10 @@ export const APP_PAGE = String.raw`<!doctype html>
   }
   function loadChat(which) {
     if (!current) return Promise.resolve();
+    var id = current;
     var q = which ? "?conversation=" + encodeURIComponent(which) : "";
-    return api("GET", "/api/projects/" + current + "/chat" + q).then(function (d) {
+    return api("GET", "/api/projects/" + id + "/chat" + q).then(function (d) {
+      if (id !== current) return;
       conv = d.current; pending = d.pending;
       var by = d.pendingByOffice || {};
       pendingOffice = pending ? Object.keys(by).filter(function (o) { return by[o].conversation === pending.conversation; })[0] || null : null;
@@ -1147,8 +1174,8 @@ export const APP_PAGE = String.raw`<!doctype html>
       if (d.error && !pending) say("chatmsg", d.error);
       renderChat();
       clearTimeout(chatTimer);
-      if (pending) chatTimer = setTimeout(function () { loadChat(pending.conversation); }, 1500);
-    }).catch(function (err) { say("chatmsg", err.message); });
+      if (pending) chatTimer = setTimeout(function () { if (pending) loadChat(pending.conversation); }, 1500);
+    }).catch(function (err) { if (id === current) say("chatmsg", err.message); });
   }
   $("convs").addEventListener("change", function () { loadChat($("convs").value); });
   $("newconv").addEventListener("click", function () { conv = null; $("convs").insertAdjacentHTML("afterbegin", '<option value="" selected>New conversation</option>'); renderChat(); $("message").focus(); });
@@ -1159,9 +1186,11 @@ export const APP_PAGE = String.raw`<!doctype html>
     say("chatmsg", ""); $("send").disabled = true; askToNotify();
     firstTask = null;
     var office = officesOf().length > 1 ? $("toOffice").value || officesOf()[0].id : null;
-    api("POST", "/api/projects/" + current + "/chat", { message: prefix + text, conversation: conv ? conv.id : null, office: office }).then(function (d) {
-      $("message").value = ""; return loadChat(d.conversation).then(loadProjects);
-    }).catch(function (err) { say("chatmsg", err.message); $("send").disabled = false; });
+    var id = current, name = (proj() || {}).name;
+    api("POST", "/api/projects/" + id + "/chat", { message: prefix + text, conversation: conv ? conv.id : null, office: office }).then(function (d) {
+      sent(id, ["message"]);
+      return (id === current ? loadChat(d.conversation) : Promise.resolve()).then(loadProjects);
+    }).catch(function (err) { say("chatmsg", elsewhere(id, name) + err.message); if (id === current) $("send").disabled = false; });
   }
   $("composer").addEventListener("submit", function (e) { e.preventDefault(); send(); });
   $("toOffice").addEventListener("change", function () { setWho(lastMembers); });
@@ -1647,7 +1676,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     go.then(function (s) {
       settings = s;
       var r = clone(s.recipe); r.brain.vault = path;
-      return save(r, view === "settings" ? "settingsmsg" : "chatmsg").then(function () {
+      return save(r, view === "settings" ? "settingsmsg" : "chatmsg", function () { delete unsaved.vault; }).then(function () {
         if (!settings || settings.recipe.brain.vault !== path) return;
         $("vault").value = path; paintVault();
         if (view !== "settings") say("chatmsg", "The memory now lives in " + path + ". Plans, decisions and lessons go there from now on.", true);
@@ -1993,8 +2022,10 @@ export const APP_PAGE = String.raw`<!doctype html>
     if ($("tkoffice").value) body.office = $("tkoffice").value;
     if ($("tksize").value) body.size = $("tksize").value;
     $("tksubmit").disabled = true;
-    api("POST", "/api/projects/" + current + "/tickets", body).then(function (t) {
-      ["tktitle", "tkarea", "tkdesc", "tkacceptance"].forEach(function (k) { $(k).value = ""; });
+    var id = current;
+    api("POST", "/api/projects/" + id + "/tickets", body).then(function (t) {
+      sent(id, ["tktitle", "tkarea", "tkdesc", "tkacceptance"]);
+      if (id !== current) return loadProjects();
       $("tkpriority").value = "normal"; $("tksize").value = "";
       closeTicketForm();
       say("tkdone", t.id + " is in. " + (t.status === "new" ? "It starts once the work before it is done." : "The project manager is on it."), true);
@@ -2069,9 +2100,50 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (fam === "other") custom.focus();
   });
 
+  // ---- changes on Settings and Team you haven't saved: kept while you look at another tab ----
+  // unsaved: the Settings boxes you changed, by id. unsavedSteps: the steps table, for a project with a "team" or a "classic" one.
+  var unsaved = {}, unsavedSteps = null, unsavedTeam = false, unsavedAgents = false;
+  function unsavedWhere() {
+    var w = [];
+    if (Object.keys(unsaved).length || unsavedSteps) w.push("Settings");
+    if (unsavedTeam || unsavedAgents) w.push("the Team page");
+    if (noteTouched()) w.push("the Memory page");
+    return w.join(" and ");
+  }
+  function showUnsaved() {
+    [["set", !!Object.keys(unsaved).length || !!unsavedSteps], ["team", unsavedTeam]].forEach(function (b) {
+      $(b[0] + "bar").classList.toggle("on", b[1]);
+      $(b[0] + "undo").hidden = $(b[0] + "unsaved").hidden = !b[1];
+    });
+  }
+  function forgetSettings() { unsaved = {}; unsavedSteps = null; showUnsaved(); }
+  function forgetTeam() { unsavedTeam = false; showUnsaved(); }
+  function forgetUnsaved() { unsavedAgents = false; forgetSettings(); forgetTeam(); }
+  function teamTouched() { unsavedTeam = true; showUnsaved(); }
+  function stepsTouched() { unsavedSteps = settings && settings.recipe.team ? "team" : "classic"; showUnsaved(); }
+  function putUnsavedBack() {
+    Object.keys(unsaved).forEach(function (k) { $(k)[typeof unsaved[k] === "boolean" ? "checked" : "value"] = unsaved[k]; });
+  }
+  ["input", "change"].forEach(function (type) {
+    $("settings-advanced").addEventListener(type, function (e) {
+      var t = e.target;
+      if (t.closest("#keyscard")) return;
+      if (t.closest("#phases")) return stepsTouched();
+      if (t.id) { unsaved[t.id] = t.type === "checkbox" ? t.checked : t.value; showUnsaved(); }
+    });
+    $("view-team").addEventListener(type, function (e) {
+      if (e.target.closest("#sides")) unsavedAgents = true;
+      else if (e.target.id !== "teamoffice") teamTouched();
+    });
+  });
+  $("setundo").addEventListener("click", function () { forgetSettings(); renderSettings(); say("settingsmsg", ""); });
+  $("teamundo").addEventListener("click", function () { forgetTeam(); renderTeam(); say("teammsg", ""); });
+
   // ---- agents and models ----
   function loadSettings() {
-    return api("GET", "/api/projects/" + current + "/settings").then(function (s) {
+    var id = current;
+    return api("GET", "/api/projects/" + id + "/settings").then(function (s) {
+      if (id !== current) return;
       settings = s;
       renderAgents(); renderSettings(); renderTeam();
     }).catch(function (err) { say(view === "team" ? "teammsg" : "settingsmsg", err.message); });
@@ -2088,7 +2160,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   function renderAgents() {
     $("teamon").hidden = !settings.recipe.team;
     $("saveagents").disabled = !!settings.recipe.team;
-    $("sides").innerHTML = ["claude", "codex"].map(function (a) {
+    if (!unsavedAgents) $("sides").innerHTML = ["claude", "codex"].map(function (a) {
       var s = settings.recipe.agents[a], hm = s.helperModels || [];
       var sub = s.subagents === true ? "on" : s.subagents === false ? "off" : "";
       return '<div class="card side ' + a + '"><h2><span class="dot"></span>' + NAMES[a] + "</h2><div class=\"grid\">" +
@@ -2128,9 +2200,11 @@ export const APP_PAGE = String.raw`<!doctype html>
   }
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
   function blank(v) { v = String(v || "").trim(); return v ? v : null; }
-  function save(recipe, msgId) {
+  // saved: what to forget once it's saved, before the page draws it.
+  function save(recipe, msgId, saved) {
     say(msgId, "");
     return api("PUT", "/api/projects/" + current + "/settings", { recipe: recipe }).then(function (s) {
+      if (saved) saved();
       settings = s; renderAgents(); renderSettings(); renderTeam(); say(msgId, "Saved to ai-connectors.yaml.", true); return loadProjects().then(function () { return true; }, function () { return true; });
     }).catch(function (err) { say(msgId, err.message); return false; });
   }
@@ -2148,7 +2222,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       var pr = readProfile($(a + "-profile"));
       s.about = pr.about; s.skills = pr.skills; s.git = pr.git;
     });
-    save(r, "agentsmsg");
+    save(r, "agentsmsg", function () { unsavedAgents = false; });
   });
 
   // ---- settings ----
@@ -2181,7 +2255,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     $("phasehead").innerHTML = r.team
       ? "<tr><th>Name</th><th>Kind</th><th>Reviewed by the team</th><th>Review rounds</th><th>Own branch</th><th></th></tr>"
       : "<tr><th>Name</th><th>Kind</th><th>Done by</th><th>Reviewed by</th><th>Review rounds</th><th>Own branch</th><th></th></tr>";
-    $("phases").innerHTML = r.phases.map(phaseRow).join("");
+    if (unsavedSteps !== (r.team ? "team" : "classic")) { unsavedSteps = null; $("phases").innerHTML = r.phases.map(phaseRow).join(""); }
     $("warnAt").value = r.usage.warnAt; $("swapAt").value = r.usage.swapAt == null ? "" : r.usage.swapAt;
     $("swapOnLimit").checked = r.swapOnLimit; $("testcmd").value = r.test || "";
     var qa = r.qa || { tests: true, start: null, url: null };
@@ -2195,10 +2269,11 @@ export const APP_PAGE = String.raw`<!doctype html>
     $("pmalways").value = (pm.alwaysQa || []).join(", "); $("pmdevs").value = pm.maxDevs; $("pmbuilds").checked = pm.pmBuildsNormal !== false; $("pmextras").checked = pm.extrasWhenNeeded !== false;
     $("pmchat").checked = pm.chatAlone !== false; $("pmretries").value = pm.retries; $("pmfixes").value = pm.fixRounds;
     $("pmmodel").value = pm.pmModel || ""; $("pmworkermodel").value = pm.workerModel || ""; $("pmlight").checked = pm.lightStart !== false; $("pmdiff").checked = pm.qaDiffOnly !== false;
-    showPmNote();
     var sv = r.saving || { on: false, runTokens: null };
     $("savingOn").checked = !!sv.on; $("runTokens").value = sv.runTokens ? String(sv.runTokens) : "";
     $("vault").value = r.brain.vault || ""; $("folder").value = r.brain.folder; $("budget").value = r.brain.memoryBudget; $("agentFiles").checked = r.brain.agentFiles;
+    putUnsavedBack(); showUnsaved();
+    showPmNote();
     showPlan(boxesPlan());
   }
   // ---- Pro, Max or My own: which one the boxes under Advanced come to ----
@@ -2211,14 +2286,15 @@ export const APP_PAGE = String.raw`<!doctype html>
     })[0] || "own";
   }
   function showPlan(plan) { ["pro", "max", "own"].forEach(function (k) { $("plan-" + k).setAttribute("aria-pressed", String(k === plan)); }); }
-  ["savingOn", "pmsmall", "pmnormal", "pmmodel", "pmworkermodel"].forEach(function (b) { $(b).addEventListener("change", function () { if (settings) showPlan(boxesPlan()); }); });
+  var PLAN_BOXES = ["savingOn", "pmsmall", "pmnormal", "pmmodel", "pmworkermodel"];
+  PLAN_BOXES.forEach(function (b) { $(b).addEventListener("change", function () { if (settings) showPlan(boxesPlan()); }); });
   $("planpick").addEventListener("click", function (e) {
     var b = e.target.closest("button[data-plan]"); if (!b || !settings) return;
     var k = b.getAttribute("data-plan"), p = settings.plans[k];
     if (!p) { say("planmsg", ""); showPlan("own"); $("settings-advanced").open = true; return; }
     var r = clone(settings.recipe);
     r.saving.on = p.saving; r.pm.limits = { small: p.small, normal: p.normal }; r.pm.pmModel = p.pmModel; r.pm.workerModel = p.workerModel;
-    save(r, "planmsg");
+    save(r, "planmsg", function () { PLAN_BOXES.forEach(function (k) { delete unsaved[k]; }); });
   });
   // Both, only Claude, only Codex, and only each provider the project's added agents run on.
   function renderOnlyPick(r) {
@@ -2237,6 +2313,8 @@ export const APP_PAGE = String.raw`<!doctype html>
     var pick = $("onlyPick").value;
     say("onlymsg", "");
     api("POST", "/api/projects/" + current + "/only", { only: pick === "both" ? null : pick }).then(function (s) {
+      // The members may have moved to another AI, so the saved team is the one to show.
+      unsavedAgents = false; forgetTeam();
       settings = s; renderAgents(); renderSettings(); renderTeam();
       var text = s.onlyNote || "This project uses Claude and Codex together again.";
       if (s.moved && s.moved.length) text += " Moved to " + onlyName(pick) + ": " + s.moved.join("; ") + ".";
@@ -2246,8 +2324,9 @@ export const APP_PAGE = String.raw`<!doctype html>
   });
   $("addphase").addEventListener("click", function () {
     $("phases").insertAdjacentHTML("beforeend", phaseRow({ name: "review", kind: "build", author: "claude", reviewer: "codex", maxRounds: 2, worktree: true }));
+    stepsTouched();
   });
-  $("phases").addEventListener("click", function (e) { if (e.target.hasAttribute("data-remove")) e.target.closest("tr").remove(); });
+  $("phases").addEventListener("click", function (e) { if (e.target.hasAttribute("data-remove")) { e.target.closest("tr").remove(); stepsTouched(); } });
   $("savesettings").addEventListener("click", function () {
     if (!settings) return;
     var r = clone(settings.recipe);
@@ -2287,7 +2366,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       retries: Number($("pmretries").value) || 0, fixRounds: Number($("pmfixes").value) || 0,
       pmModel: $("pmmodel").value.trim() || "sonnet", workerModel: $("pmworkermodel").value.trim() || "sonnet", lightStart: $("pmlight").checked, qaDiffOnly: $("pmdiff").checked
     };
-    save(r, "settingsmsg");
+    save(r, "settingsmsg", forgetSettings);
   });
   // The approve-plan tick sits beside "Use this", away from Save settings, so it saves on its own.
   $("approvePlan").addEventListener("change", function (e) {
@@ -2422,6 +2501,8 @@ export const APP_PAGE = String.raw`<!doctype html>
     // Every saved change to the team ends up here, so the office seats it right away.
     if (!fresh) { try { $("office").contentWindow.postMessage({ type: "ai-connectors:team" }, location.origin); } catch (e) {} }
     if (!fresh) teamChanged();
+    // A team you're changing stays as you left it until you save it or undo it.
+    if (fresh) teamTouched(); else if (unsavedTeam) return;
     var t = fresh || settings.recipe.team;
     draft = t ? clone(t) : { members: [], leadPlanner: null, mergePlans: "auto", maxAtOnce: 4, backups: {} };
     if (!fresh || fresh !== presetShown) { $("presetinfo").hidden = true; presetShown = null; }
@@ -2445,7 +2526,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     renderLead(here(readMembers()), $("leadplanner").value);
     renderBackups(here(readMembers()), readBackups());
   });
-  $("members").addEventListener("click", function (e) { if (e.target.hasAttribute("data-drop")) { dropMember(e.target.closest("tr")); renderLead(here(readMembers()), $("leadplanner").value); renderBackups(here(readMembers()), readBackups()); } });
+  $("members").addEventListener("click", function (e) { if (e.target.hasAttribute("data-drop")) { dropMember(e.target.closest("tr")); teamTouched(); renderLead(here(readMembers()), $("leadplanner").value); renderBackups(here(readMembers()), readBackups()); } });
   // ---- adding an agent: pick a job and the app fills in its roles, skills and how it works ----
   function roles() { return (settings && settings.roles) || []; }
   function roleById(id) { return roles().filter(function (r) { return r.id === id; })[0] || null; }
@@ -2490,16 +2571,20 @@ export const APP_PAGE = String.raw`<!doctype html>
     var b = $("rolepick").querySelector(".rolecard"); if (b) b.focus();
   }
   function closeRolePick() { $("rolepick").hidden = true; $("rolepick").innerHTML = ""; }
-  function addAgentRow(r) {
+  function nextRow() {
     var n = 0;
     $("members").querySelectorAll("tr[data-i]").forEach(function (tr) { n = Math.max(n, Number(tr.getAttribute("data-i")) + 1); });
+    return n;
+  }
+  function addAgentRow(r) {
+    var n = nextRow();
     var taken = readMembers().map(function (m) { return m.name; });
     var m = r
       ? { name: freeName(r, taken), title: r.title, focus: (r.focus || []).slice(), cli: (settings && settings.onlyAgent) || "claude", model: null, roles: r.roles.slice(),
           skills: (r.skills || []).filter(function (k) { return k.ticked; }).map(function (k) { return k.name; }), about: r.about, git: !!r.git }
       : { name: "", title: null, focus: [], cli: (settings && settings.onlyAgent) || "claude", model: null, roles: [], skills: [], about: null };
     $("members").insertAdjacentHTML("beforeend", memberRow(m, n));
-    $("emptyteam").hidden = true;
+    $("emptyteam").hidden = true; teamTouched();
     var row = $("members").querySelector('tr[data-i="' + n + '"]');
     renderLead(here(readMembers()), $("leadplanner").value);
     renderBackups(here(readMembers()), readBackups());
@@ -2623,7 +2708,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     holder.innerHTML = memberRow(m, i);
     more.parentNode.insertBefore(holder.children[1], more.nextSibling);
     more.parentNode.insertBefore(holder.children[0], more.nextSibling);
-    tr.remove(); more.remove();
+    tr.remove(); more.remove(); teamTouched();
     say("teammsg", "Filled in " + m.name + " as the " + r.title + ". Look it over, then press Save team.", true);
   });
   // The software team preset: fills the rows, ticks the skills found on this computer, and shows what it
@@ -2675,7 +2760,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   });
   $("presetinfo").addEventListener("click", function (e) {
     if (e.target.id !== "presetundo") return;
-    presetShown = null;
+    presetShown = null; forgetTeam();
     renderTeam();
     say("teammsg", "");
   });
@@ -2711,7 +2796,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     var r = recipeWithTeam(members, { leadPlanner: main.leadPlanner, mergePlans: $("mergeplans").value, maxAtOnce: main.maxAtOnce, backups: main.backups });
     if (offs.length) r.offices = offs;
     if (presetShown && presetIsLean) r.saving = { on: true, runTokens: (r.saving && r.saving.runTokens) || null };
-    save(r, "teammsg");
+    save(r, "teammsg", forgetTeam);
   });
   // ---- quick add: the office's + Worker button ----
   // Members as saved, or, with no team yet, the ones "Start from my current agents" would make.
@@ -2800,6 +2885,8 @@ export const APP_PAGE = String.raw`<!doctype html>
     $("qaadd").disabled = true;
     save(recipe, "qamsg").then(function (ok) {
       if (ok) {
+        // A team you're still changing on the Team page gets the new worker too, so saving it keeps them.
+        if (unsavedTeam) $("members").insertAdjacentHTML("beforeend", memberRow(m, nextRow()));
         closeQuickAdd();
         officeBig(false, false);
         $("office").src = $("office").src;
@@ -2815,7 +2902,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       var reviewer = p.review === false ? null : p.reviewer || (author === "claude" ? "codex" : "claude");
       return { name: p.name, kind: p.kind, author: author, reviewer: reviewer, maxRounds: p.maxRounds, worktree: p.worktree };
     });
-    save(r, "teammsg");
+    save(r, "teammsg", forgetTeam);
   });
 
   // ---- provider keys ----
@@ -2895,7 +2982,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   $("officerow").addEventListener("click", function (e) {
     var id = e.target.getAttribute("data-office"); if (!id || !settings) return;
     var o = (settings.offices || []).filter(function (x) { return x.id === id; })[0]; if (!o) return;
-    presetShown = null;
+    presetShown = null; forgetTeam();
     renderTeam();
     $("presetinfo").innerHTML = officeHtml(o);
     $("presetinfo").hidden = false;
@@ -2911,7 +2998,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     var id = e.target.getAttribute("data-saveoffice"); if (!id) return;
     e.target.disabled = true;
     api("POST", "/api/projects/" + current + "/office", { provider: id }).then(function (s) {
-      settings = s; renderAgents(); renderSettings(); renderTeam();
+      forgetTeam(); settings = s; renderAgents(); renderSettings(); renderTeam();
       say("teammsg", s.lines.join("\n"), true);
       return loadProjects();
     }).catch(function (err) { say("teammsg", err.message); e.target.disabled = false; });
@@ -2936,13 +3023,17 @@ export const APP_PAGE = String.raw`<!doctype html>
     return lines.length ? '<ul class="notelines">' + lines.map(function (l) { return "<li>" + esc(l) + "</li>"; }).join("") + "</ul>" : '<p class="help">Nothing saved yet.</p>';
   }
   function lineCount(lines) { return lines.length + " line" + (lines.length === 1 ? "" : "s"); }
+  function noteTouched() { return Array.prototype.some.call(document.querySelectorAll("#notes textarea"), function (t) { return t.value !== t.defaultValue; }); }
   function loadMemory() {
-    return api("GET", "/api/projects/" + current + "/memory").then(function (m) {
+    var id = current;
+    return api("GET", "/api/projects/" + id + "/memory").then(function (m) {
+      if (id !== current) return;
       $("memwhere").innerHTML = "Saved in <code>" + esc(m.folder) + "</code>" + (m.agentFiles ? ", and copied into AGENTS.md and CLAUDE.md." : ". The copy in AGENTS.md is turned off in Settings.") +
         (m.size && m.size.budget > 0 && m.size.chars > m.size.budget
           ? '<br><span class="warn">The memory is ' + Math.round((m.size.chars / m.size.budget) * 100) + "% of what a step can carry, so the oldest lessons are left out of prompts. Tidy or remove lines you no longer need.</span>"
           : "");
-      $("notes").innerHTML = m.files.map(function (f) {
+      // A note you're editing stays as you left it.
+      if (!noteTouched()) $("notes").innerHTML = m.files.map(function (f) {
         var shown = noteLines(f.text);
         return '<details class="note"' + (f.name === "Conventions.md" ? " open" : "") + '><summary><b>' + esc(f.name.replace(/\.md$/, "")) + "</b><small>" + lineCount(shown) + "</small></summary>" +
           '<div class="body"><div class="shown">' + shownHtml(shown) + "</div>" +
@@ -2968,11 +3059,13 @@ export const APP_PAGE = String.raw`<!doctype html>
     }
     var name = e.target.getAttribute("data-save"); if (!name) return;
     var box = e.target.closest(".body"), out = box.querySelector(".msg"), text = box.querySelector("textarea").value;
-    api("PUT", "/api/projects/" + current + "/memory/" + encodeURIComponent(name), { text: text })
+    api("PUT", "/api/projects/" + current + "/memory/" + encodeURIComponent(name), { text: text, base: box.querySelector("textarea").defaultValue })
       .then(function (d) {
         out.textContent = d.lines.join(" "); out.className = "msg good";
-        // Show what was just saved above the editor.
-        var shown = noteLines(text);
+        // Show what was just saved above the editor, with any line the team added meanwhile.
+        var ed = box.querySelector("textarea"), shown = noteLines(d.text);
+        if (ed.value === text) ed.value = d.text;
+        ed.defaultValue = d.text;
         box.querySelector(".shown").innerHTML = shownHtml(shown);
         box.parentNode.querySelector("summary small").textContent = lineCount(shown);
       })
