@@ -27,16 +27,19 @@ export interface GitHelper {
   model: string | null;
   name: string;
   about: string | null;
+  /** Start with only the tools it needs, as the project's token saving says. */
+  light?: boolean;
 }
 
 export function gitHelperFor(recipe: Recipe): GitHelper | null {
+  const light = recipe.saving?.lightStart ? { light: true } : {};
   if (recipe.team) {
     const m = recipe.team.members.find((x) => x.git);
-    return m ? { agent: m.cli, model: m.model, name: m.name, about: m.about } : null;
+    return m ? { agent: m.cli, model: m.model, name: m.name, about: m.about, ...light } : null;
   }
   for (const agent of ["claude", "codex"] as const) {
     const a = recipe.agents[agent];
-    if (a.git) return { agent, model: a.model, name: labelOf(agent), about: a.about };
+    if (a.git) return { agent, model: a.model, name: labelOf(agent), about: a.about, ...light };
   }
   return null;
 }
@@ -107,7 +110,7 @@ export async function writeCommitMessage(
   info: Parameters<typeof commitPrompt>[0],
   fallback: string,
 ): Promise<string | null> {
-  const outcome = await adapter.run({ prompt: commitPrompt({ ...info, about: helper.about }), cwd, access: "read", schema: COMMIT_SCHEMA, model: helper.model });
+  const outcome = await adapter.run({ prompt: commitPrompt({ ...info, about: helper.about }), cwd, access: "read", schema: COMMIT_SCHEMA, model: helper.model, light: helper.light });
   if (outcome.kind !== "ok") return null;
   const parsed = CommitMessage.safeParse(outcome.output);
   return parsed.success ? cleanCommitMessage(parsed.data, fallback) : null;

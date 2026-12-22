@@ -64,7 +64,7 @@ describe("token saving settings", () => {
     expect(recipeToYaml(defaultRecipe())).not.toContain("saving");
     const r = defaultRecipe();
     r.saving.runTokens = 300000;
-    expect(parseRecipe(recipeToYaml(r)).saving).toEqual({ on: false, runTokens: 300000 });
+    expect(parseRecipe(recipeToYaml(r)).saving).toEqual({ on: false, runTokens: 300000, lightStart: false });
   });
 
   it("read token counts the way people write them", () => {
@@ -260,6 +260,19 @@ describe("what each member reads with token saving", () => {
   });
 });
 
+describe("light start", () => {
+  it("is off until you turn it on, and then every step starts with only its own tools", async () => {
+    for (const lightStart of [false, true]) {
+      const r = Recipe.parse({ saving: { lightStart }, phases: [{ name: "build", kind: "build", author: "claude", reviewer: "claude", maxRounds: 1 }] });
+      expect(parseRecipe(recipeToYaml(r)).saving.lightStart).toBe(lightStart);
+      const claude = new FakeAgent("claude").then(ok(work())).then(ok(review()));
+      const repoDir = tempGitRepo();
+      await new Runner({ repoDir, adapters: { claude, codex: new FakeAgent("codex") } }).start("Add a page", r);
+      expect(claude.calls.map((c) => !!c.light)).toEqual([lightStart, lightStart]);
+    }
+  });
+});
+
 describe("the saving command", () => {
   it("turns saving on, sets a budget and shows what a run will likely use", async () => {
     const repoDir = tempGitRepo();
@@ -269,7 +282,7 @@ describe("the saving command", () => {
     await savingCommand(repoDir, "on", [], print);
     await savingCommand(repoDir, "budget", ["300k"], print);
     const saved = parseRecipe(readFileSync(join(repoDir, "ai-connectors.yaml"), "utf8"));
-    expect(saved.saving).toEqual({ on: true, runTokens: 300000 });
+    expect(saved.saving).toEqual({ on: true, runTokens: 300000, lightStart: false });
     expect(lines.join("\n")).toContain("Token saving: on. Budget per run: 300k tokens.");
     expect(lines.join("\n")).toContain("A quick ask:");
     await expect(savingCommand(repoDir, "budget", ["lots"], print)).rejects.toThrow("300k");

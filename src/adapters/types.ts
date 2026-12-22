@@ -26,7 +26,7 @@ export interface StepRequest {
   agents?: Record<string, { description: string; prompt: string; tools: string[]; model: string; skills?: string[] }> | undefined;
   /** Only these built-in tools are loaded (Claude Code's --tools), in place of the step's usual set. */
   tools?: string[] | undefined;
-  /** Start light: skip MCP servers, so only the built-in tools load. */
+  /** Start light: skip MCP servers, and load only the built-in tools the step needs. */
   light?: boolean | undefined;
   /** Each line of the CLI's output as it comes, for watching a session live. */
   onLine?: ((line: string) => void) | undefined;

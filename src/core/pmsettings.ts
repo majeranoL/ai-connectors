@@ -23,6 +23,11 @@ export const PmSettings = z
       })
       .strict()
       .default(() => ({ small: 500_000, normal: 4_000_000 })),
+    /**
+     * What the limits count. tokens: every token the same. cost: each by its price, so one read again from the cache
+     * counts a twentieth and one the model writes counts five, on Sonnet's prices.
+     */
+    countBy: z.enum(["tokens", "cost"]).default("tokens"),
     /** Work on these always gets a QA check, even on a small ticket (point 1). Empty turns it off. */
     alwaysQa: z.array(z.string().trim().min(1).max(40)).max(12).default(() => [...ALWAYS_QA]),
     /** The PM builds normal tickets itself and only QA starts a second session, to save tokens. false: one dev builds them. */

@@ -21,7 +21,7 @@ import { checkPage, detectTestCommand, formatMs, linkDependencies, qaFinding, ru
 import { agentLabel, buildPrompt, type OtherWork, type Profile, type PromptContext } from "./prompts.js";
 import { findOffice, needsGit, ownBranchOffice } from "./offices.js";
 import { findSkills, skillsForPrompt, type Skill } from "./skills.js";
-import { agentSettings, type Phase, type Recipe, type TeamRole } from "./recipe.js";
+import { agentSettings, SavingSettings, type Phase, type Recipe, type TeamRole } from "./recipe.js";
 import { assignParts } from "./presets.js";
 import { describeEstimate, estimateRun, fitOrder, formatTokens, lean, LEAN, overBudget, spentSoFar, tokensPerStep } from "./saving.js";
 import {
@@ -75,7 +75,7 @@ import {
   workerKey,
   type JoinInfo,
   type NewRunEvent, type RunEvent, type RunState, type RunStatus, type StepUse } from "./store.js";
-import { totalOf, type TokenUse } from "./tokens.js";
+import { countOf, totalOf, type TokenUse } from "./tokens.js";
 import { computeUsage, freeAgainAt, newestLimits, timeText, usageSettings, UsageStore, type LimitReading, type UsageView } from "./usage.js";
 
 export interface RunnerOptions {
@@ -278,7 +278,7 @@ export class Runner {
       }
     }
     if (options.budget !== undefined || state.overBudget) {
-      state.recipe.saving ??= { on: false, runTokens: null };
+      state.recipe.saving ??= SavingSettings.parse({});
       const spent = spentSoFar(state).tokens;
       const limit = options.budget !== undefined ? options.budget : spent + (state.budgetStep ?? state.recipe.saving.runTokens ?? 0);
       state.recipe.saving.runTokens = limit || null;
@@ -527,7 +527,7 @@ export class Runner {
           lead: true,
         }),
       );
-    });
+    }, settings.countBy);
     const key = sessionKey(agent, crew.pm.worker);
     const resumes = state.sessions[key];
     const test = this.testCommand(state);
@@ -554,7 +554,8 @@ export class Runner {
     if (outcome.sessionId) state.sessions[key] = outcome.sessionId;
     // The result has the real count of what the session wrote; a session that was stopped has only what was watched.
     const use = outcome.use ?? (watch.total ? watch.use() : undefined);
-    const used = use ? totalOf(use) : outcome.kind === "ok" ? (outcome.tokens ?? 0) : 0;
+    const said = outcome.kind === "ok" ? (outcome.tokens ?? 0) : 0;
+    const used = use ? countOf(use, settings.countBy) : said;
     if (used !== watch.total) {
       pm.tokens = base + used;
       if (req.cap !== null && pm.tokens > req.cap && !over) over = "limit";
@@ -562,7 +563,7 @@ export class Runner {
     const mine = Math.max(0, used - subTokens);
     const cost = this.costOf(state, agent);
     cost.steps += 1;
-    cost.tokens += used;
+    cost.tokens += use ? totalOf(use) : said;
     const usd = this.usdOf(state, outcome, resumes);
     cost.usd += usd;
     const own = this.workerBucket(state, agent, crew.pm.worker);
@@ -851,9 +852,9 @@ export class Runner {
       const stepNo = state.step + 1;
       await this.handoff(state, d.agent, PM_BUILD.name, `on to ${d.name}`);
       await this.emit(state, { type: "step.started", step: stepNo, phase: PM_BUILD.name, role: "author", agent: d.agent, round: 0, worker: d.worker, name: d.name, lead: true, part: title, ...this.modelOf(state, d.agent, d.worker) });
-      const before = this.costOf(state, d.agent).tokens;
+      const before = this.countSoFar(state, d.agent);
       const result = await this.attempt(state, PM_BUILD, "author", 0, d.agent, desk, shared);
-      const used = this.costOf(state, d.agent).tokens - before;
+      const used = this.countSoFar(state, d.agent) - before;
       pm.tokens += used;
       pm.workers[d.name] = (pm.workers[d.name] ?? 0) + used;
       pm.calls.push({ name: d.name, job: m.job, task: title, ok: result.kind === "ok", tokens: used });
@@ -931,9 +932,9 @@ export class Runner {
     const stepNo = state.step + 1;
     await this.handoff(state, qa.agent, PM_BUILD.name, `on to ${qa.name}`);
     await this.emit(state, { type: "step.started", step: stepNo, phase: PM_BUILD.name, role: "review", agent: qa.agent, round: 0, worker: qa.worker, name: qa.name, lead: true, ...this.modelOf(state, qa.agent, qa.worker) });
-    const before = this.costOf(state, qa.agent).tokens;
+    const before = this.countSoFar(state, qa.agent);
     const result = await this.attempt(state, PM_BUILD, "review", 0, qa.agent, desk, shared);
-    const used = this.costOf(state, qa.agent).tokens - before;
+    const used = this.countSoFar(state, qa.agent) - before;
     pm.tokens += used;
     pm.workers[qa.name] = (pm.workers[qa.name] ?? 0) + used;
     pm.calls.push({ name: qa.name, job: "qa", task: `checks the change on ${tool}`, ok: result.kind === "ok", tokens: used });
@@ -1289,6 +1290,15 @@ export class Runner {
     return { agent: assigned };
   }
 
+  /** What an agent used in this run, as the ticket's limit counts it. */
+  private countSoFar(state: RunState, agent: AgentName): number {
+    const by = pmSettings(state.recipe).countBy;
+    const uses = (state.use ?? []).filter((u) => u.agent === agent);
+    // An AI that doesn't say what kind its tokens are counts them all as one.
+    const unsaid = this.costOf(state, agent).tokens - uses.reduce((n, u) => n + totalOf(u.use), 0);
+    return Math.max(0, unsaid) + uses.reduce((n, u) => n + countOf(u.use, by), 0);
+  }
+
   /** What this call cost. A session that goes on reports its earlier calls again, so those come off. */
   private usdOf(state: RunState, outcome: StepOutcome, resumes: string | undefined): number {
     if (outcome.kind !== "ok" || outcome.costUsd === undefined) return 0;
@@ -1526,6 +1536,7 @@ export class Runner {
         sessionId: resumes,
         allowedCommands: testCmd && can.runCommands ? [testCmd] : [],
         model,
+        light: state.recipe.saving?.lightStart === true,
         ...(this.opts.signal ? { signal: this.opts.signal } : {}),
       });
       if (lead && outcome.sessionId) state.sessions[key] = outcome.sessionId;
