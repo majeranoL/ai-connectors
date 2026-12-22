@@ -28,6 +28,8 @@ export interface StepRequest {
   tools?: string[] | undefined;
   /** Start light: skip MCP servers, and load only the built-in tools the step needs. */
   light?: boolean | undefined;
+  /** The work goes on without a long break, so a cache of five minutes will do: saving to it costs less than to the hour's. */
+  short?: boolean | undefined;
   /** Each line of the CLI's output as it comes, for watching a session live. */
   onLine?: ((line: string) => void) | undefined;
 }
