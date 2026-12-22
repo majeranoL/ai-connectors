@@ -2347,6 +2347,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     }
     // Under an agent at its usage limit: where it waits and when the limit resets, in place of what it last said.
     function sayOf(st, seat) {
+      if (st.live) return '<div class="live"><span>' + esc(st.live.text) + "</span>" + (st.live.tokens ? '<b title="Tokens this work used so far">, ' + esc(st.live.tokens) + "</b>" : "") + "</div>";
       if (!st.limit) return '<div class="say">' + esc(st.say || st.doing || "") + "</div>";
       var br = seat && seat.away ? designRoom(seat.away.room) : null;
       return '<div class="say">' + esc(br ? "On a break in " + (br.name || "the break room") : st.doing || "Out of usage for now") + '</div><div class="brk">' + esc(breakText(st.limit)) + "</div>";

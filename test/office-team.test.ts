@@ -124,3 +124,30 @@ describe("who sits in the office", () => {
     expect(o.last().holder).toBe("claude");
   });
 });
+
+describe("what a working person's tag says", () => {
+  const started = (more: Json = {}): Json => ({ type: "step.started", at: "2026-12-20T00:00:00Z", step: 1, phase: "build", role: "author", agent: "claude", round: 0, worker: 1, lead: true, ...more });
+  const cost = { claude: { usd: 0, tokens: 100_000, steps: 1 }, codex: { usd: 0, tokens: 20_400, steps: 1 } };
+  const live = (m: Json) => Object.fromEntries(Object.values(m.agents as Json).filter((a: any) => a.live).map((a: any) => [a.name, a.live]));
+
+  it("says what they do and the run's tokens so far, only while they work", async () => {
+    const working = run("running", { task: "T-4 · Add a contact page\nThe whole write-up", cost, ...withTeam([member("Echo", ["code"]), member("Hawk", ["review"])]) }, [started({ name: "Echo" })]);
+    const o = await office({ team: { members: [] }, runs: [working] });
+    expect(live(o.last())).toEqual({ Echo: { text: "Building: Add a contact page", tokens: "120k" } });
+    working.events.push({ ...started({ name: "Echo" }), type: "step.finished", summary: "Done", files: [] }, started({ name: "Hawk", worker: 2, role: "review", step: 2, lead: true }));
+    await o.look();
+    expect(live(o.last())).toEqual({ Hawk: { text: "Checking: Add a contact page", tokens: "120k" } });
+    working.state.status = "done";
+    working.events.push({ type: "run.finished", at: "2026-12-20T00:01:00Z", status: "done", reason: null });
+    await o.look();
+    expect(live(o.last())).toEqual({});
+  });
+
+  it("names the part someone builds, counts a PM ticket's own total, and leaves the number out until there is one", async () => {
+    const team = withTeam([member("Echo", ["code"])]);
+    const o = await office({ team: { members: [] }, runs: [run("running", { cost, pm: { stage: "work", tokens: 1_240_000, calls: [] }, ...team }, [started({ name: "Echo", part: "the login page" }), { type: "pm.tokens", at: "2026-12-20T00:00:30Z", tokens: 1_310_000, limit: null }])] });
+    expect(live(o.last())).toEqual({ Echo: { text: "Building the login page", tokens: "1.3m" } });
+    const first = await office({ team: { members: [] }, runs: [run("running", { cost: { claude: { usd: 0, tokens: 0, steps: 0 } }, ...team }, [started({ name: "Echo" })])] });
+    expect(live(first.last())).toEqual({ Echo: { text: "Building: Fix it", tokens: "" } });
+  });
+});

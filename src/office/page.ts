@@ -50,6 +50,9 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   .lbl.agent .say { color: var(--muted); white-space: normal; font-size: 11px; margin-top: 2px; }
   .lbl.agent.helper { min-width: 90px; max-width: 150px; font-size: 11px; padding: 3px 7px; }
   .lbl.agent.helper .say { font-size: 10px; }
+  .lbl.agent .live { display: flex; max-width: 200px; margin-top: 2px; font-size: 11px; color: #ffd98a; }
+  .lbl.agent .live span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lbl.agent .live b { flex: none; font-weight: 600; }
   .lbl.agent .md { color: var(--muted); font-size: 10px; letter-spacing: .02em; overflow: hidden; text-overflow: ellipsis; }
   .lbl.agent .sk { font-size: 10px; color: #9fd3c7; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .lbl.agent .ab { font-size: 10px; color: var(--muted); font-style: italic; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -555,6 +558,17 @@ ${OFFICE_SCENE}
     if (role === "review") return kind === "plan" ? "reviewing the plan" : "reviewing the code";
     if (role === "fix") return kind === "plan" ? "revising the plan" : "fixing review findings";
     return kind === "plan" ? "writing the plan" : kind === "answer" ? "answering" : "building";
+  }
+  // The one line on a working person's tag: what they do now, and the tokens the run used so far. The number
+  // moves when an AI reports it, which some do only at the end of a step. A replay doesn't know it for each step.
+  function liveOf(s, e, events) {
+    var kind = kindOf(s, e.phase), task = clip(String(s.task).split("\n")[0].replace(/^T-\d+ · /, ""), 60);
+    var verb = e.role === "review" ? "Checking" : e.role === "fix" ? "Fixing" : kind === "plan" ? "Planning" : kind === "answer" ? "Answering" : "Building";
+    // A PM's session is saved when it ends; its count so far is in the events.
+    var told = s.pm ? events.filter(function (x) { return x.type === "pm.tokens"; }).pop() : null;
+    var n = rp.on ? 0 : s.pm ? Math.max(s.pm.tokens || 0, told ? told.tokens : 0) : Object.keys(s.cost || {}).reduce(function (sum, a) { return sum + (s.cost[a].tokens || 0); }, 0);
+    return { text: e.merge ? "Merging the plans" : e.part ? verb + " " + e.part : verb + ": " + task,
+      tokens: !n ? "" : n >= 1000000 ? Math.round(n / 100000) / 10 + "m" : n >= 1000 ? Math.round(n / 1000) + "k" : String(n) };
   }
   function stepDone(role, phase) {
     if (role === "review") return "reviewed the " + phase;
@@ -1165,7 +1179,7 @@ ${OFFICE_SCENE}
       people.forEach(function (m) {
         var e = open[m.name.toLowerCase()], task = clip(String(s.task).split("\n")[0], 60);
         out[m.name.toLowerCase()] = e && s.status === "running"
-          ? { state: "working", doing: "Busy " + roleWord(e.role, phase ? phase.kind : "build"), say: "Busy " + roleWord(e.role, phase ? phase.kind : "build") + ": " + task }
+          ? { state: "working", doing: "Busy " + roleWord(e.role, phase ? phase.kind : "build"), say: "Busy " + roleWord(e.role, phase ? phase.kind : "build") + ": " + task, live: liveOf(s, e, d.events) }
           : { state: "waiting", doing: "Waiting for the baton", say: "On " + task };
       });
     });
@@ -1175,7 +1189,7 @@ ${OFFICE_SCENE}
   function memberDesk(m, s, usage, b) {
     var u = usage.filter(function (v) { return v.agent === m.cli; })[0], tool = u && u.tool ? u.tool : toolOf(m.cli, { agents: companyAgents });
     var lim = window.OfficeScene.limitOf(m.cli, s.exhausted, usage), doing = lim ? "Out of usage for now" : b ? b.doing : "Waiting for a task";
-    return { name: m.name, state: lim ? "out" : b ? b.state : "waiting", doing: doing, say: b && !lim ? b.say : doing,
+    return { name: m.name, state: lim ? "out" : b ? b.state : "waiting", doing: doing, say: b && !lim ? b.say : doing, live: b && !lim ? b.live || null : null,
       model: prettyModel(m.cli, m.model), role: m.roles.map(function (r) { return ROLE_WORD[r] || r; }).join(", "), title: m.title || null,
       skills: m.skills || [], about: m.about || null, git: !!m.git, percent: u && u.percent != null ? u.percent : null, level: u ? u.level : "unknown",
       tool: tool, billing: u && u.billing ? u.billing : m.cli === "claude" || m.cli === "codex" ? "plan" : "api", usd: u ? u.usd || 0 : 0,
@@ -1298,7 +1312,7 @@ ${OFFICE_SCENE}
       var model = w > 1 ? ((cfg.helperModels || [])[w - 2] || cfg.model) : cfg.model;
       var role = null, title = null, own = w === 1 ? cfg : null;
       if (s.recipe.team) { model = teamDesks[id] ? teamDesks[id].model : null; role = rolesOf(teamDesks[id], s.recipe.team); own = teamDesks[id] || null; title = own && own.title ? own.title : null; }
-      return { name: label(a, w), state: state, doing: doing, say: say, model: prettyModel(a, model), role: role, title: title,
+      return { name: label(a, w), state: state, doing: doing, say: say, live: state === "working" ? liveOf(s, o, events) : null, model: prettyModel(a, model), role: role, title: title,
         skills: own && own.skills ? own.skills : [], about: own && own.about ? own.about : null, git: !!(own && own.git), percent: u && u.percent != null ? u.percent : null, level: u ? u.level : "unknown",
         tool: u && u.tool ? u.tool : toolOf(a, s.recipe), billing: u && u.billing ? u.billing : (a === "claude" || a === "codex" ? "plan" : "api"), usd: u ? u.usd || 0 : 0,
         limit: lim ? { until: lim.until, label: lim.label, tool: (u && u.tool) || toolOf(a, s.recipe) } : null };
