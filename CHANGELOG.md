@@ -58,6 +58,7 @@ The whole office from the app, on any AI you bring.
 - A ticket that waits out a usage limit stays in line with one note saying whose limit resets when, and goes on by itself; it no longer shows as failed and paused at once.
 - Tickets say what's wrong before they run: the Team page and the PM mode switch say when PM mode can't run a team's tickets, and an office with nobody to plan asks for a project manager, also in + Worker.
 - An answer that comes back unreadable is said in plain words, with what usually fixes it, and a worker on another AI passes its next step on to the PM with its report.
+- With token saving on, each step of a full run uses its own member's model, like Sonnet for the build and Haiku for QA, instead of the planner's, and QA checks in a session of its own.
 
 ## 0.1.0 (2026-12-17)
 
