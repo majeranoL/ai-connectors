@@ -150,6 +150,9 @@ export const APP_PAGE = String.raw`<!doctype html>
   .planpick button { display: grid; gap: 4px; align-content: start; text-align: left; padding: 12px; background: transparent; }
   .planpick button span { color: var(--muted); font-size: 12.5px; }
   .planpick button[aria-pressed="true"] { border-color: var(--accent); background: var(--panel2); }
+  .planbox { background: var(--panel2); border-radius: 8px; padding: 12px 16px; margin-top: 8px; }
+  .planbox ul { margin: 8px 0 12px; padding-left: 20px; }
+  .planbox li { margin: 4px 0; }
   .card p.plannote { margin: 12px 0 0; }
   .rolecard:hover, .rolecard:focus-visible { border-color: #3d6b86; }
   .rolecard.sugg { border-color: #3d6b86; background: #10232e; }
@@ -301,9 +304,9 @@ export const APP_PAGE = String.raw`<!doctype html>
   .flow { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
   .chatshow { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; font-size: 12.5px; }
   .chatshow .count { background: var(--warn); color: #1d1405; border-radius: 9px; padding: 0 6px; font-size: 11px; font-weight: 700; }
-  .flowsteps { display: flex; gap: 4px; list-style: none; margin: 0; padding: 0; flex-wrap: wrap; }
+  .flowsteps { display: flex; gap: 4px; list-style: none; margin: 0; padding: 0; flex-wrap: wrap; counter-reset: step; }
   .flowsteps li { border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; color: var(--muted); font-size: 12.5px; }
-  .flowsteps li b { color: var(--ink); margin-right: 4px; }
+  .flowsteps li::before { counter-increment: step; content: counter(step); color: var(--ink); font-weight: 700; margin-right: 4px; }
   .flowsteps li.on { border-color: var(--accent); color: var(--ink); background: var(--panel2); }
   .vaultbar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); margin-left: auto; }
   .vaultbar code { color: var(--ink); max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; vertical-align: bottom; direction: rtl; text-align: left; }
@@ -417,10 +420,10 @@ export const APP_PAGE = String.raw`<!doctype html>
     <div class="flow">
       <button id="chatshow" class="chatshow" type="button" aria-controls="chat"><span id="chattoggle">Hide chat</span><span id="chatcount" class="count" title="Waiting on you in the chat" hidden></span></button>
       <ol class="flowsteps" aria-label="How it works">
-        <li id="fl-1" title="Ask a question or say what to change"><b>1</b>Ask</li>
-        <li id="fl-2" title="Read the plan, then approve it or ask for changes"><b>2</b>Approve the plan</li>
-        <li id="fl-3" title="Keep the changes or throw them away"><b>3</b>Keep the changes</li>
-        <li id="fl-4" title="Push to GitHub when you choose"><b>4</b>Push</li>
+        <li id="fl-1" title="Ask a question or say what to change">Ask</li>
+        <li id="fl-2" title="Read the plan, then approve it or ask for changes">Approve the plan</li>
+        <li id="fl-3" title="Keep the changes or throw them away">Keep the changes</li>
+        <li id="fl-4" title="Push to GitHub when you choose">Push</li>
       </ol>
       <div class="vaultbar">Memory: <code id="vaultpath">…</code>
         <button id="vaultpick" type="button">Use my Obsidian vault</button>
@@ -565,11 +568,16 @@ export const APP_PAGE = String.raw`<!doctype html>
   <section id="view-settings" class="view">
     <div class="card">
       <h2 id="planh">Your plan</h2>
-      <p class="help">How many tokens the team may use. A press saves it.</p>
+      <p class="help">How the team uses your plan. A press shows what it changes before anything is saved.</p>
       <div id="planpick" class="planpick" role="group" aria-labelledby="planh">
-        <button id="plan-pro" type="button" data-plan="pro" aria-pressed="false"><b>Pro</b><span>Saves tokens. Everyone on Sonnet. Up to 300k tokens for a small ticket, 2M for a normal one.</span></button>
-        <button id="plan-max" type="button" data-plan="max" aria-pressed="false"><b>Max</b><span>The whole team. The PM on Opus, the others on Sonnet. Up to 500k and 4M.</span></button>
+        <button id="plan-pro" type="button" data-plan="pro" aria-pressed="false"><b>Pro</b><span>One Claude session does the whole team's work on Sonnet, and QA checks it on Haiku.</span></button>
+        <button id="plan-max" type="button" data-plan="max" aria-pressed="false"><b>Max</b><span>Each member in a session of its own, the PM on Opus, the others on Sonnet.</span></button>
         <button id="plan-own" type="button" data-plan="own" aria-pressed="false"><b>My own</b><span>What the boxes under Advanced say, in PM mode and Token saving.</span></button>
+      </div>
+      <div id="planbox" class="planbox" hidden>
+        <b id="planboxh"></b>
+        <ul id="planchanges"></ul>
+        <button id="plansave" class="primary" type="button">Save</button> <button id="plancancel" type="button">Cancel</button>
       </div>
       <p class="help plannote">Models and ticket limits count in PM mode. A model set on the Team page wins.</p>
       <div id="planmsg" class="msg" role="status"></div>
@@ -1145,7 +1153,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       html += '<div class="bubble ai pending"><div class="now">' + (pending.stopping ? "Stopping..." : doer + " is working on it" + (checker ? ", then " + esc(checker) + " checks it" : "") + "...") + "</div>" +
         (steps ? '<ul class="steps">' + steps + "</ul>" : "") + '<div class="who">' + esc(pending.reason) + "</div></div>";
     }
-    if (!html) html = '<div class="hello">Ask anything about ' + esc((proj() || {}).name || "this project") + ' or say what to change. For a change, you get a plan to approve first, then the changes to keep or throw away. Plans, decisions and lessons all go into the shared memory. Say "remember that ..." to save something yourself.</div>';
+    if (!html) html = '<div class="hello">Ask anything about ' + esc((proj() || {}).name || "this project") + ' or say what to change. <span id="helloplan">For a change, you get a plan to approve first, then the changes to keep or throw away.</span> Plans, decisions and lessons all go into the shared memory. Say "remember that ..." to save something yourself.</div>';
     var box = $("messages"); box.innerHTML = html; box.scrollTop = box.scrollHeight;
     var list = box.querySelector(".steps"); if (list) list.scrollTop = list.scrollHeight;
     $("send").disabled = !!pending;
@@ -1295,6 +1303,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       cardOffice = last && listed ? p.offices.filter(function (o) { return o.id === (last.office || p.offices[0].id); }).map(function (o) { return o.name; })[0] || last.office : "";
       renderReview(approving, ready);
       if (asked) syncNeeds($(waiting ? "plans" : "review"));
+      askingPlan = !!approving;
       ["fl-1", "fl-2", "fl-3", "fl-4"].forEach(function (k, i) { $(k).classList.toggle("on", i === (approving ? 1 : ready ? 2 : !$("pushcard").hidden ? 3 : 0)); });
       paintVault();
     }).catch(function () {});
@@ -1658,7 +1667,13 @@ export const APP_PAGE = String.raw`<!doctype html>
   });
 
   // ---- where the shared memory lives, and pointing it at your own Obsidian vault ----
-  var vaultLoading = false;
+  var vaultLoading = false, askingPlan = false;
+  // A project that starts small changes without a plan doesn't list that step, except while a bigger one waits for it.
+  function paintPlanStep() {
+    var off = settings.recipe.approvePlan === false;
+    $("fl-2").hidden = off && !askingPlan;
+    if (off && $("helloplan")) $("helloplan").textContent = "For a change, you see what changed, then keep it or throw it away. A big one shows you its plan first.";
+  }
   function paintVault() {
     if (!current) return;
     if (!settings) {
@@ -1669,6 +1684,7 @@ export const APP_PAGE = String.raw`<!doctype html>
         .catch(function () { vaultLoading = false; });
       return;
     }
+    paintPlanStep();
     var b = settings.brain; if (!b) return;
     $("vaultpath").textContent = b.dir; $("vaultpath").title = b.dir;
     $("vaultpick").textContent = settings.recipe.brain.vault ? "Change vault" : "Use my Obsidian vault";
@@ -2261,6 +2277,8 @@ export const APP_PAGE = String.raw`<!doctype html>
   }
   function renderSettings() {
     var r = settings.recipe;
+    // A plan's changes were worked out from the settings as they were.
+    planFor = null; $("planbox").hidden = true;
     renderKeys();
     $("phasehead").innerHTML = r.team
       ? "<tr><th>Name</th><th>Kind</th><th>Reviewed by the team</th><th>Review rounds</th><th>Own branch</th><th></th></tr>"
@@ -2291,21 +2309,37 @@ export const APP_PAGE = String.raw`<!doctype html>
     var plans = settings.plans || {};
     return Object.keys(plans).filter(function (k) {
       var p = plans[k];
-      return $("savingOn").checked === p.saving && readTokens($("pmsmall").value) === p.small && readTokens($("pmnormal").value) === p.normal &&
+      return $("savingOn").checked === p.saving && $("savingLight").checked === p.lightStart && $("savingOne").checked === p.oneSession &&
+        $("pmcount").value === p.countBy && ($("pmqamodel").value.trim() || null) === p.qaModel && readTokens($("pmsmall").value) === p.small && readTokens($("pmnormal").value) === p.normal &&
         ($("pmmodel").value.trim() || "sonnet") === p.pmModel && ($("pmworkermodel").value.trim() || "sonnet") === p.workerModel;
     })[0] || "own";
   }
   function showPlan(plan) { ["pro", "max", "own"].forEach(function (k) { $("plan-" + k).setAttribute("aria-pressed", String(k === plan)); }); }
-  var PLAN_BOXES = ["savingOn", "pmsmall", "pmnormal", "pmmodel", "pmworkermodel"];
+  var PLAN_BOXES = ["savingOn", "savingLight", "savingOne", "pmsmall", "pmnormal", "pmcount", "pmmodel", "pmworkermodel", "pmqamodel"];
   PLAN_BOXES.forEach(function (b) { $(b).addEventListener("change", function () { if (settings) showPlan(boxesPlan()); }); });
   $("planpick").addEventListener("click", function (e) {
     var b = e.target.closest("button[data-plan]"); if (!b || !settings) return;
     var k = b.getAttribute("data-plan"), p = settings.plans[k];
-    if (!p) { say("planmsg", ""); showPlan("own"); $("settings-advanced").open = true; return; }
-    var r = clone(settings.recipe);
-    r.saving.on = p.saving; r.pm.limits = { small: p.small, normal: p.normal }; r.pm.pmModel = p.pmModel; r.pm.workerModel = p.workerModel;
-    save(r, "planmsg", function () { PLAN_BOXES.forEach(function (k) { delete unsaved[k]; }); });
+    say("planmsg", ""); planFor = null; $("planbox").hidden = true;
+    if (!p) { showPlan("own"); $("settings-advanced").open = true; return; }
+    var from = current, name = k === "pro" ? "Pro" : "Max";
+    api("POST", "/api/projects/" + from + "/plan", { plan: k }).then(function (res) {
+      if (current !== from) return;
+      if (!res.changes.length) return say("planmsg", "This project is on " + name + " already.", true);
+      planFor = { project: from, recipe: res.recipe };
+      $("planboxh").textContent = name + " changes this:";
+      $("planchanges").innerHTML = res.changes.map(function (c) { return "<li>" + esc(c) + "</li>"; }).join("");
+      $("plansave").textContent = "Save " + name;
+      $("planbox").hidden = false; $("plansave").focus();
+    }).catch(function (err) { say("planmsg", err.message); });
   });
+  // What the last press would save, until you save it or let it go.
+  var planFor = null;
+  $("plansave").addEventListener("click", function () {
+    var f = planFor; planFor = null; $("planbox").hidden = true;
+    if (f && f.project === current) save(f.recipe, "planmsg", function () { PLAN_BOXES.forEach(function (k) { delete unsaved[k]; }); });
+  });
+  $("plancancel").addEventListener("click", function () { planFor = null; $("planbox").hidden = true; });
   // Both, only Claude, only Codex, and only each provider the project's added agents run on.
   function renderOnlyPick(r) {
     var opts = [["both", "Claude and Codex together"], ["claude", "Only Claude (no Codex needed)"], ["codex", "Only Codex (no Claude Code needed)"]];

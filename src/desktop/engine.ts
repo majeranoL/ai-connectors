@@ -20,6 +20,7 @@ import { applyProviderOffice, officeProviders, presetFor, providerOffice, SHORT_
 import { agentsUsed, soloNote } from "../core/solo.js";
 import { setOnly } from "../core/useonly.js";
 import { PLANS } from "../core/plans.js";
+import { pressPlan } from "../core/planpress.js";
 import { formatTokens, quickByDefault } from "../core/saving.js";
 import { describeDisagreement } from "../core/memory.js";
 import { FolderError, folderPlaces, listFolder, searchFolders, type FolderEntry, type FolderListing, type FolderPlace } from "../core/folders.js";
@@ -1030,6 +1031,13 @@ export class AppEngine {
     const row = settings.keys.find((k) => k.id === pick);
     if (row && !row.saved && !row.fromEnv) lines.push(`Add your ${row.label} key under Settings, AI providers and keys, before you send a task.`);
     return { ...settings, lines };
+  }
+
+  /** What pressing Pro or Max would change, to look over first. It saves nothing: Save sends the recipe back. */
+  async planPress(id: string, plan: unknown): Promise<{ recipe: Recipe; changes: string[] }> {
+    const p = await this.project(id);
+    if (plan !== "pro" && plan !== "max") throw new AppError("Pick pro or max.");
+    return pressPlan(await loadRecipe(p.path), plan, safeSkills(p.path, this.opts.home));
   }
 
   /** Use one AI only ("claude" or "codex"), or both again (null). Team members move with the closest model. */

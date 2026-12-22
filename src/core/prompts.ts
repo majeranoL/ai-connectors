@@ -266,6 +266,16 @@ function focusNote(ctx: PromptContext): string[] {
   return ctx.focus ? [`Other reviewers are checking this too. Look most closely at: ${ctx.focus}. Report anything else you notice as well.`] : [];
 }
 
+/** The next question in a session that has the conversation, the memory and the answer's format already. */
+export function followUpPrompt(message: string, schemaError?: string): string {
+  return [
+    `The person's new message: ${message}`,
+    "",
+    "Answer it as you did the last one, in the same format. Read more of the repository only as far as you need, and don't edit any files.",
+    ...(schemaError ? ["", `Your previous answer could not be read (${schemaError}). Answer again with JSON only, matching the schema exactly.`] : []),
+  ].join("\n");
+}
+
 export function buildPrompt(ctx: PromptContext): string {
   const parts = [header(ctx), ""];
   const { phase, role } = ctx;
