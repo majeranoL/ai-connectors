@@ -38,6 +38,8 @@ The whole office from the app, on any AI you bring.
 
 - **Light start**, under Token saving: every Claude Code step starts with only the tools it needs and no MCP servers, which are in every session's first tokens.
 
+- **One session for the whole team**, under Token saving: in PM mode, one Claude session sizes a ticket, plans it and does every member's part itself, so the session's start and the code it reads are paid for once. The office still shows whose part is being done, going by the files. Only QA checks apart, from the change, and can run on Haiku; logins, payments, deleting data and database changes always get that check, on the stronger model. In the chat, a follow-up question goes on in the session that answered the last one, bigger work runs as one such ticket, and commit messages come from the work's own report.
+
 ### PM mode
 - A ticket's token limits can count tokens by price (`pm.countBy: cost`), so one read again from Claude's cache counts a twentieth of a new one.
 - Tickets can run in PM mode: one PM sizes each ticket (small, normal or big) and calls the devs, QA, designer and DevOps as Claude Code subagents only when it needs them, each with its own model and only its job's tools. The app counts the ticket's tokens live and holds the rules: token limits per size, QA on normal and big tickets (and on logins, payments, deleting data and database changes), at most two devs at once, one more try after a failure, and a go-ahead from you on big tickets. Every rule is a setting.

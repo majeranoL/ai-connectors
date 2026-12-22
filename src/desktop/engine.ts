@@ -40,8 +40,9 @@ import { WorkReport } from "../core/schemas.js";
 import type { OtherWork } from "../core/prompts.js";
 import { deskModelFor } from "../core/team.js";
 import { DeployError, deployInfo, deploySummary, runDeploy, type DeployInfo, type DeployRecord } from "../core/deploy.js";
-import { gitHelperFor, isAncestor, pushBranch, PushError, pushStatus, recentSubjects, writeCommitMessage, type PushStatus } from "../core/gitops.js";
+import { commitFromReport, gitHelperFor, isAncestor, pushBranch, PushError, pushStatus, recentSubjects, writeCommitMessage, type PushStatus } from "../core/gitops.js";
 import { waitingOn, type Waiting } from "../office/server.js";
+import { oneSessionFor } from "../core/onesession.js";
 import { pmProblem, pmProblems, SIZES, type PmState, type Size } from "../core/pm.js";
 import { checkTicket, type Column, columnOf, FINISHED, type TicketPm, inLine, MAX_INFO_ROUNDS, nextUp, shipsItself, STATUS_LABEL, TicketError, ticketLabel, TicketStore, ticketTask, WAITS_ON_YOU, type Ticket, type TicketStatus } from "../core/tickets.js";
 
@@ -1455,7 +1456,9 @@ export class AppEngine {
     let message = fallback;
     let messageBy: string | null = null;
     const helper = gitHelperFor(saved.recipe);
-    if (helper) {
+    if (saved.recipe.saving?.oneSession) {
+      message = commitFromReport(fallback, saved.baton.history);
+    } else if (helper) {
       try {
         const changes = await runChanges(saved.worktree, p.path);
         if (changes.files.length) {
@@ -2218,7 +2221,7 @@ export class AppEngine {
     }
     // A task of yours may have taken the office meanwhile. The ticket stays in line, and goes once that ends.
     if (!free() || this.busyIn(id, where) || this.taken.has(this.takeKey(id, t.id))) return "not now";
-    const note = pm ? "The project manager picked it up and is sizing it." : (pmNote ?? "The project manager picked it up and is planning it.");
+    const note = pm && oneSessionFor(recipe) ? "The team picked it up in one session." : pm ? "The project manager picked it up and is sizing it." : (pmNote ?? "The project manager picked it up and is planning it.");
     try {
       // launch takes the office at once, before the ticket moves.
       const { run } = await this.launch(

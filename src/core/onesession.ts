@@ -4,7 +4,7 @@
 // whose part is being done, going by the files.
 import { z } from "zod";
 import { bestFit } from "./presets.js";
-import { inPmSession, LEAN_LINES, pmHasSubagents, type Crew } from "./pm.js";
+import { crewOf, inPmSession, LEAN_LINES, pmHasSubagents, usesPm, type Crew } from "./pm.js";
 import { SIZES, type PmSettings, type Size } from "./pmsettings.js";
 import type { Recipe } from "./recipe.js";
 import { formatTokens } from "./saving.js";
@@ -39,6 +39,12 @@ export const ONE_TOOLS = ["Read", "Grep", "Glob", "Edit", "Write", "MultiEdit", 
 /** Whether this team's tickets run in one session: it's on, and everyone who builds is on the PM's Claude Code account. */
 export function worksAsOne(recipe: Recipe, crew: Crew): boolean {
   return !!recipe.saving?.oneSession && pmHasSubagents(crew) && [...crew.devs, ...crew.extras].every((m) => inPmSession(crew, m));
+}
+
+/** The same for a whole recipe: PM mode is on and its team fits it. */
+export function oneSessionFor(recipe: Recipe): boolean {
+  const crew = crewOf(recipe);
+  return !!crew && usesPm(recipe) && worksAsOne(recipe, crew);
 }
 
 /** Whose part a file is: the member whose job its path fits, else whoever is at work, else the first dev. */

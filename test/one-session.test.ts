@@ -3,11 +3,13 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { StepRequest } from "../src/adapters/types.js";
 import { partOwner, topicsInFiles, worksAsOne } from "../src/core/onesession.js";
+import { chatTurn } from "../src/core/chat.js";
+import { commitFromReport } from "../src/core/gitops.js";
 import { crewOf } from "../src/core/pm.js";
 import { parseRecipe, Recipe, recipeToYaml } from "../src/core/recipe.js";
 import { Runner } from "../src/core/runner.js";
 import type { RunEvent } from "../src/core/store.js";
-import { FakeAgent, ok, review, blocking, tempGitRepo } from "./helpers.js";
+import { FakeAgent, ok, review, blocking, tempGitRepo, work } from "./helpers.js";
 
 const TEAM = {
   members: [
@@ -143,5 +145,75 @@ describe("one session for the whole team", () => {
     const state = await run(claude).runner.start("T-1 · Nav", recipe(), { pm: { size: null } });
     expect(state.pm!.ask).toMatchObject({ kind: "stuck" });
     expect(state.reason).toContain("The API is down.");
+  });
+});
+
+describe("the chat with one session", () => {
+  const ask = (repoDir: string, claude: FakeAgent, text: string, conversation: string | null, now: string, r = recipe()) =>
+    chatTurn(text, { repoDir, recipe: r, adapters: { claude, codex: new FakeAgent("codex") }, conversation, now: () => new Date(now) });
+
+  it("goes on with a follow-up question in the session that answered the last one, for as long as its cache lasts", async () => {
+    const repo = tempGitRepo();
+    const claude = new FakeAgent("claude").then(...["s1", "s1", "s2"].map((s) => ok(work({ summary: `From ${s}` }), { sessionId: s })));
+    const first = await ask(repo, claude, "How does login work?", null, "2026-12-22T10:00:00Z");
+    await ask(repo, claude, "And where is it tested?", first.conversation.id, "2026-12-22T10:30:00Z");
+    await ask(repo, claude, "What about logout?", first.conversation.id, "2026-12-22T11:40:00Z");
+    expect(claude.calls.map((c) => c.sessionId)).toEqual([undefined, "s1", undefined]);
+    // The session has the conversation already; a new one gets it as text.
+    expect(claude.calls.map((c) => c.prompt.includes("How does login work?"))).toEqual([true, false, true]);
+  });
+
+  it("starts each question on its own when it's off", async () => {
+    const repo = tempGitRepo();
+    const off = recipe({ saving: { on: true } });
+    const claude = new FakeAgent("claude").then(...["s1", "s2"].map((s) => ok(work(), { sessionId: s })));
+    const first = await ask(repo, claude, "How does login work?", null, "2026-12-22T10:00:00Z", off);
+    await ask(repo, claude, "And where is it tested?", first.conversation.id, "2026-12-22T10:01:00Z", off);
+    expect(claude.calls[1]!.sessionId).toBeUndefined();
+  });
+
+  it("starts over with the whole conversation when Claude Code no longer has the session", async () => {
+    const repo = tempGitRepo();
+    const claude = new FakeAgent("claude")
+      .then(ok(work(), { sessionId: "s1" }))
+      .then({ kind: "error", message: "No conversation found with session ID: s1" })
+      .then(ok(work({ summary: "Here it is." }), { sessionId: "s2" }));
+    const first = await ask(repo, claude, "How does login work?", null, "2026-12-22T10:00:00Z");
+    const next = await ask(repo, claude, "And where is it tested?", first.conversation.id, "2026-12-22T10:01:00Z");
+    expect(next.reply.text).toBe("Here it is.");
+    expect(claude.calls[2]!.sessionId).toBeUndefined();
+    expect(claude.calls[2]!.prompt).toContain("How does login work?");
+  });
+
+  it("gives a bigger piece of work to the one session too, instead of a plan, a build and their reviews", async () => {
+    const repo = tempGitRepo();
+    const claude = new FakeAgent("claude").then(builds("notes.txt")).then(ok(review(), { sessionId: "qa" }));
+    const res = await ask(repo, claude, "Build a new feature: a dashboard with charts", null, "2026-12-22T10:00:00Z");
+    expect(res.route!.kind).toBe("big");
+    expect(res.state!.status).toBe("done");
+    expect(claude.calls).toHaveLength(2);
+    expect(res.reply.text).toContain("The form works.");
+  });
+
+  it("has a small change checked from the change alone, and leaves the whole test suite to the app", async () => {
+    const repo = tempGitRepo();
+    const r = recipe({ test: "node --version" });
+    const claude = new FakeAgent("claude").then(ok(work({ filesChanged: ["a.txt"] }), { sessionId: "c" })).then(ok(review(), { sessionId: "qa" }));
+    const res = await ask(repo, claude, "Fix the typo on the signup page", null, "2026-12-22T10:00:00Z", r);
+    expect(res.state!.status).toBe("done");
+    expect(claude.calls[0]!.prompt).toContain("The app runs `node --version` when you finish");
+  });
+});
+
+describe("a commit message with no AI", () => {
+  it("takes the task as its subject and the last report as its body", () => {
+    const history = [
+      { role: "author", summary: "First try." },
+      { role: "review", summary: "Looks wrong." },
+      { role: "fix", summary: "The form saves again.\nCo-Authored-By: Claude <x@y.z>" },
+      { role: "review", summary: "Fine." },
+    ];
+    expect(commitFromReport("Fix the form", history)).toBe("Fix the form\n\nThe form saves again.");
+    expect(commitFromReport("Fix the form", [])).toBe("Fix the form");
   });
 });

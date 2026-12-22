@@ -13,6 +13,7 @@ import { recipeForRoute, route, type Route } from "./router.js";
 import { needAgents } from "./team.js";
 import { Runner, STOPPED_REASON, type ResumeOptions } from "./runner.js";
 import { lean } from "./saving.js";
+import { oneSessionFor } from "./onesession.js";
 import type { AgentName, Finding } from "./schemas.js";
 import { RunStore, STATE_DIR, type RunEvent, type RunState } from "./store.js";
 import { UsageStore } from "./usage.js";
@@ -62,6 +63,9 @@ export function rememberRequest(message: string): { kind: "lesson" | "rule" | "f
   if (lesson) return { kind: "lesson", text: tidy(lesson[1]!) };
   return null;
 }
+
+/** Claude Code keeps a plan's session in its cache for an hour; a little less leaves time to answer. */
+const SESSION_CACHE_MS = 55 * 60_000;
 
 const APPROVE_WORDS = new Set(
   "yes yep yeah yup ok okay sure fine approve approved approving go ahead on and now then do it looks good great perfect lgtm build proceed please thanks thank you sounds".split(" "),
@@ -236,6 +240,13 @@ export async function chatTurn(message: string, opts: ChatOptions): Promise<Chat
   await store.save(conversation);
   opts.onRoute?.({ conversation, route: r });
 
+  // A follow-up question goes on in the session that answered the last one: that costs a twentieth of reading it all again.
+  const before = conversation.turns.at(-2);
+  const goesOn =
+    !resuming && r.kind === "question" && opts.recipe.saving?.oneSession && before?.kind === "question" && before.status === "done" && before.agent === r.agent && (before.name ?? null) === (r.name ?? null) && now().getTime() - Date.parse(before.at) < SESSION_CACHE_MS
+      ? before.session
+      : undefined;
+
   const events: RunEvent[] = [];
   const runner = new Runner({
     repoDir: opts.repoDir,
@@ -259,7 +270,13 @@ export async function chatTurn(message: string, opts: ChatOptions): Promise<Chat
     return copy;
   };
   const where = async () => (office ? { office: office.id, workDir: simple ? await officeDir(opts.repoDir, office.id) : null } : {});
-  const state = resuming ? await runner.resume(resuming.run, resuming.answer ?? {}) : await runner.start(r.text, await routed(), { conversation: context, ...(await where()) });
+  const state = resuming ? await runner.resume(resuming.run, resuming.answer ?? {}) : await runner.start(r.text, await routed(), {
+    conversation: context,
+    ...(goesOn ? { session: goesOn } : {}),
+    // Bigger work is one ticket for the one session, not a plan, a build and their reviews in sessions of their own.
+    ...(r.kind === "big" && !simple && oneSessionFor(teamRecipe) ? { pm: { size: null } } : {}),
+    ...(await where()),
+  });
 
   // If a limit moved the work mid-way, credit whoever actually wrote the answer.
   const authors = events.filter((e) => e.type === "step.finished" && e.role !== "review") as Array<Extract<RunEvent, { type: "step.finished" }>>;
@@ -278,6 +295,7 @@ export async function chatTurn(message: string, opts: ChatOptions): Promise<Chat
     run: state.id,
     reason: r.reason,
     status: state.status,
+    ...(r.kind === "question" && opts.recipe.saving?.oneSession && Object.keys(state.sessions).length ? { session: { ids: state.sessions, ...(state.sessionUsd ? { usd: state.sessionUsd } : {}) } } : {}),
   };
   conversation.turns.push(reply);
   conversation.updatedAt = reply.at;

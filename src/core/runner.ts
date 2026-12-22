@@ -56,6 +56,7 @@ import {
   type QaCheck,
   type SubagentDef,
 } from "./pm.js";
+import type { Turn } from "./conversation.js";
 import { goOnPrompt, ONE_REPORT_SCHEMA, ONE_TOOLS, OneReport, onePrompt, partOwner, topicsInFiles, worksAsOne } from "./onesession.js";
 import { AGENT_LABEL, agentsUsed, fallbackOrder, solo } from "./solo.js";
 import { BACKUP_WORDS, readyToRun, deskModelFor, deskName, findDesk, isReviewed, membersFor, pickMember, ROLE_WORDS, roleFor, teamDesks, type TeamDesk } from "./team.js";
@@ -169,6 +170,9 @@ export function couldNotReach(who: string, message: string): string {
   return `${who} kept running into a passing problem (${firstLine(message).replace(/\.$/, "")}), even after waiting and trying again. Your work so far is saved, so pick the task back up when the connection or the service is back`;
 }
 
+/** Claude Code no longer has the session it was asked to go on with, so the step starts over in a new one. */
+const lostSession = (o: StepOutcome): boolean => o.kind === "error" && /no conversation found/i.test(o.message);
+
 /** "a.ts, b.ts and c.ts", or the first few and how many more. */
 function listed(files: readonly string[]): string {
   if (files.length > 4) return `${files.slice(0, 3).join(", ")} and ${files.length - 3} more files`;
@@ -218,7 +222,7 @@ export class Runner {
   async start(
     task: string,
     given: Recipe,
-    extra: { conversation?: string | null; office?: string; workDir?: string | null; pm?: { size: Size | null } | null } = {},
+    extra: { conversation?: string | null; office?: string; workDir?: string | null; pm?: { size: Size | null } | null; session?: Turn["session"] } = {},
   ): Promise<RunState> {
     readyToRun(given);
     const recipe = solo(lean(given));
@@ -247,7 +251,8 @@ export class Runner {
       stage: "author",
       round: 0,
       step: 0,
-      sessions: {},
+      sessions: { ...extra.session?.ids },
+      ...(extra.session?.usd ? { sessionUsd: { ...extra.session.usd } } : {}),
       exhausted: [],
       cost: { claude: { usd: 0, tokens: 0, steps: 0 }, codex: { usd: 0, tokens: 0, steps: 0 } },
       // Plan limits belong to the account, so start from what earlier runs last saw.
@@ -752,6 +757,12 @@ export class Runner {
         return false;
       }
       if (outcome.kind !== "ok") {
+        if (started && lostSession(outcome)) {
+          // It hears the ticket again, with whatever it was to do next.
+          delete state.sessions[sessionKey(boss.agent, boss.worker)];
+          pm.note = pm.nextPrompt ?? pm.note;
+          return true;
+        }
         if ((await this.pmTrouble(state, pm, crew, outcome)) === "again") continue;
         return false;
       }
@@ -1659,9 +1670,10 @@ export class Runner {
       if (this.stopped) return { kind: "error", message: STOPPED_REASON };
       // A step that may change files hears what the other offices are changing right now.
       const others = this.opts.others && !isReview && phase.kind !== "answer" ? await this.opts.others(state.id).catch(() => [] as OtherWork[]) : [];
+      const resumes = lead ? state.sessions[key] : undefined;
       const prompt = buildPrompt({
         task: state.task,
-        conversation: state.conversation ?? null,
+        conversation: resumes && phase.kind === "answer" ? "(you have it already: this goes on from your last answer)" : (state.conversation ?? null),
         phase,
         role,
         round,
@@ -1671,6 +1683,7 @@ export class Runner {
         batonPath: shared.batonPath,
         memory: await this.memoryFor(state, adapter, desk.cwd, shared),
         testCommand: testCmd,
+        ...(state.recipe.saving?.oneSession && state.recipe.qa?.tests ? { appRunsTests: true } : {}),
         checked: state.qa?.tests && !state.qa.tests.missing ? { command: state.qa.tests.command, passed: state.qa.tests.passed } : null,
         reviewBase: state.worktree?.base ?? null,
         schemaError,
@@ -1684,7 +1697,6 @@ export class Runner {
         ...(others.length ? { others } : {}),
         ...desk.extra,
       });
-      const resumes = lead ? state.sessions[key] : undefined;
       const model = desk.model ?? deskModelFor(state.recipe, agent, desk.worker);
       const outcome = await adapter.run({
         prompt: context ? `${prompt}\n\n${context}` : prompt,
@@ -1702,6 +1714,10 @@ export class Runner {
       const usd = this.usdOf(state, outcome, resumes);
       this.recordUse(state, { name: desk.name ?? agentLabel(agent, desk.worker), agent, job: `${phase.name} ${role}`, model, resumed: !!resumes, use: outcome.use, usd, limits: outcome.limits });
       if (this.stopped && outcome.kind !== "ok") return { kind: "error", message: STOPPED_REASON };
+      if (resumes && lostSession(outcome)) {
+        delete state.sessions[key];
+        continue;
+      }
       await this.recordLimits(state, agent, outcome.limits);
       if (outcome.kind === "error" && (outcome.transient || looksTransient(outcome.message))) {
         // A dropped connection or a busy server usually passes: wait a little and ask again before giving up.

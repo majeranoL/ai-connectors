@@ -26,6 +26,8 @@ export interface Turn {
   reason?: string;
   /** done, or why it didn't finish (paused, failed, stopped). */
   status?: string;
+  /** The CLI session that wrote it and what it had cost, so the next question can go on in it. */
+  session?: { ids: Partial<Record<string, string>>; usd?: Record<string, number> };
 }
 
 export interface Conversation {
