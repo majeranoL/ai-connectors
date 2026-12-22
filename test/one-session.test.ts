@@ -66,6 +66,8 @@ describe("one session for the whole team", () => {
     expect(claude.calls[0]!.tools).toEqual(expect.arrayContaining(["Read", "Edit", "Bash"]));
     expect(claude.calls[0]!.tools).not.toContain("Agent");
     expect(claude.calls[0]!.prompt).toMatch(/Fay \(Frontend developer\)[\s\S]*Ben \(Backend developer\)/);
+    // Work that goes on without a break pays less for a cache of five minutes than for one of an hour.
+    expect(claude.calls.map((c) => c.short)).toEqual([true, true]);
     expect(claude.calls[1]).toMatchObject({ access: "read", light: true, model: "haiku" });
     expect(claude.calls[1]!.sessionId).toBeUndefined();
 
@@ -151,6 +153,44 @@ describe("one session for the whole team", () => {
     expect(claude.calls).toHaveLength(3);
   });
 
+  it("asks you once more, and doesn't run in circles, when the session still says big after your go-ahead", async () => {
+    const big = answer({ outcome: "big", size: "big", plan: "1. Everything", summary: "Too much for one go.", filesChanged: [] });
+    const claude = new FakeAgent("claude").then(ok(big, { sessionId: "one" }), ok(big, { sessionId: "one" }));
+    const { runner } = run(claude);
+    const paused = await runner.start("T-1 · Shop", recipe(), { pm: { size: null } });
+    const again = await runner.resume(paused.id, { approve: true });
+    expect(again).toMatchObject({ status: "paused", pm: { ask: { kind: "stuck" } } });
+    expect(claude.calls).toHaveLength(2);
+  });
+
+  it("tells the session when you make a big ticket smaller", async () => {
+    const claude = new FakeAgent("claude")
+      .then(ok(answer({ outcome: "big", size: "big", filesChanged: [] }), { sessionId: "one" }))
+      .then(ok(answer({ size: "small", filesChanged: [] }), { sessionId: "one" }));
+    const { runner } = run(claude);
+    const paused = await runner.start("T-1 · Shop", recipe(), { pm: { size: null } });
+    const done = await runner.resume(paused.id, { approve: true, size: "small" });
+    expect(done.status).toBe("done");
+    expect(claude.calls[1]!.prompt).toContain("The person set this ticket's size to small");
+  });
+
+  it("gives a fix round room when a small ticket used more than a small one's limit", async () => {
+    const claude = new FakeAgent("claude")
+      .then((req) => {
+        req.onLine?.(edit("e1", join(req.cwd, "login.ts"), 600_000));
+        writeFileSync(join(req.cwd, "login.ts"), "x\n");
+        return ok(answer({ size: "small" }), { sessionId: "one" });
+      })
+      .then(ok(review([blocking("It fails")]), { sessionId: "qa" }))
+      .then((req) => {
+        req.onLine?.(edit("e2", join(req.cwd, "login.ts"), 1000));
+        return ok(answer({ size: "small" }), { sessionId: "one" });
+      })
+      .then(ok(review(), { sessionId: "qa" }));
+    const state = await run(claude).runner.start("T-1 · Nav", recipe({ pm: { on: true, limits: { small: 500_000, normal: 700_000 } } }), { pm: { size: null } });
+    expect(state.status).toBe("done");
+  });
+
   it("asks you when the session is stuck", async () => {
     const claude = new FakeAgent("claude").then(ok(answer({ outcome: "stuck", summary: "The API is down." }), { sessionId: "one" }));
     const state = await run(claude).runner.start("T-1 · Nav", recipe(), { pm: { size: null } });
@@ -170,8 +210,13 @@ describe("the chat with one session", () => {
     await ask(repo, claude, "And where is it tested?", first.conversation.id, "2026-12-22T10:30:00Z");
     await ask(repo, claude, "What about logout?", first.conversation.id, "2026-12-22T11:40:00Z");
     expect(claude.calls.map((c) => c.sessionId)).toEqual([undefined, "s1", undefined]);
+    // The next question may take a while, so an answer keeps the hour.
+    expect(claude.calls.every((c) => !c.short)).toBe(true);
     // The session has the conversation already; a new one gets it as text.
     expect(claude.calls.map((c) => c.prompt.includes("How does login work?"))).toEqual([true, false, true]);
+    // And the rules, the memory and the format, so it only hears the new question.
+    expect(claude.calls[1]!.prompt).toContain("And where is it tested?");
+    expect(claude.calls[1]!.prompt.length).toBeLessThan(400);
   });
 
   it("has whoever the message went to do it, also when another member's job fits its words better", async () => {

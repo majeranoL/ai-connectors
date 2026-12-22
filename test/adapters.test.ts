@@ -63,6 +63,18 @@ describe("Claude adapter", () => {
     expect(new ClaudeAdapter().buildArgs(req())).not.toContain("--tools");
   });
 
+  it("keeps a short session's cache for five minutes, unless you chose how long yourself or it runs on a provider", async () => {
+    const seen: Array<string | undefined> = [];
+    const exec: Exec = async (_cmd, _args, opts) => {
+      seen.push(opts.env?.CLAUDE_CODE_PROMPT_CACHE_TTL);
+      return { code: 0, stdout: fixture("claude-success.json"), stderr: "", timedOut: false };
+    };
+    await new ClaudeAdapter({ exec, env: { PATH: "x" } }).run(req({ short: true }));
+    await new ClaudeAdapter({ exec, env: { PATH: "x" } }).run(req());
+    await new ClaudeAdapter({ exec, env: { CLAUDE_CODE_PROMPT_CACHE_TTL: "1h" } }).run(req({ short: true }));
+    expect(seen).toEqual(["5m", undefined, "1h"]);
+  });
+
   it("reads structured output, session and cost", async () => {
     const { exec } = recordingExec(fixture("claude-success.json"));
     const out = await new ClaudeAdapter({ exec }).run(req());

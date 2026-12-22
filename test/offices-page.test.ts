@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { pressPlan } from "../src/core/planpress.js";
 import { PLANS, usePlan } from "../src/core/plans.js";
 import { defaultRecipe, Recipe, starterRecipe } from "../src/core/recipe.js";
 import { APP_PAGE } from "../src/desktop/ui.js";
@@ -853,9 +854,19 @@ describe("the Memory page", () => {
   });
 });
 
+describe("the steps over the chat", () => {
+  it("leave out approving the plan when small changes start without one", async () => {
+    for (const approvePlan of [undefined, false]) {
+      const p = await page({ projects: [project()], settings: { recipe: Recipe.parse({ ...defaultRecipe(), ...(approvePlan === undefined ? {} : { approvePlan }) }) } });
+      await p.settle();
+      expect(p.$("fl-2").hidden).toBe(approvePlan === false);
+    }
+  });
+});
+
 describe("the plan choice in Settings", () => {
-  const open = async (recipe: Recipe) => {
-    const p = await page({ projects: [project()], settings: { recipe, plans: PLANS, agentList: [], newAgents: [], skills: [], keys: [], providers: [], offices: [], roles: [], desks: [], teamNotes: [], pmProblems: [], presets: {}, models: { catalog: {}, efforts: {} } } });
+  const open = async (recipe: Recipe, post?: Parameters<typeof page>[0]["post"]) => {
+    const p = await page({ projects: [project()], ...(post ? { post } : {}), settings: { recipe, plans: PLANS, agentList: [], newAgents: [], skills: [], keys: [], providers: [], offices: [], roles: [], desks: [], teamNotes: [], pmProblems: [], presets: {}, models: { catalog: {}, efforts: {} } } });
     p.$("nav").fire("click", { target: { closest: () => ({ getAttribute: () => "settings" }), getAttribute: () => "settings" } });
     await p.settle();
     return p;
@@ -868,17 +879,30 @@ describe("the plan choice in Settings", () => {
     expect(picked(await open(defaultRecipe()))).toBe("own");
   });
 
-  it("changes all five settings with one press, and nothing else", async () => {
-    const mine = Recipe.parse({ ...defaultRecipe(), pm: { on: true, maxDevs: 3 }, saving: { on: false, runTokens: 400000 } });
-    const p = await open(mine);
+  it("shows what a press changes, and saves only when you say so", async () => {
+    const mine = Recipe.parse({ ...defaultRecipe(), saving: { runTokens: 400000 } });
+    const press = pressPlan(mine, "pro", []);
+    const p = await open(mine, async (path) => ({ status: 200, body: path.endsWith("/plan") ? structuredClone(press) : {} }));
     await p.press("planpick", { "data-plan": "pro" });
-    expect(p.sent).toEqual([{ method: "PUT", path: "/api/projects/p1/settings", body: { recipe: { ...mine, saving: { ...mine.saving, on: true }, pm: { ...mine.pm, limits: { small: 300000, normal: 2000000 }, pmModel: "sonnet", workerModel: "sonnet" } } } }]);
-    await p.press("planpick", { "data-plan": "max" });
-    expect(p.sent[1]!.body!.recipe).toMatchObject({ saving: { on: false, runTokens: 400000 }, pm: { on: true, maxDevs: 3, limits: { small: 500000, normal: 4000000 }, pmModel: "opus", workerModel: "sonnet" } });
+    expect(p.sent).toEqual([{ method: "POST", path: "/api/projects/p1/plan", body: { plan: "pro" } }]);
+    expect(p.$("planbox").hidden).toBe(false);
+    expect(p.$("planboxh").textContent).toBe("Pro changes this:");
+    expect(p.$("planchanges").innerHTML).toContain("<li>Only Claude works here.</li>");
+    expect(picked(p)).toBe("own");
+
+    p.$("plancancel").click();
+    p.$("plansave").click();
+    await p.settle();
+    expect([p.$("planbox").hidden, p.sent.length]).toEqual([true, 1]);
+
+    await p.press("planpick", { "data-plan": "pro" });
+    p.$("plansave").click();
+    await p.settle();
+    expect(p.sent[2]).toMatchObject({ method: "PUT", path: "/api/projects/p1/settings", body: { recipe: { only: "claude", saving: { on: true, runTokens: 400000, oneSession: true } } } });
   });
 
   it("turns to My own when one of its boxes changes, and My own itself changes nothing", async () => {
-    for (const [box, value] of [["pmsmall", "350k"], ["pmnormal", "3m"], ["pmmodel", "opus"], ["pmworkermodel", "haiku"], ["savingOn", false]] as const) {
+    for (const [box, value] of [["pmsmall", "350k"], ["pmnormal", "3m"], ["pmmodel", "opus"], ["pmworkermodel", "haiku"], ["savingOn", false], ["savingLight", false], ["savingOne", false], ["pmcount", "tokens"], ["pmqamodel", "sonnet"]] as const) {
       const p = await open(starterRecipe());
       if (typeof value === "string") p.$(box).value = value; else p.$(box).checked = value;
       p.$(box).fire("change", {});
