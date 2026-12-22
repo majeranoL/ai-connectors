@@ -135,11 +135,13 @@ export type UsageSettings = z.infer<typeof UsageSettings>;
  * Token saving, for small plans like Claude Pro. on keeps every run lean: one member per step, picked
  * by job; no helpers or subagents; shorter memory, baton, skills and chat history; small tasks as quick asks.
  * runTokens stops a run before it would pass that many tokens, across both agents.
+ * lightStart starts every Claude Code step with only its own tools and no MCP servers.
  */
 export const SavingSettings = z
   .object({
     on: z.boolean().default(false),
     runTokens: z.number().int().positive().nullable().default(null),
+    lightStart: z.boolean().default(false),
   })
   .strict();
 export type SavingSettings = z.infer<typeof SavingSettings>;
@@ -584,9 +586,10 @@ export function recipeToYaml(recipe: Recipe): string {
   const { saving, only, qa, deploy, tickets, providers, offices, pm, ...restOf } = tidy;
   const qaDefault = QaSettings.parse({});
   const pmDefault = PmSettings.parse({});
+  const savingDefault = SavingSettings.parse({});
   const out = {
     ...restOf,
-    ...(saving && (saving.on || saving.runTokens !== null) ? { saving } : {}),
+    ...(saving && JSON.stringify(saving) !== JSON.stringify(savingDefault) ? { saving } : {}),
     ...(only ? { only } : {}),
     ...(offices?.length ? { offices } : {}),
     ...(providers && Object.keys(providers).length ? { providers } : {}),

@@ -641,6 +641,7 @@ export const APP_PAGE = String.raw`<!doctype html>
         <label for="pmon">Run tickets in PM mode</label><input id="pmon" type="checkbox">
         <label for="pmsmall">Token limit, small tickets</label><input id="pmsmall" placeholder="500k">
         <label for="pmnormal">Token limit, normal tickets</label><input id="pmnormal" placeholder="4m">
+        <label for="pmcount">What the limits count</label><select id="pmcount"><option value="tokens">Every token</option><option value="cost">Tokens by price</option></select>
         <label for="pmalways">Always checked by QA</label><input id="pmalways" placeholder="logins, payments, deleting data, database changes">
         <label for="pmbuilds">The PM builds normal tickets itself</label><input id="pmbuilds" type="checkbox">
         <label for="pmdevs">Most devs at once</label><input id="pmdevs" type="number" min="1" max="4">
@@ -659,6 +660,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       <p class="help">For small plans like Claude Pro: fewer members, shorter prompts.<span class="q" tabindex="0" role="img" aria-label="Help: One member works on each step, picked by job; helpers and subagents stay off; each prompt carries only the memory notes that fit the task; small tasks run as quick asks. A budget stops a run before it passes that many tokens; picking it up gives it the same again." data-tip="One member works on each step, picked by job; helpers and subagents stay off; each prompt carries only the memory notes that fit the task; small tasks run as quick asks. A budget stops a run before it passes that many tokens; picking it up gives it the same again.">?</span></p>
       <div class="grid">
         <label for="savingOn">Save tokens</label><input id="savingOn" type="checkbox">
+        <label for="savingLight">Light start: no MCP servers, only the tools each step needs</label><input id="savingLight" type="checkbox">
         <label for="runTokens">Token budget per run</label><input id="runTokens" placeholder="none, or like 300k">
       </div>
     </div>
@@ -2340,12 +2342,12 @@ export const APP_PAGE = String.raw`<!doctype html>
     $("approvePlan").checked = r.approvePlan !== false;
     renderOnlyPick(r);
     var pm = r.pm || { on: false, limits: { small: 500000, normal: 4000000 }, alwaysQa: ["logins", "payments", "deleting data", "database changes"], maxDevs: 2, extrasWhenNeeded: true, chatAlone: true, retries: 1, fixRounds: 1, pmModel: "sonnet", workerModel: "sonnet", lightStart: true, qaDiffOnly: true };
-    $("pmon").checked = !!pm.on; $("pmsmall").value = tokWord(pm.limits.small); $("pmnormal").value = tokWord(pm.limits.normal);
+    $("pmon").checked = !!pm.on; $("pmsmall").value = tokWord(pm.limits.small); $("pmnormal").value = tokWord(pm.limits.normal); $("pmcount").value = pm.countBy || "tokens";
     $("pmalways").value = (pm.alwaysQa || []).join(", "); $("pmdevs").value = pm.maxDevs; $("pmbuilds").checked = pm.pmBuildsNormal !== false; $("pmextras").checked = pm.extrasWhenNeeded !== false;
     $("pmchat").checked = pm.chatAlone !== false; $("pmretries").value = pm.retries; $("pmfixes").value = pm.fixRounds;
     $("pmmodel").value = pm.pmModel || ""; $("pmworkermodel").value = pm.workerModel || ""; $("pmlight").checked = pm.lightStart !== false; $("pmdiff").checked = pm.qaDiffOnly !== false;
     var sv = r.saving || { on: false, runTokens: null };
-    $("savingOn").checked = !!sv.on; $("runTokens").value = sv.runTokens ? String(sv.runTokens) : "";
+    $("savingOn").checked = !!sv.on; $("savingLight").checked = !!sv.lightStart; $("runTokens").value = sv.runTokens ? String(sv.runTokens) : "";
     $("vault").value = r.brain.vault || ""; $("folder").value = r.brain.folder; $("budget").value = r.brain.memoryBudget; $("agentFiles").checked = r.brain.agentFiles;
     putUnsavedBack(); showUnsaved();
     showPmNote();
@@ -2431,11 +2433,11 @@ export const APP_PAGE = String.raw`<!doctype html>
     r.approvePlan = $("approvePlan").checked;
     var budget = readTokens($("runTokens").value);
     if (budget === undefined) return $("settings-advanced").open = true, say("settingsmsg","Give the token budget as a number, like 300000 or 300k, or leave it empty.");
-    r.saving = { on: $("savingOn").checked, runTokens: budget };
+    r.saving = { on: $("savingOn").checked, runTokens: budget, lightStart: $("savingLight").checked };
     var pmSmall = readTokens($("pmsmall").value), pmNormal = readTokens($("pmnormal").value);
     if (!pmSmall || !pmNormal) return $("settings-advanced").open = true, say("settingsmsg", "Give PM mode's token limits as numbers, like 500k or 4m.");
     r.pm = {
-      on: $("pmon").checked, limits: { small: pmSmall, normal: pmNormal },
+      on: $("pmon").checked, limits: { small: pmSmall, normal: pmNormal }, countBy: $("pmcount").value,
       alwaysQa: $("pmalways").value.split(",").map(function (x) { return x.trim(); }).filter(Boolean),
       maxDevs: Number($("pmdevs").value) || 2, pmBuildsNormal: $("pmbuilds").checked, extrasWhenNeeded: $("pmextras").checked, chatAlone: $("pmchat").checked,
       retries: Number($("pmretries").value) || 0, fixRounds: Number($("pmfixes").value) || 0,
@@ -2876,7 +2878,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     var offs = officesWithSets(settings.recipe, members), main = officeSets[""];
     var r = recipeWithTeam(members, { leadPlanner: main.leadPlanner, mergePlans: $("mergeplans").value, maxAtOnce: main.maxAtOnce, backups: main.backups });
     if (offs.length) r.offices = offs;
-    if (presetShown && presetIsLean) r.saving = { on: true, runTokens: (r.saving && r.saving.runTokens) || null };
+    if (presetShown && presetIsLean) { r.saving = clone(r.saving || {}); r.saving.on = true; }
     save(r, "teammsg", forgetTeam);
   });
   // ---- quick add: the office's + Worker button ----

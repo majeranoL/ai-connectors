@@ -9,7 +9,7 @@ import type { Recipe } from "./recipe.js";
 import { PmSettings } from "./pmsettings.js";
 import { jsonSchemaFor, type AgentName } from "./schemas.js";
 import { formatTokens } from "./saving.js";
-import { TokenCounter, totalOf, type ApiUsage, type TokenUse } from "./tokens.js";
+import { countOf, TokenCounter, type ApiUsage, type TokenUse } from "./tokens.js";
 import { membersFor, teamDesks, type TeamDesk } from "./team.js";
 import { listOffices, recipeForOffice } from "./offices.js";
 
@@ -465,7 +465,7 @@ export function workPrompt(o: {
     `- If QA finds a problem, ${pmEdits(o.size, s) ? "fix it yourself in" : "give the dev"} ${s.fixRounds === 1 ? "one round" : `${s.fixRounds} rounds`} of fixes${s.fixRounds ? "" : " (none: stop)"}, then call QA again. If it still fails, stop with outcome stuck and say what's wrong.`,
     `- If a worker fails, try it ${s.retries === 1 ? "once more" : `${s.retries} more times`}. If it still fails, stop with outcome stuck.`,
     "- If the ticket turns out bigger than its size, don't add workers: stop with outcome bigger and say why.",
-    `- This ticket's token limit is ${formatTokens(o.limit)}, every worker included. Work lean: don't reread what you already know.`,
+    `- This ticket's token limit is ${formatTokens(o.limit)}${s.countBy === "cost" ? " counted by price (a token read again from the cache counts a twentieth)" : ""}, every worker included. Work lean: don't reread what you already know.`,
     "- Put anything the team should remember next time in lessons.",
     ...LEAN_LINES.map((l) => `- ${l}`),
   );
@@ -527,7 +527,11 @@ export class SessionWatch {
   /** Every subagent call so far, in order. */
   readonly calls: Array<{ callId: string; subagent: string; ok: boolean | null }> = [];
 
-  constructor(private readonly onEvent: (e: WatchEvent) => void = () => undefined) {}
+  constructor(
+    private readonly onEvent: (e: WatchEvent) => void = () => undefined,
+    /** What a token counts as: one, or its price. */
+    private readonly by: PmSettings["countBy"] = "tokens",
+  ) {}
 
   /** What the PM and its subagents used so far. */
   use(): TokenUse {
@@ -535,7 +539,7 @@ export class SessionWatch {
   }
 
   get total(): number {
-    return totalOf(this.use());
+    return countOf(this.use(), this.by);
   }
 
   /** Subagents running right now, by name. */
@@ -554,7 +558,7 @@ export class SessionWatch {
     const content = Array.isArray(m.message?.content) ? m.message!.content! : [];
     if (m.type === "assistant") {
       const added = this.counter.feed(m);
-      const n = added ? totalOf(added) : 0;
+      const n = added ? countOf(added, this.by) : 0;
       if (n) {
         const parent = m.parent_tool_use_id ? this.open.get(m.parent_tool_use_id) : undefined;
         if (parent) parent.tokens += n;

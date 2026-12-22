@@ -42,7 +42,10 @@ The whole office from the app, on any AI you bring.
 
 - The Usage card in the office lists what each step used: its model, turns, tokens, what it started with, and how far your 5-hour limit moved. Tokens are also added up by price, since a token read again from Claude's cache costs a twentieth of a new one. The cost of a session that goes on over several steps is no longer counted more than once.
 
+- **Light start**, under Token saving: every Claude Code step starts with only the tools it needs and no MCP servers, which are in every session's first tokens.
+
 ### PM mode
+- A ticket's token limits can count tokens by price (`pm.countBy: cost`), so one read again from Claude's cache counts a twentieth of a new one.
 - Tickets can run in PM mode: one PM sizes each ticket (small, normal or big) and calls the devs, QA, designer and DevOps as Claude Code subagents only when it needs them, each with its own model and only its job's tools. The app counts the ticket's tokens live and holds the rules: token limits per size, QA on normal and big tickets (and on logins, payments, deleting data and database changes), at most two devs at once, one more try after a failure, and a go-ahead from you on big tickets. Every rule is a setting.
 - In PM mode the PM builds normal tickets itself, in the session where it already read the code, and only QA starts a second session; QA has to check again after any change the PM makes. `pm.pmBuildsNormal: false` has one dev build them as before.
 - Every PM-mode session is asked for short replies and the smallest change that meets the ticket, two lines taken from the caveman and Ponytail skills without loading either.

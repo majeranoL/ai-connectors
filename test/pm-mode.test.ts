@@ -584,6 +584,23 @@ describe("PM mode: running a ticket", () => {
     expect(done.pm!.limit).toBe(1_100_000);
   });
 
+  it("counts a ticket by cost when you say so, so tokens read again from the cache hardly count", async () => {
+    // 600k tokens read again, 20k saved for an hour, 2k written: 30k + 40k + 10k by cost.
+    const usage = { input_tokens: 0, output_tokens: 2_000, cache_creation_input_tokens: 20_000, cache_read_input_tokens: 600_000 };
+    const line = (id: string) => JSON.stringify({ type: "assistant", parent_tool_use_id: null, message: { id, model: "claude-sonnet-5-6", usage, content: [] } });
+    const run = async (countBy: "tokens" | "cost") => {
+      const pm = new FakeAgent("claude")
+        .then(ok(sizing({ size: "small" }), { sessionId: "pm-1" }))
+        .then((req) => {
+          req.onLine?.(line("m1"));
+          return ok(report({ qa: { called: false, passed: null, findings: [] } }), { sessionId: "pm-1" });
+        });
+      return (await runnerFor(tempGitRepo(), pm).runner.start("T-1 · Small", recipe({ pm: { on: true, countBy } }), { pm: { size: null } })).pm!;
+    };
+    expect(await run("tokens")).toMatchObject({ tokens: 622_000, ask: { kind: "limit" } });
+    expect(await run("cost")).toMatchObject({ tokens: 80_000, ask: null, workers: { Mia: 80_000 } });
+  });
+
   it("waits for your go-ahead on a big ticket, then lets at most two devs work at once", async () => {
     const repo = tempGitRepo();
     const pm = new FakeAgent("claude")
