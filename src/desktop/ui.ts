@@ -108,7 +108,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   .q:hover::after, .q:focus::after { content: attr(data-tip); position: absolute; left: 0; top: 22px; z-index: 20; width: 280px; max-width: 70vw; padding: 8px 10px; border-radius: 8px; background: #0b151b; border: 1px solid var(--line); color: var(--ink); font-size: 12px; font-weight: 400; line-height: 1.4; text-align: left; white-space: normal; box-shadow: 0 6px 18px rgba(0,0,0,.4); }
   .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
   /* Save stays in sight while something isn't saved. */
-  .savebar .help { color: var(--warn); }
+  .savebar .help, #agentsunsaved { color: var(--warn); }
   .savebar.on { position: sticky; bottom: -18px; z-index: 5; margin: 0 -18px; padding: 12px 18px; background: var(--bg); border-top: 1px solid var(--line); }
   .grid { display: grid; grid-template-columns: 190px 1fr; gap: 8px 14px; align-items: center; }
   .mpick { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; min-width: 0; }
@@ -515,7 +515,7 @@ export const APP_PAGE = String.raw`<!doctype html>
         <h2>Claude and Codex defaults</h2>
         <div id="teamon" class="banner" hidden><div style="flex:1">With a team, each member's model above wins. These defaults return if the team is off.</div></div>
         <div class="sides" id="sides"></div>
-        <div class="row"><button id="saveagents" class="primary">Save defaults</button></div>
+        <div id="agentsbar" class="row"><button id="saveagents" class="primary">Save defaults</button><button id="agentsundo" type="button" hidden>Undo my changes</button><span id="agentsunsaved" class="help" role="status" hidden>Not saved yet</span></div>
         <div id="agentsmsg" class="msg"></div>
       </div>
     </details>
@@ -871,9 +871,14 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (from) typed[from] = TYPED.map(function (k) { return $(k).value; });
     TYPED.forEach(function (k, i) { $(k).value = (typed[to] || [])[i] || ""; });
   }
-  // It went out: empty those boxes, also when another project is on screen by now.
-  function sent(id, boxes) {
-    boxes.forEach(function (k) { if (id === current) $(k).value = ""; else if (typed[id]) typed[id][TYPED.indexOf(k)] = ""; });
+  function boxesNow(boxes) { var o = {}; boxes.forEach(function (k) { o[k] = $(k).value; }); return o; }
+  // It went out: empty those boxes, also when another project is on screen by now. What you typed since stays.
+  function sent(id, was) {
+    Object.keys(was).forEach(function (k) {
+      var i = TYPED.indexOf(k);
+      if (id === current) { if ($(k).value === was[k]) $(k).value = ""; }
+      else if (typed[id] && typed[id][i] === was[k]) typed[id][i] = "";
+    });
   }
   // Another project on screen: nothing drawn for the one before may stay, as two projects can have the same
   // ticket ids, branch and deploy command. Answers still on their way check for themselves that they aren't late.
@@ -1186,9 +1191,9 @@ export const APP_PAGE = String.raw`<!doctype html>
     say("chatmsg", ""); $("send").disabled = true; askToNotify();
     firstTask = null;
     var office = officesOf().length > 1 ? $("toOffice").value || officesOf()[0].id : null;
-    var id = current, name = (proj() || {}).name;
+    var id = current, name = (proj() || {}).name, was = boxesNow(["message"]);
     api("POST", "/api/projects/" + id + "/chat", { message: prefix + text, conversation: conv ? conv.id : null, office: office }).then(function (d) {
-      sent(id, ["message"]);
+      sent(id, was);
       return (id === current ? loadChat(d.conversation) : Promise.resolve()).then(loadProjects);
     }).catch(function (err) { say("chatmsg", elsewhere(id, name) + err.message); if (id === current) $("send").disabled = false; });
   }
@@ -2022,9 +2027,9 @@ export const APP_PAGE = String.raw`<!doctype html>
     if ($("tkoffice").value) body.office = $("tkoffice").value;
     if ($("tksize").value) body.size = $("tksize").value;
     $("tksubmit").disabled = true;
-    var id = current;
+    var id = current, was = boxesNow(["tktitle", "tkarea", "tkdesc", "tkacceptance"]);
     api("POST", "/api/projects/" + id + "/tickets", body).then(function (t) {
-      sent(id, ["tktitle", "tkarea", "tkdesc", "tkacceptance"]);
+      sent(id, was);
       if (id !== current) return loadProjects();
       $("tkpriority").value = "normal"; $("tksize").value = "";
       closeTicketForm();
@@ -2111,7 +2116,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     return w.join(" and ");
   }
   function showUnsaved() {
-    [["set", !!Object.keys(unsaved).length || !!unsavedSteps], ["team", unsavedTeam]].forEach(function (b) {
+    [["set", !!Object.keys(unsaved).length || !!unsavedSteps], ["team", unsavedTeam], ["agents", unsavedAgents]].forEach(function (b) {
       $(b[0] + "bar").classList.toggle("on", b[1]);
       $(b[0] + "undo").hidden = $(b[0] + "unsaved").hidden = !b[1];
     });
@@ -2132,11 +2137,12 @@ export const APP_PAGE = String.raw`<!doctype html>
       if (t.id) { unsaved[t.id] = t.type === "checkbox" ? t.checked : t.value; showUnsaved(); }
     });
     $("view-team").addEventListener(type, function (e) {
-      if (e.target.closest("#sides")) unsavedAgents = true;
+      if (e.target.closest("#sides")) { unsavedAgents = true; showUnsaved(); }
       else if (e.target.id !== "teamoffice") teamTouched();
     });
   });
   $("setundo").addEventListener("click", function () { forgetSettings(); renderSettings(); say("settingsmsg", ""); });
+  $("agentsundo").addEventListener("click", function () { unsavedAgents = false; showUnsaved(); renderAgents(); say("agentsmsg", ""); });
   $("teamundo").addEventListener("click", function () { forgetTeam(); renderTeam(); say("teammsg", ""); });
 
   // ---- agents and models ----
@@ -2222,7 +2228,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       var pr = readProfile($(a + "-profile"));
       s.about = pr.about; s.skills = pr.skills; s.git = pr.git;
     });
-    save(r, "agentsmsg", function () { unsavedAgents = false; });
+    save(r, "agentsmsg", function () { unsavedAgents = false; showUnsaved(); });
   });
 
   // ---- settings ----

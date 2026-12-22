@@ -51,6 +51,15 @@ describe("what you typed stays with its project", () => {
     expect(w.calls.filter((c) => c.method === "POST" && c.path === "/api/projects/shop/chat")).toHaveLength(1);
     expect(w.$("message").value).toBe("");
   });
+
+  it("keeps the next message you start while the last one is on its way", async () => {
+    const w = await app();
+    w.$("message").value = "Add a page";
+    const going = w.fire("composer", "submit");
+    w.$("message").value = "And a map";
+    await going;
+    expect(w.$("message").value).toBe("And a map");
+  });
 });
 
 describe("settings you haven't saved yet", () => {
@@ -103,6 +112,16 @@ describe("settings you haven't saved yet", () => {
     await w.click("teamundo");
     expect(w.$("members").innerHTML).toContain("Sage");
     expect(w.$("mergeplans").value).toBe("auto");
+  });
+
+  it("say so beside Save defaults too, with their own undo", async () => {
+    const w = await app();
+    await w.go("team");
+    await w.fire("view-team", "change", { id: "claude-helpers", closest: (q: string) => (q === "#sides" ? {} : null) });
+    expect(w.$("agentsundo").hidden).toBe(false);
+    expect(w.$("teamundo").hidden).toBe(true);
+    await w.click("agentsundo");
+    expect(w.$("agentsundo").hidden).toBe(true);
   });
 
   it("asks before you leave the project without saving them", async () => {
