@@ -52,6 +52,17 @@ describe("Claude adapter", () => {
     expect(args.slice(-3)).toEqual(["--model", "opus", "--verbose"]);
   });
 
+  it("starts a step light: only the built-in tools it needs, and no MCP servers", () => {
+    const read = new ClaudeAdapter().buildArgs(req({ light: true }));
+    expect(read).toContain("--strict-mcp-config");
+    expect(read[read.indexOf("--tools") + 1]).toBe("Read,Grep,Glob,Bash");
+    // What a step may do without asking is the same as before.
+    expect(read.slice(read.indexOf("--allowedTools"))).toEqual(new ClaudeAdapter().buildArgs(req()).slice(new ClaudeAdapter().buildArgs(req()).indexOf("--allowedTools")));
+    const write = new ClaudeAdapter({ settings: { subagents: true } }).buildArgs(req({ light: true, access: "write" }));
+    expect(write[write.indexOf("--tools") + 1]).toBe("Read,Grep,Glob,Bash,Edit,Write,MultiEdit,NotebookEdit,Agent");
+    expect(new ClaudeAdapter().buildArgs(req())).not.toContain("--tools");
+  });
+
   it("reads structured output, session and cost", async () => {
     const { exec } = recordingExec(fixture("claude-success.json"));
     const out = await new ClaudeAdapter({ exec }).run(req());
