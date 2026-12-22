@@ -872,7 +872,7 @@ describe("the plan choice in Settings", () => {
     const mine = Recipe.parse({ ...defaultRecipe(), pm: { on: true, maxDevs: 3 }, saving: { on: false, runTokens: 400000 } });
     const p = await open(mine);
     await p.press("planpick", { "data-plan": "pro" });
-    expect(p.sent).toEqual([{ method: "PUT", path: "/api/projects/p1/settings", body: { recipe: { ...mine, saving: { on: true, runTokens: 400000 }, pm: { ...mine.pm, limits: { small: 300000, normal: 2000000 }, pmModel: "sonnet", workerModel: "sonnet" } } } }]);
+    expect(p.sent).toEqual([{ method: "PUT", path: "/api/projects/p1/settings", body: { recipe: { ...mine, saving: { ...mine.saving, on: true }, pm: { ...mine.pm, limits: { small: 300000, normal: 2000000 }, pmModel: "sonnet", workerModel: "sonnet" } } } }]);
     await p.press("planpick", { "data-plan": "max" });
     expect(p.sent[1]!.body!.recipe).toMatchObject({ saving: { on: false, runTokens: 400000 }, pm: { on: true, maxDevs: 3, limits: { small: 500000, normal: 4000000 }, pmModel: "opus", workerModel: "sonnet" } });
   });
