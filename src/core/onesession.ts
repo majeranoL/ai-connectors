@@ -1,0 +1,114 @@
+// One session for the whole team: the PM's session does every member's part of a ticket itself, in one go, and
+// only QA checks apart, from the change alone. A session's start and everything it read are paid for once, and
+// each turn reads them back from the cache, so five members cost about what one does. The office still shows
+// whose part is being done, going by the files.
+import { z } from "zod";
+import { bestFit } from "./presets.js";
+import { inPmSession, LEAN_LINES, pmHasSubagents, type Crew } from "./pm.js";
+import { SIZES, type PmSettings, type Size } from "./pmsettings.js";
+import type { Recipe } from "./recipe.js";
+import { formatTokens } from "./saving.js";
+import { jsonSchemaFor } from "./schemas.js";
+import type { TeamDesk } from "./team.js";
+
+/** What the session answers each time. One format for every call: another one would throw its cache away. */
+export const OneReport = z.object({
+  /** done: the change is made. ask: something important is missing, in questions. big: it needs your go-ahead first. stuck: it can't go on. */
+  outcome: z.enum(["done", "ask", "big", "stuck"]),
+  size: z.enum(SIZES),
+  why: z.string(),
+  /** Which of the always-checked topics it touches, in the words given, or none. */
+  touches: z.array(z.string()),
+  /** What it will do (ask, big) or did, in a few lines. */
+  plan: z.string(),
+  questions: z.array(z.string()),
+  /** For big: its guess at the tokens. */
+  estimateTokens: z.number().int().min(0),
+  summary: z.string(),
+  filesChanged: z.array(z.string()),
+  decisions: z.array(z.string()),
+  /** Things the team should remember next time; saved to the shared brain. */
+  lessons: z.array(z.string()),
+});
+export type OneReport = z.infer<typeof OneReport>;
+export const ONE_REPORT_SCHEMA = jsonSchemaFor(OneReport);
+
+/** The same tools on every call, for the same reason. */
+export const ONE_TOOLS = ["Read", "Grep", "Glob", "Edit", "Write", "MultiEdit", "Bash"];
+
+/** Whether this team's tickets run in one session: it's on, and everyone who builds is on the PM's Claude Code account. */
+export function worksAsOne(recipe: Recipe, crew: Crew): boolean {
+  return !!recipe.saving?.oneSession && pmHasSubagents(crew) && [...crew.devs, ...crew.extras].every((m) => inPmSession(crew, m));
+}
+
+/** Whose part a file is: the member whose job its path fits, else whoever is at work, else the first dev. */
+export function partOwner(crew: Crew, file: string, now: TeamDesk | null): TeamDesk | null {
+  const builders = [...crew.devs, ...crew.extras].map((m) => m.desk);
+  return bestFit(builders, file)?.desk ?? now ?? builders[0] ?? null;
+}
+
+const TOPIC_FILES: Array<[topic: RegExp, file: RegExp]> = [
+  [/log[- ]?in|auth|password/i, /auth(?!or)|log-?in|sign-?in|session|password|permission|jwt/i],
+  [/pay/i, /pay(ment|out|pal)?s?\b|billing|invoice|checkout|stripe|subscription/i],
+  [/delet/i, /delete|purge|destroy/i],
+  [/database|migration|\bdb\b/i, /migrat|schema|\.sql$|prisma/i],
+];
+
+/** The always-checked topics a change touches by its files' names, so QA's check doesn't rest on the session's own word. */
+export function topicsInFiles(files: readonly string[], topics: readonly string[]): string[] {
+  return topics.filter((t) => TOPIC_FILES.some(([topic, file]) => topic.test(t) && files.some((f) => file.test(f))));
+}
+
+/** The first call: who the session is, the rules, and the ticket. */
+export function onePrompt(o: {
+  task: string;
+  crew: Crew;
+  settings: PmSettings;
+  about: (name: string) => string | null;
+  skills: Array<{ name: string; description: string; body: string }>;
+  memory: string;
+  forced: Size | null;
+  limit: number;
+  testCommand: string | null;
+  appRunsTests: boolean;
+  note: string | null;
+}): string {
+  const s = o.settings;
+  const builders = [...o.crew.devs, ...o.crew.extras].map((m) => m.desk);
+  const lines = [
+    `You are the whole team of this AI office in one session. ${o.crew.pm.name} (project manager) reads the ticket and plans, then you do each builder's part yourself, the way that member would:`,
+    ...builders.map((d) => {
+      const about = o.about(d.name)?.replace(/\s+/g, " ").trim();
+      return `- ${d.name} (${d.title || "developer"})${about ? `: ${about.length > 200 ? `${about.slice(0, 199)}…` : about}` : ""}`;
+    }),
+    ...(o.crew.qa ? [`${o.crew.qa.desk.name} (${o.crew.qa.desk.title || "QA"}) checks the finished change in a session of their own.`] : []),
+    "",
+    "Work the ticket to the end now, on this branch. Nothing reaches the person's main code until they keep it.",
+    "- Read only the code the ticket needs, and don't read a file twice.",
+    "- Stop before you change any file only when the ticket leaves out something the work can't go on without (outcome ask, with your questions), or when it's big (outcome big, with your plan and a guess at the tokens): then it waits for the person.",
+    `- Sizes: small is a few lines in one or two files, normal is one feature or fix, big is several independent parts.${o.forced ? ` The person set this one to ${o.forced}.` : ""}`,
+    `- touches: which of these it touches, if any: ${s.alwaysQa.join(", ") || "(none are listed)"}.`,
+    o.testCommand
+      ? o.appRunsTests
+        ? `- The app runs \`${o.testCommand}\` on the branch when you finish, at no token cost. Run only the tests for what you changed, if any.`
+        : `- Run the tests with \`${o.testCommand}\` before you finish.`
+      : "- Add or update a test for new logic when the project has tests.",
+    `- The limit is ${formatTokens(o.limit)} tokens${s.countBy === "cost" ? ", counted by price (one read again from the cache counts a twentieth)" : ""}.`,
+    "- Put anything the team should remember next time in lessons.",
+    ...LEAN_LINES.map((l) => `- ${l}`),
+  ];
+  if (o.skills.length) {
+    lines.push("", "<skills>", "The person gave the team these skills. Use one when the work fits it.");
+    for (const k of o.skills) lines.push(`<skill name="${k.name}">`, ...(k.description ? [`When to use it: ${k.description}`] : []), k.body.trim(), "</skill>");
+    lines.push("</skills>");
+  }
+  if (o.memory.trim()) lines.push("", "<memory>", o.memory.trim(), "</memory>");
+  if (o.note) lines.push("", `From the person: ${o.note}`);
+  lines.push("", "<ticket>", o.task, "</ticket>");
+  return lines.join("\n");
+}
+
+/** Any later call: the session has the ticket and the rules already. */
+export function goOnPrompt(planOk: boolean, note: string | null): string {
+  return [`Go on with the ticket by the same rules.${planOk ? " The person approved your plan, so build it now." : ""}`, ...(note ? [`From the person: ${note}`] : [])].join("\n");
+}
