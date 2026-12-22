@@ -26,7 +26,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   button:disabled { opacity: .5; cursor: default; }
   input, select, textarea { background: #0b151b; border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; }
   textarea { width: 100%; resize: vertical; }
-  input:focus, select:focus, textarea:focus, button:focus-visible { outline: 2px solid #3d6b86; outline-offset: 1px; }
+  input:focus, select:focus, textarea:focus, button:focus-visible, [role=button]:focus-visible { outline: 2px solid #3d6b86; outline-offset: 1px; }
   code { font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; background: #0b151b; padding: 1px 5px; border-radius: 4px; }
 
   aside { width: 250px; flex: none; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; }
@@ -58,6 +58,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   .tkbar .tkauto { flex: 1 1 320px; }
   .tkboard { display: grid; grid-template-columns: repeat(5, minmax(184px, 1fr)); gap: 12px; align-items: stretch; overflow-x: auto; min-height: calc(100% - 60px); }
   .tkboard .empty { grid-column: 1 / -1; align-self: start; color: var(--muted); padding: 32px 12px; text-align: center; border: 1px dashed var(--line); border-radius: 12px; }
+  .tkboard:has(> .empty) { display: block; }
   .tkcol { background: var(--side); border-radius: 12px; padding: 12px 8px; min-width: 0; }
   .tkcol h3 { font-size: 14px; font-weight: 600; margin: 0 4px 8px; } .tkcol h3 span { color: var(--muted); font-weight: 400; margin-left: 4px; }
   .tkcol .hint { color: var(--muted); font-size: 12px; margin: 0 4px 8px; }
@@ -118,7 +119,8 @@ export const APP_PAGE = String.raw`<!doctype html>
   .mpick input { flex: 2 1 160px; min-width: 0; }
   td .mpick { min-width: 300px; }
   .grid label { color: var(--muted); }
-  .sides { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .grid > input[type=checkbox] { justify-self: start; }
+  .sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 14px; }
   .profile { grid-column: 1 / -1; display: grid; gap: 8px; margin-top: 6px; }
   .profile > label { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
   .profile > label.gitpick { display: flex; gap: 6px; align-items: center; color: inherit; }
@@ -249,7 +251,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   .hello { color: var(--muted); margin: auto; text-align: center; max-width: 420px; }
   #composer { border-top: 1px solid var(--line); padding: 10px 12px; }
   #composer textarea { min-height: 58px; max-height: 220px; }
-  #composer select { flex: 1 1 150px; min-width: 0; }
+  #composer select { flex: 1 1 90px; min-width: 0; }
   #composer .row { margin-top: 8px; color: var(--muted); }
   #office { width: 100%; height: 100%; min-height: 360px; border: 1px solid var(--line); border-radius: 12px; background: #0d171d; }
   .note { border: 1px solid var(--line); border-radius: 10px; margin-bottom: 12px; }
@@ -285,6 +287,8 @@ export const APP_PAGE = String.raw`<!doctype html>
   .modal[hidden] { display: none; }
   #quickadd .sheet, #tknew .sheet { overflow: auto; }
   #quickadd .rolecard[aria-pressed="true"] { border-color: #8fd0f0; background: #10232e; }
+  #quickadd .qafoot { position: sticky; bottom: -16px; display: grid; gap: 10px; margin: 0 -16px -16px; padding: 12px 16px 16px; background: var(--panel); border-top: 1px solid var(--line); }
+  #quickadd .qafoot select { max-width: 240px; }
   #quickadd .qarow { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .sheet { width: min(760px, 100%); max-height: 86vh; display: flex; flex-direction: column; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
   .sheet h2 { flex: 1; margin: 0; font-size: 16px; }
@@ -309,10 +313,9 @@ export const APP_PAGE = String.raw`<!doctype html>
   .flowsteps li { border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; color: var(--muted); font-size: 12.5px; }
   .flowsteps li::before { counter-increment: step; content: counter(step); color: var(--ink); font-weight: 700; margin-right: 4px; }
   .flowsteps li.on { border-color: var(--accent); color: var(--ink); background: var(--panel2); }
-  .vaultbar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); margin-left: auto; }
-  .vaultbar code { color: var(--ink); max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; vertical-align: bottom; direction: rtl; text-align: left; }
-  .vaultbar button { padding: 4px 10px; font-size: 12.5px; }
-  .vaultbar a { color: var(--accent); }
+  .shipbar { display: flex; gap: 6px; margin-left: auto; }
+  .shipbar button { padding: 4px 10px; font-size: 12.5px; }
+  a.open { color: var(--accent); }
   .review { border: 1px solid var(--accent); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; max-height: 55vh; overflow: auto; background: var(--panel2); }
   #review:focus { outline: none; }
   .review h3 { margin: 0 0 4px; font-size: 15px; }
@@ -430,9 +433,7 @@ export const APP_PAGE = String.raw`<!doctype html>
         <li id="fl-3" title="Keep the changes or throw them away">Keep the changes</li>
         <li id="fl-4" title="Push to GitHub when you choose">Push</li>
       </ol>
-      <div class="vaultbar">Memory: <code id="vaultpath">…</code>
-        <button id="vaultpick" type="button">Use my Obsidian vault</button>
-        <a id="vaultopen" href="#" target="_blank" rel="noopener">Open in Obsidian</a>
+      <div class="shipbar">
         <button id="pushopen" type="button" title="See what would be pushed. Nothing is pushed until you press Push.">Push to GitHub</button>
         <button id="deployopen" type="button" title="See what Deploy would run. Nothing runs until you press Deploy.">Deploy</button>
       </div>
@@ -457,8 +458,8 @@ export const APP_PAGE = String.raw`<!doctype html>
           <textarea id="message" placeholder="Ask a question or say what to change. Enter sends, Shift+Enter adds a line." aria-label="Message"></textarea>
           <div class="row">
             <select id="toOffice" aria-label="Which office it goes to" hidden></select>
-            <select id="who" aria-label="Who handles it"><option value="">Let ai-connectors pick</option><option value="claude">Claude</option><option value="codex">Codex</option></select>
-            <select id="kind" aria-label="What kind of message"><option value="">Work out what I need</option><option value="ask">Just answer, no changes</option><option value="do">Make the change</option><option value="plan">Big task: plan, build and review</option></select>
+            <select id="who" aria-label="Who handles it" title="Who handles it"><option value="">Anyone</option><option value="claude">Claude</option><option value="codex">Codex</option></select>
+            <select id="kind" aria-label="What kind of message" title="Auto works out whether you want an answer, a change or a big task"><option value="">Auto</option><option value="ask">Just answer, no changes</option><option value="do">Make the change</option><option value="plan">Big task: plan, build and review</option></select>
             <button id="send" class="primary" type="submit">Send</button>
           </div>
           <div id="chatmsg" class="msg"></div>
@@ -552,6 +553,11 @@ export const APP_PAGE = String.raw`<!doctype html>
     <div class="card">
       <h2>Memory notes</h2>
       <p class="help" id="memwhere"></p>
+      <div class="row" style="margin-bottom:12px">
+        <button id="vaultpick" type="button">Use my Obsidian vault</button>
+        <a id="vaultopen" class="open" href="#" target="_blank" rel="noopener">Open in Obsidian</a>
+        <span id="vaultmsg" class="msg" style="margin:0"></span>
+      </div>
       <div id="disagree"></div>
       <div id="notes"></div>
     </div>
@@ -611,7 +617,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     </div>
     <div class="card">
       <h2>Steps of a full run</h2>
-      <p class="help">One agent does each step and the other reviews it.</p>
+      <p class="help" id="stepshelp"></p>
       <table><thead id="phasehead"></thead><tbody id="phases"></tbody></table>
       <div class="row" style="margin-top:10px"><button id="addphase" type="button">Add a step</button></div>
     </div>
@@ -632,7 +638,7 @@ export const APP_PAGE = String.raw`<!doctype html>
         <label for="qaStart">Start the app with</label><input id="qaStart" placeholder="Optional, like npm run dev">
         <label for="qaUrl">Then check this page answers</label><input id="qaUrl" placeholder="Optional, like http://localhost:3000">
         <label for="deploycmd">Deploy command</label><input id="deploycmd" placeholder="Optional, like npm run deploy">
-        <label for="autoship">Ship finished tickets on their own</label><span class="row"><input id="autoship" type="checkbox"><span class="help" style="margin:0">Keeps, pushes (never forced) and deploys signed-off tickets. Critical ones wait.</span></span>
+        <label for="autoship">Ship finished tickets on their own</label><span class="row" style="flex-wrap:nowrap"><input id="autoship" type="checkbox"><span class="help" style="margin:0">Keeps, pushes (never forced) and deploys signed-off tickets. Critical ones wait.</span></span>
       </div>
     </div>
     <div class="card">
@@ -745,6 +751,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     <div class="row"><h2 id="qatitle">Add a worker</h2><button id="qaclose" type="button" aria-label="Close">Close</button></div>
     <div class="help">Pick a job. Its skills and instructions are filled in for you.</div>
     <div id="qajobs" class="rolegrid"></div>
+    <div class="qafoot">
     <div class="qarow">
       <label for="qaname">Name</label><input id="qaname" maxlength="40" autocomplete="off">
       <label for="qacli">Runs on</label><select id="qacli"></select>
@@ -753,6 +760,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     <div class="row"><button id="qaadd" class="primary" type="button">Add</button><button id="qacancel" type="button">Cancel</button></div>
     <div id="qanote" class="help" hidden>This turns on the team: Claude and Codex join as members.</div>
     <div id="qamsg" class="msg"></div>
+    </div>
   </div>
 </div>
 <script>
@@ -855,8 +863,9 @@ export const APP_PAGE = String.raw`<!doctype html>
   }
   // What a busy office is doing. The main office comes first in the list, and it builds.
   function officeDoes(p, o) { return o.name + (o === p.offices[0] ? " is building" : " is working"); }
+  var shownProjects = null;
   function renderProjects() {
-    $("projects").innerHTML = projects.map(function (p) {
+    var html = projects.map(function (p) {
       var listed = p.offices, asks = waitsOf(p);
       var work = listed.filter(function (o) { return o.running; }).map(function (o) { return '<span class="tag">' + esc(officeDoes(p, o)) + "</span>"; }).join("");
       var broke = listed.filter(function (o) { return !o.running && o.error; }).map(function (o) { return '<span class="tag bad" title="' + esc(o.error) + '">' + esc(o.name) + " failed</span>"; }).join("");
@@ -864,8 +873,14 @@ export const APP_PAGE = String.raw`<!doctype html>
         p.isApp ? '<span class="tag warn">ai-connectors\' own code</span>' : !p.setUp ? '<span class="tag warn">Not set up yet</span>' :
         asks.length ? asks.map(function (w) { return '<span class="tag ask" title="' + esc(w.text) + '">' + esc(needsYou(w)) + "</span>"; }).join("") :
         p.tickets && p.tickets.waiting ? '<span class="tag ask">Needs you: ' + p.tickets.waiting + " ticket" + (p.tickets.waiting === 1 ? "" : "s") + "</span>" : "";
-      return '<li data-id="' + esc(p.id) + '" class="' + (p.id === current ? "on" : "") + '" title="' + esc(p.path) + '"><span>' + esc(p.name) + '</span><span class="path">' + esc(p.path) + "</span>" + work + tag + broke + "</li>";
+      return '<li data-id="' + esc(p.id) + '" class="' + (p.id === current ? "on" : "") + '" title="' + esc(p.path) + '" tabindex="0" role="button"' + (p.id === current ? ' aria-current="true"' : "") + "><span>" + esc(p.name) + '</span><span class="path">' + esc(p.path) + "</span>" + work + tag + broke + "</li>";
     }).join("");
+    // Drawn again only when something changed, and the keyboard stays on the project it was on.
+    if (html !== shownProjects) {
+      var at = document.activeElement, on = at && at.closest && at.closest("#projects li") ? at.getAttribute("data-id") : null;
+      shownProjects = html; $("projects").innerHTML = html;
+      if (on) Array.prototype.forEach.call($("projects").querySelectorAll("li"), function (li) { if (li.getAttribute("data-id") === on) li.focus(); });
+    }
     var p = proj();
     $("firstrun").hidden = !firstrun;
     $("nav").hidden = !p || firstrun; $("none").hidden = !!p || firstrun;
@@ -880,6 +895,12 @@ export const APP_PAGE = String.raw`<!doctype html>
     if ($("stop")) showStop();
   }
   $("nohistorylater").addEventListener("click", function () { localStorage.setItem("aic.nohistory." + current, "seen"); $("nohistory").hidden = true; });
+  // Enter or Space on a row does what a click does.
+  function pressRow(e) {
+    if ((e.key === "Enter" || e.key === " ") && e.target.getAttribute("role") === "button") { e.preventDefault(); e.target.click(); }
+  }
+  $("projects").addEventListener("keydown", pressRow);
+  $("folders").addEventListener("keydown", pressRow);
   $("projects").addEventListener("click", function (e) {
     var li = e.target.closest("li"); if (!li) return;
     select(li.getAttribute("data-id"));
@@ -921,7 +942,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   function select(id) {
     if (id !== current && unsavedWhere() && !confirm("Leave " + ((proj() || {}).name || "this project") + " without saving your changes on " + unsavedWhere() + "?")) return false;
     if (firstrun) { firstrun = false; localStorage.setItem("aic.firstrun", "done"); }
-    setCurrent(id); localStorage.setItem("aic.project", id); settings = null; conv = null; pending = null; wantOffice = null;
+    setCurrent(id); localStorage.setItem("aic.project", id); settings = null; conv = null; newChat = false; pending = null; wantOffice = null;
     officeBig(false, false);
     renderProjects(); $("office").src = "/p/" + encodeURIComponent(id) + "/office/"; show(view);
     return true;
@@ -992,7 +1013,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   function folderRows(list, withPath) {
     if (!list.length) return '<li class="none">' + (withPath ? "No folders with that name yet. Try fewer letters." : "No folders in here.") + "</li>";
     return list.map(function (f) {
-      return '<li data-open="' + esc(f.path) + '" title="' + esc(f.path) + '"><span class="fname">' + esc(f.name) +
+      return '<li data-open="' + esc(f.path) + '" title="' + esc(f.path) + '"><span class="fname" tabindex="0" role="button">' + esc(f.name) +
         (withPath ? "<small>" + esc(f.path) + "</small>" : "") + "</span>" +
         (f.git ? '<span class="git">Git project</span>' : "") +
         '<button type="button" data-add="' + esc(f.path) + '">' + (finderMode === "vault" ? "Use" : "Add") + "</button></li>";
@@ -1141,7 +1162,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     renderProjects();
     if (!current) return;
     if (v === "settings" || v === "team") loadSettings();
-    if (v === "memory") loadMemory();
+    if (v === "memory") { say("vaultmsg", ""); loadMemory(); paintVault(); }
     if (v === "tickets") loadTickets();
     if (v === "office") { refreshRuns(); loadChat(conv && conv.id); }
   }
@@ -1175,7 +1196,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       var who = t.kind === "memory" ? "Shared memory" : tag(t.agent, t.name) + " " + didWord(t) + (t.reviewer ? " · checked by " + tag(t.reviewer, t.reviewerName) : "");
       return '<div class="bubble ai">' + md(t.text) + '<div class="who" title="' + esc(t.reason || "") + '">' + who + "</div></div>";
     }).join("");
-    if (pending && (!conv || pending.conversation === conv.id)) {
+    if (pending && (conv ? pending.conversation === conv.id : !newChat)) {
       if (!turns.length || turns[turns.length - 1].from !== "you") html += '<div class="bubble you">' + esc(pending.message) + "</div>";
       var doer = esc(pending.name || AG[pending.agent]), checker = pending.reviewerName || (pending.reviewer ? AG[pending.reviewer] : "");
       var steps = (pending.steps || []).map(function (l) { return "<li>" + esc(l) + "</li>"; }).join("");
@@ -1199,35 +1220,41 @@ export const APP_PAGE = String.raw`<!doctype html>
     whoKey = key;
     var keep = $("who").value;
     $("who").innerHTML = members
-      ? '<option value="">Let the team pick</option>' + members.map(function (m) { return '<option value="' + esc(m.name) + '">' + esc(m.name) + "</option>"; }).join("")
-      : '<option value="">Let ai-connectors pick</option><option value="claude">Claude</option><option value="codex">Codex</option>';
+      ? '<option value="">Anyone</option>' + members.map(function (m) { return '<option value="' + esc(m.name) + '">' + esc(m.name) + "</option>"; }).join("")
+      : '<option value="">Anyone</option><option value="claude">Claude</option><option value="codex">Codex</option>';
     $("who").value = keep;
     if ($("who").value !== keep) $("who").value = "";
   }
+  // newChat: you pressed New chat and haven't sent anything yet, so it stays empty until you do or pick another one.
+  var newChat = false, convList = [];
+  function renderConvs() {
+    $("convs").innerHTML = (newChat || !convList.length ? '<option value="">New conversation</option>' : "") + convList.map(function (c) {
+      return '<option value="' + esc(c.id) + '"' + (conv && conv.id === c.id ? " selected" : "") + ">" + esc(c.title) + "</option>";
+    }).join("");
+  }
   function loadChat(which) {
+    if (which) newChat = false;
     if (!current) return Promise.resolve();
     var id = current;
     var q = which ? "?conversation=" + encodeURIComponent(which) : "";
     return api("GET", "/api/projects/" + id + "/chat" + q).then(function (d) {
       if (id !== current) return;
       var worked = !!pending;
-      conv = d.current; pending = d.pending;
+      conv = newChat ? null : d.current; pending = d.pending;
       var by = d.pendingByOffice || {};
       pendingOffice = pending ? Object.keys(by).filter(function (o) { return by[o].conversation === pending.conversation; })[0] || null : null;
       setWho(d.members);
-      $("convs").innerHTML = (d.conversations.length ? "" : '<option value="">New conversation</option>') + d.conversations.map(function (c) {
-        return '<option value="' + esc(c.id) + '"' + (conv && conv.id === c.id ? " selected" : "") + ">" + esc(c.title) + "</option>";
-      }).join("");
+      convList = d.conversations; renderConvs();
       if (d.error && !pending) say("chatmsg", d.error);
       renderChat();
       clearTimeout(chatTimer);
       // The work just ended: show what it waits on now, not at the next look.
       if (worked && !pending) loadProjects().then(refreshRuns, function () {});
-      if (pending) chatTimer = setTimeout(function () { if (pending) loadChat(pending.conversation); }, 1500);
+      if (pending) chatTimer = setTimeout(function () { if (pending) loadChat(conv && conv.id); }, 1500);
     }).catch(function (err) { if (id === current) say("chatmsg", err.message); });
   }
   $("convs").addEventListener("change", function () { loadChat($("convs").value); });
-  $("newconv").addEventListener("click", function () { conv = null; $("convs").insertAdjacentHTML("afterbegin", '<option value="" selected>New conversation</option>'); renderChat(); $("message").focus(); });
+  $("newconv").addEventListener("click", function () { newChat = true; conv = null; renderConvs(); renderChat(); $("message").focus(); });
   $("message").addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("composer").requestSubmit ? $("composer").requestSubmit() : send(); } });
   function send() {
     var text = $("message").value.trim(); if (!text || pending) return;
@@ -1337,8 +1364,8 @@ export const APP_PAGE = String.raw`<!doctype html>
       renderReview(approving, ready);
       if (asked) syncNeeds($(waiting ? "plans" : "review"));
       askingPlan = !!approving;
-      ["fl-1", "fl-2", "fl-3", "fl-4"].forEach(function (k, i) { $(k).classList.toggle("on", i === (approving ? 1 : ready ? 2 : !$("pushcard").hidden ? 3 : 0)); });
       paintVault();
+      ["fl-1", "fl-2", "fl-3", "fl-4"].forEach(function (k, i) { $(k).classList.toggle("on", i === (approving ? 1 : ready ? 2 : !$("pushcard").hidden ? 3 : 0)); });
     }).catch(function () {});
   }
   // ---- the chat panel: hidden or shown, as you left it last time ----
@@ -1732,7 +1759,6 @@ export const APP_PAGE = String.raw`<!doctype html>
     }
     paintPlanStep();
     var b = settings.brain; if (!b) return;
-    $("vaultpath").textContent = b.dir; $("vaultpath").title = b.dir;
     $("vaultpick").textContent = settings.recipe.brain.vault ? "Change vault" : "Use my Obsidian vault";
     $("vaultopen").href = "obsidian://open?path=" + encodeURIComponent(b.vault);
     $("vaultopen").title = b.obsidian ? "Opens this vault in Obsidian" : "If Obsidian doesn't know this folder yet, choose Open folder as vault in Obsidian and pick it once.";
@@ -1742,17 +1768,18 @@ export const APP_PAGE = String.raw`<!doctype html>
     else openFinder("vault");
   }
   function setVault(path) {
-    if (view === "office") setChat(true);
+    var where = view === "settings" ? "settingsmsg" : "vaultmsg";
     var go = settings ? Promise.resolve(settings) : api("GET", "/api/projects/" + current + "/settings");
     go.then(function (s) {
       settings = s;
       var r = clone(s.recipe); r.brain.vault = path;
-      return save(r, view === "settings" ? "settingsmsg" : "chatmsg", function () { delete unsaved.vault; }).then(function () {
+      return save(r, where, function () { delete unsaved.vault; }).then(function () {
         if (!settings || settings.recipe.brain.vault !== path) return;
         $("vault").value = path; paintVault();
-        if (view !== "settings") say("chatmsg", "The memory now lives in " + path + ". Plans, decisions and lessons go there from now on.", true);
+        if (where === "vaultmsg") say(where, "The memory now lives in " + path + ".", true);
+        if (view === "memory") return loadMemory();
       });
-    }).catch(function (e) { say("chatmsg", e.message); });
+    }).catch(function (e) { say(where, e.message); });
   }
   $("vaultpick").addEventListener("click", chooseVault);
   $("vaultchoose").addEventListener("click", chooseVault);
@@ -2105,7 +2132,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       say("tkdone", t.id + " is in. " + (t.status === "new" ? "It starts once the work before it is done." : "The project manager is on it."), true);
       tkSeen = "";
       return Promise.all([loadTickets(), loadProjects()]);
-    }).catch(function (err) { say("tkmsg", err.message); }).then(function () { $("tksubmit").disabled = false; });
+    }).catch(function (err) { say("tkmsg", err.message); $("tkmsg").scrollIntoView({ block: "nearest" }); }).then(function () { $("tksubmit").disabled = false; });
   });
 
   // Look every 4 seconds on any page, so the title and the sidebar say when something waits on you.
@@ -2330,6 +2357,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     // A plan's changes were worked out from the settings as they were.
     planFor = null; $("planbox").hidden = true;
     renderKeys();
+    $("stepshelp").textContent = r.team ? "Who does each step comes from the roles on the Team page. Here you set the steps, the review rounds and the branch." : "One agent does each step and the other reviews it.";
     $("phasehead").innerHTML = r.team
       ? "<tr><th>Name</th><th>Kind</th><th>Reviewed by the team</th><th>Review rounds</th><th>Own branch</th><th></th></tr>"
       : "<tr><th>Name</th><th>Kind</th><th>Done by</th><th>Reviewed by</th><th>Review rounds</th><th>Own branch</th><th></th></tr>";
@@ -2402,7 +2430,9 @@ export const APP_PAGE = String.raw`<!doctype html>
     var opts = [["both", "Claude and Codex together"], ["claude", "Only Claude (no Codex needed)"], ["codex", "Only Codex (no Claude Code needed)"]];
     ((settings && settings.providers) || []).forEach(function (p) { opts.push([p.id, "Only " + p.label + " (through " + p.tool + ")"]); });
     if (r.only && !opts.some(function (o) { return o[0] === r.only; })) opts.push([r.only, "Only " + nameOf(r.only)]);
-    $("onlyPick").innerHTML = opts.map(function (o) { return '<option value="' + esc(o[0]) + '">' + esc(o[1]) + "</option>"; }).join("");
+    // One that isn't on this computer can't be picked, unless the project is on it already.
+    var alone = toolsKnown && toolsKnown.alone, off = function (id) { return !!alone && ["both", "claude", "codex"].indexOf(id) >= 0 && id !== alone && id !== (r.only || "both"); };
+    $("onlyPick").innerHTML = opts.map(function (o) { return '<option value="' + esc(o[0]) + '"' + (off(o[0]) ? " disabled" : "") + ">" + esc(o[1]) + (off(o[0]) ? ", install it first" : "") + "</option>"; }).join("");
     $("onlyPick").value = r.only || "both";
   }
   function onlyName(pick) {
@@ -2499,7 +2529,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     return '<tr data-i="' + i + '"' + (m.office ? ' data-office="' + esc(m.office) + '"' : "") + ">" +
       '<td><input data-k="name" value="' + esc(m.name) + '" placeholder="Give it a name, like Nova" aria-label="Agent name"></td>' +
       '<td><select data-k="cli" aria-label="AI that runs it">' + agentOptions(cli) + "</select></td>" +
-      '<td data-k="modelcell">' + pickerHtml(cli, m.model, "member-model-" + i, "The CLI's default", "Model for " + (m.name || "this member")) + "</td>" +
+      '<td data-k="modelcell">' + pickerHtml(cli, m.model, "member-model-" + i, "Default model", "Model for " + (m.name || "this member")) + "</td>" +
       ROLES.map(function (r) { return '<td class="role" data-label="' + { plan: "Plans", code: "Codes", review: "Reviews", answer: "Answers" }[r] + '"><input type="checkbox" data-role="' + r + '"' + (m.roles.indexOf(r) >= 0 ? " checked" : "") + ' aria-label="' + r + '"></td>'; }).join("") +
       '<td><button type="button" data-drop>Remove</button></td></tr>' +
       '<tr class="memmore" data-more="' + i + '"><td colspan="8"><details class="more"' + (m.name ? "" : " open") + "><summary>Job, skills and what it may do<small>" + esc(memberSummary(m)) + "</small></summary>" +
@@ -2622,7 +2652,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     // Another CLI has other models: start its menu over, keeping the effort.
     if (e.target.getAttribute("data-k") === "cli") {
       var tr = e.target.closest("tr"), cell = tr.querySelector("[data-k=modelcell]"), eff = splitSpec(pickerValue(cell.querySelector(".mpick"))).effort;
-      cell.innerHTML = pickerHtml(e.target.value, eff ? ":" + eff : null, "member-model-" + tr.getAttribute("data-i"), "The CLI's default", "Model for " + (tr.querySelector("[data-k=name]").value || "this member"));
+      cell.innerHTML = pickerHtml(e.target.value, eff ? ":" + eff : null, "member-model-" + tr.getAttribute("data-i"), "Default model", "Model for " + (tr.querySelector("[data-k=name]").value || "this member"));
     }
     renderLead(here(readMembers()), $("leadplanner").value);
     renderBackups(here(readMembers()), readBackups());
@@ -2950,7 +2980,8 @@ export const APP_PAGE = String.raw`<!doctype html>
     $("qanote").hidden = !!settings.recipe.team;
     $("qaadd").disabled = false;
     $("quickadd").hidden = false;
-    $("qaname").focus(); $("qaname").select();
+    $("quickadd").querySelector(".sheet").scrollTop = 0;
+    $("qaname").focus({ preventScroll: true }); $("qaname").select();
   }
   function openQuickAdd() {
     if (!current) return;

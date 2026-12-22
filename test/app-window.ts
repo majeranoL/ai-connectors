@@ -54,6 +54,8 @@ export async function appWindow(answer: (method: string, path: string, body: Jso
   await settle();
   return {
     $, fire, settle, calls, asked, stored, document,
+    /** Lets everything the page put off for later happen. */
+    tick: async () => { timers.splice(0).forEach((f) => f()); await settle(); },
     click: (id: string) => fire(id, "click"),
     /** A press on markup the page drew: an element with these attributes. */
     press: (at: string, attrs: Json, tag = "button") => { const t = make(); Object.assign(t.attrs, attrs); t.id = attrs.id ?? ""; t.tagName = tag.toUpperCase(); t.closest = (q: string) => (q.includes(tag) || Object.keys(attrs).some((k) => q.includes("[" + k)) ? t : null); return fire(at, "click", t); },

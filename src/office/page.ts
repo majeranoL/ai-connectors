@@ -136,10 +136,10 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   .controls .menu button { width: 100%; justify-content: flex-start; }
   .controls button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .controls button.zoom { padding: 0; font-size: 20px; line-height: 1; }
-  .controls button.plus { background: var(--accent); border-color: var(--accent); color: #1a0e05; }
   .hint { position: absolute; left: 14px; bottom: 10px; font-size: 12px; color: var(--muted); pointer-events: none; }
   .side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+  .card:has(> ul:empty) { display: none; }
   .card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 0 0 10px; }
   .phases { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 10px; }
   .chip { font-size: 12px; padding: 1px 8px; border-radius: 6px; border: 1px solid var(--line); color: var(--muted); }
@@ -219,6 +219,9 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   .addbox h3 { margin: 0 0 8px; font-size: 16px; }
   #addBox .addpick { border: 0; padding: 0; margin-top: 0; }
   .design h3 span { flex: 1; }
+  .design .part { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 8px; }
+  .design .part > summary { cursor: pointer; font-size: 13px; font-weight: 600; padding: 4px 0; }
+  .design .part > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .design h4 { margin: 12px 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); }
   .design .x { min-height: 30px; min-width: 30px; padding: 0; font-size: 18px; line-height: 1; }
   .themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 6px; }
@@ -301,7 +304,7 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
         </details>
         <button type="button" id="expand" aria-pressed="false" title="Make the office fill the window">Full screen</button>
         <button type="button" class="zoom" id="zoomOut" aria-label="Zoom out">&minus;</button>
-        <button type="button" class="zoom plus" id="zoomIn" aria-label="Zoom in">+</button>
+        <button type="button" class="zoom" id="zoomIn" aria-label="Zoom in">+</button>
       </div>
       <div class="notice" id="ask" role="status" hidden>
         <div><b id="askText"></b><div class="where" id="askWhere"></div></div>
@@ -311,12 +314,14 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
       <aside class="desk" id="desk" aria-label="Desk details" hidden></aside>
       <aside class="design" id="design" aria-label="Design the office" hidden>
         <h3><span>Design your office</span><button type="button" class="btn x" id="dsClose" aria-label="Done designing">&times;</button></h3>
-        <h4>Theme</h4>
+        <details class="part" open><summary>Theme</summary>
         <div class="themes" id="dsThemes"></div>
-        <h4 title="A bigger room adds space on the right and at the front, with more desks and windows.">Room size</h4>
+        </details>
+        <details class="part"><summary title="A bigger room adds space on the right and at the front, with more desks and windows.">Room size</summary>
         <div class="rooms" id="dsRooms"></div>
         <div class="tip" id="dsRoomTip"></div>
-        <h4 id="dsRoomsHead" title="Each office is a room: its name, what it does and who works there.">Your offices</h4>
+        </details>
+        <details class="part" id="dsRoomsPart"><summary title="Each office is a room: its name, what it does and who works there.">Your offices</summary>
         <label class="fld">Main office name <input id="dsMainName" maxlength="40" placeholder="The office"></label>
         <label class="fld">What happens in the main office <textarea id="dsMainAbout" maxlength="200" rows="2" placeholder="In your own words"></textarea></label>
         <div id="dsMainLook" data-room-id="main"></div>
@@ -331,19 +336,22 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
           <div class="q" id="dsAddQ">Which way should the office grow?</div>
           <label class="fld">Size of the new room <select id="dsAddSize"></select></label>
           <div class="sides" role="group" aria-labelledby="dsAddQ">
-            <button type="button" class="btn" data-side="right">On the right<small>Beside the main office</small></button>
-            <button type="button" class="btn" data-side="left">On the left<small>The other side</small></button>
-            <button type="button" class="btn" data-side="front">At the front<small>Across the whole office</small></button>
-            <button type="button" class="btn" data-side="back">At the back<small>Behind the brain's wall</small></button>
+            <button type="button" class="btn" data-side="right" aria-pressed="true">On the right<small>Beside the main office</small></button>
+            <button type="button" class="btn" data-side="left" aria-pressed="false">On the left<small>The other side</small></button>
+            <button type="button" class="btn" data-side="front" aria-pressed="false">At the front<small>Across the whole office</small></button>
+            <button type="button" class="btn" data-side="back" aria-pressed="false">At the back<small>Behind the brain's wall</small></button>
           </div>
           <div class="tip">You can change the side and the size later on the room's card.</div>
-          <div class="row"><button type="button" class="btn" id="dsAddCancel">Cancel</button></div>
+          <div class="row"><button type="button" class="btn go" id="dsAddGo">Add</button><button type="button" class="btn" id="dsAddCancel">Cancel</button></div>
         </div>
         <div class="tip" id="dsRoomsTip"></div>
-        <h4>Rooms and corners</h4>
+        </details>
+        <details class="part"><summary>Corners</summary>
         <div class="kinds" id="dsCorners"></div>
-        <h4>Furniture</h4>
+        </details>
+        <details class="part"><summary>Furniture</summary>
         <div class="kinds" id="dsKinds"></div>
+        </details>
         <div class="tip" id="dsTip">Pick something, then click the floor. Drag furniture or a desk to move it.</div>
         <div class="picked" id="dsPicked" hidden>
           <b id="dsPickedName"></b>
@@ -648,19 +656,23 @@ ${OFFICE_SCENE}
     $("addRoomBtn").textContent = inApp ? "+ Office" : "+ Room";
     $("dsAddRoom").textContent = inApp ? "Add an office" : "Add a room";
     $("dsAddOffice").hidden = !inApp;
+    $("dsAddGo").textContent = inApp ? "Add the office" : "Add the room";
     // + Worker only makes sense inside the app, which owns the team settings.
     $("addWorkerBtn").hidden = !inApp;
     $("addWorkerBtn").addEventListener("click", function () {
+      if (!$("addBox").hidden) closeAdd();
       try { window.parent.postMessage({ type: "ai-connectors:add-worker" }, location.origin); } catch (e) {}
     });
     syncRoomLimit();
-    $("dsAddCancel").addEventListener("click", function () { showAddPick(false); $("dsAddRoom").focus(); });
-    $("dsAddPick").addEventListener("click", function (e) {
-      var b = e.target.closest("button[data-side]"); if (!b) return;
+    $("dsAddCancel").addEventListener("click", closeAdd);
+    // A side is picked first, and Add makes the room.
+    $("dsAddPick").addEventListener("click", function (e) { var b = e.target.closest("button[data-side]"); if (b) pickSide(b.getAttribute("data-side")); });
+    $("dsAddName").addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); $("dsAddGo").click(); } });
+    $("dsAddGo").addEventListener("click", function () {
       var d = scene.design();
       if (d.rooms.length >= window.OfficeScene.maxRooms) return;
-      if (inApp) return addOffice(b.getAttribute("data-side"), $("dsAddSize").value);
-      var room = { name: "", about: "", kind: "work", agents: [], side: b.getAttribute("data-side") }, size = $("dsAddSize").value;
+      if (inApp) return addOffice(addSide, $("dsAddSize").value);
+      var room = { name: "", about: "", kind: "work", agents: [], side: addSide }, size = $("dsAddSize").value;
       if (size !== "auto") room.size = Number(size);
       d.rooms.push(room);
       d = setD(d); saveDesign(d); showAddPick(false); renderRoomList(true);
@@ -806,7 +818,8 @@ ${OFFICE_SCENE}
     });
     document.addEventListener("keydown", function (e) {
       if (e.key !== "Escape") return;
-      if (deskId) openDesk(null);
+      if (!$("addBox").hidden) closeAdd();
+      else if (deskId) openDesk(null);
       else if (document.body.classList.contains("big") && !designing) setBig(false);
     });
     $("replayOpen").addEventListener("click", startReplay);
@@ -878,6 +891,16 @@ ${OFFICE_SCENE}
         $("dsRoomsTip").textContent = ""; followNow(); return c;
       }, function (e) { $("dsRoomsTip").textContent = String(e && e.message || e); throw e; });
   }
+  var addSide = "right";
+  function pickSide(side) {
+    addSide = side;
+    Array.prototype.forEach.call($("dsAddPick").querySelectorAll("button[data-side]"), function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-side") === side ? "true" : "false"); });
+  }
+  // Closing puts the cursor back on the button that opened it.
+  function closeAdd() {
+    var boxed = !$("addBox").hidden;
+    showAddPick(false); $(boxed ? "addRoomBtn" : "dsAddRoom").focus();
+  }
   function addOffice(side, size) {
     var name = $("dsAddName").value.trim();
     if (!name) { $("dsRoomsTip").textContent = "Give the office a name first."; $("dsAddName").focus(); return; }
@@ -903,11 +926,11 @@ ${OFFICE_SCENE}
     if (!on) $("addBox").hidden = true;
     $("dsAddPick").hidden = !on;
     $("dsAddRoom").setAttribute("aria-expanded", on ? "true" : "false");
-    if (on) { $("dsAddSize").innerHTML = sizeOptions(null, false); var first = inApp ? $("dsAddName") : $("dsAddPick").querySelector("button[data-side]"); if (first) first.focus(); }
+    if (on) { $("dsAddSize").innerHTML = sizeOptions(null, false); pickSide("right"); $("dsRoomsTip").textContent = ""; $(inApp ? "dsAddName" : "dsAddSize").focus(); }
   }
   function openAddRoom() {
     if (!scene || scene.design().rooms.length >= window.OfficeScene.maxRooms) return;
-    if (!canAdd()) { if (!designing) setDesigning(true); $("dsRoomsTip").textContent = "Add offices in the app, or with ai-connectors offices add."; return; }
+    if (!canAdd()) { if (!designing) setDesigning(true); $("dsRoomsPart").open = true; $("dsRoomsTip").textContent = "Add offices in the app, or with ai-connectors offices add."; return; }
     if (inApp) {
       // In the app, + Office opens just the new office's form, in a box of its own over the office.
       if (designing) setDesigning(false);
@@ -919,6 +942,7 @@ ${OFFICE_SCENE}
       return;
     }
     if (!designing) setDesigning(true);
+    $("dsRoomsPart").open = true;
     showAddPick(true);
   }
   function syncRoomLimit() {
