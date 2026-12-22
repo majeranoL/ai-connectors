@@ -7,8 +7,8 @@ function readyLine() {
   expect(start).toBeGreaterThan(0);
   const line = { textContent: "", placeholder: "", focus() {} };
   const settings = { recipe: { team: { members: [{ name: "Sage" }] } as object | null } };
-  const fns = new Function("$", "say", "show", "settings", "current", `var firstTask; ${APP_PAGE.slice(start, end)}; return { teamReady: teamReady, teamChanged: teamChanged };`)(
-    () => line, (_id: string, text: string) => void (line.textContent = text), () => {}, settings, "p1",
+  const fns = new Function("$", "say", "show", "setChat", "settings", "current", `var firstTask; ${APP_PAGE.slice(start, end)}; return { teamReady: teamReady, teamChanged: teamChanged };`)(
+    () => line, (_id: string, text: string) => void (line.textContent = text), () => {}, () => {}, settings, "p1",
   ) as { teamReady: (text: string) => void; teamChanged: () => void };
   return { ...fns, line, settings };
 }

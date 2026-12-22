@@ -83,7 +83,7 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   .notice code { color: #fff1cf; }
   .btn { font: inherit; font-weight: 600; min-height: 34px; padding: 0 12px; border-radius: 9px; border: 1px solid #2a3a46; background: #111a21; color: var(--ink); cursor: pointer; }
   .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .btn[aria-pressed="true"] { background: #23384a; border-color: #4f7ea3; }
+  .btn[aria-pressed="true"], .btn[aria-expanded="true"] { background: #23384a; border-color: #4f7ea3; }
   .desk { position: absolute; left: 12px; bottom: 44px; width: 330px; max-width: calc(100% - 24px); max-height: calc(100% - 120px); overflow: auto; z-index: 4;
     background: rgba(13, 22, 28, .97); border: 1px solid var(--line); border-left: 4px solid var(--claude); border-radius: 12px; padding: 12px 14px; }
   .desk.codex { border-left-color: var(--codex); }
@@ -171,6 +171,29 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   body.big header, body.big .side { display: none; }
   body.big main { grid-template-columns: 1fr; padding: 8px; }
   body.big .stage { height: calc(100vh - 16px); }
+  /* In the app the office fills its frame: one line on top, and the cards on the right in a Details drawer. */
+  .inapp, .inapp body { height: 100%; }
+  .inapp body { display: flex; flex-direction: column; overflow: hidden; }
+  .inapp header { padding: 8px 12px; flex-wrap: nowrap; }
+  .inapp header h1, .inapp header .task { display: none; }
+  .inapp header select { max-width: 200px; min-width: 0; }
+  .inapp .nowline { flex: 1; min-width: 0; display: flex; gap: 10px; align-items: baseline; white-space: nowrap; overflow: hidden; color: var(--muted); font-size: 12.5px; }
+  .inapp #phaseTitle { color: var(--ink); font-weight: 600; font-size: 14px; }
+  .inapp #plan-box { overflow: hidden; text-overflow: ellipsis; }
+  .inapp #plan-box b { color: var(--ink); }
+  .inapp #app { flex: 1; min-height: 0; }
+  .inapp main { height: 100%; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 0; padding: 0; position: relative; }
+  .inapp .stage { height: 100%; min-height: 0; border: 0; border-radius: 0; }
+  .inapp .controls { flex-wrap: wrap; justify-content: flex-end; max-width: calc(100% - 20px); }
+  .inapp .controls button, .inapp .controls summary { white-space: nowrap; }
+  .inapp .side { display: none; }
+  .inapp body.details:not(.big) main { grid-template-columns: minmax(0, 1fr) 280px; }
+  .inapp body.details:not(.big) .side { display: flex; gap: 12px; overflow: auto; padding: 12px; border-left: 1px solid var(--line); background: var(--bg); }
+  /* Too narrow to share: the drawer lies over the office. */
+  @media (max-width: 560px) {
+    .inapp body.details:not(.big) main { grid-template-columns: minmax(0, 1fr); }
+    .inapp body.details:not(.big) .side { position: absolute; top: 0; right: 0; bottom: 0; width: min(280px, 100%); z-index: 6; }
+  }
   /* Designing the office */
   .stage canvas.designing { cursor: default; }
   .stage canvas.placing { cursor: crosshair; }
@@ -244,7 +267,9 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   <span class="task" id="task">Waiting for a run…</span>
   <span class="pill" id="status" hidden></span>
   <span class="tkpill" id="ticket" hidden></span>
+  <div class="nowline" id="nowline" hidden></div>
   <select id="runs" aria-label="Run"></select>
+  <button type="button" class="btn" id="details" aria-expanded="false" aria-controls="side" hidden>Details</button>
 </header>
 <div id="app" class="empty">No runs yet. Start one with <code>ai-connectors run "your task"</code>.</div>
 <template id="layout">
@@ -332,7 +357,7 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
       </div>
       <div class="hint" id="hint">Drag to turn, Shift-drag to move, scroll to zoom. Click a desk for details.</div>
     </section>
-    <section class="side">
+    <section class="side" id="side">
       <div class="card">
         <h2>Where it stands</h2>
         <div id="phaseTitle"></div>
@@ -541,6 +566,14 @@ ${OFFICE_SCENE}
     app.innerHTML = "";
     app.appendChild($("layout").content.cloneNode(true));
     mounted = true;
+    if (inApp) {
+      // The step and the plan share stay in sight above the office, also with the drawer closed.
+      $("nowline").appendChild($("phaseTitle")); $("nowline").appendChild($("plan-box"));
+      $("nowline").hidden = $("details").hidden = false;
+      $("details").addEventListener("click", function () {
+        $("details").setAttribute("aria-expanded", document.body.classList.toggle("details") ? "true" : "false");
+      });
+    }
     scene = window.OfficeScene.mount($("stage"), {
       onPick: function (id) { openDesk(id === deskId ? null : id); },
       design: design, onDesign: saveDesign, onSelect: showPicked

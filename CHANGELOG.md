@@ -26,6 +26,7 @@ The whole office from the app, on any AI you bring.
 - A PM-mode ticket shows its own steps in the office (size, build, tests, QA, with who did each), and members it didn't call read "Not needed for this ticket" instead of Done.
 - + Office opens its form in a box of its own over the office, instead of halfway down the design panel, and the design panel no longer scrolls sideways.
 - Add this folder takes a path pasted in the folder box, without pressing Enter first.
+- The office is the main view. The chat is a panel on the left that you can hide, and its button says how many plans or changes wait for you while it's hidden. The step and your plan share stay in one line above the office, and status, desks, usage and history open in a Details drawer.
 - Each name tag in the office sits by its own worker, also in the small office beside the chat, with a thin line to the worker when the tag had to move. The brain's sign sits below the brain, the break room's sign says its name once, the run list is hidden until there is a run, and the "Your team is ready" line goes away when the team changes.
 
 ### PM mode

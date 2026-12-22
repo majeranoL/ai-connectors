@@ -186,16 +186,18 @@ export const APP_PAGE = String.raw`<!doctype html>
   .start .num { flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--panel2); border: 1px solid var(--line); font-weight: 700; }
   .start li.done .num { background: var(--ok); border-color: var(--ok); color: #06210f; }
   .start .help { color: var(--muted); font-size: 13px; margin-top: 2px; }
-  .work { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-height: 0; }
-  @media (min-width: 1250px) { .work { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); } }
+  /* The office is the main view; the chat is a panel beside it that you can hide. */
+  .work { flex: 1; display: grid; grid-template-columns: minmax(280px, 25vw) minmax(0, 1fr); gap: 12px; min-height: 0; }
+  body.nochat .work { grid-template-columns: minmax(0, 1fr); }
+  body.nochat #chat { display: none; }
   /* The office at full size: everything else steps aside until you press Shrink or Escape. */
   body.officebig aside, body.officebig nav, body.officebig #view-office > .banner, body.officebig .flow, body.officebig #chat { display: none !important; }
   body.officebig #view-office.on { padding: 8px; }
   body.officebig .work { grid-template-columns: minmax(0, 1fr) !important; }
   body.officebig #office { min-height: 0; }
-  #chat { display: flex; flex-direction: column; min-height: 460px; margin: 0; padding: 0; overflow: hidden; }
-  .chathead { display: flex; gap: 8px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--line); }
-  .chathead select { flex: 1; min-width: 0; }
+  #chat { display: flex; flex-direction: column; min-height: 360px; margin: 0; padding: 0; overflow: hidden; }
+  .chathead { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  .chathead select { flex: 1 1 120px; min-width: 0; }
   #offices { border-bottom: 1px solid var(--line); padding: 4px 12px; font-size: 13px; }
   .oline { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 3px 0; }
   .oline.bad { color: var(--bad); }
@@ -218,8 +220,9 @@ export const APP_PAGE = String.raw`<!doctype html>
   .hello { color: var(--muted); margin: auto; text-align: center; max-width: 420px; }
   #composer { border-top: 1px solid var(--line); padding: 10px 12px; }
   #composer textarea { min-height: 58px; max-height: 220px; }
+  #composer select { flex: 1 1 150px; min-width: 0; }
   #composer .row { margin-top: 8px; color: var(--muted); }
-  #office { width: 100%; height: 100%; min-height: 460px; border: 1px solid var(--line); border-radius: 12px; background: #0d171d; }
+  #office { width: 100%; height: 100%; min-height: 360px; border: 1px solid var(--line); border-radius: 12px; background: #0d171d; }
   .note { border: 1px solid var(--line); border-radius: 10px; margin-bottom: 12px; }
   .note summary { padding: 9px 12px; cursor: pointer; display: flex; justify-content: space-between; }
   .note summary small { color: var(--muted); }
@@ -271,6 +274,8 @@ export const APP_PAGE = String.raw`<!doctype html>
   .folders .none { color: var(--muted); cursor: default; justify-content: center; }
   .folders .none:hover { background: transparent; }
   .flow { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+  .chatshow { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; font-size: 12.5px; }
+  .chatshow .count { background: var(--warn); color: #1d1405; border-radius: 9px; padding: 0 6px; font-size: 11px; font-weight: 700; }
   .flowsteps { display: flex; gap: 4px; list-style: none; margin: 0; padding: 0; flex-wrap: wrap; }
   .flowsteps li { border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; color: var(--muted); font-size: 12.5px; }
   .flowsteps li b { color: var(--ink); margin-right: 4px; }
@@ -380,6 +385,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       <button id="dosetup" class="primary">Set it up</button>
     </div>
     <div class="flow">
+      <button id="chatshow" class="chatshow" type="button" aria-controls="chat"><span id="chattoggle">Hide chat</span><span id="chatcount" class="count" title="Waiting on you in the chat" hidden></span></button>
       <ol class="flowsteps" aria-label="How it works">
         <li id="fl-1" title="Ask a question or say what to change"><b>1</b>Ask</li>
         <li id="fl-2" title="Read the plan, then approve it or ask for changes"><b>2</b>Approve the plan</li>
@@ -397,7 +403,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       <div id="chat" class="card">
         <div class="chathead">
           <select id="convs" aria-label="Conversation"></select>
-          <button id="newconv" type="button">New conversation</button>
+          <button id="newconv" type="button" title="Start a new conversation">New chat</button>
           <button id="resume" type="button" hidden>Pick up where it stopped</button>
           <button id="stop" type="button" class="stop" hidden>Stop</button>
         </div>
@@ -415,7 +421,6 @@ export const APP_PAGE = String.raw`<!doctype html>
             <select id="toOffice" aria-label="Which office it goes to" hidden></select>
             <select id="who" aria-label="Who handles it"><option value="">Let ai-connectors pick</option><option value="claude">Claude</option><option value="codex">Codex</option></select>
             <select id="kind" aria-label="What kind of message"><option value="">Work out what I need</option><option value="ask">Just answer, no changes</option><option value="do">Make the change</option><option value="plan">Big task: plan, build and review</option></select>
-            <span style="flex:1"></span>
             <button id="send" class="primary" type="submit">Send</button>
           </div>
           <div id="chatmsg" class="msg"></div>
@@ -755,7 +760,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     fresh.forEach(function (f) {
       try {
         var note = new Notification(f.title, { body: f.body, tag: "aic-" + f.p.id + "-" + f.view + (f.office ? "-" + f.office : "") });
-        note.onclick = function () { window.focus(); if (current !== f.p.id) select(f.p.id); wantOffice = f.office || null; show(f.view); note.close(); };
+        note.onclick = function () { window.focus(); if (current !== f.p.id) select(f.p.id); wantOffice = f.office || null; show(f.view); if (f.view === "office") setChat(true); note.close(); };
       } catch (e) {}
     });
   }
@@ -1164,6 +1169,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       .catch(function (err) { say("chatmsg", err.message); });
   });
   $("dosetup").addEventListener("click", function () {
+    setChat(true);
     api("POST", "/api/projects/" + current + "/setup", {}).then(function (d) {
       say("chatmsg", "Set up. Next, pick who does the work just above.", true); settings = null; return loadProjects();
     }).catch(function (err) { say("chatmsg", err.message); });
@@ -1213,11 +1219,23 @@ export const APP_PAGE = String.raw`<!doctype html>
       paintVault();
     }).catch(function () {});
   }
+  // ---- the chat panel: hidden or shown, as you left it last time ----
+  var chatOpen = true;
+  function setChat(open) {
+    chatOpen = open;
+    document.body.classList.toggle("nochat", !open);
+    $("chattoggle").textContent = open ? "Hide chat" : "Show chat";
+    $("chatshow").setAttribute("aria-expanded", open ? "true" : "false");
+    syncNeeds();
+  }
+  $("chatshow").addEventListener("click", function () { setChat(!chatOpen); localStorage.setItem("aic.chat", chatOpen ? "shown" : "hidden"); });
+
   // ---- the bar above the composer: whatever waits on you, one card open at a time ----
   var NEEDS = ["review", "plans", "pushcard", "deploycard"], needOpen = null;
   function syncNeeds(opened) {
     var shown = NEEDS.map($).filter(function (c) { return !c.hidden; });
     $("needs").hidden = !shown.length;
+    $("chatcount").textContent = shown.length; $("chatcount").hidden = chatOpen || !shown.length;
     if (opened && !opened.hidden) needOpen = opened;
     if (!needOpen || needOpen.hidden) needOpen = shown[0] || null;
     NEEDS.map($).forEach(function (c) { c.classList.toggle("folded", !c.hidden && c !== needOpen); });
@@ -1228,6 +1246,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     list.forEach(function (m) { if (!m.target.hidden && m.oldValue !== null) opened = m.target; });
     syncNeeds(opened);
   });
+  setChat(localStorage.getItem("aic.chat") !== "hidden");
   NEEDS.forEach(function (id) { needsWatch.observe($(id), { attributes: true, attributeFilter: ["hidden"], attributeOldValue: true }); });
   $("needs").addEventListener("click", function (e) {
     var card = e.target.closest(".folded");
@@ -1465,6 +1484,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   var pushShown = null;
   function openPush() {
     var box = $("pushcard"), id = current;
+    setChat(true);
     box.hidden = false;
     box.innerHTML = "<h3>Push to GitHub</h3><p class=\"help\">Checking what would be pushed…</p>";
     api("GET", "/api/projects/" + id + "/push").then(function (st) {
@@ -1512,6 +1532,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   var deployShown = null;
   function openDeploy() {
     var box = $("deploycard"), id = current;
+    setChat(true);
     box.hidden = false;
     box.innerHTML = "<h3>Deploy</h3><p class=\"help\">Checking what would run…</p>";
     api("GET", "/api/projects/" + id + "/deploy").then(function (d) {
@@ -1579,6 +1600,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     else openFinder("vault");
   }
   function setVault(path) {
+    if (view === "office") setChat(true);
     var go = settings ? Promise.resolve(settings) : api("GET", "/api/projects/" + current + "/settings");
     go.then(function (s) {
       settings = s;
@@ -2336,6 +2358,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   }
   var readyFor = null;
   function teamReady(text) {
+    setChat(true);
     say("chatmsg", text + " Say what to build in the chat, like: Add a contact page.", true);
     readyFor = { line: $("chatmsg").textContent, team: JSON.stringify(settings.recipe.team) };
     firstTask = current; $("message").placeholder = "Try: Add a contact page";

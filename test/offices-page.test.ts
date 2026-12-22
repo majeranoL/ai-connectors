@@ -24,6 +24,8 @@ async function page(server: {
   hold?: (path: string) => Promise<void> | undefined;
   /** Whether the person says yes when the page asks. */
   yes?: boolean;
+  /** What the page kept from last time. */
+  kept?: Record<string, string>;
 }) {
   const els = new Map<string, El>();
   const sent: Array<{ method: string; path: string; body: Json | undefined }> = [];
@@ -83,7 +85,7 @@ async function page(server: {
     if (!el) throw new Error(`There is no #${id} in the page.`);
     return el;
   };
-  const store: Record<string, string> = { "aic.firstrun": "done", "aic.project": server.projects[0]!.id };
+  const store: Record<string, string> = { "aic.firstrun": "done", "aic.project": server.projects[0]!.id, ...server.kept };
   /** The two things the tickets page looks up by selector: a ticket's message line and its ship box. */
   const query = (sel: string): Json | null => {
     const list = byId("tklist")!;
@@ -140,7 +142,7 @@ async function page(server: {
   };
   const choose = async (id: string) => { $("projects").fire("click", { target: { closest: () => ({ getAttribute: () => id }) } }); await settle(); };
   const ctrlEnter = async () => { keys.forEach((f) => f({ key: "Enter", ctrlKey: true, preventDefault() {} })); await settle(); };
-  return { $, byId, choose, ctrlEnter, document, said, sent, asked, press, tick: async () => { ticks.forEach((f) => f()); await settle(); }, settle };
+  return { $, byId, store, choose, ctrlEnter, document, said, sent, asked, press, tick: async () => { ticks.forEach((f) => f()); await settle(); }, settle };
 }
 
 const office = (id: string, name: string, more: Json = {}) => ({ id, name, running: null, stopping: false, error: null, waiting: null, ...more });
@@ -662,5 +664,28 @@ describe("changing to another project", () => {
     slow.open();
     await p.settle();
     expect(p.$("review").hidden).toBe(false);
+  });
+});
+
+describe("the chat beside the office", () => {
+  const ready = { id: "d1", office: null, status: "done", branch: "ai/d1", changes: null, plans: null, approval: null, ticket: null };
+
+  it("hides in one press, stays hidden next time, and says on its button what waits", async () => {
+    const p = await page({ projects: [project()], runs: [ready] });
+    expect([p.$("chattoggle").textContent, p.$("chatcount").hidden]).toEqual(["Hide chat", true]);
+    p.$("chatshow").click();
+    expect([p.$("chattoggle").textContent, p.$("chatcount").hidden, p.$("chatcount").textContent]).toEqual(["Show chat", false, 1]);
+
+    const next = await page({ projects: [project()], runs: [ready], kept: p.store });
+    expect(next.$("chattoggle").textContent).toBe("Show chat");
+    next.$("chatshow").click();
+    expect([next.$("chattoggle").textContent, next.$("chatcount").hidden]).toEqual(["Hide chat", true]);
+    expect(next.store["aic.chat"]).not.toBe("hidden");
+  });
+
+  it("comes back when you press something that answers in it", async () => {
+    const p = await page({ projects: [project()], kept: { "aic.chat": "hidden" } });
+    p.$("pushopen").click();
+    expect(p.$("chattoggle").textContent).toBe("Hide chat");
   });
 });
