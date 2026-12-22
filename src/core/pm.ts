@@ -495,8 +495,8 @@ export type WatchEvent =
   | { kind: "tokens"; total: number }
   | { kind: "assigned"; callId: string; subagent: string; job: string }
   | { kind: "reported"; callId: string; subagent: string; ok: boolean; text: string; tokens: number }
-  /** The PM changed a file itself. */
-  | { kind: "edited" };
+  /** The PM changed files itself. */
+  | { kind: "edited"; files: string[] };
 
 interface StreamMessage {
   type?: string;
@@ -566,7 +566,8 @@ export class SessionWatch {
       }
       // A call the PM itself makes: subagents can't call others.
       if (!m.parent_tool_use_id) {
-        if (content.some((c) => c?.type === "tool_use" && EDIT_TOOLS.has(String(c.name)))) this.onEvent({ kind: "edited" });
+        const edits = content.filter((c) => c?.type === "tool_use" && EDIT_TOOLS.has(String(c.name)));
+        if (edits.length) this.onEvent({ kind: "edited", files: edits.map((c) => c.input?.file_path).filter((f): f is string => typeof f === "string") });
         for (const c of content) {
           if (c?.type !== "tool_use" || (c.name !== "Agent" && c.name !== "Task") || !c.id) continue;
           const subagent = String(c.input?.subagent_type ?? "general-purpose");

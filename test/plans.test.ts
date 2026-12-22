@@ -5,7 +5,7 @@ import { defaultRecipe, parseRecipe, recipeToYaml, starterRecipe } from "../src/
 describe("the plan choice", () => {
   it("starts new projects on Pro, and keeps it in the file", () => {
     for (const r of [starterRecipe(), parseRecipe(recipeToYaml(starterRecipe()))]) {
-      expect(r.saving).toEqual({ on: true, runTokens: null, lightStart: false });
+      expect(r.saving).toEqual({ on: true, runTokens: null, lightStart: false, oneSession: false });
       expect(r.pm).toMatchObject({ on: false, limits: { small: 300_000, normal: 2_000_000 }, pmModel: "sonnet", workerModel: "sonnet" });
     }
   });
