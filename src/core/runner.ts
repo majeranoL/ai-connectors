@@ -222,7 +222,7 @@ export class Runner {
   async start(
     task: string,
     given: Recipe,
-    extra: { conversation?: string | null; office?: string; workDir?: string | null; pm?: { size: Size | null } | null; session?: Turn["session"] } = {},
+    extra: { conversation?: string | null; office?: string; workDir?: string | null; pm?: { size: Size | null } | null; session?: Turn["session"]; routed?: boolean } = {},
   ): Promise<RunState> {
     readyToRun(given);
     const recipe = solo(lean(given));
@@ -253,6 +253,7 @@ export class Runner {
       step: 0,
       sessions: { ...extra.session?.ids },
       ...(extra.session?.usd ? { sessionUsd: { ...extra.session.usd } } : {}),
+      ...(extra.routed ? { routed: true } : {}),
       exhausted: [],
       cost: { claude: { usd: 0, tokens: 0, steps: 0 }, codex: { usd: 0, tokens: 0, steps: 0 } },
       // Plan limits belong to the account, so start from what earlier runs last saw.
@@ -1555,7 +1556,7 @@ export class Runner {
     const own = state.recipe.team;
     if (!own) return null;
     // With token saving one member works on each step, so it should be the one whose job it is.
-    const team = state.recipe.saving?.on ? fitOrder(own, role, this.workText(state)) : own;
+    const team = state.recipe.saving?.on && !state.routed ? fitOrder(own, role, this.workText(state)) : own;
     const all = membersFor(team, role);
     const out = (a: AgentName) => state.exhausted.includes(a);
     const near = (a: AgentName) => !!(state.recipe.swapOnLimit && this.nearLimit(state, a));

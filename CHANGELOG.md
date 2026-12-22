@@ -54,6 +54,7 @@ The whole office from the app, on any AI you bring.
 - A member can run on a provider's plain API, text only, from the Team page and + Worker (like DeepSeek API: plans, reviews and answers), with no editing of ai-connectors.yaml.
 
 ### Steadier and safer
+- With token saving on, a chat message goes to the member the chat says it went to, `@name` included. It could go to another member whose job fit its words better.
 - Runs ride out a dropped connection, a busy server or a CLI that falls over, with two more tries before they pause. Closing the app pauses running tasks and ends the agents' programs. A pause for usage limits says when they reset, and the app picks the task back up then. The office uses next to no CPU while it's quiet or out of sight (#19).
 - A safety check before Keep names files that look like they hold a password or key, key-looking lines, huge files and node_modules. The app keeps a problem log with **Copy a problem report**, encrypts saved keys with the system's key store, and the command line's office page only answers to this computer (#20).
 - The shared memory isn't sent twice to Claude Code and Codex, and when it grows past its budget the oldest notes are left out first (#21).
