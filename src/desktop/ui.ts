@@ -609,7 +609,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     </div>
     <div class="card">
       <h2>Steps of a full run</h2>
-      <p class="help">One agent does each step and the other reviews it.</p>
+      <p class="help" id="stepshelp"></p>
       <table><thead id="phasehead"></thead><tbody id="phases"></tbody></table>
       <div class="row" style="margin-top:10px"><button id="addphase" type="button">Add a step</button></div>
     </div>
@@ -932,7 +932,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   function select(id) {
     if (id !== current && unsavedWhere() && !confirm("Leave " + ((proj() || {}).name || "this project") + " without saving your changes on " + unsavedWhere() + "?")) return false;
     if (firstrun) { firstrun = false; localStorage.setItem("aic.firstrun", "done"); }
-    setCurrent(id); localStorage.setItem("aic.project", id); settings = null; conv = null; pending = null; wantOffice = null;
+    setCurrent(id); localStorage.setItem("aic.project", id); settings = null; conv = null; newChat = false; pending = null; wantOffice = null;
     officeBig(false, false);
     renderProjects(); $("office").src = "/p/" + encodeURIComponent(id) + "/office/"; show(view);
     return true;
@@ -1186,7 +1186,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       var who = t.kind === "memory" ? "Shared memory" : tag(t.agent, t.name) + " " + didWord(t) + (t.reviewer ? " · checked by " + tag(t.reviewer, t.reviewerName) : "");
       return '<div class="bubble ai">' + md(t.text) + '<div class="who" title="' + esc(t.reason || "") + '">' + who + "</div></div>";
     }).join("");
-    if (pending && (!conv || pending.conversation === conv.id)) {
+    if (pending && (conv ? pending.conversation === conv.id : !newChat)) {
       if (!turns.length || turns[turns.length - 1].from !== "you") html += '<div class="bubble you">' + esc(pending.message) + "</div>";
       var doer = esc(pending.name || AG[pending.agent]), checker = pending.reviewerName || (pending.reviewer ? AG[pending.reviewer] : "");
       var steps = (pending.steps || []).map(function (l) { return "<li>" + esc(l) + "</li>"; }).join("");
@@ -1215,30 +1215,36 @@ export const APP_PAGE = String.raw`<!doctype html>
     $("who").value = keep;
     if ($("who").value !== keep) $("who").value = "";
   }
+  // newChat: you pressed New chat and haven't sent anything yet, so it stays empty until you do or pick another one.
+  var newChat = false, convList = [];
+  function renderConvs() {
+    $("convs").innerHTML = (newChat || !convList.length ? '<option value="">New conversation</option>' : "") + convList.map(function (c) {
+      return '<option value="' + esc(c.id) + '"' + (conv && conv.id === c.id ? " selected" : "") + ">" + esc(c.title) + "</option>";
+    }).join("");
+  }
   function loadChat(which) {
+    if (which) newChat = false;
     if (!current) return Promise.resolve();
     var id = current;
     var q = which ? "?conversation=" + encodeURIComponent(which) : "";
     return api("GET", "/api/projects/" + id + "/chat" + q).then(function (d) {
       if (id !== current) return;
       var worked = !!pending;
-      conv = d.current; pending = d.pending;
+      conv = newChat ? null : d.current; pending = d.pending;
       var by = d.pendingByOffice || {};
       pendingOffice = pending ? Object.keys(by).filter(function (o) { return by[o].conversation === pending.conversation; })[0] || null : null;
       setWho(d.members);
-      $("convs").innerHTML = (d.conversations.length ? "" : '<option value="">New conversation</option>') + d.conversations.map(function (c) {
-        return '<option value="' + esc(c.id) + '"' + (conv && conv.id === c.id ? " selected" : "") + ">" + esc(c.title) + "</option>";
-      }).join("");
+      convList = d.conversations; renderConvs();
       if (d.error && !pending) say("chatmsg", d.error);
       renderChat();
       clearTimeout(chatTimer);
       // The work just ended: show what it waits on now, not at the next look.
       if (worked && !pending) loadProjects().then(refreshRuns, function () {});
-      if (pending) chatTimer = setTimeout(function () { if (pending) loadChat(pending.conversation); }, 1500);
+      if (pending) chatTimer = setTimeout(function () { if (pending) loadChat(conv && conv.id); }, 1500);
     }).catch(function (err) { if (id === current) say("chatmsg", err.message); });
   }
   $("convs").addEventListener("change", function () { loadChat($("convs").value); });
-  $("newconv").addEventListener("click", function () { conv = null; $("convs").insertAdjacentHTML("afterbegin", '<option value="" selected>New conversation</option>'); renderChat(); $("message").focus(); });
+  $("newconv").addEventListener("click", function () { newChat = true; conv = null; renderConvs(); renderChat(); $("message").focus(); });
   $("message").addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("composer").requestSubmit ? $("composer").requestSubmit() : send(); } });
   function send() {
     var text = $("message").value.trim(); if (!text || pending) return;
@@ -2329,6 +2335,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   function renderSettings() {
     var r = settings.recipe;
     renderKeys();
+    $("stepshelp").textContent = r.team ? "Who does each step comes from the roles on the Team page. Here you set the steps, the review rounds and the branch." : "One agent does each step and the other reviews it.";
     $("phasehead").innerHTML = r.team
       ? "<tr><th>Name</th><th>Kind</th><th>Reviewed by the team</th><th>Review rounds</th><th>Own branch</th><th></th></tr>"
       : "<tr><th>Name</th><th>Kind</th><th>Done by</th><th>Reviewed by</th><th>Review rounds</th><th>Own branch</th><th></th></tr>";
@@ -2378,7 +2385,9 @@ export const APP_PAGE = String.raw`<!doctype html>
     var opts = [["both", "Claude and Codex together"], ["claude", "Only Claude (no Codex needed)"], ["codex", "Only Codex (no Claude Code needed)"]];
     ((settings && settings.providers) || []).forEach(function (p) { opts.push([p.id, "Only " + p.label + " (through " + p.tool + ")"]); });
     if (r.only && !opts.some(function (o) { return o[0] === r.only; })) opts.push([r.only, "Only " + nameOf(r.only)]);
-    $("onlyPick").innerHTML = opts.map(function (o) { return '<option value="' + esc(o[0]) + '">' + esc(o[1]) + "</option>"; }).join("");
+    // One that isn't on this computer can't be picked, unless the project is on it already.
+    var alone = toolsKnown && toolsKnown.alone, off = function (id) { return !!alone && ["both", "claude", "codex"].indexOf(id) >= 0 && id !== alone && id !== (r.only || "both"); };
+    $("onlyPick").innerHTML = opts.map(function (o) { return '<option value="' + esc(o[0]) + '"' + (off(o[0]) ? " disabled" : "") + ">" + esc(o[1]) + (off(o[0]) ? ", install it first" : "") + "</option>"; }).join("");
     $("onlyPick").value = r.only || "both";
   }
   function onlyName(pick) {

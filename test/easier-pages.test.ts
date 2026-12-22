@@ -39,3 +39,42 @@ describe("easier pages", () => {
     expect(side.slice(0, side.indexOf("\n"))).not.toContain("addOffice");
   });
 });
+
+describe("which conversation you look at", () => {
+  const talk = (id: string): Json => ({ id, title: id, turns: [{ from: "you", text: "said in " + id }] });
+  async function chatting(pending: Json | null) {
+    const s = { pending };
+    const w = await appWindow((method, path) => {
+      if (path === "/api/projects") return [project("shop")];
+      if (method === "POST") return { conversation: "c1" };
+      if (path.endsWith("/settings")) return { recipe: defaultRecipe(), plans: {}, keys: [], roles: [], skills: [], brain: { dir: "", vault: "" } };
+      if (path.includes("/chat")) return { conversations: [talk("c2"), talk("c1")], current: talk(/conversation=(c\d)/.exec(path)?.[1] ?? "c2"), pending: s.pending, members: [] };
+      return path.endsWith("/runs") ? [] : { tools: [], ok: true };
+    });
+    return { ...w, server: s };
+  }
+  const task = { conversation: "c2", message: "Build it", agent: "claude", name: "Echo", reason: "" };
+
+  it("stays on an older one while work goes on in another", async () => {
+    const w = await chatting(task);
+    w.$("convs").value = "c1";
+    await w.fire("convs", "change");
+    await w.tick();
+    expect(w.$("messages").innerHTML).toContain("said in c1");
+  });
+
+  it("keeps a new chat new after a look at another tab, and offers it once", async () => {
+    const w = await chatting(null);
+    await w.click("newconv");
+    await w.click("newconv");
+    expect((w.$("convs").innerHTML as string).match(/New conversation/g)).toHaveLength(1);
+    await w.press("nav", { "data-view": "tickets" });
+    await w.press("nav", { "data-view": "office" });
+    expect(w.$("messages").innerHTML).not.toContain("said in");
+    w.$("message").value = "Something new";
+    await w.fire("composer", "submit");
+    expect(w.calls.find((c) => c.method === "POST")!.body.conversation).toBeNull();
+    // Once it's sent, it is the conversation you look at.
+    expect(w.$("messages").innerHTML).toContain("said in c1");
+  });
+});
