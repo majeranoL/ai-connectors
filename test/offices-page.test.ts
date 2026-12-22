@@ -432,10 +432,10 @@ describe("several offices waiting on you", () => {
 });
 
 describe("the tickets page", () => {
-  const ticket = (more: Json = {}): Json => ({ id: "T-1", title: "Notes", type: "feature", description: "d", acceptance: ["a"], area: "", priority: "normal", status: "needs-approval", run: "r1", questions: [], asked: [], answers: [], history: [{ at: "2026-12-20T00:00:00Z", status: "needs-approval", note: "Signed off." }], shipsItself: false, kept: null, ...more });
+  const ticket = (more: Json = {}): Json => ({ id: "T-1", title: "Notes", type: "feature", description: "d", acceptance: ["a"], area: "", priority: "normal", status: "needs-approval", column: "you", run: "r1", questions: [], asked: [], answers: [], history: [{ at: "2026-12-20T00:00:00Z", status: "needs-approval", note: "Signed off." }], shipsItself: false, kept: null, ...more });
   const labels = { "needs-approval": "Needs your approval", failed: "Failed" };
   async function open(t: Json, checkoutBusy: boolean) {
-    const p = await page({ projects: [project()], tickets: { tickets: [t], labels, autoShip: true, checkoutBusy } });
+    const p = await page({ projects: [project()], tickets: { tickets: [t], line: [], labels, autoShip: true, checkoutBusy } });
     p.$("nav").fire("click", { target: { closest: () => ({ getAttribute: () => "tickets" }), getAttribute: () => "tickets" } });
     return p;
   }
@@ -445,6 +445,71 @@ describe("the tickets page", () => {
     await p.press("tklist", { "data-act": "look", "data-id": "T-1" });
     return { p, html: p.$("tklist").innerHTML };
   }
+
+  const board = async (tickets: Json[], more: Json = {}, server: Json = {}) => {
+    const p = await page({ projects: [project()], tickets: { tickets, line: tickets.filter((t) => t.column === "todo").map((t) => t.id), labels: { ...labels, new: "New" }, autoShip: false, checkoutBusy: false, ...more }, ...server });
+    p.$("nav").fire("click", { target: { closest: () => ({ getAttribute: () => "tickets" }), getAttribute: () => "tickets" } });
+    await p.settle();
+    return p;
+  };
+  /** The ids in one column, top first. */
+  const inColumn = (html: string, col: string) => [...(html.split(`data-col="${col}"`)[1] ?? "").split("data-col=")[0]!.matchAll(/data-card="(T-\d+)"/g)].map((m) => m[1]);
+  const todo = (id: string, more: Json = {}) => ticket({ id, title: `Ticket ${id}`, status: "new", column: "todo", ...more });
+
+  it("sorts the tickets into five columns, with the line to run on the left and a reason on what needs you", async () => {
+    const p = await board([
+      todo("T-1"), todo("T-2"),
+      ticket({ id: "T-3", status: "in-progress", column: "building" }),
+      ticket({ id: "T-4", status: "in-qa", column: "qa" }),
+      ticket({ id: "T-5", status: "needs-info", column: "you", questions: ["Which <page>?"] }),
+      ticket({ id: "T-6", status: "failed", column: "you", history: [{ at: "2026-12-20T00:00:00Z", status: "failed", note: "The tests broke." }] }),
+      ticket({ id: "T-7", status: "shipped", column: "done" }),
+    ], { line: ["T-2", "T-1"] });
+    const html = p.$("tkboard").innerHTML;
+    expect([...html.matchAll(/data-col="(\w+)"/g)].map((m) => m[1])).toEqual(["todo", "building", "qa", "you", "done"]);
+    expect(["todo", "building", "qa", "you", "done"].map((c) => inColumn(html, c).join())).toEqual(["T-2,T-1", "T-3", "T-4", "T-5,T-6", "T-7"]);
+    expect(html).toContain("Which &lt;page&gt;?");
+    expect(html).toContain("The tests broke.");
+    // Only the tickets to do can be dragged.
+    expect(html.match(/draggable="true"/g)).toHaveLength(2);
+    // Nothing is open until a card is pressed, and Close puts it away.
+    expect(p.$("tkbox").hidden).toBe(true);
+    await p.press("tkboard", { "data-open": "T-6" });
+    expect([p.$("tkbox").hidden, p.$("tklist").innerHTML.includes('data-act="retry" data-id="T-6"')]).toEqual([false, true]);
+    await p.press("tklist", { "data-act": "shut" });
+    expect(p.$("tkbox").hidden).toBe(true);
+  });
+
+  it("moves a ticket to do up or down with its buttons, never past a critical one", async () => {
+    const p = await board([todo("T-1", { priority: "critical" }), todo("T-2"), todo("T-3")]);
+    const off = (id: string, by: string) => new RegExp(`data-move="${by}" data-id="${id}"[^>]* disabled`).test(p.$("tkboard").innerHTML);
+    expect([off("T-1", "-1"), off("T-1", "1"), off("T-2", "-1"), off("T-2", "1"), off("T-3", "-1"), off("T-3", "1")]).toEqual([true, true, true, false, false, true]);
+    await p.press("tkboard", { "data-move": "-1", "data-id": "T-3" });
+    expect(p.sent).toEqual([{ method: "POST", path: "/api/projects/p1/tickets/order", body: { ids: ["T-1", "T-3", "T-2"] } }]);
+    expect(p.$("tkbox").hidden).toBe(true);
+  });
+
+  it("shows the last 10 done, and the older and closed ones on a press", async () => {
+    const done = Array.from({ length: 12 }, (_, i) => ticket({ id: `T-${i + 1}`, status: "shipped", column: "done", updatedAt: `2026-12-${10 + i}T00:00:00Z` }));
+    const p = await board([...done, ticket({ id: "T-13", status: "closed", column: "done", updatedAt: "2026-12-30T00:00:00Z" })]);
+    const shown = () => inColumn(p.$("tkboard").innerHTML, "done");
+    expect(shown()).toEqual(["T-12", "T-11", "T-10", "T-9", "T-8", "T-7", "T-6", "T-5", "T-4", "T-3"]);
+    expect(words(p.$("tkboard").innerHTML)).toContain("Show 3 older or closed");
+    await p.press("tkboard", { "data-all": "1" });
+    expect(shown()).toHaveLength(13);
+    await p.press("tkboard", { "data-all": "" });
+    expect(shown()).toHaveLength(10);
+  });
+
+  it("opens the form from + Ticket, and closes it once the ticket is in", async () => {
+    const p = await board([], {}, { post: async () => ({ status: 200, body: { id: "T-1", status: "new" } }) });
+    expect(p.$("tknew").hidden).toBe(true);
+    p.$("tkadd").fire("click", {});
+    expect(p.$("tknew").hidden).toBe(false);
+    p.$("tkform").fire("submit", { preventDefault() {} });
+    await p.settle();
+    expect([p.$("tknew").hidden, p.$("tkdone").textContent]).toEqual([true, "T-1 is in. It starts once the work before it is done."]);
+  });
 
   it("says a waiting autopilot ticket ships on its own, and still lets you approve it", async () => {
     const { html } = await painted(ticket({ shipWhenFree: true, shipsItself: true }));
@@ -587,8 +652,8 @@ describe("changing to another project", () => {
   });
 
   const waits = (path: string): Json => ({
-    labels: {}, autoShip: false, checkoutBusy: false,
-    tickets: [{ id: "T-1", title: `Ticket of ${letter(path)}`, type: "feature", description: "d", acceptance: ["a"], area: "", priority: "normal", status: "needs-approval", run: "r1", questions: [], asked: [], answers: [], history: [{ at: "2026-12-20T00:00:00Z", status: "needs-approval", note: "Signed off." }], shipsItself: false, kept: null }],
+    labels: {}, line: [], autoShip: false, checkoutBusy: false,
+    tickets: [{ id: "T-1", title: `Ticket of ${letter(path)}`, type: "feature", description: "d", acceptance: ["a"], area: "", priority: "normal", status: "needs-approval", column: "you", run: "r1", questions: [], asked: [], answers: [], history: [{ at: "2026-12-20T00:00:00Z", status: "needs-approval", note: "Signed off." }], shipsItself: false, kept: null }],
   });
   const toTickets = async (p: Awaited<ReturnType<typeof page>>) => {
     p.$("nav").fire("click", { target: { closest: () => ({ getAttribute: () => "tickets" }), getAttribute: () => "tickets" } });
@@ -599,12 +664,14 @@ describe("changing to another project", () => {
     const slow = gate();
     const p = await page({ projects: two(), push, deploy, tickets: waits, hold: (path) => (path === "/api/projects/p2/tickets" ? slow.opened : undefined) });
     await toTickets(p);
+    await p.press("tkboard", { "data-open": "T-1" });
     expect(p.$("tklist").innerHTML).toContain("Approve and ship");
     await p.choose("p2");
     // Nothing of the shop is left while the blog's tickets load.
-    expect(p.$("tklist").innerHTML).toBe("");
+    expect([p.$("tklist").innerHTML, p.$("tkboard").innerHTML, p.$("tkbox").hidden]).toEqual(["", "", true]);
     slow.open();
     await p.settle();
+    await p.press("tkboard", { "data-open": "T-1" });
     expect(p.$("tklist").innerHTML).toContain("Ticket of B");
     await p.press("tklist", { "data-act": "approve", "data-id": "T-1" });
     expect(p.sent).toEqual([{ method: "POST", path: "/api/projects/p2/tickets/T-1/approve", body: { remote: "origin", branch: "main", head: "B", deploy: "npm run deploy" } }]);
@@ -614,7 +681,9 @@ describe("changing to another project", () => {
     const late = gate();
     const p = await page({ projects: two(), push, deploy, tickets: waits, hold: (path) => (path === "/api/projects/p1/push" ? late.opened : undefined) });
     await toTickets(p);
+    await p.press("tkboard", { "data-open": "T-1" });
     await p.choose("p2");
+    await p.press("tkboard", { "data-open": "T-1" });
     late.open();
     await p.settle();
     expect(p.$("tklist").innerHTML).toContain("Ticket of B");
@@ -626,8 +695,10 @@ describe("changing to another project", () => {
     const held = gate();
     const p = await page({ projects: two(), push, deploy, tickets: waits, post: async () => { await held.opened; return { status, body: { error: "It is busy." } }; } });
     await toTickets(p);
+    await p.press("tkboard", { "data-open": "T-1" });
     await p.press("tklist", { "data-act": "approve", "data-id": "T-1" });
     await p.choose("p2");
+    await p.press("tkboard", { "data-open": "T-1" });
     delete p.said["T-1"];
     held.open();
     await p.settle();
@@ -685,7 +756,7 @@ describe("the chat beside the office", () => {
 });
 
 describe("approving a ticket in the office", () => {
-  const ticket: Json = { id: "T-1", title: "Notes", type: "feature", description: "d", acceptance: ["a"], area: "", priority: "normal", status: "needs-approval", run: "r1", questions: [], asked: [], answers: [], history: [{ at: "2026-12-20T00:00:00Z", status: "needs-approval", note: "Signed off." }], shipsItself: false, kept: null };
+  const ticket: Json = { id: "T-1", title: "Notes", type: "feature", description: "d", acceptance: ["a"], area: "", priority: "normal", status: "needs-approval", column: "you", run: "r1", questions: [], asked: [], answers: [], history: [{ at: "2026-12-20T00:00:00Z", status: "needs-approval", note: "Signed off." }], shipsItself: false, kept: null };
   const push = { branch: "main", head: "abc", ahead: 0, commits: [], remote: { name: "origin", url: "git@example.com:me/shop.git" }, upstream: "origin/main", blocked: "Nothing to push yet." };
   const deploy = { command: "npm run deploy", head: "abc", branch: "main", uncommitted: 0, notKept: [], last: null };
   const files = [{ path: "notes.txt", status: "added", added: 1, removed: 0 }];

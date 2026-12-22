@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { StepOutcome, StepRequest } from "../src/adapters/types.js";
 import { initCommand } from "../src/cli/commands.js";
 import { loadRecipe, recipeToYaml, RECIPE_FILE } from "../src/core/recipe.js";
-import { checkTicket, nextUp, ticketTask, TicketStore, type Ticket } from "../src/core/tickets.js";
+import { TICKET_STATUSES, checkTicket, columnOf, inLine, nextUp, ticketTask, TicketStore, type Ticket, type TicketStatus } from "../src/core/tickets.js";
 import { startApp, type AppServer } from "../src/desktop/server.js";
 import { officeApi } from "../src/office/server.js";
 import { OFFICE_PAGE } from "../src/office/page.js";
@@ -36,6 +36,39 @@ describe("tickets", () => {
     const t = (id: string, priority: string, createdAt: string, status = "new") => ({ id, priority, createdAt, status }) as Ticket;
     const pick = nextUp([t("T-1", "low", "1"), t("T-2", "normal", "2"), t("T-3", "critical", "3"), t("T-4", "critical", "4"), t("T-5", "critical", "0", "shipped")]);
     expect(pick?.id).toBe("T-3");
+  });
+
+  it("follows your own order once you set it, with critical tickets still on top", async () => {
+    const store = new TicketStore(tempDir());
+    const add = (title: string, priority: string) => store.create(checkTicket({ ...good, title, priority }));
+    for (const [title, priority] of [["One", "low"], ["Two", "high"], ["Three", "normal"], ["Four", "critical"]] as const) await add(title, priority);
+    const line = async () => inLine(await store.list()).map((t) => t.id);
+    expect(await line()).toEqual(["T-4", "T-2", "T-3", "T-1"]);
+    await store.order(["T-1", "T-3", "T-4", "T-2"]);
+    expect(await line()).toEqual(["T-4", "T-1", "T-3", "T-2"]);
+    expect(nextUp((await store.list()).filter((t) => t.id !== "T-4"))!.id).toBe("T-1");
+    // A ticket that comes later joins at the end, and one already started is left alone.
+    await add("Five", "high");
+    await store.move("T-3", "planning", "Started.");
+    await store.order(["T-3", "T-2", "T-1", "T-9", "../T-1"]);
+    expect(await line()).toEqual(["T-4", "T-2", "T-1", "T-5"]);
+    expect((await store.get("T-3"))!.status).toBe("planning");
+    // One that failed and is tried again lost its old place, so it doesn't jump the line.
+    await store.move("T-2", "planning", "Started.");
+    await store.move("T-2", "failed", "It broke.");
+    await store.move("T-2", "new", "Back in line to try again.");
+    expect(await line()).toEqual(["T-4", "T-1", "T-2", "T-5"]);
+  });
+
+  it("puts every ticket in exactly one column of the board", () => {
+    const at = (status: TicketStatus) => columnOf({ status });
+    expect(TICKET_STATUSES.map((s) => [s, at(s)])).toEqual([
+      ["new", "todo"], ["needs-info", "you"], ["planning", "building"], ["planned", "building"], ["in-progress", "building"], ["in-qa", "qa"], ["pm-review", "qa"],
+      ["needs-approval", "you"], ["needs-go-ahead", "you"], ["shipped", "done"], ["deployed", "done"], ["failed", "you"], ["closed", "done"],
+    ]);
+    // Signed off and shipping by itself: nothing for you to do. Once nothing is going to ship it, it's yours.
+    const ships = { status: "needs-approval", shipWhenFree: true } as const;
+    expect([columnOf(ships), columnOf(ships, false)]).toEqual(["qa", "you"]);
   });
 
   it("gives a ticket without an office to the main office, whatever its id", () => {
@@ -222,6 +255,26 @@ describe("tickets in the app", () => {
     expect(shipped.status).toBe("deployed");
     expect(shipped.history.at(-1)!.note).toMatch(/autopilot shipped it\. Kept on main and pushed \d+ commits? to origin\/main\./);
     expect(execFileSync("git", ["rev-parse", "main"], { cwd: remote }).toString().trim()).toBe(g("rev-parse", "HEAD"));
+  });
+
+  it("runs the tickets to do in the order you put them", async () => {
+    const { id } = await project(team());
+    const engine = app!.engine;
+    const critical = await engine.createTicket(id, { ...good, priority: "critical" });
+    await engine.settle(id);
+    // The critical one waits for approval, so these wait in line.
+    const [a, b] = [await engine.createTicket(id, { ...good, title: "First in" }), await engine.createTicket(id, { ...good, title: "Second in" })];
+    const all = async () => await engine.tickets(id);
+    expect((await all()).line).toEqual([a.id, b.id]);
+    expect((await all()).tickets.map((t) => [t.id, t.column]).sort()).toEqual([[critical.id, "you"], [a.id, "todo"], [b.id, "todo"]]);
+    for (const bad of [undefined, "T-1", [1], ["T-1 "], ["../T-1"], Array(5001).fill("T-1")]) await expect(engine.orderTickets(id, bad)).rejects.toThrow(/order/);
+
+    const res = await fetch(`${app!.origin}/api/projects/${id}/tickets/order`, { method: "POST", headers: { "content-type": "application/json", cookie: "aic_key=k", origin: app!.origin }, body: JSON.stringify({ ids: [b.id, a.id] }) });
+    expect([res.status, await res.json()]).toEqual([200, { line: [b.id, a.id] }]);
+    await engine.closeTicket(id, critical.id);
+    await engine.settle(id);
+    expect((await all()).tickets.find((t) => t.id === b.id)!.status).toBe("needs-approval");
+    expect((await all()).line).toEqual([a.id]);
   });
 
   it("keeps a ticket that waits out a usage limit in line, saying when it goes on, instead of failing it", async () => {

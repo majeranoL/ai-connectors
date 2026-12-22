@@ -29,6 +29,7 @@ The whole office from the app, on any AI you bring.
 - The office is the main view. The chat is a panel on the left that you can hide, and its button says how many plans or changes wait for you while it's hidden. The step and your plan share stay in one line above the office, and status, desks, usage and history open in a Details drawer.
 - A ticket that waits for your approval opens in a box over the office, with its files, the test result, and where approving pushes and what it deploys. One press approves it, and the Tickets page uses the same box. A file that may hold a password or a key stops the approval until you say to keep it anyway.
 - Whoever is working shows one line under their name: what they do now and the tokens the work used so far, like "Building the login page, 120k". It goes away when they stop.
+- The Tickets page is a board: To do, Building, QA, Needs you and Done. Drag the tickets to do into the order you want them run; critical ones stay on top. + Ticket opens the form, and pressing a card opens the ticket.
 - Each name tag in the office sits by its own worker, also in the small office beside the chat, with a thin line to the worker when the tag had to move. The brain's sign sits below the brain, the break room's sign says its name once, the run list is hidden until there is a run, and the "Your team is ready" line goes away when the team changes.
 
 ### PM mode

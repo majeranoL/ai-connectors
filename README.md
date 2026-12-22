@@ -492,15 +492,27 @@ After every build and every fix, ai-connectors runs your tests itself on the run
 
 ## Tickets: the project manager runs the work
 
-Instead of typing a task into the chat, open **Tickets** and fill in a ticket: a title, a type (feature, bug, change or chore), a description, acceptance criteria (one per line), the affected area and a priority. A ticket without a real description or at least one acceptance criterion is turned back with what's missing, so the project manager always gets a proper write-up.
+Instead of typing a task into the chat, open **Tickets**, press **+ Ticket** and fill in a ticket: a title, a type (feature, bug, change or chore), a description, acceptance criteria (one per line), the affected area and a priority. A ticket without a real description or at least one acceptance criterion is turned back with what's missing, so the project manager always gets a proper write-up.
 
 Each ticket then walks the same path, and its status shows on the ticket, in the sidebar and in a notice when you're away:
 
-1. **New:** it waits its turn. Tickets run one at a time, critical first, then high, normal and low, oldest first.
+1. **New:** it waits its turn. Tickets run one at a time, critical first, then high, normal and low, oldest first, until you put them in your own order on the board (below).
 2. **Planning:** the planner, acting as project manager, plans it. If the ticket leaves out something the plan needs, the PM lists its questions and the ticket goes to **Needs info**. Your answer goes to the PM, who plans again. After three rounds of questions it plans with what it has.
 3. **Planned, In progress, In QA, PM review:** the team builds it on its own branch, QA runs your tests, and the reviewers sign off for the PM by checking every acceptance criterion. An unmet criterion goes back to the builders as a blocking finding. This adds no extra AI steps, so a ticket costs about what the same task costs in the chat.
 4. **Needs your approval:** with autopilot shipping off (the default), every signed-off ticket stops here. The ticket shows its files, the test result and what approving does: it keeps the changes, pushes them (never forced) to the remote it names, and runs your deploy command if you leave it ticked. One press of Approve and ship does it, on the Tickets page or from **Review and approve** in the office. If a file may hold a password or a key, nothing is kept until you say to keep it anyway. Throw it away discards the changes.
 5. **Shipped or Deployed:** kept and pushed, and deployed if a deploy command is set. **Failed** says why, with Try again.
+
+The Tickets page is a board, and every ticket is in one of its five columns:
+
+| Column | What's in it |
+|---|---|
+| **To do** | New tickets. The top one runs next; with several offices, each office takes its own top one. |
+| **Building** | Planning, Planned and In progress. |
+| **QA** | In QA, PM review, and signed-off tickets that are about to ship on their own. |
+| **Needs you** | Questions, approvals and failed tickets, each with its reason. |
+| **Done** | The last 10 shipped. A button shows the older and closed ones. |
+
+Drag a card within **To do**, or use its arrows, to change what runs next. Critical tickets always stay on top, and a ticket that comes in later joins at the end of your order. The other columns change on their own as the work goes on. Press a card to open the ticket.
 
 **Autopilot shipping** is a switch in Settings, under Tests and deploy (`tickets: { autoShip: true }` in the recipe). With it on, a ticket that isn't critical is kept, pushed and deployed on its own once QA and the PM sign it off. **Critical tickets always wait for you.** While a ticket waits for your approval, the next one waits too, so nothing is built on a branch that's about to change. Tickets are kept in `.ai-connectors/local/tickets/`, which is never committed.
 

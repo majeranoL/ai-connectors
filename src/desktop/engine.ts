@@ -42,7 +42,7 @@ import { DeployError, deployInfo, deploySummary, runDeploy, type DeployInfo, typ
 import { gitHelperFor, isAncestor, pushBranch, PushError, pushStatus, recentSubjects, writeCommitMessage, type PushStatus } from "../core/gitops.js";
 import { waitingOn, type Waiting } from "../office/server.js";
 import { pmProblem, pmProblems, SIZES, type PmState, type Size } from "../core/pm.js";
-import { checkTicket, FINISHED, type TicketPm, MAX_INFO_ROUNDS, nextUp, shipsItself, STATUS_LABEL, TicketError, ticketLabel, TicketStore, ticketTask, WAITS_ON_YOU, type Ticket, type TicketStatus } from "../core/tickets.js";
+import { checkTicket, type Column, columnOf, FINISHED, type TicketPm, inLine, MAX_INFO_ROUNDS, nextUp, shipsItself, STATUS_LABEL, TicketError, ticketLabel, TicketStore, ticketTask, WAITS_ON_YOU, type Ticket, type TicketStatus } from "../core/tickets.js";
 
 /** A plain commit subject from a task, for when no agent writes the message. */
 function commitSubject(task: string): string {
@@ -122,6 +122,8 @@ export interface TicketGlance {
 
 /** A ticket as the Tickets page shows it. */
 export type ShownTicket = Ticket & {
+  /** The board column it is in. */
+  column: Column;
   /** It only waits for the checkout, and ships without you. */
   shipsItself: boolean;
   /** Where its changes were kept already, if they were: approving then only finishes the ticket. Not set while it ships. */
@@ -1899,8 +1901,8 @@ export class AppEngine {
     };
   }
 
-  /** Your tickets, newest first, and whether finished tickets ship on their own. */
-  async tickets(id: string): Promise<{ tickets: ShownTicket[]; autoShip: boolean; labels: typeof STATUS_LABEL; checkoutBusy: boolean }> {
+  /** Your tickets, newest first, the ones to do in the order they run (`line`), and whether finished tickets ship on their own. */
+  async tickets(id: string): Promise<{ tickets: ShownTicket[]; line: string[]; autoShip: boolean; labels: typeof STATUS_LABEL; checkoutBusy: boolean }> {
     const p = await this.project(id);
     const recipe = await loadRecipe(p.path).catch(() => defaultRecipe());
     const runs = new RunStore(p.path);
@@ -1909,10 +1911,19 @@ export class AppEngine {
     const tickets = await Promise.all(
       all.map(async (t): Promise<ShownTicket> => {
         const changes = t.run && !FINISHED.includes(t.status) && this.taken.get(this.takeKey(p.id, t.id)) !== "ship" ? (await runs.load(t.run).catch(() => null))?.changes : null;
-        return { ...t, shipsItself: shipsItself(t, soon), kept: changes?.kept ? { target: changes.target, commit: changes.commit } : null };
+        return { ...t, column: columnOf(t, soon), shipsItself: shipsItself(t, soon), kept: changes?.kept ? { target: changes.target, commit: changes.commit } : null };
       }),
     );
-    return { tickets, autoShip: !!recipe.tickets?.autoShip, labels: STATUS_LABEL, checkoutBusy: this.mainBusy(id) };
+    return { tickets, line: inLine(all).map((t) => t.id), autoShip: !!recipe.tickets?.autoShip, labels: STATUS_LABEL, checkoutBusy: this.mainBusy(id) };
+  }
+
+  /** Put the tickets still to do in your order. Critical ones stay on top whatever it says. */
+  async orderTickets(id: string, ids: unknown): Promise<{ line: string[] }> {
+    const p = await this.project(id);
+    if (!Array.isArray(ids) || ids.length > 5000 || !ids.every((t) => typeof t === "string" && /^T-\d+$/.test(t))) throw new AppError("That isn't an order for the tickets to do.");
+    const store = new TicketStore(p.path);
+    await store.order(ids as string[]);
+    return { line: inLine(await store.list()).map((t) => t.id) };
   }
 
   private async ticketOf(p: Project, ticket: string): Promise<{ store: TicketStore; t: Ticket }> {
