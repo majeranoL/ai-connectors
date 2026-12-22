@@ -2189,6 +2189,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       $(b[0] + "bar").classList.toggle("on", b[1]);
       $(b[0] + "undo").hidden = $(b[0] + "unsaved").hidden = !b[1];
     });
+    if (planFor && planWaits()) { planFor = null; $("planbox").hidden = true; say("planmsg", planWaits()); }
   }
   function forgetSettings() { unsaved = {}; unsavedSteps = null; showUnsaved(); }
   function forgetTeam() { unsavedTeam = false; showUnsaved(); }
@@ -2364,16 +2365,23 @@ export const APP_PAGE = String.raw`<!doctype html>
     })[0] || "own";
   }
   function showPlan(plan) { ["pro", "max", "own"].forEach(function (k) { $("plan-" + k).setAttribute("aria-pressed", String(k === plan)); }); }
-  var PLAN_BOXES = ["savingOn", "savingLight", "savingOne", "pmsmall", "pmnormal", "pmcount", "pmmodel", "pmworkermodel", "pmqamodel"];
-  PLAN_BOXES.forEach(function (b) { $(b).addEventListener("change", function () { if (settings) showPlan(boxesPlan()); }); });
+  ["savingOn", "savingLight", "savingOne", "pmsmall", "pmnormal", "pmcount", "pmmodel", "pmworkermodel", "pmqamodel"].forEach(function (b) { $(b).addEventListener("change", function () { if (settings) showPlan(boxesPlan()); }); });
+  // A plan saves the settings and team as they were, so it waits until what you changed is saved or undone.
+  function planWaits() {
+    if (Object.keys(unsaved).length || unsavedSteps) return "You changed something under Advanced. Press Save settings first, then pick the plan again.";
+    return unsavedTeam || unsavedAgents ? "You changed something on the Team page. Save or undo it there first, then pick the plan again." : "";
+  }
   $("planpick").addEventListener("click", function (e) {
     var b = e.target.closest("button[data-plan]"); if (!b || !settings) return;
     var k = b.getAttribute("data-plan"), p = settings.plans[k];
     say("planmsg", ""); planFor = null; $("planbox").hidden = true;
     if (!p) { showPlan("own"); $("settings-advanced").open = true; return; }
-    var from = current, name = k === "pro" ? "Pro" : "Max";
+    if (planWaits()) return say("planmsg", planWaits());
+    var from = current, was = settings, name = k === "pro" ? "Pro" : "Max";
     api("POST", "/api/projects/" + from + "/plan", { plan: k }).then(function (res) {
-      if (current !== from) return;
+      // Settings saved in the meantime make this answer an old one.
+      if (current !== from || settings !== was) return;
+      if (planWaits()) return say("planmsg", planWaits());
       if (!res.changes.length) return say("planmsg", "This project is on " + name + " already.", true);
       planFor = { project: from, recipe: res.recipe };
       $("planboxh").textContent = name + " changes this:";
@@ -2386,7 +2394,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   var planFor = null;
   $("plansave").addEventListener("click", function () {
     var f = planFor; planFor = null; $("planbox").hidden = true;
-    if (f && f.project === current) save(f.recipe, "planmsg", function () { PLAN_BOXES.concat("pmon", "approvePlan").forEach(function (k) { delete unsaved[k]; }); });
+    if (f && f.project === current) save(f.recipe, "planmsg");
   });
   $("plancancel").addEventListener("click", function () { planFor = null; $("planbox").hidden = true; });
   // Both, only Claude, only Codex, and only each provider the project's added agents run on.
