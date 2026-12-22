@@ -192,7 +192,7 @@ describe("the office picture follows the offices", () => {
 
   it("shows Your offices on a page whose script parses, and saves offices through the app", () => {
     for (const m of OFFICE_PAGE.matchAll(/<script>([\s\S]*?)<\/script>/g)) expect(() => new Function(m[1]!)).not.toThrow();
-    expect(OFFICE_PAGE).toContain(">Your offices</h4>");
+    expect(OFFICE_PAGE).toContain(">Your offices</summary>");
     expect(OFFICE_PAGE).toContain('id="dsAddName"');
     expect(OFFICE_PAGE).toContain("OfficeScene.followOffices(");
     expect(OFFICE_PAGE).toContain('fetch("api/offices"');

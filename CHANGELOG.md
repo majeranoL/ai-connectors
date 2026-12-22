@@ -21,6 +21,8 @@ The whole office from the app, on any AI you bring.
 - Usage shown as a share of your plan, and cost only for members on a paid key (#4).
 - Design the office: room sizes, rooms and corners, a break room where agents wait out a usage limit, rooms on any side, colours, floors, plants and games, with + buttons right on the office (#5, #7, #9, #11).
 - Fewer, simpler tabs in the app (#12).
+- The office page has one bar less, so the office is bigger: the memory's folder and **Use my Obsidian vault** are on the Memory page. The Design panel folds into five parts, + Office picks a side first and then adds, + Worker opens at the top with Add in sight, and Escape closes what you opened.
+- Projects and folders work from the keyboard, and the Tickets, Team and Settings pages fit a small window.
 - The office always seats your whole team as it is now, also when the last run was before you set the team up, and grows from five people on. A team on one AI spreads over the whole room.
 - Workers walk their hand-offs over: the planner picks a ticket up at the whiteboard and brings each coder its part, coders take their work to the reviewers, and a reviewer walks back with what to fix. The baton follows the person, also in a team on one AI.
 - The share of your Claude plan shows again with newer Claude Code versions, which report it in a new form.
