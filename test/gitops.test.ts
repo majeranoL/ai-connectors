@@ -102,7 +102,7 @@ describe("pushing", () => {
 
   it("says what to do with no remote, and hides passwords in addresses", async () => {
     const repo = tempGitRepo();
-    expect((await pushStatus(repo)).blocked).toMatch(/no remote yet/);
+    expect((await pushStatus(repo)).blocked).toMatch(/isn.t on GitHub yet/);
     expect(safeUrl("https://me:ghp_secret@github.com/me/repo.git")).toBe("https://github.com/me/repo.git");
     expect(pushHint("fatal: could not read Username for 'https://github.com': terminal prompts disabled")).toMatch(/couldn't sign in/);
   });

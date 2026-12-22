@@ -165,7 +165,7 @@ export async function pushStatus(repoDir: string): Promise<PushStatus> {
   const remotes = (await git(repoDir, ["remote"]).catch(() => "")).split("\n").filter(Boolean);
   const tracking = await git(repoDir, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]).catch(() => null);
   const name = tracking ? tracking.split("/")[0]! : remotes.includes("origin") ? "origin" : (remotes[0] ?? null);
-  if (!name) return { ...empty, blocked: "This project has no remote yet. Add your GitHub repository with: git remote add origin <its address>" };
+  if (!name) return { ...empty, blocked: "This project isn't on GitHub yet. Publish it once, for example with GitHub Desktop or git remote add origin <its address>, and you can push from here." };
   const url = await git(repoDir, ["remote", "get-url", "--push", name]).catch(() => "");
   const upstream = tracking ?? `${name}/${branch}`;
   const known = await git(repoDir, ["rev-parse", "--verify", "--quiet", `refs/remotes/${upstream}`]).catch(() => null);

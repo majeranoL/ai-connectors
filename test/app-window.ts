@@ -56,7 +56,7 @@ export async function appWindow(answer: (method: string, path: string, body: Jso
     $, fire, settle, calls, asked, stored, document,
     click: (id: string) => fire(id, "click"),
     /** A press on markup the page drew: an element with these attributes. */
-    press: (at: string, attrs: Json, tag = "button") => { const t = make(); Object.assign(t.attrs, attrs); t.tagName = tag.toUpperCase(); t.closest = (q: string) => (q.includes(tag) || Object.keys(attrs).some((k) => q.includes("[" + k)) ? t : null); return fire(at, "click", t); },
+    press: (at: string, attrs: Json, tag = "button") => { const t = make(); Object.assign(t.attrs, attrs); t.id = attrs.id ?? ""; t.tagName = tag.toUpperCase(); t.closest = (q: string) => (q.includes(tag) || Object.keys(attrs).some((k) => q.includes("[" + k)) ? t : null); return fire(at, "click", t); },
     /** Type in a box, or tick one, inside the part of the page that listens for it. */
     edit: async (id: string, value: string | boolean, within: string) => {
       const el = $(id);

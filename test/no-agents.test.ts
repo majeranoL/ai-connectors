@@ -269,7 +269,7 @@ describe("the desktop app", () => {
   });
 
   it("has the add-an-agent picker and the only-the-brain banner on the page", () => {
-    for (const bit of ['id="addmember"', "Add an AI agent", 'id="rolepick"', "Suggested next", 'id="noagents"', 'id="emptyteam"', "From your AI providers", "Add your AI agents"]) {
+    for (const bit of ['id="addmember"', "Add an AI agent", 'id="rolepick"', "Suggested next", 'id="noagents"', 'id="emptyteam"', "From your AI providers", "Set up your team"]) {
       expect(APP_PAGE).toContain(bit);
     }
   });

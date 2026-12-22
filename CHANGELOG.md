@@ -13,6 +13,9 @@ The whole office from the app, on any AI you bring.
 - Offices: several teams in one project, each with its own chat, ticket queue and run slot, working at the same time (#13, #14, #15). The 3D picture draws one room per office (#16), and the chat, tickets, Team page and + Worker each pick an office (#17).
 - A first-run guide: pick the AI, paste the key, set up a suggested team and send a first task, with no terminal (#18).
 - What you type stays put. Settings, team changes and memory notes you haven't saved are still there after a look at another tab, with **Not saved yet** and **Undo my changes** beside Save, and the app asks before you leave the project. A chat message or half-written ticket stays with its own project instead of following you into the next one. Saving a memory note keeps any lesson the team added while you were typing.
+- The first start is one screen: it says which AI is here, and the install steps show only when none is. The guide picks the AI you have and holds back the ones that can't run yet.
+- A folder with no git history says so, on the office page and on the plan card: the team changes its files directly there, with no Keep or Throw away step.
+- The chat says what really happened (**wrote the plan**, **paused**, **couldn't finish**) instead of "changed it" every time, puts a missing Claude Code sign-in in plain words, and shows the plan or Keep card as soon as the work ends. The push card opens after Keep only when there's somewhere to push, and lines that named a setting now have a button that takes you there.
 
 ### The AI Office
 - Usage shown as a share of your plan, and cost only for members on a paid key (#4).
