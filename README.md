@@ -545,6 +545,7 @@ Every rule is a setting you can change, in Settings or under `pm:` in `ai-connec
 pm:
   on: true
   limits: { small: 500000, normal: 4000000 }  # a new project starts on the Pro plan: 300000 and 2000000
+  countBy: tokens         # cost counts each token by its price: one read again from the cache counts a twentieth
   alwaysQa: [logins, payments, deleting data, database changes]
   pmBuildsNormal: true    # the PM builds normal tickets itself; false has one dev build them
   maxDevs: 2              # devs at once on a big ticket, each on different files
@@ -581,6 +582,8 @@ With token saving on, every run:
 - **Uses one member per step**, picked by job: frontend changes go to the frontend developer and are reviewed by the reviewer whose job fits, instead of every planner and reviewer working at once. Helpers and the CLIs' own subagents stay off, and reviews stop after two rounds.
 - **Reads less.** Each prompt carries your rules in full but only the lessons that share words with the task, the newest 10 decisions, a shorter baton (its newest 5 history lines), up to 2,500 characters of each skill, and the newest 4 chat messages. Agents are asked to open only the files the step needs and keep reports short.
 - **Runs small tasks as quick asks**: one member does it and one checks it, with no plan step. Big tasks still get a plan. `run --full` runs the whole plan anyway.
+
+**A light start.** `saving.lightStart: true` (or **Light start** under Token saving) starts every Claude Code step with only the built-in tools it needs and no MCP servers. Their descriptions are otherwise in the first tokens of every session. Leave it off if your agents work with an MCP server.
 
 **A budget per run.** `ai-connectors saving budget 300k` (or `--budget 300k` on one run) shows what the run will likely use when it starts, from your own earlier runs' average step, and pauses it before a step that would likely pass the budget. Picking it up in the app gives it the same budget again; `resume <run> --budget 600k` sets a new one. Token counts are what the CLIs report, cache reads included, so check one real run before you pick a number.
 

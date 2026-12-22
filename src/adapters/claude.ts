@@ -19,6 +19,7 @@ import {
 } from "./types.js";
 
 const READ_TOOLS = ["Read", "Grep", "Glob", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git status:*)", "Bash(git show:*)"];
+const LIGHT_TOOLS = ["Read", "Grep", "Glob", "Bash"];
 const EDIT_TOOLS = ["Edit", "Write", "MultiEdit", "NotebookEdit"];
 const SUBAGENT_TOOL = "Agent";
 /** The instruction passed on the command line; the real prompt arrives on standard input. */
@@ -113,12 +114,16 @@ export class ClaudeAdapter implements AgentAdapter {
       args.push("--allowedTools", ...allowed);
       const denied = [...BUILT_IN_SUBAGENTS.map((a) => `${SUBAGENT_TOOL}(${a})`), ...(req.access === "read" ? EDIT_TOOLS : [])];
       args.push("--disallowedTools", ...denied);
-    } else if (req.access === "read") {
-      args.push("--allowedTools", ...READ_TOOLS, ...allowSub, "--disallowedTools", ...EDIT_TOOLS, ...denySub);
     } else {
-      const commands = (req.allowedCommands ?? []).map((c) => `Bash(${c}:*)`);
-      args.push("--permission-mode", "acceptEdits", "--allowedTools", ...READ_TOOLS, ...EDIT_TOOLS, ...commands, ...allowSub);
-      if (denySub.length) args.push("--disallowedTools", ...denySub);
+      // A light start loads only the tools the step may use, and no MCP servers: each of them is in every session's first tokens.
+      if (req.light) args.push("--tools", [...LIGHT_TOOLS, ...(req.access === "write" ? EDIT_TOOLS : []), ...allowSub].join(","), "--strict-mcp-config");
+      if (req.access === "read") {
+        args.push("--allowedTools", ...READ_TOOLS, ...allowSub, "--disallowedTools", ...EDIT_TOOLS, ...denySub);
+      } else {
+        const commands = (req.allowedCommands ?? []).map((c) => `Bash(${c}:*)`);
+        args.push("--permission-mode", "acceptEdits", "--allowedTools", ...READ_TOOLS, ...EDIT_TOOLS, ...commands, ...allowSub);
+        if (denySub.length) args.push("--disallowedTools", ...denySub);
+      }
     }
     const model = this.model(req);
     if (model) args.push("--model", model);

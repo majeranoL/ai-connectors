@@ -46,6 +46,9 @@ export function weigh(k: Kinds, model: string | null | undefined): number {
 
 export const totalOf = (k: Kinds): number => k.fresh + k.saved5m + k.saved1h + k.read + k.output;
 
+/** What it comes to when a token limit counts it: every token the same, or each by its price. */
+export const countOf = (u: TokenUse, by: "tokens" | "cost"): number => (by === "cost" ? Math.round(u.weighted) : totalOf(u));
+
 /** The API's usage by kind. When it doesn't say how long a cache lasts, sub (a subagent) says five minutes, as on a plan. */
 export function kindsOf(u: ApiUsage, sub = false): Kinds {
   const saved = u.cache_creation_input_tokens ?? 0;
