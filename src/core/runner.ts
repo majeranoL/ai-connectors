@@ -74,7 +74,8 @@ import {
   STATE_DIR,
   workerKey,
   type JoinInfo,
-  type NewRunEvent, type RunEvent, type RunState, type RunStatus } from "./store.js";
+  type NewRunEvent, type RunEvent, type RunState, type RunStatus, type StepUse } from "./store.js";
+import { totalOf, type TokenUse } from "./tokens.js";
 import { computeUsage, freeAgainAt, newestLimits, timeText, usageSettings, UsageStore, type LimitReading, type UsageView } from "./usage.js";
 
 export interface RunnerOptions {
@@ -528,6 +529,7 @@ export class Runner {
       );
     });
     const key = sessionKey(agent, crew.pm.worker);
+    const resumes = state.sessions[key];
     const test = this.testCommand(state);
     let outcome: StepOutcome;
     try {
@@ -536,7 +538,7 @@ export class Runner {
         cwd: this.workDir(state),
         access: req.access,
         schema: req.schema,
-        sessionId: state.sessions[key],
+        sessionId: resumes,
         allowedCommands: test && req.access === "write" ? [test] : [],
         model: pmModel(crew, settings),
         agents: req.agents,
@@ -550,9 +552,10 @@ export class Runner {
     }
     await chain;
     if (outcome.sessionId) state.sessions[key] = outcome.sessionId;
-    // A stand-in that doesn't stream still says what it used.
-    const used = watch.total || (outcome.kind === "ok" ? (outcome.tokens ?? 0) : 0);
-    if (!watch.total && used) {
+    // The result has the real count of what the session wrote; a session that was stopped has only what was watched.
+    const use = outcome.use ?? (watch.total ? watch.use() : undefined);
+    const used = use ? totalOf(use) : outcome.kind === "ok" ? (outcome.tokens ?? 0) : 0;
+    if (used !== watch.total) {
       pm.tokens = base + used;
       if (req.cap !== null && pm.tokens > req.cap && !over) over = "limit";
     }
@@ -560,11 +563,13 @@ export class Runner {
     const cost = this.costOf(state, agent);
     cost.steps += 1;
     cost.tokens += used;
-    cost.usd += outcome.kind === "ok" ? (outcome.costUsd ?? 0) : 0;
+    const usd = this.usdOf(state, outcome, resumes);
+    cost.usd += usd;
     const own = this.workerBucket(state, agent, crew.pm.worker);
     own.steps += 1;
     own.tokens += mine;
     pm.workers[crew.pm.name] = (pm.workers[crew.pm.name] ?? 0) + mine;
+    this.recordUse(state, { name: crew.pm.name, agent, job: pm.stage === "size" ? "sizing" : "build", model: pmModel(crew, settings) ?? null, resumed: !!resumes, use, usd, limits: outcome.limits });
     await this.recordLimits(state, agent, outcome.limits);
     await this.emit(state, { type: "pm.tokens", tokens: pm.tokens, limit: pm.limit });
     return { outcome, over, watch };
@@ -1284,6 +1289,28 @@ export class Runner {
     return { agent: assigned };
   }
 
+  /** What this call cost. A session that goes on reports its earlier calls again, so those come off. */
+  private usdOf(state: RunState, outcome: StepOutcome, resumes: string | undefined): number {
+    if (outcome.kind !== "ok" || outcome.costUsd === undefined) return 0;
+    if (!outcome.costOfSession || !outcome.sessionId) return outcome.costUsd;
+    const before = resumes === outcome.sessionId ? (state.sessionUsd?.[resumes] ?? 0) : 0;
+    state.sessionUsd = { ...state.sessionUsd, [outcome.sessionId]: outcome.costUsd };
+    // shortcut: a Claude Code older than 2.1.277 reports only the call, so this counts its dearer calls low.
+    return outcome.costUsd >= before ? outcome.costUsd - before : outcome.costUsd;
+  }
+
+  /** Keep what a call used, for the run's token report. */
+  private recordUse(state: RunState, o: Omit<StepUse, "at" | "step" | "use" | "limits"> & { use: TokenUse | undefined; limits: LimitReading | undefined }): void {
+    if (!o.use) return;
+    const before = state.limits?.[o.agent]?.windows ?? [];
+    const limits: StepUse["limits"] = {};
+    for (const w of o.limits?.windows ?? []) {
+      const last = before.find((b) => b.name === w.name && b.resetsAt === w.resetsAt)?.usedPercent;
+      limits[w.name] = { from: w.from ?? last ?? w.usedPercent, to: w.usedPercent };
+    }
+    (state.use ??= []).push({ ...o, use: o.use, limits, at: this.now().toISOString(), step: state.step + 1 });
+  }
+
   private async recordLimits(state: RunState, agent: AgentName, reading: LimitReading | undefined): Promise<void> {
     if (!reading) return;
     state.limits = { ...state.limits, [agent]: reading };
@@ -1487,18 +1514,22 @@ export class Runner {
         ...(others.length ? { others } : {}),
         ...desk.extra,
       });
+      const resumes = lead ? state.sessions[key] : undefined;
+      const model = deskModelFor(state.recipe, agent, desk.worker);
       const outcome = await adapter.run({
         prompt: context ? `${prompt}\n\n${context}` : prompt,
         cwd: desk.cwd,
         access,
         schema: isReview ? REVIEW_SCHEMA : WORK_SCHEMA,
         // Helpers start fresh each step: the baton tells them what they need.
-        sessionId: lead ? state.sessions[key] : undefined,
+        sessionId: resumes,
         allowedCommands: testCmd && can.runCommands ? [testCmd] : [],
-        model: deskModelFor(state.recipe, agent, desk.worker),
+        model,
         ...(this.opts.signal ? { signal: this.opts.signal } : {}),
       });
       if (lead && outcome.sessionId) state.sessions[key] = outcome.sessionId;
+      const usd = this.usdOf(state, outcome, resumes);
+      this.recordUse(state, { name: desk.name ?? agentLabel(agent, desk.worker), agent, job: `${phase.name} ${role}`, model, resumed: !!resumes, use: outcome.use, usd, limits: outcome.limits });
       if (this.stopped && outcome.kind !== "ok") return { kind: "error", message: STOPPED_REASON };
       await this.recordLimits(state, agent, outcome.limits);
       if (outcome.kind === "error" && (outcome.transient || looksTransient(outcome.message))) {
@@ -1526,7 +1557,7 @@ export class Runner {
 
       for (const bucket of [this.costOf(state, agent), this.workerBucket(state, agent, desk.worker)]) {
         bucket.steps += 1;
-        bucket.usd += outcome.costUsd ?? 0;
+        bucket.usd += usd;
         bucket.tokens += outcome.tokens ?? 0;
       }
       await this.checkUsage(state, agent);

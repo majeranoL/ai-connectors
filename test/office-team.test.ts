@@ -151,3 +151,19 @@ describe("what a working person's tag says", () => {
     expect(live(first.last())).toEqual({ Echo: { text: "Building: Fix it", tokens: "" } });
   });
 });
+
+describe("what each step used", () => {
+  const step = (name: string, more: Json = {}): Json => ({ at: "2026-12-22T00:00:00Z", step: 1, name, agent: "claude", job: "build author", model: "sonnet", resumed: false, usd: 0, limits: {}, use: { fresh: 1000, saved5m: 0, saved1h: 20_000, read: 180_000, output: 4000, weighted: 70_000, turns: 9, start: 21_000 }, ...more });
+
+  it("lists the steps with their tokens by cost, and hides when a run has none", async () => {
+    const use = [step("Backend", { limits: { five_hour: { from: 12, to: 15 } } }), step("<QA>", { job: "build review", model: "haiku", resumed: true })];
+    const o = await office({ team: SOFTWARE, runs: [run("done", { use })], only: "claude" });
+    expect(o.$("spent-box").hidden).toBe(false);
+    expect(o.$("spent-sum").textContent).toBe("What each step used: 140k by cost");
+    const html = o.$("spent").innerHTML as string;
+    expect(html).toContain("build author · sonnet · 9 turns · started at 21k · 205k tokens · 5-hour limit 12% to 15%");
+    expect(html).toContain("&lt;QA&gt;");
+    expect(html).toContain("went on from 21k");
+    expect((await office({ team: SOFTWARE, runs: [run("done")], only: "claude" })).$("spent-box").hidden).toBe(true);
+  });
+});
