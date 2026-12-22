@@ -56,7 +56,7 @@ import {
   type SubagentDef,
 } from "./pm.js";
 import { AGENT_LABEL, agentsUsed, fallbackOrder, solo } from "./solo.js";
-import { BACKUP_WORDS, readyToRun, deskModelFor, deskName, findDesk, isReviewed, membersFor, pickMember, ROLE_WORDS, roleFor, type TeamDesk } from "./team.js";
+import { BACKUP_WORDS, readyToRun, deskModelFor, deskName, findDesk, isReviewed, membersFor, pickMember, ROLE_WORDS, roleFor, teamDesks, type TeamDesk } from "./team.js";
 import {
   AGENTS,
   jsonSchemaFor,
@@ -1352,7 +1352,8 @@ export class Runner {
     const near = (a: AgentName) => !!(state.recipe.swapOnLimit && this.nearLimit(state, a));
     const pick = pickMember(team, role, { out, near, swap: state.recipe.swapOnLimit });
     if (!pick) return null;
-    const lead = pick.desk;
+    // The fitted order gives other desk numbers, and a desk's number finds its model and session.
+    const lead = teamDesks(own).find((d) => d.name === pick.desk.name)!;
     const first = all[0];
     let swap: Crew["swap"];
     if (first && lead.name !== first.name && (pick.via !== "role" || lead.agent !== first.agent)) {
