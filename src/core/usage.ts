@@ -17,6 +17,8 @@ export interface LimitWindow {
   name: string;
   /** Share of the window used, 0 to 100 (it can pass 100 on paid overage). */
   usedPercent: number;
+  /** Where it stood at the start of the same call, when the call moved it. */
+  from?: number;
   /** When the window resets, as an ISO time, if the CLI said. */
   resetsAt: string | null;
   /** Length of the window, if the CLI said. */

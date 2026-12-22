@@ -9,6 +9,7 @@ import type { Recipe } from "./recipe.js";
 import { PmSettings } from "./pmsettings.js";
 import { jsonSchemaFor, type AgentName } from "./schemas.js";
 import { formatTokens } from "./saving.js";
+import { TokenCounter, totalOf, type ApiUsage, type TokenUse } from "./tokens.js";
 import { membersFor, teamDesks, type TeamDesk } from "./team.js";
 import { listOffices, recipeForOffice } from "./offices.js";
 
@@ -503,7 +504,8 @@ interface StreamMessage {
   message?: {
     id?: string;
     content?: Array<{ type?: string; id?: string; name?: string; input?: Record<string, unknown>; tool_use_id?: string; is_error?: boolean; content?: unknown }>;
-    usage?: { input_tokens?: number; output_tokens?: number; cache_creation_input_tokens?: number; cache_read_input_tokens?: number };
+    model?: string;
+    usage?: ApiUsage;
   };
 }
 
@@ -520,13 +522,21 @@ const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
  * subagents make, each counted once), and each subagent the PM calls and when it reports back.
  */
 export class SessionWatch {
-  total = 0;
-  private seen = new Set<string>();
+  private readonly counter = new TokenCounter();
   private open = new Map<string, { subagent: string; tokens: number }>();
   /** Every subagent call so far, in order. */
   readonly calls: Array<{ callId: string; subagent: string; ok: boolean | null }> = [];
 
   constructor(private readonly onEvent: (e: WatchEvent) => void = () => undefined) {}
+
+  /** What the PM and its subagents used so far. */
+  use(): TokenUse {
+    return this.counter.total();
+  }
+
+  get total(): number {
+    return totalOf(this.use());
+  }
 
   /** Subagents running right now, by name. */
   running(): string[] {
@@ -543,18 +553,12 @@ export class SessionWatch {
     if (!m || typeof m !== "object") return;
     const content = Array.isArray(m.message?.content) ? m.message!.content! : [];
     if (m.type === "assistant") {
-      const u = m.message?.usage;
-      const id = m.message?.id;
-      // Claude Code repeats a message's usage on every block of it, so each message counts once.
-      if (u && (!id || !this.seen.has(id))) {
-        if (id) this.seen.add(id);
-        const n = (u.input_tokens ?? 0) + (u.output_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0);
-        if (n) {
-          this.total += n;
-          const parent = m.parent_tool_use_id ? this.open.get(m.parent_tool_use_id) : undefined;
-          if (parent) parent.tokens += n;
-          this.onEvent({ kind: "tokens", total: this.total });
-        }
+      const added = this.counter.feed(m);
+      const n = added ? totalOf(added) : 0;
+      if (n) {
+        const parent = m.parent_tool_use_id ? this.open.get(m.parent_tool_use_id) : undefined;
+        if (parent) parent.tokens += n;
+        this.onEvent({ kind: "tokens", total: this.total });
       }
       // A call the PM itself makes: subagents can't call others.
       if (!m.parent_tool_use_id) {

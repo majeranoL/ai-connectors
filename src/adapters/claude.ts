@@ -6,6 +6,7 @@ import { epochToIso, type LimitReading, type LimitWindow } from "../core/usage.j
 import { execFileCapture, type Exec } from "./process.js";
 import { resolveEffort, resolveModel } from "../core/models.js";
 import { BUILT_IN_SUBAGENTS } from "../core/pm.js";
+import { TokenCounter, totalOf, type ApiUsage, type TokenUse } from "../core/tokens.js";
 import {
   extractJson,
   looksLikeLimit,
@@ -170,12 +171,8 @@ interface ClaudeResult {
   session_id?: string;
   total_cost_usd?: number;
   structured_output?: unknown;
-  usage?: {
-    input_tokens?: number;
-    output_tokens?: number;
-    cache_creation_input_tokens?: number;
-    cache_read_input_tokens?: number;
-  };
+  usage?: ApiUsage;
+  num_turns?: number;
 }
 
 interface RateLimitInfo {
@@ -199,7 +196,8 @@ interface ClaudeMessage extends ClaudeResult {
   rate_limit_info?: RateLimitInfo;
   /** On the init message: where the API key came from, or "none" for a claude.ai sign-in (or a cloud provider). */
   apiKeySource?: string;
-  message?: { content?: Array<{ type?: string; name?: string }> };
+  parent_tool_use_id?: string | null;
+  message?: { id?: string; model?: string; usage?: ApiUsage; content?: Array<{ type?: string; name?: string }> };
 }
 
 /** Count the subagents Claude started: Agent (or the older Task) tool calls in the stream. */
@@ -226,6 +224,13 @@ const API_KEY_SOURCES = new Set(["ANTHROPIC_API_KEY", "apiKeyHelper", "/login ma
  */
 export function readClaudeLimits(messages: ClaudeMessage[], at = new Date()): LimitReading | undefined {
   const windows = new Map<string, LimitWindow>();
+  // Where each window stood at the call's first reading, so a step can show its own share of the plan.
+  const first = new Map<string, number>();
+  const put = (w: LimitWindow) => {
+    if (!first.has(w.name)) first.set(w.name, w.usedPercent);
+    const from = first.get(w.name)!;
+    windows.set(w.name, from < w.usedPercent ? { ...w, from } : w);
+  };
   let warning = false;
   let seen = false;
   let apiKey = false;
@@ -238,23 +243,23 @@ export function readClaudeLimits(messages: ClaudeMessage[], at = new Date()): Li
     const resetsAt = epochToIso(info.resetsAt ?? info.resets_at);
     for (const [key, w] of Object.entries(info.unifiedWindows ?? {})) {
       const share = shareOf(w?.utilization);
-      if (share !== undefined) windows.set(key, { name: key, usedPercent: share, resetsAt: epochToIso(w?.resetsAt), windowMinutes: null });
+      if (share !== undefined) put({ name: key, usedPercent: share, resetsAt: epochToIso(w?.resetsAt), windowMinutes: null });
     }
     const used = shareOf(info.utilization) ?? (info.status === "rejected" ? 100 : undefined);
     if (info.status === "allowed_warning" && used === undefined && !windows.has(name)) warning = true;
-    if (used !== undefined) windows.set(name, { name, usedPercent: used, resetsAt, windowMinutes: null });
+    if (used !== undefined) put({ name, usedPercent: used, resetsAt, windowMinutes: null });
   }
   if (seen) return { at: at.toISOString(), windows: [...windows.values()], billing: "plan", ...(warning ? { warning } : {}) };
   if (apiKey) return { at: at.toISOString(), windows: [], billing: "api" };
   return undefined;
 }
 
-function tokensOf(r: ClaudeResult): number | undefined {
-  const u = r.usage;
-  if (!u) return undefined;
-  const total =
-    (u.input_tokens ?? 0) + (u.output_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0);
-  return total || undefined;
+/** What the call used, its subagents included, or undefined when the CLI didn't say. */
+function useOf(messages: ClaudeMessage[], result: ClaudeResult | undefined): TokenUse | undefined {
+  const counter = new TokenCounter();
+  for (const m of messages) counter.feed(m);
+  const use = counter.total(result);
+  return totalOf(use) ? use : undefined;
 }
 
 /** For Claude Code on a provider: its price, and its name for error messages. */
@@ -287,11 +292,12 @@ export function parseClaudeOutput(stdout: string, stderr: string, code: number |
   }
   // Plan limits are Claude's own; on a provider, cost and budgets do that job.
   const limits = provider ? undefined : readClaudeLimits(messages);
+  const use = useOf(messages, parsed);
   const rejected = limits?.windows.some((w) => w.usedPercent >= 100) ?? false;
 
   if (!parsed) {
     const message = withSignInHint(stderr.trim() || text || `Claude Code exited with code ${code}`);
-    return looksLikeLimit(message) || rejected ? { kind: "limit", message, limits } : { kind: "error", message, limits };
+    return looksLikeLimit(message) || rejected ? { kind: "limit", message, limits, use } : { kind: "error", message, limits, use };
   }
 
   const sessionId = parsed.session_id;
@@ -299,13 +305,13 @@ export function parseClaudeOutput(stdout: string, stderr: string, code: number |
     const raw = parsed.result || parsed.subtype || stderr.trim() || "Claude Code reported an error";
     const message = provider ? withProviderHint(raw, provider.label ?? "the provider") : withSignInHint(raw);
     return looksLikeLimit(message) || looksLikeLimit(stderr) || rejected
-      ? { kind: "limit", message, sessionId, limits }
-      : { kind: "error", message, sessionId, limits };
+      ? { kind: "limit", message, sessionId, limits, use }
+      : { kind: "error", message, sessionId, limits, use };
   }
 
   const output = parsed.structured_output ?? (parsed.result ? extractJson(parsed.result) : undefined);
   if (output === undefined) {
-    return { kind: "error", message: "Claude Code did not return structured output.", sessionId, limits };
+    return { kind: "error", message: "Claude Code did not return structured output.", sessionId, limits, use };
   }
   const subagents = countClaudeSubagents(messages);
   return {
@@ -314,7 +320,9 @@ export function parseClaudeOutput(stdout: string, stderr: string, code: number |
     sessionId,
     // Claude Code prices tokens at Anthropic's rates; a provider charges its own.
     costUsd: provider ? providerCost(parsed, provider) : parsed.total_cost_usd,
-    tokens: tokensOf(parsed),
+    ...(provider ? {} : { costOfSession: true }),
+    tokens: use && totalOf(use),
+    use,
     limits,
     ...(subagents ? { subagents } : {}),
   };

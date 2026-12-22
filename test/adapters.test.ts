@@ -55,7 +55,7 @@ describe("Claude adapter", () => {
   it("reads structured output, session and cost", async () => {
     const { exec } = recordingExec(fixture("claude-success.json"));
     const out = await new ClaudeAdapter({ exec }).run(req());
-    expect(out).toEqual({
+    expect(out).toMatchObject({
       kind: "ok",
       sessionId: "7f3c2a10-5b1e-4c55-9f0e-2d7b8c1a9e44",
       costUsd: 0.0412,
@@ -73,6 +73,22 @@ describe("Claude adapter", () => {
       ["seven_day", 41],
     ]);
     expect(windows[0]!.resetsAt).toBe("2100-01-01T00:00:00.000Z");
+  });
+
+  it("counts tokens by kind, with each message once, subagents included and the session's own output from the result", () => {
+    const asst = (id: string, model: string, usage: object, parent: string | null = null) => JSON.stringify({ type: "assistant", parent_tool_use_id: parent, message: { id, model, usage, content: [] } });
+    const first = { input_tokens: 10, output_tokens: 1, cache_creation_input_tokens: 9000, cache_read_input_tokens: 1000, cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 9000 } };
+    const stdout = [
+      asst("m1", "claude-sonnet-5-6", first),
+      asst("m1", "claude-sonnet-5-6", first), // the same message, repeated for its next block
+      asst("m2", "claude-sonnet-5-6", { input_tokens: 0, output_tokens: 1, cache_creation_input_tokens: 500, cache_read_input_tokens: 10_000 }),
+      asst("s1", "claude-haiku-5-5", { input_tokens: 0, output_tokens: 40, cache_creation_input_tokens: 4000 }, "call-1"),
+      JSON.stringify({ type: "result", subtype: "success", session_id: "s", total_cost_usd: 0.05, structured_output: {}, usage: { input_tokens: 10, output_tokens: 800, cache_creation_input_tokens: 9500, cache_read_input_tokens: 11_000 } }),
+    ].join("\n");
+    const out = parseClaudeOutput(stdout, "", 0);
+    // Sonnet: 10 fresh, 9,500 saved for an hour (x2), 11,000 read again (x0.05), 800 written (x5). Haiku, a twentieth: 4,000 saved for five minutes (x1.25), 40 written.
+    expect(out.use).toEqual({ fresh: 10, saved1h: 9500, saved5m: 4000, read: 11_000, output: 840, turns: 2, start: 10_010, weighted: 10 + 19_000 + 550 + 4000 + 0.05 * (5000 + 200) });
+    expect(out).toMatchObject({ tokens: 25_350, costUsd: 0.05, costOfSession: true });
   });
 
   it("explains that a low credit balance means API billing, not the Claude plan", () => {
@@ -154,7 +170,7 @@ describe("Codex adapter", () => {
 
   it("reads the thread id, the last agent message and token use", () => {
     const out = parseCodexOutput(fixture("codex-success.jsonl"), "", 0);
-    expect(out).toEqual({
+    expect(out).toMatchObject({
       kind: "ok",
       sessionId: "0199a213-81c0-7800-8aa1-bbab2a035a53",
       tokens: 26000,
