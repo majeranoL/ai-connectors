@@ -1364,6 +1364,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       renderReview(approving, ready);
       if (asked) syncNeeds($(waiting ? "plans" : "review"));
       askingPlan = !!approving;
+      paintVault();
       ["fl-1", "fl-2", "fl-3", "fl-4"].forEach(function (k, i) { $(k).classList.toggle("on", i === (approving ? 1 : ready ? 2 : !$("pushcard").hidden ? 3 : 0)); });
     }).catch(function () {});
   }
