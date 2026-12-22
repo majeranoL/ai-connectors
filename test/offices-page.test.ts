@@ -901,6 +901,44 @@ describe("the plan choice in Settings", () => {
     expect(p.sent[2]).toMatchObject({ method: "PUT", path: "/api/projects/p1/settings", body: { recipe: { only: "claude", saving: { on: true, runTokens: 400000, oneSession: true } } } });
   });
 
+  it("won't save a plan over changes under Advanced you haven't saved", async () => {
+    const press = pressPlan(defaultRecipe(), "pro", []);
+    const saved = { recipe: defaultRecipe(), plans: PLANS, agentList: [], newAgents: [], skills: [], keys: [], providers: [], offices: [], roles: [], desks: [], teamNotes: [], pmProblems: [], presets: {}, models: { catalog: {}, efforts: {} } };
+    const p = await open(defaultRecipe(), async (path) => ({ status: 200, body: structuredClone(path.endsWith("/plan") ? press : saved) }));
+    const typed = (inKeys: boolean) => p.$("settings-advanced").fire("input", { target: { closest: (q: string) => (inKeys && q === "#keyscard" ? {} : null) } });
+    await p.press("planpick", { "data-plan": "pro" });
+    // A key saves with a button of its own, so typing one leaves the plan's changes on the page.
+    typed(true);
+    expect(p.$("planbox").hidden).toBe(false);
+    typed(false);
+    p.$("plansave").click();
+    await p.press("planpick", { "data-plan": "pro" });
+    expect([p.$("planbox").hidden, p.sent.length]).toEqual([true, 1]);
+    expect(p.$("planmsg").textContent).toBe("You changed something under Advanced. Press Save settings first, then pick the plan again.");
+
+    p.$("savesettings").click();
+    await p.settle();
+    await p.press("planpick", { "data-plan": "pro" });
+    expect(p.$("planbox").hidden).toBe(false);
+  });
+
+  it("drops a plan's changes that arrive after you saved the settings", async () => {
+    const press = pressPlan(defaultRecipe(), "pro", []);
+    const saved = { recipe: defaultRecipe(), plans: PLANS, agentList: [], newAgents: [], skills: [], keys: [], providers: [], offices: [], roles: [], desks: [], teamNotes: [], pmProblems: [], presets: {}, models: { catalog: {}, efforts: {} } };
+    let arrive = () => undefined as void;
+    const late = new Promise<void>((r) => (arrive = r));
+    const p = await open(defaultRecipe(), async (path) => {
+      if (path.endsWith("/plan")) await late;
+      return { status: 200, body: structuredClone(path.endsWith("/plan") ? press : saved) };
+    });
+    await p.press("planpick", { "data-plan": "pro" });
+    p.$("savesettings").click();
+    await p.settle();
+    arrive();
+    await p.settle();
+    expect([p.sent.length, p.$("planbox").hidden]).toEqual([2, true]);
+  });
+
   it("turns to My own when one of its boxes changes, and My own itself changes nothing", async () => {
     for (const [box, value] of [["pmsmall", "350k"], ["pmnormal", "3m"], ["pmmodel", "opus"], ["pmworkermodel", "haiku"], ["savingOn", false], ["savingLight", false], ["savingOne", false], ["pmcount", "tokens"], ["pmqamodel", "sonnet"]] as const) {
       const p = await open(starterRecipe());
