@@ -1,5 +1,6 @@
 import type { AdapterType } from "../core/agents.js";
 import type { AgentName, PerAgent } from "../core/schemas.js";
+import type { TokenUse } from "../core/tokens.js";
 import type { LimitReading } from "../core/usage.js";
 
 export type Access = "read" | "write";
@@ -31,9 +32,10 @@ export interface StepRequest {
   onLine?: ((line: string) => void) | undefined;
 }
 
-/** Plan-limit reading the CLI reported during the step, if any. */
+/** What the CLI reported during the step besides its answer: the plan's limits, and the tokens used by kind. */
 interface WithLimits {
   limits?: LimitReading | undefined;
+  use?: TokenUse | undefined;
 }
 
 export type StepOutcome =
@@ -42,6 +44,8 @@ export type StepOutcome =
       sessionId?: string | undefined;
       output: unknown;
       costUsd?: number | undefined;
+      /** costUsd is the session's whole cost, earlier calls included, as Claude Code gives it since 2.1.277. */
+      costOfSession?: boolean | undefined;
       tokens?: number | undefined;
       /** Built-in subagents the step started, where the CLI's output shows them. */
       subagents?: number | undefined;

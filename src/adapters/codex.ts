@@ -3,6 +3,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentSettings } from "../core/recipe.js";
+import { addUse, noUse, totalOf, weigh, type TokenUse } from "../core/tokens.js";
 import { epochToIso, type LimitReading, type LimitWindow } from "../core/usage.js";
 import { execFileCapture, type Exec } from "./process.js";
 import { resolveEffort, resolveModel } from "../core/models.js";
@@ -156,9 +157,17 @@ interface CodexEvent {
   payload?: { type?: string; rate_limits?: CodexRateLimits | null };
   thread_id?: string;
   item?: { type?: string; text?: string };
-  usage?: { input_tokens?: number; output_tokens?: number; reasoning_output_tokens?: number };
+  usage?: { input_tokens?: number; cached_input_tokens?: number; output_tokens?: number; reasoning_output_tokens?: number };
   error?: { message?: string } | string;
   message?: string;
+}
+
+/** Codex counts cached tokens inside its input tokens. */
+function codexUse(u: CodexEvent["usage"]): TokenUse {
+  const read = u?.cached_input_tokens ?? 0;
+  const input = u?.input_tokens ?? 0;
+  const k = { fresh: Math.max(0, input - read), saved5m: 0, saved1h: 0, read, output: u?.output_tokens ?? 0 };
+  return { ...k, weighted: weigh(k, null), turns: 1, start: input };
 }
 
 function errorText(ev: CodexEvent): string {
@@ -169,7 +178,7 @@ function errorText(ev: CodexEvent): string {
 export function parseCodexOutput(stdout: string, stderr: string, code: number | null): StepOutcome {
   let sessionId: string | undefined;
   let lastMessage: string | undefined;
-  let tokens = 0;
+  let use = noUse();
   let failure: string | undefined;
   let limits: LimitReading | undefined;
 
@@ -190,7 +199,7 @@ export function parseCodexOutput(stdout: string, stderr: string, code: number | 
         if (ev.item?.type === "agent_message" && typeof ev.item.text === "string") lastMessage = ev.item.text;
         break;
       case "turn.completed":
-        tokens += (ev.usage?.input_tokens ?? 0) + (ev.usage?.output_tokens ?? 0);
+        use = addUse(use, codexUse(ev.usage));
         break;
       case "turn.failed":
       case "error":
@@ -210,7 +219,7 @@ export function parseCodexOutput(stdout: string, stderr: string, code: number | 
   if (output === undefined) {
     return { kind: "error", message: "Codex did not return a JSON answer.", sessionId, limits };
   }
-  return { kind: "ok", output, sessionId, tokens: tokens || undefined, limits };
+  return { kind: "ok", output, sessionId, tokens: totalOf(use) || undefined, limits, ...(totalOf(use) ? { use } : {}) };
 }
 
 function toWindow(name: string, w: CodexWindow | null | undefined, eventMs: number): LimitWindow | null {

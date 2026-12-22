@@ -4,7 +4,9 @@ import { describe, expect, it } from "vitest";
 import { defaultRecipe, parseRecipe } from "../src/core/recipe.js";
 import { Runner } from "../src/core/runner.js";
 import { RunStore, type RunEvent } from "../src/core/store.js";
-import { blocking, FakeAgent, limit, minor, ok, review, tempDir, tempGitRepo, work } from "./helpers.js";
+import type { TokenUse } from "../src/core/tokens.js";
+import type { LimitReading } from "../src/core/usage.js";
+import { blocking, FakeAgent, limit, minor, ok, planAt, review, tempDir, tempGitRepo, work } from "./helpers.js";
 
 function setup(repoDir = tempGitRepo()) {
   const claude = new FakeAgent("claude");
@@ -15,6 +17,26 @@ function setup(repoDir = tempGitRepo()) {
 }
 
 describe("Runner", () => {
+  it("keeps what each call used, and counts a session's cost once when it goes on", async () => {
+    const repoDir = tempGitRepo();
+    const claude = new FakeAgent("claude");
+    const codex = new FakeAgent("codex");
+    const use = (fresh: number): TokenUse => ({ fresh, saved5m: 0, saved1h: 0, read: 0, output: 0, weighted: fresh, turns: 1, start: fresh });
+    const answer = (output: unknown, sessionId: string, costUsd: number, fresh: number, limits?: LimitReading) => () => ({ ...ok(output, { sessionId, costUsd, tokens: fresh, ...(limits ? { limits } : {}) }), costOfSession: true, use: use(fresh) });
+    claude.then(answer(work({ plan: "Do it" }), "c-1", 0.1, 1000, planAt(10)), answer(review(), "c-1", 0.15, 500, { ...planAt(12), windows: [{ ...planAt(12).windows[0]!, from: 11 }] }));
+    codex.then(ok(review(), { sessionId: "x-1", tokens: 100 }), ok(work(), { sessionId: "x-1", tokens: 200 }));
+    const state = await new Runner({ repoDir, adapters: { claude, codex } }).start("Say hello", defaultRecipe());
+    expect(state.status).toBe("done");
+    // The second call's 0.15 is the whole session, the first call's 0.10 in it.
+    expect(state.cost.claude.usd).toBeCloseTo(0.15);
+    expect(state.use!.map((u) => [u.name, u.job, u.resumed, u.use.fresh])).toEqual([
+      ["Claude", "plan author", false, 1000],
+      ["Claude", "build review", true, 500],
+    ]);
+    expect(state.use![1]!.usd).toBeCloseTo(0.05);
+    expect(state.use![1]!.limits).toEqual({ five_hour: { from: 11, to: 12 } });
+  });
+
   it("runs plan, plan review, build and code review, writing the baton at every step", async () => {
     const { repoDir, claude, codex, events, runner } = setup();
     claude.then(ok(work({ plan: "1. Add hello.txt", decisions: ["Keep it to one file"], next: "Build it" }), { sessionId: "c-1", costUsd: 0.12 }));
