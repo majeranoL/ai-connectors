@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { PLANS, usePlan } from "../src/core/plans.js";
+import { defaultRecipe, Recipe, starterRecipe } from "../src/core/recipe.js";
 import { APP_PAGE } from "../src/desktop/ui.js";
 
 const MARKUP = APP_PAGE.slice(0, APP_PAGE.indexOf("<script>"));
@@ -19,6 +21,7 @@ async function page(server: {
   push?: Json | ((path: string) => Json);
   deploy?: Json | ((path: string) => Json);
   changes?: Json;
+  settings?: Json;
   /** The answer to a press that changes something; a promise holds the request open. */
   post?: (path: string) => Promise<{ status: number; body: Json }>;
   /** Holds a read open. */
@@ -112,6 +115,7 @@ async function page(server: {
       : /\/chat/.test(path) ? server.chat ?? { conversations: [], current: null, pending: null, pendingByOffice: {}, error: null }
       : path.endsWith("/push") ? given(server.push, path) ?? {}
       : path.endsWith("/deploy") ? given(server.deploy, path) ?? {}
+      : path.endsWith("/settings") ? server.settings ?? {}
       : /\/changes/.test(path) ? server.changes ?? { files: [], diff: "", by: {}, target: "main" }
       : {};
     return { ok: true, status: 200, json: async () => structuredClone(answer) };
@@ -150,6 +154,11 @@ const project = (more: Json = {}): Json => ({ id: "p1", name: "Shop", path: "C:/
 const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
 
 describe("the app page with offices", () => {
+  it("uses each id once, so a button is never wired to another card", () => {
+    const ids = [...MARKUP.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]!);
+    expect(ids.filter((id, i) => ids.indexOf(id) !== i)).toEqual([]);
+  });
+
   it("says what each busy office is doing, with a Stop for each", async () => {
     const p = await page({ projects: [project({ running: "r1", offices: [office("dev", "Development", { running: "r1" }), office("social", "Social media", { running: "r2" }), office("news", "News")] })] });
     expect(words(p.$("projects").innerHTML)).toContain("Development is building Social media is working");
@@ -830,5 +839,53 @@ describe("approving a ticket in the office", () => {
     expect(p.sent).toEqual([]);
     await p.press("shipbox", { "data-act": "done", "data-id": "T-1" });
     expect(p.$("shipbox").hidden).toBe(true);
+  });
+});
+
+describe("the Memory page", () => {
+  it("saves a project rule as a rule, whatever the chat's own menu says", async () => {
+    const p = await page({ projects: [project()] });
+    p.$("line").value = "Use pnpm";
+    p.$("linekind").value = "rule";
+    p.$("remember").fire("submit", { preventDefault() {} });
+    await p.settle();
+    expect(p.sent).toEqual([{ method: "POST", path: "/api/projects/p1/memory", body: { text: "Use pnpm", kind: "rule" } }]);
+  });
+});
+
+describe("the plan choice in Settings", () => {
+  const open = async (recipe: Recipe) => {
+    const p = await page({ projects: [project()], settings: { recipe, plans: PLANS, agentList: [], newAgents: [], skills: [], keys: [], providers: [], offices: [], roles: [], desks: [], teamNotes: [], pmProblems: [], presets: {}, models: { catalog: {}, efforts: {} } } });
+    p.$("nav").fire("click", { target: { closest: () => ({ getAttribute: () => "settings" }), getAttribute: () => "settings" } });
+    await p.settle();
+    return p;
+  };
+  const picked = (p: Awaited<ReturnType<typeof open>>) => ["pro", "max", "own"].filter((k) => p.$(`plan-${k}`).getAttribute("aria-pressed") === "true").join();
+
+  it("shows Pro on a new project, Max, and My own for any other mix, like a project from before", async () => {
+    expect(picked(await open(starterRecipe()))).toBe("pro");
+    expect(picked(await open(usePlan(defaultRecipe(), "max")))).toBe("max");
+    expect(picked(await open(defaultRecipe()))).toBe("own");
+  });
+
+  it("changes all five settings with one press, and nothing else", async () => {
+    const mine = Recipe.parse({ ...defaultRecipe(), pm: { on: true, maxDevs: 3 }, saving: { on: false, runTokens: 400000 } });
+    const p = await open(mine);
+    await p.press("planpick", { "data-plan": "pro" });
+    expect(p.sent).toEqual([{ method: "PUT", path: "/api/projects/p1/settings", body: { recipe: { ...mine, saving: { on: true, runTokens: 400000 }, pm: { ...mine.pm, limits: { small: 300000, normal: 2000000 }, pmModel: "sonnet", workerModel: "sonnet" } } } }]);
+    await p.press("planpick", { "data-plan": "max" });
+    expect(p.sent[1]!.body!.recipe).toMatchObject({ saving: { on: false, runTokens: 400000 }, pm: { on: true, maxDevs: 3, limits: { small: 500000, normal: 4000000 }, pmModel: "opus", workerModel: "sonnet" } });
+  });
+
+  it("turns to My own when one of its boxes changes, and My own itself changes nothing", async () => {
+    for (const [box, value] of [["pmsmall", "350k"], ["pmnormal", "3m"], ["pmmodel", "opus"], ["pmworkermodel", "haiku"], ["savingOn", false]] as const) {
+      const p = await open(starterRecipe());
+      if (typeof value === "string") p.$(box).value = value; else p.$(box).checked = value;
+      p.$(box).fire("change", {});
+      expect([box, picked(p)]).toEqual([box, "own"]);
+    }
+    const p = await open(starterRecipe());
+    await p.press("planpick", { "data-plan": "own" });
+    expect([p.sent, picked(p), (p.$("settings-advanced") as Json).open]).toEqual([[], "own", true]);
   });
 });

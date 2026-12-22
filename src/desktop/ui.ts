@@ -143,6 +143,11 @@ export const APP_PAGE = String.raw`<!doctype html>
   .rolepick h3 { margin: 0 0 4px; font-size: 14px; }
   .rolegrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; margin: 10px 0; }
   .rolecard { display: grid; gap: 4px; text-align: left; border: 1px solid var(--line); border-radius: 10px; padding: 10px; background: transparent; color: inherit; cursor: pointer; font: inherit; }
+  .planpick { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px; }
+  .planpick button { display: grid; gap: 4px; align-content: start; text-align: left; padding: 12px; background: transparent; }
+  .planpick button span { color: var(--muted); font-size: 12.5px; }
+  .planpick button[aria-pressed="true"] { border-color: var(--accent); background: var(--panel2); }
+  .card p.plannote { margin: 12px 0 0; }
   .rolecard:hover, .rolecard:focus-visible { border-color: #3d6b86; }
   .rolecard.sugg { border-color: #3d6b86; background: #10232e; }
   .rolecard .tagline { font-size: 11px; color: #8fd0f0; text-transform: uppercase; letter-spacing: .04em; }
@@ -526,7 +531,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       <p class="help">Claude Code and Codex read this before every step.</p>
       <form id="remember" class="row">
         <input id="line" placeholder="For example: Use pnpm, not npm" style="flex:1;min-width:240px" aria-label="Line to remember">
-        <select id="kind" aria-label="Kind"><option value="rule">Project rule</option><option value="lesson">Lesson</option></select>
+        <select id="linekind" aria-label="Kind"><option value="rule">Project rule</option><option value="lesson">Lesson</option></select>
         <button class="primary" type="submit">Save</button>
       </form>
       <div id="remembermsg" class="msg"></div>
@@ -553,6 +558,17 @@ export const APP_PAGE = String.raw`<!doctype html>
   </section>
 
   <section id="view-settings" class="view">
+    <div class="card">
+      <h2 id="planh">Your plan</h2>
+      <p class="help">How many tokens the team may use. A press saves it.</p>
+      <div id="planpick" class="planpick" role="group" aria-labelledby="planh">
+        <button id="plan-pro" type="button" data-plan="pro" aria-pressed="false"><b>Pro</b><span>Saves tokens. Everyone on Sonnet. Up to 300k tokens for a small ticket, 2M for a normal one.</span></button>
+        <button id="plan-max" type="button" data-plan="max" aria-pressed="false"><b>Max</b><span>The whole team. The PM on Opus, the others on Sonnet. Up to 500k and 4M.</span></button>
+        <button id="plan-own" type="button" data-plan="own" aria-pressed="false"><b>My own</b><span>What the boxes under Advanced say, in PM mode and Token saving.</span></button>
+      </div>
+      <p class="help plannote">Models and ticket limits count in PM mode. A model set on the Team page wins.</p>
+      <div id="planmsg" class="msg" role="status"></div>
+    </div>
     <div class="card">
       <h2>Which AI does the work</h2>
       <p class="help" id="onlyhelp">Use both, or only one if that's your plan.</p>
@@ -2183,7 +2199,27 @@ export const APP_PAGE = String.raw`<!doctype html>
     var sv = r.saving || { on: false, runTokens: null };
     $("savingOn").checked = !!sv.on; $("runTokens").value = sv.runTokens ? String(sv.runTokens) : "";
     $("vault").value = r.brain.vault || ""; $("folder").value = r.brain.folder; $("budget").value = r.brain.memoryBudget; $("agentFiles").checked = r.brain.agentFiles;
+    showPlan(boxesPlan());
   }
+  // ---- Pro, Max or My own: which one the boxes under Advanced come to ----
+  function boxesPlan() {
+    var plans = settings.plans || {};
+    return Object.keys(plans).filter(function (k) {
+      var p = plans[k];
+      return $("savingOn").checked === p.saving && readTokens($("pmsmall").value) === p.small && readTokens($("pmnormal").value) === p.normal &&
+        ($("pmmodel").value.trim() || "sonnet") === p.pmModel && ($("pmworkermodel").value.trim() || "sonnet") === p.workerModel;
+    })[0] || "own";
+  }
+  function showPlan(plan) { ["pro", "max", "own"].forEach(function (k) { $("plan-" + k).setAttribute("aria-pressed", String(k === plan)); }); }
+  ["savingOn", "pmsmall", "pmnormal", "pmmodel", "pmworkermodel"].forEach(function (b) { $(b).addEventListener("change", function () { if (settings) showPlan(boxesPlan()); }); });
+  $("planpick").addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-plan]"); if (!b || !settings) return;
+    var k = b.getAttribute("data-plan"), p = settings.plans[k];
+    if (!p) { say("planmsg", ""); showPlan("own"); $("settings-advanced").open = true; return; }
+    var r = clone(settings.recipe);
+    r.saving.on = p.saving; r.pm.limits = { small: p.small, normal: p.normal }; r.pm.pmModel = p.pmModel; r.pm.workerModel = p.workerModel;
+    save(r, "planmsg");
+  });
   // Both, only Claude, only Codex, and only each provider the project's added agents run on.
   function renderOnlyPick(r) {
     var opts = [["both", "Claude and Codex together"], ["claude", "Only Claude (no Codex needed)"], ["codex", "Only Codex (no Claude Code needed)"]];
@@ -2962,7 +2998,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   });
   $("remember").addEventListener("submit", function (e) {
     e.preventDefault();
-    api("POST", "/api/projects/" + current + "/memory", { text: $("line").value, kind: $("kind").value }).then(function (d) {
+    api("POST", "/api/projects/" + current + "/memory", { text: $("line").value, kind: $("linekind").value }).then(function (d) {
       $("line").value = ""; say("remembermsg", d.lines.join(" "), true); return loadMemory();
     }).catch(function (err) { say("remembermsg", err.message); });
   });

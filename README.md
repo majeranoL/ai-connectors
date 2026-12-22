@@ -524,7 +524,7 @@ PM mode is a different way to work tickets, meant to use far fewer tokens. On a 
 |---|---|---|---|
 | Who works | the PM alone | the PM builds, 1 QA checks | the PM, up to 2 devs at once, 1 QA |
 | Waits for your go-ahead | no | no | yes, with the plan and the PM's estimate |
-| Token limit | 500k | 4 million | the estimate you approve |
+| Token limit | 500k (300k on Pro) | 4 million (2 million on Pro) | the estimate you approve |
 
 The app watches the PM's session live and holds the rules, so the PM can't skip them:
 
@@ -544,7 +544,7 @@ Every rule is a setting you can change, in Settings or under `pm:` in `ai-connec
 ```yaml
 pm:
   on: true
-  limits: { small: 500000, normal: 4000000 }
+  limits: { small: 500000, normal: 4000000 }  # a new project starts on the Pro plan: 300000 and 2000000
   alwaysQa: [logins, payments, deleting data, database changes]
   pmBuildsNormal: true    # the PM builds normal tickets itself; false has one dev build them
   maxDevs: 2              # devs at once on a big ticket, each on different files
@@ -562,7 +562,19 @@ PM mode needs a team with a PM (the plan role), at least one dev (code) and a QA
 
 ## Saving tokens
 
-More agents use more tokens, but only the members that work on a step spend any. On a small plan like Claude Pro, turn token saving on with `ai-connectors saving on`, the Save tokens box in the app's settings, or the low-usage team preset.
+More agents use more tokens, but only the members that work on a step spend any. On a small plan like Claude Pro, pick **Pro** in Settings, or turn token saving on with `ai-connectors saving on` or the low-usage team preset.
+
+**Your plan**, at the top of Settings, sets these together with one press:
+
+| | Pro | Max |
+|---|---|---|
+| Token saving | on | off |
+| The PM's model in PM mode | Sonnet | Opus |
+| Everyone else's model in PM mode | Sonnet | Sonnet |
+| Token limit, small ticket | 300k | 500k |
+| Token limit, normal ticket | 2 million | 4 million |
+
+The same settings are under Advanced, one by one. Any other mix of them reads **My own**. A new project starts on Pro (`init --classic` keeps the older defaults), and a project from before keeps its settings. The choice doesn't turn PM mode on or off, and a model set on the Team page wins.
 
 With token saving on, every run:
 

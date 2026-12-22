@@ -19,6 +19,7 @@ import { findSkills } from "../core/skills.js";
 import { applyProviderOffice, officeProviders, presetFor, providerOffice, SHORT_ID, softwareTeam, softwareTeamLean } from "../core/presets.js";
 import { agentsUsed, soloNote } from "../core/solo.js";
 import { setOnly } from "../core/useonly.js";
+import { PLANS } from "../core/plans.js";
 import { formatTokens, quickByDefault } from "../core/saving.js";
 import { describeDisagreement } from "../core/memory.js";
 import { FolderError, folderPlaces, listFolder, searchFolders, type FolderEntry, type FolderListing, type FolderPlace } from "../core/folders.js";
@@ -926,6 +927,8 @@ export class AppEngine {
       // What PM mode can't do with this team; the Settings card shows it while PM mode is ticked.
       pmProblems: recipe.team ? pmProblems(recipe) : [],
       fromAgents: teamFromAgents(recipe),
+      // What each plan choice sets.
+      plans: PLANS,
       // Skills on this computer that the agents and members can be given.
       skills,
       // Ready-made teams, with the skills found here ticked. Nothing is saved until you press Save.
