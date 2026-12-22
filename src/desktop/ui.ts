@@ -301,9 +301,9 @@ export const APP_PAGE = String.raw`<!doctype html>
   .flow { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
   .chatshow { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; font-size: 12.5px; }
   .chatshow .count { background: var(--warn); color: #1d1405; border-radius: 9px; padding: 0 6px; font-size: 11px; font-weight: 700; }
-  .flowsteps { display: flex; gap: 4px; list-style: none; margin: 0; padding: 0; flex-wrap: wrap; }
+  .flowsteps { display: flex; gap: 4px; list-style: none; margin: 0; padding: 0; flex-wrap: wrap; counter-reset: step; }
   .flowsteps li { border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; color: var(--muted); font-size: 12.5px; }
-  .flowsteps li b { color: var(--ink); margin-right: 4px; }
+  .flowsteps li::before { counter-increment: step; content: counter(step); color: var(--ink); font-weight: 700; margin-right: 4px; }
   .flowsteps li.on { border-color: var(--accent); color: var(--ink); background: var(--panel2); }
   .vaultbar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); margin-left: auto; }
   .vaultbar code { color: var(--ink); max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; vertical-align: bottom; direction: rtl; text-align: left; }
@@ -417,10 +417,10 @@ export const APP_PAGE = String.raw`<!doctype html>
     <div class="flow">
       <button id="chatshow" class="chatshow" type="button" aria-controls="chat"><span id="chattoggle">Hide chat</span><span id="chatcount" class="count" title="Waiting on you in the chat" hidden></span></button>
       <ol class="flowsteps" aria-label="How it works">
-        <li id="fl-1" title="Ask a question or say what to change"><b>1</b>Ask</li>
-        <li id="fl-2" title="Read the plan, then approve it or ask for changes"><b>2</b>Approve the plan</li>
-        <li id="fl-3" title="Keep the changes or throw them away"><b>3</b>Keep the changes</li>
-        <li id="fl-4" title="Push to GitHub when you choose"><b>4</b>Push</li>
+        <li id="fl-1" title="Ask a question or say what to change">Ask</li>
+        <li id="fl-2" title="Read the plan, then approve it or ask for changes">Approve the plan</li>
+        <li id="fl-3" title="Keep the changes or throw them away">Keep the changes</li>
+        <li id="fl-4" title="Push to GitHub when you choose">Push</li>
       </ol>
       <div class="vaultbar">Memory: <code id="vaultpath">…</code>
         <button id="vaultpick" type="button">Use my Obsidian vault</button>
@@ -1123,7 +1123,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       html += '<div class="bubble ai pending"><div class="now">' + (pending.stopping ? "Stopping..." : doer + " is working on it" + (checker ? ", then " + esc(checker) + " checks it" : "") + "...") + "</div>" +
         (steps ? '<ul class="steps">' + steps + "</ul>" : "") + '<div class="who">' + esc(pending.reason) + "</div></div>";
     }
-    if (!html) html = '<div class="hello">Ask anything about ' + esc((proj() || {}).name || "this project") + ' or say what to change. For a change, you get a plan to approve first, then the changes to keep or throw away. Plans, decisions and lessons all go into the shared memory. Say "remember that ..." to save something yourself.</div>';
+    if (!html) html = '<div class="hello">Ask anything about ' + esc((proj() || {}).name || "this project") + ' or say what to change. <span id="helloplan">For a change, you get a plan to approve first, then the changes to keep or throw away.</span> Plans, decisions and lessons all go into the shared memory. Say "remember that ..." to save something yourself.</div>';
     var box = $("messages"); box.innerHTML = html; box.scrollTop = box.scrollHeight;
     var list = box.querySelector(".steps"); if (list) list.scrollTop = list.scrollHeight;
     $("send").disabled = !!pending;
@@ -1269,6 +1269,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       cardOffice = last && listed ? p.offices.filter(function (o) { return o.id === (last.office || p.offices[0].id); }).map(function (o) { return o.name; })[0] || last.office : "";
       renderReview(approving, ready);
       if (asked) syncNeeds($(waiting ? "plans" : "review"));
+      askingPlan = !!approving;
       ["fl-1", "fl-2", "fl-3", "fl-4"].forEach(function (k, i) { $(k).classList.toggle("on", i === (approving ? 1 : ready ? 2 : !$("pushcard").hidden ? 3 : 0)); });
       paintVault();
     }).catch(function () {});
@@ -1632,7 +1633,13 @@ export const APP_PAGE = String.raw`<!doctype html>
   });
 
   // ---- where the shared memory lives, and pointing it at your own Obsidian vault ----
-  var vaultLoading = false;
+  var vaultLoading = false, askingPlan = false;
+  // A project that starts small changes without a plan doesn't list that step, except while a bigger one waits for it.
+  function paintPlanStep() {
+    var off = settings.recipe.approvePlan === false;
+    $("fl-2").hidden = off && !askingPlan;
+    if (off && $("helloplan")) $("helloplan").textContent = "For a change, you see what changed, then keep it or throw it away. A big one shows you its plan first.";
+  }
   function paintVault() {
     if (!current) return;
     if (!settings) {
@@ -1643,6 +1650,7 @@ export const APP_PAGE = String.raw`<!doctype html>
         .catch(function () { vaultLoading = false; });
       return;
     }
+    paintPlanStep();
     var b = settings.brain; if (!b) return;
     $("vaultpath").textContent = b.dir; $("vaultpath").title = b.dir;
     $("vaultpick").textContent = settings.recipe.brain.vault ? "Change vault" : "Use my Obsidian vault";

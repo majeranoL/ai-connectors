@@ -854,6 +854,16 @@ describe("the Memory page", () => {
   });
 });
 
+describe("the steps over the chat", () => {
+  it("leave out approving the plan when small changes start without one", async () => {
+    for (const approvePlan of [undefined, false]) {
+      const p = await page({ projects: [project()], settings: { recipe: Recipe.parse({ ...defaultRecipe(), ...(approvePlan === undefined ? {} : { approvePlan }) }) } });
+      await p.settle();
+      expect(p.$("fl-2").hidden).toBe(approvePlan === false);
+    }
+  });
+});
+
 describe("the plan choice in Settings", () => {
   const open = async (recipe: Recipe, post?: Parameters<typeof page>[0]["post"]) => {
     const p = await page({ projects: [project()], ...(post ? { post } : {}), settings: { recipe, plans: PLANS, agentList: [], newAgents: [], skills: [], keys: [], providers: [], offices: [], roles: [], desks: [], teamNotes: [], pmProblems: [], presets: {}, models: { catalog: {}, efforts: {} } } });
