@@ -59,6 +59,8 @@ export interface RunState {
   /** Set when the run paused because every agent hit a limit: the first time one of them resets, if their CLIs said. */
   resumeAt?: string | null;
   cost: PerAgent<{ usd: number; tokens: number; steps: number }>;
+  /** A chat message that went to one member: that member does it, also when its words fit someone else's job better. */
+  routed?: boolean;
   /** What each call used, in order: tokens by kind, turns, and the plan's share before and after. */
   use?: StepUse[];
   /** What each session had cost after its last call, since Claude Code reports a session's whole cost each time. */

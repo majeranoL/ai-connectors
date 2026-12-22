@@ -174,6 +174,15 @@ describe("the chat with one session", () => {
     expect(claude.calls.map((c) => c.prompt.includes("How does login work?"))).toEqual([true, false, true]);
   });
 
+  it("has whoever the message went to do it, also when another member's job fits its words better", async () => {
+    const repo = tempGitRepo();
+    const claude = new FakeAgent("claude").then(ok(work(), { sessionId: "a" }), ok(work({ filesChanged: ["a.txt"] }), { sessionId: "b" }), ok(review(), { sessionId: "qa" }));
+    const asked = await ask(repo, claude, "Where is the button style on the page?", null, "2026-12-22T10:00:00Z");
+    const done = await ask(repo, claude, "@Ben fix the button style on the page", null, "2026-12-22T10:00:00Z");
+    expect([asked.route!.name, asked.reply.name]).toEqual(["Mia", "Mia"]);
+    expect([done.route!.name, done.reply.name]).toEqual(["Ben", "Ben"]);
+  });
+
   it("starts each question on its own when it's off", async () => {
     const repo = tempGitRepo();
     const off = recipe({ saving: { on: true } });

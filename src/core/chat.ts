@@ -272,6 +272,7 @@ export async function chatTurn(message: string, opts: ChatOptions): Promise<Chat
   const where = async () => (office ? { office: office.id, workDir: simple ? await officeDir(opts.repoDir, office.id) : null } : {});
   const state = resuming ? await runner.resume(resuming.run, resuming.answer ?? {}) : await runner.start(r.text, await routed(), {
     conversation: context,
+    routed: r.kind !== "big",
     ...(goesOn ? { session: goesOn } : {}),
     // Bigger work is one ticket for the one session, not a plan, a build and their reviews in sessions of their own.
     ...(r.kind === "big" && !simple && oneSessionFor(teamRecipe) ? { pm: { size: null } } : {}),
