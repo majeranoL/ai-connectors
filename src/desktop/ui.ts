@@ -147,6 +147,9 @@ export const APP_PAGE = String.raw`<!doctype html>
   .planpick button { display: grid; gap: 4px; align-content: start; text-align: left; padding: 12px; background: transparent; }
   .planpick button span { color: var(--muted); font-size: 12.5px; }
   .planpick button[aria-pressed="true"] { border-color: var(--accent); background: var(--panel2); }
+  .planbox { background: var(--panel2); border-radius: 8px; padding: 12px 16px; margin-top: 8px; }
+  .planbox ul { margin: 8px 0 12px; padding-left: 20px; }
+  .planbox li { margin: 4px 0; }
   .card p.plannote { margin: 12px 0 0; }
   .rolecard:hover, .rolecard:focus-visible { border-color: #3d6b86; }
   .rolecard.sugg { border-color: #3d6b86; background: #10232e; }
@@ -560,11 +563,16 @@ export const APP_PAGE = String.raw`<!doctype html>
   <section id="view-settings" class="view">
     <div class="card">
       <h2 id="planh">Your plan</h2>
-      <p class="help">How many tokens the team may use. A press saves it.</p>
+      <p class="help">How the team uses your plan. A press shows what it changes before anything is saved.</p>
       <div id="planpick" class="planpick" role="group" aria-labelledby="planh">
-        <button id="plan-pro" type="button" data-plan="pro" aria-pressed="false"><b>Pro</b><span>Saves tokens. Everyone on Sonnet. Up to 300k tokens for a small ticket, 2M for a normal one.</span></button>
-        <button id="plan-max" type="button" data-plan="max" aria-pressed="false"><b>Max</b><span>The whole team. The PM on Opus, the others on Sonnet. Up to 500k and 4M.</span></button>
+        <button id="plan-pro" type="button" data-plan="pro" aria-pressed="false"><b>Pro</b><span>One Claude session does the whole team's work on Sonnet, and QA checks it on Haiku.</span></button>
+        <button id="plan-max" type="button" data-plan="max" aria-pressed="false"><b>Max</b><span>Each member in a session of its own, the PM on Opus, the others on Sonnet.</span></button>
         <button id="plan-own" type="button" data-plan="own" aria-pressed="false"><b>My own</b><span>What the boxes under Advanced say, in PM mode and Token saving.</span></button>
+      </div>
+      <div id="planbox" class="planbox" hidden>
+        <b id="planboxh"></b>
+        <ul id="planchanges"></ul>
+        <button id="plansave" class="primary" type="button">Save</button> <button id="plancancel" type="button">Cancel</button>
       </div>
       <p class="help plannote">Models and ticket limits count in PM mode. A model set on the Team page wins.</p>
       <div id="planmsg" class="msg" role="status"></div>
@@ -2181,6 +2189,8 @@ export const APP_PAGE = String.raw`<!doctype html>
   }
   function renderSettings() {
     var r = settings.recipe;
+    // A plan's changes were worked out from the settings as they were.
+    planFor = null; $("planbox").hidden = true;
     renderKeys();
     $("phasehead").innerHTML = r.team
       ? "<tr><th>Name</th><th>Kind</th><th>Reviewed by the team</th><th>Review rounds</th><th>Own branch</th><th></th></tr>"
@@ -2210,20 +2220,36 @@ export const APP_PAGE = String.raw`<!doctype html>
     var plans = settings.plans || {};
     return Object.keys(plans).filter(function (k) {
       var p = plans[k];
-      return $("savingOn").checked === p.saving && readTokens($("pmsmall").value) === p.small && readTokens($("pmnormal").value) === p.normal &&
+      return $("savingOn").checked === p.saving && $("savingLight").checked === p.lightStart && $("savingOne").checked === p.oneSession &&
+        $("pmcount").value === p.countBy && ($("pmqamodel").value.trim() || null) === p.qaModel && readTokens($("pmsmall").value) === p.small && readTokens($("pmnormal").value) === p.normal &&
         ($("pmmodel").value.trim() || "sonnet") === p.pmModel && ($("pmworkermodel").value.trim() || "sonnet") === p.workerModel;
     })[0] || "own";
   }
   function showPlan(plan) { ["pro", "max", "own"].forEach(function (k) { $("plan-" + k).setAttribute("aria-pressed", String(k === plan)); }); }
-  ["savingOn", "pmsmall", "pmnormal", "pmmodel", "pmworkermodel"].forEach(function (b) { $(b).addEventListener("change", function () { if (settings) showPlan(boxesPlan()); }); });
+  ["savingOn", "savingLight", "savingOne", "pmsmall", "pmnormal", "pmcount", "pmmodel", "pmworkermodel", "pmqamodel"].forEach(function (b) { $(b).addEventListener("change", function () { if (settings) showPlan(boxesPlan()); }); });
   $("planpick").addEventListener("click", function (e) {
     var b = e.target.closest("button[data-plan]"); if (!b || !settings) return;
     var k = b.getAttribute("data-plan"), p = settings.plans[k];
-    if (!p) { say("planmsg", ""); showPlan("own"); $("settings-advanced").open = true; return; }
-    var r = clone(settings.recipe);
-    r.saving.on = p.saving; r.pm.limits = { small: p.small, normal: p.normal }; r.pm.pmModel = p.pmModel; r.pm.workerModel = p.workerModel;
-    save(r, "planmsg");
+    say("planmsg", ""); planFor = null; $("planbox").hidden = true;
+    if (!p) { showPlan("own"); $("settings-advanced").open = true; return; }
+    var from = current, name = k === "pro" ? "Pro" : "Max";
+    api("POST", "/api/projects/" + from + "/plan", { plan: k }).then(function (res) {
+      if (current !== from) return;
+      if (!res.changes.length) return say("planmsg", "This project is on " + name + " already.", true);
+      planFor = { project: from, recipe: res.recipe };
+      $("planboxh").textContent = name + " changes this:";
+      $("planchanges").innerHTML = res.changes.map(function (c) { return "<li>" + esc(c) + "</li>"; }).join("");
+      $("plansave").textContent = "Save " + name;
+      $("planbox").hidden = false; $("plansave").focus();
+    }).catch(function (err) { say("planmsg", err.message); });
   });
+  // What the last press would save, until you save it or let it go.
+  var planFor = null;
+  $("plansave").addEventListener("click", function () {
+    var f = planFor; planFor = null; $("planbox").hidden = true;
+    if (f && f.project === current) save(f.recipe, "planmsg");
+  });
+  $("plancancel").addEventListener("click", function () { planFor = null; $("planbox").hidden = true; });
   // Both, only Claude, only Codex, and only each provider the project's added agents run on.
   function renderOnlyPick(r) {
     var opts = [["both", "Claude and Codex together"], ["claude", "Only Claude (no Codex needed)"], ["codex", "Only Codex (no Claude Code needed)"]];

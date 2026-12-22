@@ -158,6 +158,8 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
             return send(200, await engine.settings(id));
           case "PUT settings":
             return send(200, await engine.saveSettings(id, (await readJson(req)).recipe));
+          case "POST plan":
+            return send(200, await engine.planPress(id, (await readJson(req)).plan));
           case "POST only":
             return send(200, await engine.only(id, (await readJson(req)).only ?? null));
           case "GET keys":
