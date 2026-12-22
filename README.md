@@ -544,7 +544,7 @@ Every rule is a setting you can change, in Settings or under `pm:` in `ai-connec
 ```yaml
 pm:
   on: true
-  limits: { small: 500000, normal: 4000000 }  # a new project starts on the Pro plan: 300000 and 2000000
+  limits: { small: 500000, normal: 4000000 }  # a new project starts on the Pro plan: 200000 and 600000, by price
   countBy: tokens         # cost counts each token by its price: one read again from the cache counts a twentieth
   alwaysQa: [logins, payments, deleting data, database changes]
   pmBuildsNormal: true    # the PM builds normal tickets itself; false has one dev build them
@@ -566,17 +566,21 @@ PM mode needs a team with a PM (the plan role), at least one dev (code) and a QA
 
 More agents use more tokens, but only the members that work on a step spend any. On a small plan like Claude Pro, pick **Pro** in Settings, or turn token saving on with `ai-connectors saving on` or the low-usage team preset.
 
-**Your plan**, at the top of Settings, sets these together with one press:
+**Your plan**, at the top of Settings, sets everything together. A press shows what it changes in this project, and nothing is saved until you press Save.
 
 | | Pro | Max |
 |---|---|---|
-| Token saving | on | off |
+| Token saving and light start | on | off |
+| Who works a ticket | one Claude session for the whole team, QA apart | a session for each member who works on it |
 | The PM's model in PM mode | Sonnet | Opus |
 | Everyone else's model in PM mode | Sonnet | Sonnet |
-| Token limit, small ticket | 300k | 500k |
-| Token limit, normal ticket | 2 million | 4 million |
+| QA's model, checking apart | Haiku | as everyone else |
+| Token limit, small ticket | 200k, by price | 500k, every token |
+| Token limit, normal ticket | 600k, by price | 4 million, every token |
 
-The same settings are under Advanced, one by one. Any other mix of them reads **My own**. A new project starts on Pro (`init --classic` keeps the older defaults), and a project from before keeps its settings. The choice doesn't turn PM mode on or off, and a model set on the Team page wins.
+Pressing Pro also makes Claude the only AI, turns PM mode on, sets up the low-usage team if there's nobody yet, moves members on Opus or Fable to Sonnet, and drops the plan you approve before a small change in the chat (you still look over every change before it's kept). Max leaves those as they are. A model you set on the Team page afterwards wins, so Opus is one menu away.
+
+The same settings are under Advanced, one by one. Any other mix of them reads **My own**. A new project starts with Pro's settings in the table (`init --classic` keeps the older defaults), and a project from before keeps its own until you press a plan.
 
 With token saving on, every run:
 
