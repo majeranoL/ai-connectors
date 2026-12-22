@@ -367,6 +367,19 @@ export class UsageStore {
   }
 }
 
+/** The newer reading for each agent: the one a run holds, or the one in usage.json. */
+export function newestLimits(
+  run: Partial<Record<AgentName, LimitReading>> | undefined,
+  saved: Partial<Record<AgentName, LimitReading>>,
+): Partial<Record<AgentName, LimitReading>> {
+  const merged = { ...run };
+  for (const [agent, s] of Object.entries(saved)) {
+    const c = merged[agent];
+    if (s && (!c || Date.parse(s.at) > Date.parse(c.at))) merged[agent] = s;
+  }
+  return merged;
+}
+
 /** Turn a Unix time in seconds (or milliseconds) into an ISO string. */
 export function epochToIso(value: unknown): string | null {
   if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return null;

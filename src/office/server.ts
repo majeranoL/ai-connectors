@@ -3,7 +3,7 @@ import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { defaultRecipe, loadRecipe } from "../core/recipe.js";
 import { RunStore, STATE_DIR, type RunState } from "../core/store.js";
-import { usageForRun, UsageStore, type UsageView } from "../core/usage.js";
+import { newestLimits, usageForRun, UsageStore, type UsageView } from "../core/usage.js";
 import { pushStatus } from "../core/gitops.js";
 import { OFFICE_PAGE } from "./page.js";
 import { shipsItself, ticketLabel, TicketStore, type Ticket } from "../core/tickets.js";
@@ -103,6 +103,17 @@ export async function accountUsage(repoDir: string, now = new Date()): Promise<U
 }
 
 /**
+ * Usage for the run you look at. Plan limits belong to the account, so they show as last reported by any run,
+ * and members on a plan who had no part in this run show too.
+ */
+async function runUsage(repoDir: string, state: RunState): Promise<UsageView[]> {
+  const team = await accountUsage(repoDir);
+  const limits = newestLimits(state.limits, await new UsageStore(join(repoDir, STATE_DIR)).load());
+  const inRun = usageForRun({ ...state, limits });
+  return [...inRun, ...team.filter((v) => v.billing === "plan" && !inRun.some((r) => r.agent === v.agent))];
+}
+
+/**
  * Answers the office's read-only API (api/runs, api/runs/<id>, api/usage and api/team) for one repo.
  * Shared by the standalone office and the desktop app. `shipsSoon`: whether work goes on after
  * which the tickets that wait for the checkout ship on their own. Only the app can tell.
@@ -147,7 +158,7 @@ export async function officeApi(store: RunStore, path: string, shipsSoon?: boole
     const state = app ? { ...loaded, reason: appWords(loaded.reason), baton: { ...loaded.baton, next: appWords(loaded.baton.next) } } : loaded;
     const events = await store.events(id);
     const ticket = await ticketFor(store.repoDir, id);
-    return { code: 200, body: { state, events: events.slice(-400), usage: usageForRun(state), waiting: ticket ? ticketWaiting(ticket, !!state.changes?.kept, shipsSoon) : await waitingOn(state, store.repoDir), ticket: ticket ? ticketView(ticket, shipsSoon) : null } };
+    return { code: 200, body: { state, events: events.slice(-400), usage: await runUsage(store.repoDir, state), waiting: ticket ? ticketWaiting(ticket, !!state.changes?.kept, shipsSoon) : await waitingOn(state, store.repoDir), ticket: ticket ? ticketView(ticket, shipsSoon) : null } };
   }
   return { code: 404, body: { error: "not found" } };
 }
