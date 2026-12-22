@@ -136,12 +136,15 @@ export type UsageSettings = z.infer<typeof UsageSettings>;
  * by job; no helpers or subagents; shorter memory, baton, skills and chat history; small tasks as quick asks.
  * runTokens stops a run before it would pass that many tokens, across both agents.
  * lightStart starts every Claude Code step with only its own tools and no MCP servers.
+ * oneSession has one Claude session do the whole team's part of a ticket, with only QA apart, and a chat's
+ * next question go on in the session that answered the last one.
  */
 export const SavingSettings = z
   .object({
     on: z.boolean().default(false),
     runTokens: z.number().int().positive().nullable().default(null),
     lightStart: z.boolean().default(false),
+    oneSession: z.boolean().default(false),
   })
   .strict();
 export type SavingSettings = z.infer<typeof SavingSettings>;

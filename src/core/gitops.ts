@@ -70,6 +70,12 @@ export function cleanCommitMessage(msg: CommitMessage, fallback: string): string
   return body ? `${first}\n\n${body}` : first;
 }
 
+/** The message without asking an AI: the task, and what the work's own report says it did. */
+export function commitFromReport(subject: string, history: ReadonlyArray<{ role: string; summary: string }>): string {
+  const last = history.filter((h) => h.role !== "review").at(-1);
+  return cleanCommitMessage({ subject, body: last?.summary ?? "" }, subject);
+}
+
 export function commitPrompt(info: {
   task: string;
   plan: string | null;

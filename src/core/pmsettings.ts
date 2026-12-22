@@ -48,6 +48,8 @@ export const PmSettings = z
      */
     pmModel: z.string().trim().min(1).default("sonnet"),
     workerModel: z.string().trim().min(1).default("sonnet"),
+    /** QA's own, for when it checks in a session apart. null uses the one above, as do checks of the topics in alwaysQa. */
+    qaModel: z.string().trim().min(1).nullable().default(null),
     /** Start each session with only the tools its job needs: no MCP servers, only the built-in tools listed for it. */
     lightStart: z.boolean().default(true),
     /** QA reads only the change (git diff), opening a file only when the diff isn't enough, and leaves the tests to the app, which runs them on the branch after the PM's session. */

@@ -178,7 +178,7 @@ describe("desktop app server", () => {
     expect((await call(`/api/projects/${id}/settings`, { method: "PUT", body: { recipe: s.recipe } })).status).toBe(200);
     const yaml = readFileSync(join(dir, "ai-connectors.yaml"), "utf8");
     expect(yaml).toContain("runTokens: 300000");
-    expect(json(await call(`/api/projects/${id}/settings`)).recipe.saving).toEqual({ on: true, runTokens: 300000, lightStart: false });
+    expect(json(await call(`/api/projects/${id}/settings`)).recipe.saving).toEqual({ on: true, runTokens: 300000, lightStart: false, oneSession: false });
   });
 
   it("keeps each project's office design with the app, not in the project folder", async () => {
