@@ -578,7 +578,7 @@ More agents use more tokens, but only the members that work on a step spend any.
 | Token limit, small ticket | 200k, by price | 500k, every token |
 | Token limit, normal ticket | 600k, by price | 4 million, every token |
 
-Pressing Pro also makes Claude the only AI, turns PM mode on, sets up the low-usage team if there's nobody yet, moves members on Opus or Fable to Sonnet, and drops the plan you approve before a small change in the chat (you still look over every change before it's kept). Max leaves those as they are. A model you set on the Team page afterwards wins, so Opus is one menu away.
+Pressing Pro also makes Claude the only AI, turns PM mode on, sets up the low-usage team if there's nobody yet, moves members on Opus or Fable to Sonnet and the ones who only check to Haiku, and drops the plan you approve before a small change in the chat (you still look over every change before it's kept). Max leaves those as they are. A model you set on the Team page afterwards wins, so Opus is one menu away.
 
 The same settings are under Advanced, one by one. Any other mix of them reads **My own**. A new project starts with Pro's settings in the table (`init --classic` keeps the older defaults), and a project from before keeps its own until you press a plan.
 

@@ -1,6 +1,7 @@
 // Pressing Pro or Max in Settings: the recipe it would save, and every change in plain words, to read before it saves.
 import { splitModel } from "./models.js";
 import { usePlan, type PlanName } from "./plans.js";
+import { pmProblems } from "./pm.js";
 import { presetFor, softwareTeamLean } from "./presets.js";
 import { agentSettings, type Recipe } from "./recipe.js";
 import { formatTokens } from "./saving.js";
@@ -40,6 +41,10 @@ export function pressPlan(before: Recipe, plan: PlanName, skills: ReadonlyArray<
       changes.push(`Adds the low-usage team: ${list(team.members.map((m) => m.name))}.`);
       r.team = team;
     }
+    // A check reads only the change, so a small model does.
+    const checks = r.team!.members.filter((m) => m.roles.every((x) => x === "review") && !/haiku/i.test(m.model ?? ""));
+    if (checks.length) changes.push(`${list(checks.map((m) => m.name))}, who only ${checks.length === 1 ? "checks, uses" : "check, use"} Haiku. In tickets, logins, payments and the like still get their check on Sonnet.`);
+    for (const m of checks) m.model = "haiku:medium";
     const dear = r.team!.members.filter((m) => cheaper(m.model) !== m.model);
     const had = before.team?.members.length ? dear : [];
     if (had.length) changes.push(`${list(had.map((m) => m.name))} ${had.length === 1 ? "goes" : "go"} from ${list([...new Set(had.map((m) => capital(splitModel(m.model).model!)))])} to Sonnet. Opus stays in the model menus.`);
@@ -55,7 +60,8 @@ export function pressPlan(before: Recipe, plan: PlanName, skills: ReadonlyArray<
   const { pm, saving } = r;
   if (plan === "pro") {
     pm.on = true;
-    if (!before.pm.on || !before.saving.oneSession) changes.push("Tickets run in PM mode, in one Claude session for the whole team.");
+    const problems = pmProblems(r);
+    if (!before.pm.on || !before.saving.oneSession) changes.push(...(problems.length ? problems : ["Tickets run in PM mode, in one Claude session for the whole team."]));
     if (was.qaModel !== pm.qaModel) changes.push(`QA is the only one who checks apart. It uses ${capital(pm.qaModel!)} when it has no model of its own.`);
     if (r.approvePlan !== false) changes.push("Small changes in the chat start without a plan to approve. You still look over every change before it's kept.");
     r.approvePlan = false;

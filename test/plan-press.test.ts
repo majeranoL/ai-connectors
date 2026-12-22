@@ -39,6 +39,19 @@ describe("pressing Pro", () => {
     expect(oneSessionFor(recipe)).toBe(true);
   });
 
+  it("puts members who only check on Haiku, and leaves the ones who build or plan on Sonnet", () => {
+    const team = { members: [...members.slice(0, 3), { ...members[3], model: "opus:high" }, { name: "Dee", title: "Designer", agent: "codex", model: "sol:high", roles: ["review"] }] };
+    const { recipe, changes } = pressPlan(Recipe.parse({ team }), "pro", []);
+    expect(changes).toContain("Quinn and Dee, who only check, use Haiku. In tickets, logins, payments and the like still get their check on Sonnet.");
+    expect(changes).toContain("Mia goes from Opus to Sonnet. Opus stays in the model menus.");
+    expect(recipe.team!.members.slice(3).map((m) => m.model)).toEqual(["haiku:medium", "haiku:medium"]);
+  });
+
+  it("says why tickets can't run in one session yet when the team doesn't fit", () => {
+    const { changes } = pressPlan(Recipe.parse({ team: { members: [members[2]] } }), "pro", []);
+    expect(changes.find((c) => /PM mode/.test(c))).toBe("PM mode can't run the tickets: PM mode needs a team with a planner, who acts as the PM. Until then the full team works them.");
+  });
+
   it("keeps what you set that has nothing to do with the plan", () => {
     const mine = Recipe.parse({ team: { members }, test: "npm test", saving: { runTokens: 9 }, pm: { alwaysQa: ["emails"], fixRounds: 3 } });
     const { recipe } = pressPlan(mine, "pro", []);
