@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { defaultRecipe } from "../src/core/recipe.js";
 import { PLANS } from "../src/core/plans.js";
+import { pressPlan } from "../src/core/planpress.js";
 import { initCommand } from "../src/cli/commands.js";
 import { AppEngine } from "../src/desktop/engine.js";
 import { appWindow } from "./app-window.js";
@@ -19,6 +20,7 @@ async function app(opts: { confirm?: (t: string) => boolean; projects?: string[]
     if (!id) return path.endsWith("/runs") ? [] : { tools: [], ok: true };
     if (rest === "settings" && method === "PUT") recipes[id] = body!.recipe;
     if (rest === "settings") return { recipe: recipes[id], plans: PLANS, keys: [], roles: [], skills: [], brain: { dir: "", vault: "" } };
+    if (rest === "plan") return pressPlan(recipes[id], body!.plan, []);
     if (rest!.startsWith("chat")) return method === "POST" ? { conversation: "c1" } : { conversations: [], current: null, pending: null, members: [] };
     if (rest === "tickets") return method === "POST" ? { id: "T-1", status: "new" } : { tickets: [], line: [], labels: {}, autoShip: false };
     return {};
@@ -84,9 +86,13 @@ describe("settings you haven't saved yet", () => {
     await w.go("settings");
     await w.edit("deploycmd", "npm run ship", "settings-advanced");
     await w.edit("pmsmall", "9m", "settings-advanced");
+    await w.edit("pmon", false, "settings-advanced");
     await w.press("planpick", { "data-plan": "pro" });
+    expect(w.$("pmsmall").value).toBe("9m");
+    await w.click("plansave");
+    expect(w.$("pmon").checked).toBe(true);
     expect(w.$("deploycmd").value).toBe("npm run ship");
-    expect(w.$("pmsmall").value).toBe("300k");
+    expect(w.$("pmsmall").value).toBe("200k");
     expect(w.recipes.shop.deploy.command).toBeNull();
     expect(w.$("setbar").classList.contains("on")).toBe(true);
   });

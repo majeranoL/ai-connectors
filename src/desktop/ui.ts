@@ -2337,7 +2337,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   var planFor = null;
   $("plansave").addEventListener("click", function () {
     var f = planFor; planFor = null; $("planbox").hidden = true;
-    if (f && f.project === current) save(f.recipe, "planmsg", function () { PLAN_BOXES.forEach(function (k) { delete unsaved[k]; }); });
+    if (f && f.project === current) save(f.recipe, "planmsg", function () { PLAN_BOXES.concat("pmon", "approvePlan").forEach(function (k) { delete unsaved[k]; }); });
   });
   $("plancancel").addEventListener("click", function () { planFor = null; $("planbox").hidden = true; });
   // Both, only Claude, only Codex, and only each provider the project's added agents run on.
