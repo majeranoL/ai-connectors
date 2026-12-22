@@ -922,6 +922,23 @@ describe("the plan choice in Settings", () => {
     expect(p.$("planbox").hidden).toBe(false);
   });
 
+  it("drops a plan's changes that arrive after you saved the settings", async () => {
+    const press = pressPlan(defaultRecipe(), "pro", []);
+    const saved = { recipe: defaultRecipe(), plans: PLANS, agentList: [], newAgents: [], skills: [], keys: [], providers: [], offices: [], roles: [], desks: [], teamNotes: [], pmProblems: [], presets: {}, models: { catalog: {}, efforts: {} } };
+    let arrive = () => undefined as void;
+    const late = new Promise<void>((r) => (arrive = r));
+    const p = await open(defaultRecipe(), async (path) => {
+      if (path.endsWith("/plan")) await late;
+      return { status: 200, body: structuredClone(path.endsWith("/plan") ? press : saved) };
+    });
+    await p.press("planpick", { "data-plan": "pro" });
+    p.$("savesettings").click();
+    await p.settle();
+    arrive();
+    await p.settle();
+    expect([p.sent.length, p.$("planbox").hidden]).toEqual([2, true]);
+  });
+
   it("turns to My own when one of its boxes changes, and My own itself changes nothing", async () => {
     for (const [box, value] of [["pmsmall", "350k"], ["pmnormal", "3m"], ["pmmodel", "opus"], ["pmworkermodel", "haiku"], ["savingOn", false], ["savingLight", false], ["savingOne", false], ["pmcount", "tokens"], ["pmqamodel", "sonnet"]] as const) {
       const p = await open(starterRecipe());

@@ -2250,9 +2250,10 @@ export const APP_PAGE = String.raw`<!doctype html>
     say("planmsg", ""); planFor = null; $("planbox").hidden = true;
     if (!p) { showPlan("own"); $("settings-advanced").open = true; return; }
     if (unsaved) return saveFirst();
-    var from = current, name = k === "pro" ? "Pro" : "Max";
+    var from = current, was = settings, name = k === "pro" ? "Pro" : "Max";
     api("POST", "/api/projects/" + from + "/plan", { plan: k }).then(function (res) {
-      if (current !== from) return;
+      // Settings saved in the meantime make this answer an old one.
+      if (current !== from || settings !== was) return;
       if (unsaved) return saveFirst();
       if (!res.changes.length) return say("planmsg", "This project is on " + name + " already.", true);
       planFor = { project: from, recipe: res.recipe };
