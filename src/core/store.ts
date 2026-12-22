@@ -7,6 +7,7 @@ import { renderBatonMarkdown } from "./baton.js";
 import { readShared, writeAtomic } from "./files.js";
 import type { Recipe } from "./recipe.js";
 import type { AgentName, Baton, Finding, Part, PerAgent, Role, WorkReport } from "./schemas.js";
+import type { TokenUse } from "./tokens.js";
 import type { LimitReading, UsageLevel } from "./usage.js";
 
 export interface JoinInfo {
@@ -16,6 +17,23 @@ export interface JoinInfo {
 }
 
 export type RunStatus = "running" | "done" | "stopped" | "paused" | "failed";
+
+/** One call to an agent, and what it used. */
+export interface StepUse {
+  at: string;
+  step: number;
+  name: string;
+  agent: AgentName;
+  /** What the call was for, like "plan author" or "build review". */
+  job: string;
+  model: string | null;
+  /** It went on with an earlier session. */
+  resumed: boolean;
+  use: TokenUse;
+  usd: number;
+  /** The plan's windows, in percent, before and after this call. Anything else on the same account counts in it too. */
+  limits: Record<string, { from: number; to: number }>;
+}
 
 export interface RunState {
   id: string;
@@ -41,6 +59,10 @@ export interface RunState {
   /** Set when the run paused because every agent hit a limit: the first time one of them resets, if their CLIs said. */
   resumeAt?: string | null;
   cost: PerAgent<{ usd: number; tokens: number; steps: number }>;
+  /** What each call used, in order: tokens by kind, turns, and the plan's share before and after. */
+  use?: StepUse[];
+  /** What each session had cost after its last call, since Claude Code reports a session's whole cost each time. */
+  sessionUsd?: Record<string, number>;
   /** Newest plan-limit reading per agent (from this run, or carried over from earlier runs). */
   limits?: Partial<Record<AgentName, LimitReading>>;
   /** Highest usage warning already shown per agent, so each shows once. */

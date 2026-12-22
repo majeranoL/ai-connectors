@@ -169,6 +169,12 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   .meter.warn .pct { color: var(--warn); } .meter.high .pct { color: var(--bad); }
   .meter .what, .meter .note { font-size: 12px; color: var(--muted); }
   .meter .pct.usd { color: var(--ink); }
+  .spent summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+  .spent ul { list-style: none; margin: 8px 0 0; padding: 0; }
+  .spent li { padding: 8px 0; border-top: 1px solid var(--line); font-size: 13px; }
+  .spent li b { font-weight: 500; }
+  .spent .n { float: right; font-variant-numeric: tabular-nums; }
+  .spent .what { font-size: 12px; color: var(--muted); }
   .basis { font-size: 11px; padding: 0 6px; border-radius: 5px; border: 1px solid var(--line); color: var(--muted); }
   code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
   /* A bigger office: the room takes the whole window. */
@@ -381,6 +387,7 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
       <div class="card">
         <h2>Usage</h2>
         <div id="usage"></div>
+        <details class="spent" id="spent-box" hidden><summary id="spent-sum"></summary><ul id="spent"></ul></details>
       </div>
       <div class="card">
         <h2>What happened</h2>
@@ -1364,6 +1371,7 @@ ${OFFICE_SCENE}
 
     renderStats(data.usage || [], true);
     renderUsage(data.usage || []);
+    renderSpent(s.use || []);
     $("feed").innerHTML = events.slice().reverse().map(feedItem).filter(Boolean).join("");
     syncCompact();
     view = { data: data, agents: agents, open: open, holder: holder };
@@ -1658,6 +1666,22 @@ ${OFFICE_SCENE}
         '<div class="what">' + esc(what) + "</div>" +
         (v.note ? '<div class="note">' + esc(v.note) + "</div>" : "") +
         "</div>";
+    }).join("");
+  }
+
+  function short(n) { return n >= 1000000 ? Math.round(n / 100000) / 10 + "m" : n >= 1000 ? Math.round(n / 1000) + "k" : String(Math.round(n)); }
+  // Each step's tokens in the order they ran. The big number counts them by price, which is closer to what a plan counts.
+  function renderSpent(uses) {
+    $("spent-box").hidden = !uses.length;
+    if (!uses.length) return;
+    var sum = uses.reduce(function (n, u) { return n + u.use.weighted; }, 0);
+    $("spent-sum").textContent = "What each step used: " + short(sum) + " by cost";
+    $("spent").innerHTML = uses.map(function (u) {
+      var k = u.use, five = u.limits && u.limits.five_hour;
+      var all = k.fresh + k.saved5m + k.saved1h + k.read + k.output;
+      var what = [u.job, u.model, k.turns ? k.turns + (k.turns === 1 ? " turn" : " turns") : "", k.start ? (u.resumed ? "went on from " : "started at ") + short(k.start) : "", short(all) + " tokens",
+        five ? "5-hour limit " + Math.round(five.from) + "% to " + Math.round(five.to) + "%" : ""].filter(Boolean).join(" · ");
+      return "<li><b>" + esc(u.name) + '</b><span class="n">' + esc(short(k.weighted)) + '</span><div class="what">' + esc(what) + "</div></li>";
     }).join("");
   }
 
