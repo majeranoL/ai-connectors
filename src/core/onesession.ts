@@ -115,6 +115,9 @@ export function onePrompt(o: {
 }
 
 /** Any later call: the session has the ticket and the rules already. */
-export function goOnPrompt(planOk: boolean, note: string | null): string {
-  return [`Go on with the ticket by the same rules.${planOk ? " The person approved your plan, so build it now." : ""}`, ...(note ? [`From the person: ${note}`] : [])].join("\n");
+export function goOnPrompt(o: { planOk: boolean; size: Size | null; note: string | null }): string {
+  return [
+    `Go on with the ticket by the same rules.${o.planOk ? " The person approved your plan, so build it now." : ""}${o.size ? ` The person set this ticket's size to ${o.size}: do what fits that, and say in your summary what you left out.` : ""}`,
+    ...(o.note ? [`From the person: ${o.note}`] : []),
+  ].join("\n");
 }

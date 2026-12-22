@@ -18,7 +18,7 @@ import {
   removePartWorktree,
 } from "./git.js";
 import { checkPage, detectTestCommand, formatMs, linkDependencies, qaFinding, runCommand, type QaResult } from "./qa.js";
-import { agentLabel, buildPrompt, type OtherWork, type Profile, type PromptContext } from "./prompts.js";
+import { agentLabel, buildPrompt, followUpPrompt, type OtherWork, type Profile, type PromptContext } from "./prompts.js";
 import { findOffice, needsGit, ownBranchOffice } from "./offices.js";
 import { findSkills, skillsForPrompt, type Skill } from "./skills.js";
 import { agentSettings, SavingSettings, type Phase, type Recipe, type TeamRole } from "./recipe.js";
@@ -612,6 +612,7 @@ export class Runner {
         agents: req.agents,
         tools: req.tools,
         light: settings.lightStart,
+        short: req.parts === true,
         onLine: (line) => watch.feed(line),
         signal: controller.signal,
       });
@@ -743,7 +744,7 @@ export class Runner {
     const stepNo = (state.step += 1);
     await this.emit(state, { type: "step.started", step: stepNo, phase: "build", role: "author", agent: boss.agent, round: 0, worker: boss.worker, name: boss.name, lead: true, ...this.pmModelOf(crew, settings) });
     const base = started
-      ? (pm.nextPrompt ?? goOnPrompt(pm.planOk, pm.note))
+      ? (pm.nextPrompt ?? goOnPrompt({ planOk: pm.planOk, size: pm.sizing ? pm.forced : null, note: pm.note }))
       : onePrompt({
           task: state.task, crew, settings, forced: pm.forced, limit: cap, testCommand: test, note: pm.note,
           about: (name) => state.recipe.team?.members.find((m) => m.name === name)?.about ?? null,
@@ -796,7 +797,8 @@ export class Runner {
       const touches = [...new Set([...(pm.sizing?.touches ?? []), ...r.touches, ...topicsInFiles(state.baton.filesChanged, settings.alwaysQa)])];
       const size: Size = r.outcome === "big" ? "big" : r.size;
       pm.sizing = { size, why: r.why, questions: r.outcome === "ask" ? r.questions : [], plan: r.plan, files: r.filesChanged, findings: [], estimateTokens: r.estimateTokens, touches, needs: [], summary: r.summary };
-      if (r.outcome === "stuck") {
+      // Big again after your go-ahead: asking the session once more would only go round.
+      if (r.outcome === "stuck" || (r.outcome === "big" && pm.planOk)) {
         await this.pmAsk(state, pm, "stuck", `${boss.name} is stuck: ${r.summary} Go ahead to try again, add a note, or close the ticket.`);
         return false;
       }
@@ -814,6 +816,8 @@ export class Runner {
       pm.planOk = true;
       pm.questionsDone = true;
       await this.pmDecide(state, pm, crew);
+      // It only learned the size on the way, so a fix round keeps the limit it worked with.
+      if (pm.tokens > (pm.limit ?? 0)) pm.limit = cap;
       pm.stage = "check";
       return true;
     }
@@ -1679,9 +1683,9 @@ export class Runner {
       // A step that may change files hears what the other offices are changing right now.
       const others = this.opts.others && !isReview && phase.kind !== "answer" ? await this.opts.others(state.id).catch(() => [] as OtherWork[]) : [];
       const resumes = lead ? state.sessions[key] : undefined;
-      const prompt = buildPrompt({
+      const prompt = resumes && state.routed && phase.kind === "answer" ? followUpPrompt(state.task, schemaError) : buildPrompt({
         task: state.task,
-        conversation: resumes && phase.kind === "answer" ? "(you have it already: this goes on from your last answer)" : (state.conversation ?? null),
+        conversation: state.conversation ?? null,
         phase,
         role,
         round,
@@ -1716,6 +1720,7 @@ export class Runner {
         allowedCommands: testCmd && can.runCommands ? [testCmd] : [],
         model,
         light: state.recipe.saving?.lightStart === true,
+        short: state.recipe.saving?.oneSession === true && phase.kind !== "answer",
         ...(this.opts.signal ? { signal: this.opts.signal } : {}),
       });
       if (lead && outcome.sessionId) state.sessions[key] = outcome.sessionId;
