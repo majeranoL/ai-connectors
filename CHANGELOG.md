@@ -26,6 +26,7 @@ The whole office from the app, on any AI you bring.
 - A PM-mode ticket shows its own steps in the office (size, build, tests, QA, with who did each), and members it didn't call read "Not needed for this ticket" instead of Done.
 - + Office opens its form in a box of its own over the office, instead of halfway down the design panel, and the design panel no longer scrolls sideways.
 - Add this folder takes a path pasted in the folder box, without pressing Enter first.
+- Each name tag in the office sits by its own worker, also in the small office beside the chat, with a thin line to the worker when the tag had to move. The brain's sign sits below the brain, the break room's sign says its name once, the run list is hidden until there is a run, and the "Your team is ready" line goes away when the team changes.
 
 ### PM mode
 - Tickets can run in PM mode: one PM sizes each ticket (small, normal or big) and calls the devs, QA, designer and DevOps as Claude Code subagents only when it needs them, each with its own model and only its job's tools. The app counts the ticket's tokens live and holds the rules: token limits per size, QA on normal and big tickets (and on logins, payments, deleting data and database changes), at most two devs at once, one more try after a failure, and a go-ahead from you on big tickets. Every rule is a setting.

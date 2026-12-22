@@ -2198,6 +2198,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (!settings) return;
     // Every saved change to the team ends up here, so the office seats it right away.
     if (!fresh) { try { $("office").contentWindow.postMessage({ type: "ai-connectors:team" }, location.origin); } catch (e) {} }
+    if (!fresh) teamChanged();
     var t = fresh || settings.recipe.team;
     draft = t ? clone(t) : { members: [], leadPlanner: null, mergePlans: "auto", maxAtOnce: 4, backups: {} };
     if (!fresh || fresh !== presetShown) { $("presetinfo").hidden = true; presetShown = null; }
@@ -2333,10 +2334,18 @@ export const APP_PAGE = String.raw`<!doctype html>
         skills: (r.skills || []).filter(function (k) { return k.ticked; }).map(function (k) { return k.name; }), about: r.about, git: !!r.git };
     }).filter(Boolean);
   }
+  var readyFor = null;
   function teamReady(text) {
     say("chatmsg", text + " Say what to build in the chat, like: Add a contact page.", true);
+    readyFor = { line: $("chatmsg").textContent, team: JSON.stringify(settings.recipe.team) };
     firstTask = current; $("message").placeholder = "Try: Add a contact page";
     show("office"); try { $("message").focus(); } catch (err) {}
+  }
+  // The line names the team it was for, so it goes when the team changes.
+  function teamChanged() {
+    if (!readyFor || readyFor.team === JSON.stringify(settings.recipe.team)) return;
+    if ($("chatmsg").textContent === readyFor.line) say("chatmsg", "");
+    readyFor = null;
   }
   $("gTeam").addEventListener("click", function () {
     if (!settings || !guide.ai) return;

@@ -1643,7 +1643,7 @@ ${OFFICE_SCENE}
   function refreshList() {
     return fetch("api/runs").then(function (r) { return r.json(); }).then(function (runs) {
       runsList = runs;
-      var sel = $("runs");
+      var sel = $("runs"); sel.hidden = !runs.length;
       var current = selected || (runs[0] && runs[0].id);
       sel.innerHTML = runs.map(function (r) {
         return '<option value="' + esc(r.id) + '"' + (r.id === current ? " selected" : "") + ">" + esc(String(r.task).split("\n")[0]) + " (" + esc(r.status) + ")</option>";
