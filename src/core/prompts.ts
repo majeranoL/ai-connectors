@@ -17,6 +17,8 @@ export interface PromptContext {
   batonPath: string;
   memory: string;
   testCommand: string | null;
+  /** The app runs that command on the finished change itself, so the agent needn't run it whole. */
+  appRunsTests?: boolean;
   /** What QA's own test run on this branch found, if it ran. */
   checked?: { command: string; passed: boolean } | null;
   /** Commit to diff against when reviewing a build. */
@@ -346,7 +348,9 @@ export function buildPrompt(ctx: PromptContext): string {
   } else if (phase.kind === "build" && role === "author" && !ctx.baton.plan) {
     parts.push(
       `Your job (${phase.name}): do the task directly. There's no separate plan step, so keep the change small and focused on what was asked. You may edit files in this working directory.`,
-      ctx.testCommand ? `Run the tests with \`${ctx.testCommand}\` before you finish and report the result.` : "Run the project's tests if it has any and report the result.",
+      ctx.testCommand && ctx.appRunsTests
+        ? `The app runs \`${ctx.testCommand}\` when you finish, at no token cost. Run only the tests for what you changed, if any.`
+        : ctx.testCommand ? `Run the tests with \`${ctx.testCommand}\` before you finish and report the result.` : "Run the project's tests if it has any and report the result.",
       WORK_FORMAT + " Leave plan and parts as null.",
     );
   } else if (phase.kind === "build" && role === "author") {

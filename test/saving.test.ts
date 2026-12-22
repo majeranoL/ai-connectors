@@ -64,7 +64,7 @@ describe("token saving settings", () => {
     expect(recipeToYaml(defaultRecipe())).not.toContain("saving");
     const r = defaultRecipe();
     r.saving.runTokens = 300000;
-    expect(parseRecipe(recipeToYaml(r)).saving).toEqual({ on: false, runTokens: 300000, lightStart: false });
+    expect(parseRecipe(recipeToYaml(r)).saving).toEqual({ on: false, runTokens: 300000, lightStart: false, oneSession: false });
   });
 
   it("read token counts the way people write them", () => {
@@ -282,7 +282,7 @@ describe("the saving command", () => {
     await savingCommand(repoDir, "on", [], print);
     await savingCommand(repoDir, "budget", ["300k"], print);
     const saved = parseRecipe(readFileSync(join(repoDir, "ai-connectors.yaml"), "utf8"));
-    expect(saved.saving).toEqual({ on: true, runTokens: 300000, lightStart: false });
+    expect(saved.saving).toEqual({ on: true, runTokens: 300000, lightStart: false, oneSession: false });
     expect(lines.join("\n")).toContain("Token saving: on. Budget per run: 300k tokens.");
     expect(lines.join("\n")).toContain("A quick ask:");
     await expect(savingCommand(repoDir, "budget", ["lots"], print)).rejects.toThrow("300k");

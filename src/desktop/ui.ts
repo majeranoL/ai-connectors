@@ -652,6 +652,7 @@ export const APP_PAGE = String.raw`<!doctype html>
         <label for="pmdiff">QA reads only the change, and the app runs the tests</label><input id="pmdiff" type="checkbox">
         <label for="pmmodel">PM's model, when the Team page sets none</label><input id="pmmodel" placeholder="sonnet">
         <label for="pmworkermodel">Everyone else's model</label><input id="pmworkermodel" placeholder="sonnet">
+        <label for="pmqamodel">QA's model, when it checks in a session apart</label><input id="pmqamodel" placeholder="everyone else's">
         <label for="pmlight">Light start: only the tools each job needs</label><input id="pmlight" type="checkbox">
       </div>
     </div>
@@ -661,6 +662,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       <div class="grid">
         <label for="savingOn">Save tokens</label><input id="savingOn" type="checkbox">
         <label for="savingLight">Light start: no MCP servers, only the tools each step needs</label><input id="savingLight" type="checkbox">
+        <label for="savingOne">One session for the whole team, with only QA apart<span class="q" tabindex="0" role="img" aria-label="Help: One Claude session does every member's part of a ticket in PM mode, and the office shows whose part it's on. Only QA checks apart, from the change. A chat's next question goes on in the session that answered the last one, and commit messages come from the work's own report." data-tip="One Claude session does every member's part of a ticket in PM mode, and the office shows whose part it's on. Only QA checks apart, from the change. A chat's next question goes on in the session that answered the last one, and commit messages come from the work's own report.">?</span></label><input id="savingOne" type="checkbox">
         <label for="runTokens">Token budget per run</label><input id="runTokens" placeholder="none, or like 300k">
       </div>
     </div>
@@ -2352,9 +2354,9 @@ export const APP_PAGE = String.raw`<!doctype html>
     $("pmon").checked = !!pm.on; $("pmsmall").value = tokWord(pm.limits.small); $("pmnormal").value = tokWord(pm.limits.normal); $("pmcount").value = pm.countBy || "tokens";
     $("pmalways").value = (pm.alwaysQa || []).join(", "); $("pmdevs").value = pm.maxDevs; $("pmbuilds").checked = pm.pmBuildsNormal !== false; $("pmextras").checked = pm.extrasWhenNeeded !== false;
     $("pmchat").checked = pm.chatAlone !== false; $("pmretries").value = pm.retries; $("pmfixes").value = pm.fixRounds;
-    $("pmmodel").value = pm.pmModel || ""; $("pmworkermodel").value = pm.workerModel || ""; $("pmlight").checked = pm.lightStart !== false; $("pmdiff").checked = pm.qaDiffOnly !== false;
+    $("pmmodel").value = pm.pmModel || ""; $("pmworkermodel").value = pm.workerModel || ""; $("pmqamodel").value = pm.qaModel || ""; $("pmlight").checked = pm.lightStart !== false; $("pmdiff").checked = pm.qaDiffOnly !== false;
     var sv = r.saving || { on: false, runTokens: null };
-    $("savingOn").checked = !!sv.on; $("savingLight").checked = !!sv.lightStart; $("runTokens").value = sv.runTokens ? String(sv.runTokens) : "";
+    $("savingOn").checked = !!sv.on; $("savingLight").checked = !!sv.lightStart; $("savingOne").checked = !!sv.oneSession; $("runTokens").value = sv.runTokens ? String(sv.runTokens) : "";
     $("vault").value = r.brain.vault || ""; $("folder").value = r.brain.folder; $("budget").value = r.brain.memoryBudget; $("agentFiles").checked = r.brain.agentFiles;
     putUnsavedBack(); showUnsaved();
     showPmNote();
@@ -2442,7 +2444,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     r.approvePlan = $("approvePlan").checked;
     var budget = readTokens($("runTokens").value);
     if (budget === undefined) return $("settings-advanced").open = true, say("settingsmsg","Give the token budget as a number, like 300000 or 300k, or leave it empty.");
-    r.saving = { on: $("savingOn").checked, runTokens: budget, lightStart: $("savingLight").checked };
+    r.saving = { on: $("savingOn").checked, runTokens: budget, lightStart: $("savingLight").checked, oneSession: $("savingOne").checked };
     var pmSmall = readTokens($("pmsmall").value), pmNormal = readTokens($("pmnormal").value);
     if (!pmSmall || !pmNormal) return $("settings-advanced").open = true, say("settingsmsg", "Give PM mode's token limits as numbers, like 500k or 4m.");
     r.pm = {
@@ -2450,7 +2452,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       alwaysQa: $("pmalways").value.split(",").map(function (x) { return x.trim(); }).filter(Boolean),
       maxDevs: Number($("pmdevs").value) || 2, pmBuildsNormal: $("pmbuilds").checked, extrasWhenNeeded: $("pmextras").checked, chatAlone: $("pmchat").checked,
       retries: Number($("pmretries").value) || 0, fixRounds: Number($("pmfixes").value) || 0,
-      pmModel: $("pmmodel").value.trim() || "sonnet", workerModel: $("pmworkermodel").value.trim() || "sonnet", lightStart: $("pmlight").checked, qaDiffOnly: $("pmdiff").checked
+      pmModel: $("pmmodel").value.trim() || "sonnet", workerModel: $("pmworkermodel").value.trim() || "sonnet", qaModel: blank($("pmqamodel").value), lightStart: $("pmlight").checked, qaDiffOnly: $("pmdiff").checked
     };
     save(r, "settingsmsg", forgetSettings);
   });

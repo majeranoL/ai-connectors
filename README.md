@@ -555,6 +555,7 @@ pm:
   fixRounds: 1            # rounds of fixes after QA finds a problem, then asks you
   pmModel: sonnet         # for members with no model on the Team page; opus for a stronger PM
   workerModel: sonnet
+  qaModel: null           # QA's own when it checks in a session apart, like haiku; null uses workerModel
   lightStart: true        # no MCP servers, only each job's own tools
   qaDiffOnly: true        # QA reads the git diff, not whole files, and the app runs the tests after
 ```
@@ -584,6 +585,8 @@ With token saving on, every run:
 - **Runs small tasks as quick asks**: one member does it and one checks it, with no plan step. Big tasks still get a plan. `run --full` runs the whole plan anyway.
 
 **A light start.** `saving.lightStart: true` (or **Light start** under Token saving) starts every Claude Code step with only the built-in tools it needs and no MCP servers. Their descriptions are otherwise in the first tokens of every session. Leave it off if your agents work with an MCP server.
+
+**One session for the whole team.** `saving.oneSession: true` (or the box under Token saving) has one Claude session do every member's part of a PM-mode ticket. Starting a session and reading the code are most of what a ticket costs, so five members in one session cost about what one does. The session sizes the ticket, asks you when something is missing or the ticket is big, builds it, and fixes what the app's tests and QA find, all in the same conversation. The office shows whose part it's on by the files it changes. QA is the one check that stays apart, with fresh eyes, from the change alone: on every normal and big ticket, and on small ones that touch `pm.alwaysQa`. `pm.qaModel: haiku` makes that check cheap; the topics in `alwaysQa` still get `pm.workerModel`. It needs everyone who builds to be on the PM's Claude Code account; other teams work as before.
 
 **A budget per run.** `ai-connectors saving budget 300k` (or `--budget 300k` on one run) shows what the run will likely use when it starts, from your own earlier runs' average step, and pauses it before a step that would likely pass the budget. Picking it up in the app gives it the same budget again; `resume <run> --budget 600k` sets a new one. Token counts are what the CLIs report, cache reads included, so check one real run before you pick a number.
 

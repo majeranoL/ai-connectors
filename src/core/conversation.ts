@@ -28,6 +28,8 @@ export interface Turn {
   status?: string;
   /** The reply is a plan that waits for your yes. */
   waits?: "plan";
+  /** The CLI session that wrote it and what it had cost, so the next question can go on in it. */
+  session?: { ids: Partial<Record<string, string>>; usd?: Record<string, number> };
 }
 
 export interface Conversation {
