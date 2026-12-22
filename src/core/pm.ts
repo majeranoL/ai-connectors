@@ -9,7 +9,7 @@ import type { Recipe } from "./recipe.js";
 import { PmSettings } from "./pmsettings.js";
 import { jsonSchemaFor, type AgentName } from "./schemas.js";
 import { formatTokens } from "./saving.js";
-import { countOf, TokenCounter, type ApiUsage, type TokenUse } from "./tokens.js";
+import { countOf, TokenCounter, totalOf, type ApiUsage, type TokenUse } from "./tokens.js";
 import { membersFor, teamDesks, type TeamDesk } from "./team.js";
 import { listOffices, recipeForOffice } from "./offices.js";
 
@@ -494,7 +494,7 @@ export function qaMissingPrompt(qa: string): string {
 export type WatchEvent =
   | { kind: "tokens"; total: number }
   | { kind: "assigned"; callId: string; subagent: string; job: string }
-  | { kind: "reported"; callId: string; subagent: string; ok: boolean; text: string; tokens: number }
+  | { kind: "reported"; callId: string; subagent: string; ok: boolean; text: string; tokens: number; raw: number }
   /** The PM changed files itself. */
   | { kind: "edited"; files: string[] };
 
@@ -523,7 +523,7 @@ const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
  */
 export class SessionWatch {
   private readonly counter = new TokenCounter();
-  private open = new Map<string, { subagent: string; tokens: number }>();
+  private open = new Map<string, { subagent: string; tokens: number; raw: number }>();
   /** Every subagent call so far, in order. */
   readonly calls: Array<{ callId: string; subagent: string; ok: boolean | null }> = [];
 
@@ -540,6 +540,11 @@ export class SessionWatch {
 
   get total(): number {
     return countOf(this.use(), this.by);
+  }
+
+  /** The same, with every token counted as one. */
+  get raw(): number {
+    return totalOf(this.use());
   }
 
   /** Subagents running right now, by name. */
@@ -561,7 +566,10 @@ export class SessionWatch {
       const n = added ? countOf(added, this.by) : 0;
       if (n) {
         const parent = m.parent_tool_use_id ? this.open.get(m.parent_tool_use_id) : undefined;
-        if (parent) parent.tokens += n;
+        if (parent) {
+          parent.tokens += n;
+          parent.raw += totalOf(added!);
+        }
         this.onEvent({ kind: "tokens", total: this.total });
       }
       // A call the PM itself makes: subagents can't call others.
@@ -572,7 +580,7 @@ export class SessionWatch {
           if (c?.type !== "tool_use" || (c.name !== "Agent" && c.name !== "Task") || !c.id) continue;
           const subagent = String(c.input?.subagent_type ?? "general-purpose");
           const job = oneLine(String(c.input?.description ?? c.input?.prompt ?? ""), 80);
-          this.open.set(c.id, { subagent, tokens: 0 });
+          this.open.set(c.id, { subagent, tokens: 0, raw: 0 });
           this.calls.push({ callId: c.id, subagent, ok: null });
           this.onEvent({ kind: "assigned", callId: c.id, subagent, job });
         }
@@ -588,7 +596,7 @@ export class SessionWatch {
         const ok = !c.is_error;
         const call = this.calls.find((x) => x.callId === c.tool_use_id);
         if (call) call.ok = ok;
-        this.onEvent({ kind: "reported", callId: c.tool_use_id, subagent: open.subagent, ok, text: oneLine(text, 300), tokens: open.tokens });
+        this.onEvent({ kind: "reported", callId: c.tool_use_id, subagent: open.subagent, ok, text: oneLine(text, 300), tokens: open.tokens, raw: open.raw });
       }
     }
   }

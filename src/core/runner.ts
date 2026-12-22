@@ -469,6 +469,8 @@ export class Runner {
     };
     let shown = base;
     let subTokens = 0;
+    // The limit may count tokens by price; what each member used is always in tokens.
+    let subRaw = 0;
     const steps = new Map<string, number>();
     const fails = new Map<string, number>();
     const stopFor = (why: "limit" | "devs" | "fails") => {
@@ -477,17 +479,18 @@ export class Runner {
       controller.abort();
     };
     // One session doing the whole team's work: whose part it's on, going by the files it changes.
-    let part: { desk: TeamDesk; step: number; files: string[]; from: number } | null = null;
-    const endPart = (at: number) => {
+    let part: { desk: TeamDesk; step: number; files: string[]; from: number; rawFrom: number } | null = null;
+    const endPart = (at: number, rawAt: number) => {
       if (!part) return;
-      const { desk, step, files, from } = part;
+      const { desk, step, files, from, rawFrom } = part;
       part = null;
       const tokens = at - from;
       subTokens += tokens;
+      subRaw += rawAt - rawFrom;
       pm.workers[desk.name] = (pm.workers[desk.name] ?? 0) + tokens;
       const bucket = this.workerBucket(state, desk.agent, desk.worker);
       bucket.steps += 1;
-      bucket.tokens += tokens;
+      bucket.tokens += rawAt - rawFrom;
       const call = [...pm.calls].reverse().find((c) => c.name === desk.name && c.ok === null);
       if (call) Object.assign(call, { ok: true, tokens });
       later(() => this.emit(state, { type: "step.finished", step, phase: "build", role: "author", agent: desk.agent, round: 0, summary: `Changed ${listed(files)}.`, files, worker: desk.worker, name: desk.name, lead: true }));
@@ -500,16 +503,20 @@ export class Runner {
         return;
       }
       // The message that opens a part counts for it; one that opens two counts for the first.
-      const from = part && part.from >= lastTotal ? watch.total : lastTotal;
-      endPart(from);
+      const opened = part && part.from >= lastTotal;
+      const from = opened ? watch.total : lastTotal;
+      const rawFrom = opened ? watch.raw : lastRaw;
+      endPart(from, rawFrom);
       const step = (state.step += 1);
-      part = { desk, step, files: [file], from };
+      part = { desk, step, files: [file], from, rawFrom };
       const name = file.split("/").pop()!;
       pm.calls.push({ name: desk.name, job: "dev", task: `changes ${name}`, ok: null, tokens: 0 });
       later(() => this.emit(state, { type: "step.started", step, phase: "build", role: "author", agent: desk.agent, round: 0, worker: desk.worker, name: desk.name, lead: true, part: name }));
     };
     // The total before the message at hand.
     let lastTotal = 0;
+    let lastRaw = 0;
+    let newRaw = 0;
     let newTotal = 0;
     const watch: SessionWatch = new SessionWatch((e) => {
       if (e.kind === "edited" && req.parts) {
@@ -524,6 +531,8 @@ export class Runner {
       }
       if (e.kind === "tokens") {
         lastTotal = newTotal;
+        lastRaw = newRaw;
+        newRaw = watch.raw;
         newTotal = e.total;
         pm.tokens = base + e.total;
         if (req.cap !== null && pm.tokens > req.cap) stopFor("limit");
@@ -564,6 +573,7 @@ export class Runner {
         call.tokens = e.tokens;
       }
       subTokens += e.tokens;
+      subRaw += e.raw;
       if (m) pm.workers[m.desk.name] = (pm.workers[m.desk.name] ?? 0) + e.tokens;
       if (!e.ok) {
         const n = (fails.get(e.subagent) ?? 0) + 1;
@@ -574,7 +584,7 @@ export class Runner {
       if (!m || step === undefined) return;
       for (const bucket of [this.workerBucket(state, m.desk.agent, m.desk.worker)]) {
         bucket.steps += 1;
-        bucket.tokens += e.tokens;
+        bucket.tokens += e.raw;
       }
       later(() =>
         this.emit(state, {
@@ -614,7 +624,7 @@ export class Runner {
     } finally {
       this.opts.signal?.removeEventListener("abort", onStop);
     }
-    endPart(watch.total);
+    endPart(watch.total, watch.raw);
     await chain;
     if (outcome.sessionId) state.sessions[key] = outcome.sessionId;
     // The result has the real count of what the session wrote; a session that was stopped has only what was watched.
@@ -633,7 +643,7 @@ export class Runner {
     cost.usd += usd;
     const own = this.workerBucket(state, agent, crew.pm.worker);
     own.steps += 1;
-    own.tokens += mine;
+    own.tokens += Math.max(0, (use ? totalOf(use) : said) - subRaw);
     pm.workers[crew.pm.name] = (pm.workers[crew.pm.name] ?? 0) + mine;
     this.recordUse(state, { name: crew.pm.name, agent, job: req.parts ? "the whole ticket" : pm.stage === "size" ? "sizing" : "build", model: pmModel(crew, settings) ?? null, resumed: !!resumes, use, usd, limits: outcome.limits });
     await this.recordLimits(state, agent, outcome.limits);

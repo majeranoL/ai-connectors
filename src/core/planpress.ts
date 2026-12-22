@@ -51,8 +51,9 @@ export function pressPlan(before: Recipe, plan: PlanName, skills: ReadonlyArray<
     r.team!.members = r.team!.members.map((m) => ({ ...m, model: cheaper(m.model) }));
     const claude = agentSettings(r, "claude");
     if (!claude.model || cheaper(claude.model) !== claude.model) {
+      const had = splitModel(claude.model).model;
       claude.model = claude.model ? cheaper(claude.model) : "sonnet";
-      changes.push("Claude's own model, for anyone with none set, becomes Sonnet.");
+      changes.push(`Claude's own model, for anyone with none set, ${had ? `goes from ${capital(had)} to` : "becomes"} Sonnet.`);
     }
   }
   const was = before.pm;
