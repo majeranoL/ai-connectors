@@ -2,9 +2,10 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse, stringify } from "yaml";
+import type { StepRequest } from "../src/adapters/types.js";
 import { emptyBaton } from "../src/core/baton.js";
 import { Brain } from "../src/core/brain.js";
-import { SOFTWARE_TEAM_LEAN, softwareTeamLean } from "../src/core/presets.js";
+import { presetFor, SOFTWARE_TEAM_LEAN, softwareTeamLean } from "../src/core/presets.js";
 import { buildPrompt, LEAN_NOTE } from "../src/core/prompts.js";
 import { defaultRecipe, parseRecipe, Recipe, recipeToYaml } from "../src/core/recipe.js";
 import { Runner } from "../src/core/runner.js";
@@ -20,6 +21,7 @@ import {
   tokensPerStep,
 } from "../src/core/saving.js";
 import { membersFor } from "../src/core/team.js";
+import { setOnly } from "../src/core/useonly.js";
 import type { RunEvent, RunState } from "../src/core/store.js";
 import { runCommand, savingCommand } from "../src/cli/commands.js";
 import { FakeAgent, ok, review, tempDir, tempGitRepo, work } from "./helpers.js";
@@ -92,6 +94,28 @@ describe("one member per step", () => {
     expect(quickByDefault("fix the typo on the login page", on)).toBe(true);
     expect(quickByDefault("build a new feature: a dashboard with charts and an api", on)).toBe(false);
     expect(quickByDefault("fix the typo on the login page", defaultRecipe())).toBe(false);
+  });
+});
+
+describe("a run with token saving and a Claude-only team", () => {
+  it("runs each step on its own member's model, and QA checks in its own session", async () => {
+    const repoDir = tempGitRepo();
+    const only = presetFor(softwareTeamLean([]), "claude").team;
+    const claude = new FakeAgent("claude");
+    let sessions = 0;
+    const answer = (output: unknown) => (req: StepRequest) => ok(output, { sessionId: req.sessionId ?? `s${++sessions}` });
+    claude.then(answer(work({ plan: "Do it" })), answer(review()), answer(work({ filesChanged: ["a.txt"] })), answer(review()));
+    const recipe = setOnly(withTeam(only, { on: true }), "claude").recipe;
+    const state = await new Runner({ repoDir, adapters: { claude, codex: new FakeAgent("codex") } }).start("add a test for the empty field in the settings form", recipe);
+    expect(state.status).toBe("done");
+    expect(claude.calls.map((c) => [/You are ([^,]+),/.exec(c.prompt)![1], c.model])).toEqual([
+      ["PM", "opus:medium"],
+      ["QA", "haiku:low"],
+      ["Frontend", "sonnet:medium"],
+      ["QA", "haiku:low"],
+    ]);
+    // The builder starts fresh, and QA goes on in the session it reviewed the plan in, not in the builder's.
+    expect(claude.calls.map((c) => c.sessionId)).toEqual([undefined, undefined, undefined, "s2"]);
   });
 });
 
