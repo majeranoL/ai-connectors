@@ -18,7 +18,7 @@ import {
   removePartWorktree,
 } from "./git.js";
 import { checkPage, detectTestCommand, formatMs, linkDependencies, qaFinding, runCommand, type QaResult } from "./qa.js";
-import { agentLabel, buildPrompt, type OtherWork, type Profile, type PromptContext } from "./prompts.js";
+import { agentLabel, buildPrompt, followUpPrompt, type OtherWork, type Profile, type PromptContext } from "./prompts.js";
 import { findOffice, needsGit, ownBranchOffice } from "./offices.js";
 import { findSkills, skillsForPrompt, type Skill } from "./skills.js";
 import { agentSettings, SavingSettings, type Phase, type Recipe, type TeamRole } from "./recipe.js";
@@ -1674,9 +1674,9 @@ export class Runner {
       // A step that may change files hears what the other offices are changing right now.
       const others = this.opts.others && !isReview && phase.kind !== "answer" ? await this.opts.others(state.id).catch(() => [] as OtherWork[]) : [];
       const resumes = lead ? state.sessions[key] : undefined;
-      const prompt = buildPrompt({
+      const prompt = resumes && state.routed && phase.kind === "answer" ? followUpPrompt(state.task, schemaError) : buildPrompt({
         task: state.task,
-        conversation: resumes && phase.kind === "answer" ? "(you have it already: this goes on from your last answer)" : (state.conversation ?? null),
+        conversation: state.conversation ?? null,
         phase,
         role,
         round,

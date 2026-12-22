@@ -172,6 +172,9 @@ describe("the chat with one session", () => {
     expect(claude.calls.map((c) => c.sessionId)).toEqual([undefined, "s1", undefined]);
     // The session has the conversation already; a new one gets it as text.
     expect(claude.calls.map((c) => c.prompt.includes("How does login work?"))).toEqual([true, false, true]);
+    // And the rules, the memory and the format, so it only hears the new question.
+    expect(claude.calls[1]!.prompt).toContain("And where is it tested?");
+    expect(claude.calls[1]!.prompt.length).toBeLessThan(400);
   });
 
   it("has whoever the message went to do it, also when another member's job fits its words better", async () => {
