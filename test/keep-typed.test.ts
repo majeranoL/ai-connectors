@@ -81,20 +81,21 @@ describe("settings you haven't saved yet", () => {
     expect(w.$("setbar").classList.contains("on")).toBe(false);
   });
 
-  it("stay when a plan press saves something else, but the plan's own boxes follow the press", async () => {
+  it("wait to be saved or undone before a plan is picked, on the Team page too", async () => {
     const w = await app();
+    await w.go("team");
+    await w.edit("mergeplans", "pick", "view-team");
     await w.go("settings");
-    await w.edit("deploycmd", "npm run ship", "settings-advanced");
-    await w.edit("pmsmall", "9m", "settings-advanced");
-    await w.edit("pmon", false, "settings-advanced");
     await w.press("planpick", { "data-plan": "pro" });
-    expect(w.$("pmsmall").value).toBe("9m");
-    await w.click("plansave");
-    expect(w.$("pmon").checked).toBe(true);
+    expect(w.$("planmsg").textContent).toContain("Team page");
+    expect(w.$("planbox").hidden).toBe(true);
+    await w.click("teamundo");
+    await w.press("planpick", { "data-plan": "pro" });
+    expect(w.$("planbox").hidden).toBe(false);
+    await w.edit("deploycmd", "npm run ship", "settings-advanced");
+    expect(w.$("planbox").hidden).toBe(true);
     expect(w.$("deploycmd").value).toBe("npm run ship");
-    expect(w.$("pmsmall").value).toBe("200k");
-    expect(w.recipes.shop.deploy.command).toBeNull();
-    expect(w.$("setbar").classList.contains("on")).toBe(true);
+    expect(w.calls.some((c) => c.method === "PUT")).toBe(false);
   });
 
   it("go back to what's saved with Undo my changes", async () => {

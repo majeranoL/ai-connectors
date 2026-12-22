@@ -81,6 +81,21 @@ describe("one session for the whole team", () => {
     expect(events.filter((e) => e.type === "pm.sized")).toHaveLength(1);
   });
 
+  it("adds up each member's tokens as tokens, also when the ticket's limit counts them by price", async () => {
+    const cached = (id: string, file: string) =>
+      JSON.stringify({ type: "assistant", parent_tool_use_id: null, message: { id, usage: { input_tokens: 100, cache_read_input_tokens: 10_000, output_tokens: 0 }, content: [{ type: "tool_use", id: `t${id}`, name: "Edit", input: { file_path: file } }] } });
+    const claude = new FakeAgent("claude").then((req) => {
+      req.onLine?.(cached("a", join(req.cwd, "src/components/Nav.tsx")));
+      req.onLine?.(cached("b", join(req.cwd, "server/api/nav.ts")));
+      return ok(answer({ size: "small", filesChanged: [] }), { sessionId: "one" });
+    });
+    const byPrice = recipe({ pm: { on: true, countBy: "cost" } });
+    const state = await run(claude).runner.start("T-1 · Nav", byPrice, { pm: { size: null } });
+    expect(state.pm!.workers).toMatchObject({ Fay: 600, Ben: 600 });
+    expect([2, 3].map((w) => state.workerCost?.[`claude#${w}`]?.tokens)).toEqual([10_100, 10_100]);
+    expect(state.workerCost?.["claude#1"]?.tokens).toBe(0);
+  });
+
   it("shows the ticket as being built while the session works, not as being sized", async () => {
     const repo = tempGitRepo();
     let stage = "";
