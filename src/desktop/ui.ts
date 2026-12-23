@@ -311,6 +311,10 @@ export const APP_PAGE = String.raw`<!doctype html>
   .tool .cmd { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
   .tool .cmd code { flex: 1; padding: 7px 9px; overflow-x: auto; white-space: nowrap; }
   .tool a { color: var(--codex); }
+  .ais { margin-top: 8px; } .ais .tool { padding: 8px 12px; margin: 8px 0 0; } .ais .tool .head { align-items: center; }
+  .tool .cmd code { overflow-wrap: anywhere; } .ais .tool .cmd code, #tools .tool .cmd code { white-space: pre-wrap; }
+  .tool .head .state { flex: 1; } .tool .row { margin-top: 8px; } .tool .head .row { margin: 0; } .tool .say { margin: 8px 0 0; font-size: 13px; }
+  .tool pre { max-height: 160px; overflow: auto; margin: 8px 0 0; padding: 8px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
   #toolsbtn { background: transparent; border: 0; color: var(--muted); text-align: left; padding: 2px 0; font-size: 12.5px; }
   #toolsbtn:hover { color: var(--ink); }
   .modal { position: fixed; inset: 0; background: rgba(4, 9, 12, .72); display: flex; align-items: flex-start; justify-content: center; padding: 6vh 16px; z-index: 10; }
@@ -435,7 +439,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     <h2>Start here</h2>
     <p>A team of AI agents works in your code project and shares one memory, the brain. Four steps:</p>
     <ol>
-      <li id="st-tools"><span class="num">1</span><div><b>Claude Code or Codex</b><div id="st-toolsmsg" class="help">Checking this computer...</div></div><button id="st-toolsbtn" type="button" hidden>How to install</button></li>
+      <li id="st-tools"><span class="num">1</span><div><b>Claude Code or Codex</b><div id="st-toolsmsg" class="help">Checking this computer...</div><div id="st-ais" class="ais"></div></div><button id="st-toolsbtn" type="button" hidden>How to install</button></li>
       <li><span class="num">2</span><div><b>Pick your project folder</b><div class="help">Search by name or browse. Pick your own project, not ai-connectors itself.</div></div><button id="st-pick" class="primary" type="button">Choose a folder</button></li>
       <li><span class="num">3</span><div><b>Set up your team</b><div class="help">Pick the AI and take the suggested team. Change it any time on the Team page.</div></div></li>
       <li><span class="num">4</span><div><b>Say what to build</b><div class="help">Type it in the chat. It becomes a ticket, and you keep what changed or throw it away.</div></div></li>
@@ -646,6 +650,11 @@ export const APP_PAGE = String.raw`<!doctype html>
       </div>
       <p class="help plannote">Models and ticket limits count in project manager mode. A model set on the Team page wins.</p>
       <div id="planmsg" class="msg" role="status"></div>
+    </div>
+    <div class="card">
+      <h2>Your AIs</h2>
+      <p class="help">You sign in on their own page. This app never sees your password or sign-in.</p>
+      <div id="set-ais" class="ais"></div>
     </div>
     <div class="card">
       <h2>Which AI does the work</h2>
@@ -1151,14 +1160,127 @@ export const APP_PAGE = String.raw`<!doctype html>
     api("GET", "/api/tools").then(function (r) { toolsKnown = r; paintStart(r); })
       .catch(function () { $("st-toolsmsg").textContent = "Couldn't check. Use the link at the bottom left to try again."; });
   }
+  // ---- connecting Claude Code and Codex: one row each, the same on the start page, in Settings, before you start and in the chat ----
+  var aiJobs = { claude: null, codex: null }, aiAsk = null, aiMore = null, aiNote = {}, aiTimer = false;
+  function aiTool(ai) { return toolsKnown && toolsKnown.tools.filter(function (t) { return t.name === ai; })[0]; }
+  function aiButton(ai, act, word, more) { return '<button type="button" data-ai="' + ai + '" data-ai-act="' + act + '"' + (more || "") + ">" + word + "</button>"; }
+  function aiBroken(t) { return !!t.problem && !/not found|ENOENT/i.test(t.problem); }
+  function aiWord(t) {
+    var s = t.signIn;
+    if (!t.ok) return aiBroken(t) ? "Didn't start" : t.optional ? "Not installed (optional)" : "Not installed";
+    if (!s) return "Found";
+    if (s.state === "in") return "Connected" + (s.pays === "plan" ? ", your plan" : s.pays === "key" ? ", API key, paid per use" : "");
+    return s.state === "out" ? "Not connected" : s.state === "ended" ? "Your sign-in ended" : "Couldn't check";
+  }
+  /** The button for how things stand, the box it opens, and what happens after it. */
+  function aiParts(t) {
+    var ai = t.name, label = esc(t.label), job = aiJobs[ai], s = t.signIn, state = !t.ok ? "missing" : s ? s.state : "in", link = ' class="link"';
+    var out = { button: "", under: "" }, page = '<a href="' + esc(t.link) + '" target="_blank" rel="noreferrer">' + esc(t.maker) + "'s page</a>";
+    var cmd = function (c) { return '<div class="cmd"><code>' + esc(c) + '</code><button type="button" data-copy="' + esc(c) + '">Copy</button></div>'; };
+    if (job && job.state === "working") {
+      out.under = job.kind === "install" ? '<p class="say" role="status">Installing ' + label + ". This can take a few minutes.</p>" :
+        '<p class="say" role="status">' + (job.window ? "Finish in the window that opened. If it shows a link, open it, and paste the code there if you get one." : "Finish in your browser.") + '</p><div class="row">' +
+        aiButton(ai, "cancel", "Cancel") + (job.window ? "" : aiButton(ai, "window", "Browser didn't work?", link + ' data-way="' + esc(job.way) + '"')) + "</div>";
+      return out;
+    }
+    var again = state === "in" ? "" : job && job.kind === "sign-in" ? aiButton(ai, "window", "Use " + label + "'s own window", link + ' data-way="' + esc(job.way) + '"') : "";
+    var other = '<button type="button" class="link" data-ai="' + ai + '" data-ai-act="more" aria-expanded="' + (aiMore === ai) + '">Other ways to sign in</button>';
+    if (state === "missing") out.button = aiAsk === ai ? "" : aiButton(ai, "ask", "Install", t.optional ? "" : ' class="primary"');
+    else if (state === "unknown") out.button = aiButton(ai, "check", "Check again");
+    else out.button = state === "in" ? (s ? aiButton(ai, "sign-in", "Change account", link) : "") : aiButton(ai, "sign-in", state === "ended" ? "Sign in again" : "Connect", ' class="primary"');
+    if (state === "out" || state === "ended") out.button += other;
+    if (job) out.under += '<p class="say msg bad" role="status">' + esc(job.note) + "</p>" + (job.output ? "<pre>" + esc(job.output) + "</pre>" : "") +
+      (job.command && (job.kind === "install" || job.window) ? cmd(job.command) + (job.kind === "install" ? '<div class="help">Or see ' + page + ".</div>" : "") : "") + (again ? '<div class="row">' + again + "</div>" : "");
+    if (aiNote[ai]) out.under += '<p class="say msg bad" role="status">' + esc(aiNote[ai]) + "</p>";
+    if (state === "missing" && aiBroken(t)) out.under += '<div class="help">It answered: ' + esc(t.problem) + "</div>";
+    if (state === "missing" && aiAsk === ai) out.under += '<p class="say">This runs the official installer from ' + esc(t.maker) + ", under their terms. See " + page + ".</p>" + cmd(t.install[0]) +
+      '<div class="row">' + aiButton(ai, "install", "OK, install it", ' class="primary"') + aiButton(ai, "later", "Not now") + "</div>";
+    if (aiMore === ai && (state === "out" || state === "ended")) out.under += '<div class="row">' + (ai === "claude" ?
+      aiButton(ai, "sign-in", "Pay-per-use account", ' data-way="key"') + aiButton(ai, "sign-in", "Company sign-in", ' data-way="company"') :
+      aiButton(ai, "sign-in", "Open Codex's own window", ' data-way="own"')) + "</div>" + (ai === "codex" ? '<div class="help">Codex asks there for an API key, or a code from another device.</div>' : "");
+    if (s && s.envKey) out.under += '<div class="help">ANTHROPIC_API_KEY is set on this computer, so Claude Code uses it and you pay per use. Signing in doesn\'t change that.</div>';
+    if (ai === "claude" && (state === "out" || state === "ended")) out.under += '<div class="help">Using your own key, like DeepSeek\'s? Then you don\'t need this sign-in.</div>';
+    return out;
+  }
+  function aiRow(t) {
+    var p = aiParts(t), s = t.signIn;
+    return '<div class="tool ' + (t.ok && (!s || s.state === "in") ? "ok" : t.required && t.ok && s.state !== "unknown" ? "" : "optional") + '" title="' + esc(t.version || "") + '"><div class="head"><b>' + esc(t.label) + '</b><span class="state">' + esc(aiWord(t)) + '</span><div class="row">' + p.button + "</div></div>" + p.under + "</div>";
+  }
+  // Drawn again only when it changed, and the keyboard stays on the same AI.
+  function aiPut(id, html) {
+    var box = $(id), on = document.activeElement, ai = on && on.getAttribute && box.contains(on) ? on.getAttribute("data-ai") : null;
+    if (box.aiHtml === html) return;
+    box.aiHtml = html; box.innerHTML = html;
+    var next = ai && box.querySelector('button[data-ai="' + ai + '"]');
+    if (next) next.focus();
+  }
+  function paintAis() {
+    if (!toolsKnown) return;
+    var rows = toolsKnown.tools.filter(function (t) { return t.name !== "git"; }).map(aiRow).join("");
+    aiPut("st-ais", rows); aiPut("set-ais", rows);
+    if (firstrun) paintTools(toolsKnown);
+    renderChat();
+  }
+  function askJobs() {
+    return api("GET", "/api/connect").then(function (jobs) { return tookJobs(jobs); }).catch(function () { if (aiJobs.claude || aiJobs.codex) waitJobs(); });
+  }
+  function waitJobs() {
+    if (aiTimer) return;
+    aiTimer = true;
+    setTimeout(function () { aiTimer = false; askJobs(); }, 1500);
+  }
+  function tookJobs(jobs) {
+    var ended = ["claude", "codex"].some(function (ai) { return aiJobs[ai] && aiJobs[ai].state === "working" && !(jobs[ai] && jobs[ai].state === "working"); });
+    var going = ["claude", "codex"].some(function (ai) { return jobs[ai] && jobs[ai].state === "working"; });
+    aiJobs = { claude: jobs.claude || null, codex: jobs.codex || null };
+    if (going) waitJobs();
+    if (ended) return loadTools(false).catch(paintAis);
+    paintAis();
+  }
+  function aiPress(e) {
+    var b = e.target.closest("button[data-ai-act], .tool button[data-copy]"); if (!b) return;
+    var copy = b.getAttribute("data-copy");
+    if (copy) return void navigator.clipboard.writeText(copy).then(function () { b.textContent = "Copied"; setTimeout(function () { b.textContent = "Copy"; }, 1500); });
+    var ai = b.getAttribute("data-ai"), act = b.getAttribute("data-ai-act"), way = b.getAttribute("data-way");
+    aiNote[ai] = "";
+    if (act === "ask") aiAsk = ai;
+    else if (act === "later") aiAsk = null;
+    else if (act === "more") aiMore = aiMore === ai ? null : ai;
+    else if (act === "check") return void loadTools(true).catch(function (err) { aiNote[ai] = err.message; paintAis(); });
+    else {
+      aiAsk = aiMore = null;
+      var body = { ai: ai, do: act }; if (way) body.way = way;
+      return void api("POST", "/api/connect", body).then(tookJobs).catch(function (err) { aiNote[ai] = err.message; paintAis(); });
+    }
+    paintAis();
+  }
+  ["st-ais", "set-ais", "tools", "messages"].forEach(function (id) { $(id).addEventListener("click", aiPress); });
+  /** Under the newest message that a sign-in stopped: the same row, so nobody has to look for it. */
+  var aiSeen = "";
+  function aiUnder(text, key) {
+    var m = /(Claude Code|Codex) isn't signed in on this computer/.exec(text || "");
+    if (!m) return "";
+    if (aiSeen !== key) { aiSeen = key; setTimeout(function () { loadTools(false).catch(function () {}); }, 0); }
+    var t = aiTool(m[1] === "Codex" ? "codex" : "claude");
+    return t ? '<div class="ais">' + aiRow(t) + "</div>" : "";
+  }
+
   function paintStart(r) {
+    paintAis();
     var missing = r.tools.filter(function (t) { return !t.ok && t.required; }).map(function (t) { return t.label; });
     var noGit = r.tools.some(function (t) { return t.name === "git" && !t.ok; });
     $("st-tools").classList.toggle("done", r.ok && !noGit);
     $("st-toolsmsg").textContent = !r.ok ? "Not found yet: " + missing.join(" and ") + "." :
       r.alone ? (r.alone === "claude" ? "Claude Code is here. ai-connectors will use only Claude." : "Codex is here. ai-connectors will use only Codex.") : "Both are on this computer.";
+    if (signedOut(r)) { $("st-tools").classList.toggle("done", false); $("st-toolsmsg").textContent = "Connect one to start. You sign in on their own page."; }
     if (r.ok && noGit) $("st-toolsmsg").textContent += " Git isn't: without it you can't look changes over before they reach your files.";
-    $("st-toolsbtn").hidden = r.ok && !noGit;
+    $("st-toolsbtn").hidden = !noGit;
+  }
+
+  /** An AI is here, but nobody is signed in to any that is. */
+  function signedOut(r) {
+    var here = r.tools.filter(function (t) { return t.ok && t.name !== "git"; });
+    return here.length > 0 && here.every(function (t) { return !!t.signIn && (t.signIn.state === "out" || t.signIn.state === "ended"); });
   }
 
   // ---- the project finder: browse from familiar places, or search by name ----
@@ -1246,14 +1368,20 @@ export const APP_PAGE = String.raw`<!doctype html>
   // ---- first run: are Claude Code, Codex and Git here? ----
   function loadTools(again) {
     return api("GET", "/api/tools" + (again ? "?again=1" : "")).then(function (r) {
-      toolsKnown = r; if (!current) paintStart(r); else renderGuide();
+      toolsKnown = r; if (!current) paintStart(r); else { paintAis(); renderGuide(); }
+      paintTools(r);
+      return r;
+    });
+  }
+  function paintTools(r) {
       var shell = r.platform === "win32" ? "PowerShell" : "a terminal";
       var missing = r.tools.filter(function (t) { return !t.ok && t.required; }).map(function (t) { return t.label; });
       $("toolsum").className = "msg " + (r.ok ? "good" : "bad");
-      $("toolsum").textContent = !r.ok ? "Not found yet: " + missing.join(" and ") + ". Install " + (missing.length > 1 ? "them" : "it") + ", then press Check again." :
+      $("toolsum").textContent = !r.ok ? "Not found yet: " + missing.join(" and ") + ". One is enough." : signedOut(r) ? "Press Connect to sign in. One AI is enough." :
         r.alone ? (r.alone === "claude" ? "Claude Code is here, and that's enough. New projects use only Claude: it plans, builds and checks its own work." : "Codex is here, and that's enough. New projects use only Codex.") :
         "Claude Code and Codex are both here.";
-      $("tools").innerHTML = r.tools.map(function (t) {
+      aiPut("tools", r.tools.map(function (t) {
+        if (t.name !== "git") return aiRow(t);
         var cls = t.ok ? "ok" : t.required ? "" : "optional";
         var state = t.ok ? "Found" + (t.version ? ", " + t.version : "") : t.required ? "Not found" : t.optional ? "Not found (optional)" : "Not found (recommended)";
         var body = t.ok ? '<div class="help">' + esc(t.why) + "</div>" :
@@ -1262,18 +1390,12 @@ export const APP_PAGE = String.raw`<!doctype html>
           '<div class="help">' + esc(t.after) + ' <a href="' + esc(t.link) + '" target="_blank" rel="noreferrer">Full steps</a></div>' +
           (t.problem && !/not found|ENOENT/i.test(t.problem) ? '<div class="help">It answered: ' + esc(t.problem) + "</div>" : "");
         return '<div class="tool ' + cls + '"><div class="head"><b>' + esc(t.label) + '</b><span class="state">' + esc(state) + "</span></div>" + body + "</div>";
-      }).join("");
-      return r;
-    });
+      }).join(""));
   }
   function openFirstRun(on) {
     firstrun = on; renderProjects();
     if (on) loadTools(false).catch(function (err) { say("toolsum", err.message); });
   }
-  $("tools").addEventListener("click", function (e) {
-    var b = e.target.closest("button[data-copy]"); if (!b) return;
-    navigator.clipboard.writeText(b.getAttribute("data-copy")).then(function () { b.textContent = "Copied"; setTimeout(function () { b.textContent = "Copy"; }, 1500); });
-  });
   $("toolsbtn").addEventListener("click", function () { openFirstRun(true); });
   $("toolsagain").addEventListener("click", function () {
     say("toolsum", "Checking...", true);
@@ -1340,6 +1462,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (v === "settings" || v === "team") loadSettings();
     if (v === "memory") { say("vaultmsg", ""); loadMemory(); paintVault(); }
     if (v === "tickets") loadTickets();
+    if (v === "settings") loadTools(false).catch(function () {});
     if (v === "office") { shownChat = ""; refreshRuns(); loadChat(conv && conv.id); }
   }
 
@@ -1358,7 +1481,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   }
   function tag(a, name) { return '<span class="' + (a === "codex" ? "x" : "c") + '">' + esc(name || AG[a]) + "</span>"; }
   // The live card of a ticket made in this conversation, where it was last spoken of. It is the ticket on the board.
-  function chatCard(t, kept) {
+  function chatCard(t, kept, newest) {
     var id = esc(t.id), last = t.history[t.history.length - 1] || { note: "" }, over = t.column === "done";
     var used = !t.pm && t.tokens ? '<div class="tknote">' + tokWord(t.tokens) + " tokens</div>" : tkPmLine(t);
     used += tkLimit(t);
@@ -1368,7 +1491,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     if ((t.column === "todo" || t.column === "you") && t.status !== "needs-approval") asks += '<div class="row">' + tkAgainHtml(t) + (t.brake && t.status === "needs-go-ahead" ? "" : act("close", "Close ticket")) + (t.status === "needs-install" || t.status === "needs-info" || t.status === "needs-go-ahead" ? "" : '<span class="msg" data-msg="' + id + '"></span>') + "</div>";
     return '<div class="tk inchat' + (tkWaits(t) ? " wait" : "") + '" data-tk="' + id + '"><div class="head"><span class="id">' + id + '</span><button type="button" class="ttl" data-ticket="' + id + '" title="Open it on the Tickets page">' + esc(t.title) + "</button>" + tkState(t) + "</div>" +
       (over && t.summary ? '<div class="sum">' + md(t.summary) + "</div>" : "") +
-      (t.status === "needs-install" || t.status === "needs-approval" || t.status === "needs-info" || t.status === "needs-go-ahead" ? "" : '<div class="tknote">' + esc(last.note) + "</div>") + used +
+      (t.status === "needs-install" || t.status === "needs-approval" || t.status === "needs-info" || t.status === "needs-go-ahead" ? "" : '<div class="tknote">' + esc(last.note) + (newest ? aiUnder(last.note, id + ":" + last.at) : "") + "</div>") + used +
       (asks ? '<div class="body">' + asks + "</div>" : "") + "</div>";
   }
   function asksHere() { var p = proj(); return !!(p && p.tickets && p.tickets.waiting); }
@@ -1389,10 +1512,11 @@ export const APP_PAGE = String.raw`<!doctype html>
       if (t.from === "you") return '<div class="bubble you">' + esc(t.text.replace(/^\/do\s+/, "")) + sentPics(t.pictures) + "</div>";
       var who = t.kind === "memory" ? "Shared memory" : tag(t.agent, t.name) + " " + didWord(t) + (t.reviewer ? " · checked by " + tag(t.reviewer, t.reviewerName) : "");
       var tk = t.ticket && at[t.ticket] === i && tkData && tkData.project === current ? tkById(t.ticket) : null;
-      if (tk) return chatCard(tk, kept);
-      if (t.ticket) return '<div class="bubble ai">' + md(t.text) + "</div>";
+      if (tk) return chatCard(tk, kept, i === turns.length - 1);
+      var stopped = i === turns.length - 1 ? aiUnder(t.text, (conv ? conv.id : "") + ":" + i) : "";
+      if (t.ticket) return '<div class="bubble ai">' + md(t.text) + stopped + "</div>";
       var asked = t.kind === "question" && turns[i - 1] && turns[i - 1].from === "you" ? '<button type="button" class="link" data-make="' + (i - 1) + '" title="The team makes the change you asked for">Make it a ticket</button>' : "";
-      return '<div class="bubble ai">' + md(t.text) + '<div class="who" title="' + esc(t.reason || "") + '">' + who + asked + "</div></div>";
+      return '<div class="bubble ai">' + md(t.text) + stopped + '<div class="who" title="' + esc(t.reason || "") + '">' + who + asked + "</div></div>";
     }).join("");
     if (pending && (conv ? pending.conversation === conv.id : !newChat)) {
       if (!turns.length || turns[turns.length - 1].from !== "you") html += '<div class="bubble you">' + esc(pending.message) + "</div>";
@@ -3948,6 +4072,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   });
   $("runchecks").addEventListener("click", function () { runChecks(false); });
   $("livechecks").addEventListener("click", function () { runChecks(true); });
+  askJobs();
   loadProjects().then(function () {
     if (current) select(current);
     // Only when an AI is missing: what's here and how to get the rest. Otherwise the start screen says it in a line.

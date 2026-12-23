@@ -8,6 +8,7 @@ import { KeyError, KeyStore } from "../core/keys.js";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { execFileCapture, type Exec } from "../adapters/process.js";
 import type { Adapters, AgentAdapter } from "../adapters/types.js";
@@ -26,6 +27,7 @@ import { pressPlan } from "../core/planpress.js";
 import { formatTokens, lean, LEAN, quickByDefault } from "../core/saving.js";
 import { describeDisagreement } from "../core/memory.js";
 import { FolderError, folderPlaces, listFolder, searchFolders, type FolderEntry, type FolderListing, type FolderPlace } from "../core/folders.js";
+import { Connect, CONNECTABLE, type Connectable, ConnectError, type ConnectJob, signedOutOf, type Way } from "../core/connect.js";
 import { findTools, freshWindowsPath, type ToolStatus } from "../core/tools.js";
 import { checkModels, defaultRecipe, hasNoAgents, loadRecipe, OFFICE_ID, onlyAgent, parseRecipe, LocalUrl, Recipe, RECIPE_FILE, RecipeError, recipeToYaml } from "../core/recipe.js";
 import { type Attached, AttachedError, attachedTo, copyAttached, readAttached, readPicture, saveAttached, sweepAttached, unsaveAttached } from "../core/attached.js";
@@ -782,6 +784,7 @@ export class AppEngine {
   async stopAll(timeoutMs = 8_000): Promise<void> {
     for (const t of this.wakes.values()) clearTimeout(t);
     this.wakes.clear();
+    this.link?.end();
     const trial = this.trials.end().catch((err: Error) => logProblem("try it", err));
     const ids = new Set<string>();
     for (const [k, slot] of this.running) {
@@ -1335,14 +1338,21 @@ export class AppEngine {
   /** The tools the last check found, so a run that needs a missing one can say so before it starts. */
   private toolsSeen: Set<string> | null = null;
 
-  async tools(again = false): Promise<{ ok: boolean; platform: NodeJS.Platform; tools: ToolStatus[]; alone: AgentName | null }> {
+  async tools(again = false, forget = again): Promise<{ ok: boolean; platform: NodeJS.Platform; tools: ToolStatus[]; alone: AgentName | null }> {
     const exec = this.opts.exec ?? execFileCapture;
     const platform = this.opts.platform ?? process.platform;
+    // Signed in again from a terminal, maybe: a press on Check again takes the program's word for it.
+    if (forget) this.refused.clear();
     if (again && platform === "win32") {
       const path = await freshWindowsPath(exec, process.env.PATH ?? process.env.Path ?? "");
       if (path) process.env.PATH = path;
     }
+    // Where both makers' installers put it on macOS and Linux, which an app opened from the Dock may not have on its PATH.
+    const own = join(this.opts.home ?? homedir(), ".local", "bin");
+    if (process.platform !== "win32" && platform !== "win32" && !(process.env.PATH ?? "").split(":").includes(own) && existsSync(own)) process.env.PATH = [process.env.PATH, own].filter(Boolean).join(":");
     const tools = await findTools({ adapters: this.adaptersFor(defaultRecipe()), exec, platform });
+    // The program can't see that its sign-in was ended from another place: only a refused step shows it.
+    for (const t of tools) if (t.signIn?.state === "in" && this.refused.has(t.name as Connectable)) t.signIn.state = "ended";
     // One AI is enough: with only Claude Code (or only Codex), the other one becomes optional.
     const claude = tools.find((t) => t.name === "claude")!;
     const codex = tools.find((t) => t.name === "codex")!;
@@ -1394,8 +1404,72 @@ export class AppEngine {
     );
   }
 
-  private adaptersFor(recipe: Recipe): Adapters {
-    return this.opts.adapters ? this.opts.adapters(recipe) : makeAdapters(recipe);
+  adaptersFor(recipe: Recipe): Adapters {
+    const all = this.opts.adapters ? this.opts.adapters(recipe) : makeAdapters(recipe);
+    for (const a of Object.values(all)) this.watchSignIn(a);
+    return all;
+  }
+
+  /** AIs whose sign-in the last step was refused for. */
+  private refused = new Set<Connectable>();
+  private watched = new WeakSet<AgentAdapter>();
+
+  private watchSignIn(a: AgentAdapter): void {
+    if (!a.program || this.watched.has(a)) return;
+    this.watched.add(a);
+    const run = a.run.bind(a);
+    a.run = async (req) => {
+      const o = await run(req);
+      const out = o.kind === "error" ? signedOutOf(o.message) : null;
+      if (out) this.refused.add(out);
+      else if (o.kind === "ok" && (a.type === "claude" || a.type === "codex")) this.refused.delete(a.type);
+      return o;
+    };
+  }
+
+  private link: Connect | null = null;
+
+  private get connector(): Connect {
+    return (this.link ??= new Connect({
+      dir: join(this.opts.configDir, "sign-in"),
+      exec: this.opts.exec ?? execFileCapture,
+      ...(this.opts.platform ? { platform: this.opts.platform } : {}),
+      program: (ai) => this.adaptersFor(defaultRecipe())[ai].program ?? ai,
+      onConnected: (ai) => void this.refused.delete(ai),
+      afterInstall: async (ai) => (await this.tools(true, false)).tools.some((t) => t.name === ai && t.ok),
+    }));
+  }
+
+  /** The sign-ins and installs under way, and the ones that failed. */
+  connecting(): Record<Connectable, ConnectJob | null> {
+    return this.connector.jobs();
+  }
+
+  /** A press on Connect, Install or Cancel. It names an AI and an act; which command that is stays in the app. */
+  async connect(body: Record<string, unknown>): Promise<Record<Connectable, ConnectJob | null>> {
+    const ai = CONNECTABLE.find((a) => a === body.ai);
+    if (!ai) throw new AppError("Pick Claude Code or Codex.");
+    const act = body.do;
+    try {
+      if (act === "cancel") this.connector.cancel(ai);
+      else if (act === "sign-in" || act === "window") {
+        await this.notWorking(ai);
+        this.connector.signIn(ai, (body.way === undefined ? "plan" : String(body.way)) as Way, act === "window");
+      } else if (act === "install") this.connector.install(ai);
+      else throw new AppError("That isn't something to do with a sign-in.");
+    } catch (err) {
+      throw err instanceof ConnectError ? new AppError(err.message, 409) : err;
+    }
+    return this.connecting();
+  }
+
+  /** Another account in the middle of a ticket would end or bill it wrongly. */
+  private async notWorking(ai: Connectable): Promise<void> {
+    const ids = new Set([...this.busy.keys()].map((k) => k.split("\u0000")[0]!));
+    for (const id of ids) {
+      const recipe = await this.project(id).then((p) => loadRecipe(p.path)).catch(() => null);
+      if (!recipe || toolsNeeded(recipe).includes(ai)) throw new AppError(`${ai === "claude" ? "Claude Code" : "Codex"} is working on a ticket. Wait for it, or stop it first.`, 409);
+    }
   }
 
   /** Start a task in the background. Answers with the run id as soon as the run exists. */

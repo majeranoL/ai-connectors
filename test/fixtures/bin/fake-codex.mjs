@@ -2,12 +2,21 @@
 // Stands in for the `codex` CLI in end-to-end tests. Prints JSONL events,
 // like `codex exec --json` does.
 // Set CODEX_HOME to also write a session log with rate limits, the way Codex does.
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 const args = process.argv.slice(2);
 const delay = Number(process.env.AI_CONNECTORS_FAKE_DELAY_MS || 0);
 if (delay) await new Promise((r) => setTimeout(r, delay));
 if (args[0] === "--version") { console.log("codex-cli 9.9.9"); process.exit(0); }
+// Signing in, the way `codex login` does it. AI_CONNECTORS_FAKE_SIGNIN is the folder that remembers it.
+const signIn = process.env.AI_CONNECTORS_FAKE_SIGNIN;
+if (signIn && args[0] === "login") {
+  const mark = join(signIn, "codex");
+  if (args[1] !== "status") { writeFileSync(mark, "in"); process.exit(0); }
+  const loggedIn = existsSync(mark);
+  console.error(loggedIn ? "Logged in using ChatGPT" : "Not logged in");
+  process.exit(loggedIn ? 0 : 1);
+}
 // The prompt arrives on standard input, the way ai-connectors sends it.
 const prompt = await new Promise((resolve) => {
   let text = "";

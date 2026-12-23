@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { checkSignIn, type SignIn } from "../core/connect.js";
 import type { AgentSettings } from "../core/recipe.js";
 import { addUse, noUse, totalOf, weigh, type TokenUse } from "../core/tokens.js";
 import { epochToIso, type LimitReading, type LimitWindow } from "../core/usage.js";
@@ -109,6 +110,14 @@ export class CodexAdapter implements AgentAdapter {
     }
   }
 
+  get program(): string {
+    return this.command;
+  }
+
+  signIn(): Promise<SignIn> {
+    return checkSignIn("codex", this.command, this.exec);
+  }
+
   async check(): Promise<AgentCheck> {
     const res = await this.exec(this.command, ["--version"], { cwd: process.cwd(), timeoutMs: 15_000 });
     if (res.spawnError || res.code !== 0) {
@@ -175,6 +184,12 @@ function errorText(ev: CodexEvent): string {
   return ev.error?.message ?? ev.message ?? "Codex reported an error";
 }
 
+/** Codex answers a missing or refused sign-in with OpenAI's own 401. Say what to do about it. */
+function withSignInHint(message: string): string {
+  if (!/status 401|not logged in|please run `?codex login|(?:log|sign) in again/i.test(message)) return message;
+  return "Codex isn't signed in on this computer. Connect it in the app, or run `codex login` in a terminal, then try again";
+}
+
 export function parseCodexOutput(stdout: string, stderr: string, code: number | null): StepOutcome {
   let sessionId: string | undefined;
   let lastMessage: string | undefined;
@@ -212,7 +227,7 @@ export function parseCodexOutput(stdout: string, stderr: string, code: number | 
     const message = failure ?? (stderr.trim() || `Codex exited with code ${code}`);
     return looksLikeLimit(message) || looksLikeLimit(stderr)
       ? { kind: "limit", message, sessionId, limits }
-      : { kind: "error", message, sessionId, limits };
+      : { kind: "error", message: withSignInHint(message), sessionId, limits };
   }
 
   const output = lastMessage !== undefined ? extractJson(lastMessage) : undefined;

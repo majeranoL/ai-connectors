@@ -2,11 +2,21 @@
 // Stands in for the `claude` CLI in end-to-end tests. Prints stream-json lines,
 // like `claude -p --output-format stream-json --verbose` does, ending with the result.
 // Set AI_CONNECTORS_FAKE_CLAUDE_UTILIZATION (0 to 1) to add a rate_limit_event.
-import { appendFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 const args = process.argv.slice(2);
 const delay = Number(process.env.AI_CONNECTORS_FAKE_DELAY_MS || 0);
 if (delay) await new Promise((r) => setTimeout(r, delay));
 if (args[0] === "--version") { console.log("9.9.9 (Fake Claude Code)"); process.exit(0); }
+// Signing in, the way `claude auth` does it. AI_CONNECTORS_FAKE_SIGNIN is the folder that remembers it.
+const signIn = process.env.AI_CONNECTORS_FAKE_SIGNIN;
+if (signIn && args[0] === "auth") {
+  const mark = join(signIn, "claude");
+  if (args[1] === "login") { await new Promise((r) => setTimeout(r, Number(process.env.AI_CONNECTORS_FAKE_SIGNIN_WAIT || 0))); console.log("If the browser didn't open, visit: https://claude.ai/oauth/authorize?code=not-a-real-one"); writeFileSync(mark, "in"); process.exit(0); }
+  const loggedIn = existsSync(mark);
+  console.log(JSON.stringify({ loggedIn, authMethod: loggedIn ? "claude.ai" : "none" }));
+  process.exit(loggedIn ? 0 : 1);
+}
 // The prompt arrives on standard input, the way ai-connectors sends it.
 const prompt = await new Promise((resolve) => {
   let text = "";
