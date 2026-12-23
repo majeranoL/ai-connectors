@@ -1547,10 +1547,10 @@ export const APP_PAGE = String.raw`<!doctype html>
     return '<a href="' + lit(u.href) + '" title="' + lit(u.href) + '" target="_blank" rel="noopener noreferrer">' + (word === to && to.toLowerCase().indexOf("//" + u.host) > 0 ? lit(to) : word === to || /:\/\/|^\s*[\w-]+(\.[\w-]+)+/.test(word) ? lit(u.href) : esc(word)) + "</a>";
   }
   function inlineHtml(text) {
-    var out = "", at = 0, re = /\x60([^\x60]+)\x60|\[([^\]\n]+)\]\(([^\s()]+(?:\([^\s()]*\)[^\s()]*)*)\)|https?:\/\/[^\s<>"'\x60*]+/g, m;
+    var out = "", at = 0, re = /\x60([^\x60]+)\x60|\[([^\]\n]+)\]\(([^\s()]+(?:\([^\s()]*\)[^\s()]*)*)\)|https?:\/\/(?:[^\s<>"'\x60*]|\*(?!\*))+/g, m;
     while ((m = re.exec(text))) {
       var all = m[0];
-      if (!m[1] && !m[2]) { all = all.replace(/[.,;:!?\]]+$/, ""); if (all.indexOf("(") < 0) all = all.replace(/\).*$/, ""); re.lastIndex = m.index + all.length; }
+      if (!m[1] && !m[2]) { all = all.replace(/[.,;:!?\]*]+$/, ""); if (all.indexOf("(") < 0) all = all.replace(/\).*$/, ""); re.lastIndex = m.index + all.length; }
       out += esc(text.slice(at, m.index)) + (m[1] ? "<code>" + lit(m[1]) + "</code>" : m[2] ? linkHtml(m[2], m[3]) : linkHtml(all, all));
       at = m.index + all.length;
     }
