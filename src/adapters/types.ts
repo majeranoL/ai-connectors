@@ -115,6 +115,8 @@ export interface AgentAdapter {
   readonly capabilities?: Capabilities;
   run(req: StepRequest): Promise<StepOutcome>;
   check(): Promise<AgentCheck>;
+  /** What to tell the person when its provider's key is missing, or null. Costs nothing to ask. */
+  keyProblem?(): string | null;
 }
 
 /** An adapter's capabilities, or a full agent's for stand-ins that don't say. */
@@ -132,7 +134,8 @@ const LIMIT_PATTERNS = [
   /quota (?:exceeded|reached)/i,
   /too many requests/i,
   /out of (?:credits|usage)/i,
-  /hit your limit/i,
+  // "hit your limit", and with its kind in between: "session limit", "weekly limit".
+  /hit your (?:[\w-]+ ){0,2}limit/i,
 ];
 
 /** Best-effort check for a usage-limit message from a CLI or a provider. */

@@ -155,6 +155,8 @@ const PLAN_FOCUS = ["whether the plan solves the task", "missing steps and wrong
 interface Desk {
   worker: number;
   cwd: string;
+  /** Tokens left before the ticket's limit: its session ends when it passes them. Codex can't be watched, so there it only counts after. */
+  room?: number;
   extra: Partial<PromptContext>;
   lead?: boolean;
   name?: string;
@@ -503,7 +505,7 @@ export class Runner {
         if (!(await this.pmOne(state, pm, crew, brain))) break;
       } else if (pm.stage === "size") {
         if (!pm.sizing && !(await this.pmSize(state, pm, crew, brain))) break;
-        if (!(await this.pmDecide(state, pm, crew))) break;
+        if (!(await this.pmKeys(state, pm, crew)) || !(await this.pmDecide(state, pm, crew))) break;
       } else if (pm.stage === "work") {
         if (!(await this.pmWork(state, pm, crew, brain))) break;
       } else if (pm.stage === "check") {
@@ -963,6 +965,21 @@ export class Runner {
     return Math.round(guess * estimateFix(await this.store.list().catch(() => []), state.recipe));
   }
 
+  /** Asks you for a worker's missing key once the size says who works, before anyone builds. */
+  private async pmKeys(state: RunState, pm: PmState, crew: PmCrew): Promise<boolean> {
+    const settings = pmSettings(state.recipe);
+    const s = pm.sizing!;
+    const size = pm.forced ?? s.size;
+    const desks = [...outsideWorkers(crew, size, s, settings), ...(crew.qa && outsideQa(crew) && needsQa(size, s, settings) ? [crew.qa] : [])].map((m) => m.desk);
+    for (const d of desks) {
+      const problem = this.opts.adapters[d.agent]?.keyProblem?.();
+      if (!problem) continue;
+      await this.pmAsk(state, pm, "stuck", `${d.name} can't start yet: ${problem} Go ahead once it's there, or close the ticket.`);
+      return false;
+    }
+    return true;
+  }
+
   /** After sizing: ask the PM's questions, wait for your go-ahead on a big ticket, or start the work. */
   private async pmDecide(state: RunState, pm: PmState, crew: PmCrew): Promise<boolean> {
     const settings = pmSettings(state.recipe);
@@ -1141,7 +1158,6 @@ export class Runner {
    */
   private async pmHandoffs(state: RunState, pm: PmState, crew: PmCrew, brain: Brain): Promise<boolean> {
     const settings = pmSettings(state.recipe);
-    const shared = { memory: await this.readMemory(state, brain), batonPath: join(this.store.dir(state.id), "baton.md") };
     const members = [...crew.devs, ...crew.extras];
     pm.handoffDone ??= [];
     while (pm.handoffs?.length) {
@@ -1159,7 +1175,9 @@ export class Runner {
       const d = m.desk;
       const tool = toolName(d.agent);
       const title = firstLine(h.job).slice(0, 80);
-      const desk: Desk = { worker: d.worker, cwd: this.workDir(state), extra: { part: { part: { title, brief: withNote(h.job, pm.note), files: h.files, owner: d.name }, index: 0, others: [] } }, lead: true, name: d.name };
+      const desk: Desk = { worker: d.worker, cwd: this.workDir(state), extra: { part: { part: { title, brief: withNote(h.job, pm.note), files: h.files, owner: d.name }, index: 0, others: [] }, pm: crew.pm.name }, lead: true, name: d.name, ...(pm.limit === null ? {} : { room: pm.limit - pm.tokens }) };
+      // Read for each job, so it has what the one before it learned.
+      const shared = { memory: await this.readMemory(state, brain), batonPath: join(this.store.dir(state.id), "baton.md") };
       const stepNo = state.step + 1;
       await this.handoff(state, d.agent, PM_BUILD.name, `on to ${d.name}`);
       await this.emit(state, { type: "step.started", step: stepNo, phase: PM_BUILD.name, role: "author", agent: d.agent, round: 0, worker: d.worker, name: d.name, lead: true, part: title, ...this.modelOf(state, d.agent, d.worker) });
@@ -1183,7 +1201,8 @@ export class Runner {
         await this.pauseForLimits(state);
         return false;
       }
-      if (result.kind !== "ok") {
+      const full = pm.limit !== null && pm.tokens > pm.limit;
+      if (result.kind !== "ok" && !full) {
         pm.handoffFails = (pm.handoffFails ?? 0) + 1;
         if (pm.handoffFails <= settings.retries) {
           await this.emit(state, { type: "retry", agent: d.agent, reason: firstLine(result.message), name: d.name, worker: d.worker });
@@ -1193,20 +1212,12 @@ export class Runner {
         return false;
       }
       pm.handoffFails = 0;
-      const work = (await this.record(state, PM_BUILD, "author", 0, stepNo, { agent: d.agent, worker: d.worker, name: d.name }, result.report, undefined, brain)) as WorkReport;
-      pm.handoffs.shift();
-      const extra = [
-        work.filesChanged.length ? `Files: ${work.filesChanged.slice(0, 20).join(", ")}.` : "No files changed.",
-        work.tests.command ? `Tests (\`${work.tests.command}\`): ${work.tests.passed === true ? "passed" : work.tests.passed === false ? "failed" : "not run"}.` : "",
-        work.openQuestions.length ? `Questions: ${work.openQuestions.join(" ")}` : "",
-        // What the worker says still has to happen, so the PM doesn't finish without it.
-        work.next?.trim() ? `Next: ${work.next.trim()}` : "",
-      ].filter(Boolean);
-      pm.handoffDone.push(`- ${d.name} (on ${tool}): ${work.summary} ${extra.join(" ")}`.trim());
+      if (result.kind === "ok") await this.handedIn(state, pm, d, stepNo, result.report as WorkReport, brain);
       await this.persist(state);
-      if (pm.limit !== null && pm.tokens > pm.limit) {
+      // A job cut off at the limit stays first in line, and goes on in its own session.
+      if (full) {
         const step = limitFor(pm.size ?? pm.sizing!.size, settings, pm.sizing?.estimateTokens ?? null);
-        await this.pmAsk(state, pm, "limit", `It reached its ${formatTokens(pm.limit)}-token limit after using ${formatTokens(pm.tokens)}. The work so far is kept in the ticket's copy. Go ahead to give it ${formatTokens(step)} more, or close the ticket.`);
+        await this.pmAsk(state, pm, "limit", `It reached its ${formatTokens(pm.limit!)}-token limit after using ${formatTokens(pm.tokens)}. The work so far is kept in the ticket's copy. Go ahead to give it ${formatTokens(step)} more, or close the ticket.`);
         return false;
       }
     }
@@ -1215,6 +1226,23 @@ export class Runner {
       pm.handoffDone = [];
     }
     return true;
+  }
+
+  /** A handed-out job is done: keep its report, and put it in the words the PM hears next. */
+  private async handedIn(state: RunState, pm: PmState, d: TeamDesk, stepNo: number, report: WorkReport, brain: Brain): Promise<void> {
+    const work = (await this.record(state, PM_BUILD, "author", 0, stepNo, { agent: d.agent, worker: d.worker, name: d.name }, report, undefined, brain)) as WorkReport;
+    pm.handoffs!.shift();
+    const sentences = (all: string[]) => all.map((t) => `${t.trim().replace(/\.$/, "")}.`).join(" ");
+    const extra = [
+      work.filesChanged.length ? `Files: ${work.filesChanged.slice(0, 20).join(", ")}.` : "No files changed.",
+      work.tests.command ? `Tests (\`${work.tests.command}\`): ${work.tests.passed === true ? "passed" : work.tests.passed === false ? "failed" : "not run"}.` : "",
+      work.decisions.length ? `Decisions: ${sentences(work.decisions)}` : "",
+      work.lessons.length ? `Lessons: ${sentences(work.lessons)}` : "",
+      work.openQuestions.length ? `Questions: ${work.openQuestions.join(" ")}` : "",
+      // What the worker says still has to happen, so the PM doesn't finish without it.
+      work.next?.trim() ? `Next: ${work.next.trim()}` : "",
+    ].filter(Boolean);
+    pm.handoffDone!.push(`- ${d.name} (on ${toolName(d.agent)}): ${work.summary} ${extra.join(" ")}`.trim());
   }
 
   /** The PM's model for its step.started event, when it has one. */
@@ -1941,6 +1969,7 @@ export class Runner {
         ...(phase.kind === "plan" && !isReview && state.recipe.team ? { splitCoders: this.splitCoders(state) } : {}),
         profile: this.profileFor(state, agent, desk.name),
         ...(isReview && phase.kind === "build" ? { points: this.pointsOf(state).length } : {}),
+        ...(desk.name ? { name: desk.name } : {}),
         ...(state.recipe.saving?.on ? { lean: true } : {}),
         ...(office ? { office } : {}),
         ...(others.length ? { others } : {}),
@@ -1948,6 +1977,8 @@ export class Runner {
       });
       const model = desk.model ?? deskModelFor(state.recipe, agent, desk.worker);
       const asked = writes ? withWriteUp(prompt) : prompt;
+      const full = new AbortController();
+      const watch = desk.room === undefined ? null : new SessionWatch(undefined, pmSettings(state.recipe).countBy);
       const outcome = await adapter.run({
         prompt: context ? `${asked}\n\n${context}` : asked,
         cwd: desk.cwd,
@@ -1960,7 +1991,15 @@ export class Runner {
         light: state.recipe.saving?.lightStart === true,
         short: state.recipe.saving?.oneSession === true && phase.kind !== "answer",
         ...this.brakeWatch(state),
-        signal: AbortSignal.any([this.hold.signal, ...(this.opts.signal ? [this.opts.signal] : [])]),
+        ...(watch
+          ? {
+              onLine: (line: string) => {
+                watch.feed(line);
+                if (watch.total > desk.room!) full.abort();
+              },
+            }
+          : {}),
+        signal: AbortSignal.any([full.signal, this.hold.signal, ...(this.opts.signal ? [this.opts.signal] : [])]),
       });
       if (lead && outcome.sessionId) state.sessions[key] = outcome.sessionId;
       const usd = this.usdOf(state, outcome, resumes);
@@ -1972,10 +2011,10 @@ export class Runner {
         continue;
       }
       await this.recordLimits(state, agent, outcome.limits);
-      if (this.held && outcome.kind !== "ok") {
+      if ((this.held || full.signal.aborted) && outcome.kind !== "ok") {
         const tokens = outcome.use ? totalOf(outcome.use) : 0;
         for (const bucket of [this.costOf(state, agent), this.workerBucket(state, agent, desk.worker)]) bucket.tokens += tokens;
-        return { kind: "error", message: HELD };
+        return { kind: "error", message: this.held ? HELD : "Stopped at the ticket's token limit." };
       }
       if (outcome.kind === "error" && (outcome.transient || looksTransient(outcome.message))) {
         // A dropped connection or a busy server usually passes: wait a little and ask again before giving up.
@@ -2643,13 +2682,11 @@ export class Runner {
 
   private async pauseForLimits(state: RunState): Promise<void> {
     const used = agentsUsed(state.recipe);
-    const who =
-      used.length === 1
-        ? `${AGENT_LABEL[used[0]!]} has hit a usage limit`
-        : `${used.length === 2 ? "Both agents have" : "Every agent has"} hit a usage limit${state.recipe.swapOnLimit ? "" : " (swapping is off)"}`;
+    const out = state.exhausted.length ? state.exhausted : used;
+    const who = `${new Intl.ListFormat("en").format(out.map((a) => AGENT_LABEL[a]!))} ${out.length === 1 ? "has" : "have"} hit a usage limit${used.length === 1 || state.recipe.swapOnLimit ? "" : " (swapping is off)"}`;
     // The first agent free again is the one that can carry on, if its CLI said when that is.
     const now = this.now();
-    const free = (state.exhausted.length ? state.exhausted : used)
+    const free = out
       .map((a) => ({ agent: a, at: freeAgainAt(state.limits?.[a], now) }))
       .filter((x): x is { agent: AgentName; at: string } => !!x.at)
       .sort((a, b) => a.at.localeCompare(b.at))[0];

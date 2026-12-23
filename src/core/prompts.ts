@@ -41,6 +41,8 @@ export interface PromptContext {
   subagents?: boolean;
   /** With a team: this member's name. */
   name?: string;
+  /** For a job the PM handed out: the PM's name. */
+  pm?: string;
   /** With a team: the other members working on this step at the same time. */
   together?: string[];
   /** For the lead planner after a parallel plan: every planner's plan, its own included. */
@@ -149,6 +151,7 @@ function teamHeader(ctx: PromptContext): string[] {
     `You are ${ctx.name}, a ${cli} agent in a team that works on this task through ai-connectors.`,
     "ai-connectors passes the work between the team. The baton below is the shared record of what was decided and what is still open.",
     "Read it first and build on it: do not redo finished work or undo earlier decisions without saying why.",
+    ...(ctx.pm ? [`${ctx.pm}, the project manager, gave you this job and reads your report.`] : []),
     "",
     `Task: ${ctx.task}`,
     "",
