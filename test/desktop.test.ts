@@ -507,15 +507,15 @@ describe("desktop app server", () => {
     // What you were shown has to match, or nothing is kept or pushed.
     const st = json(await call(`/api/projects/${id}/push`));
     const pushedBefore = onRemote();
-    const stale = await call(`/api/projects/${id}/keeppush`, { method: "POST", body: { run, remote: "origin", branch: "main", head: "0".repeat(40) } });
+    const stale = await call(`/api/projects/${id}/finish`, { method: "POST", body: { run, remote: "origin", branch: "main", head: "0".repeat(40) } });
     expect(stale.status).toBe(409);
     expect(json(stale).error).toMatch(/nothing was kept or pushed/);
     expect(existsSync(join(dir, "notes.txt"))).toBe(false);
-    expect((await call(`/api/projects/${id}/keeppush`, { method: "POST", body: { run } })).status).toBe(400);
+    expect((await call(`/api/projects/${id}/finish`, { method: "POST", body: { run, remote: "origin" } })).status).toBe(400);
 
-    const both = await call(`/api/projects/${id}/keeppush`, { method: "POST", body: { run, remote: "origin", branch: st.branch, head: st.head } });
+    const both = await call(`/api/projects/${id}/finish`, { method: "POST", body: { run, remote: "origin", branch: st.branch, head: st.head } });
     expect(both.status).toBe(200);
-    expect(json(both)).toMatchObject({ target: "main", files: 1, to: "origin/main", pushError: null });
+    expect(json(both)).toMatchObject({ status: "shipped", note: expect.stringMatching(/^Kept on main and pushed \d+ commits? to origin\/main\./) });
     // Git on Windows may check it out with \r\n.
     expect(readFileSync(join(dir, "notes.txt"), "utf8").trim()).toBe("notes");
     expect(onRemote()).not.toBe(pushedBefore);
@@ -536,7 +536,7 @@ describe("desktop app server", () => {
     await app!.engine.settle(id);
     const st = json(await call(`/api/projects/${id}/push`));
     expect(st.blocked).toBeTruthy();
-    const res = await call(`/api/projects/${id}/keeppush`, { method: "POST", body: { run, remote: "origin", branch: "main", head: st.head ?? "x" } });
+    const res = await call(`/api/projects/${id}/finish`, { method: "POST", body: { run, remote: "origin", branch: "main", head: st.head ?? "x" } });
     expect(res.status).toBe(409);
     expect(existsSync(join(dir, "notes.txt"))).toBe(false);
   });
@@ -551,9 +551,7 @@ describe("desktop app server", () => {
     }
     expect(APP_PAGE).toContain("new Notification(");
     expect(APP_PAGE).toContain("aic.attention");
-    expect(APP_PAGE).toContain('"/keeppush"');
-    // The push only happens from the second press, on the card that shows where it goes.
-    expect(APP_PAGE).toMatch(/b\.id === "keeppush" && kp\) \{ showKeepPush\(run\); return; \}/);
+    expect(APP_PAGE).toContain('"/finish"');
   });
 
   it("tries the real agents only when asked, with a POST", async () => {

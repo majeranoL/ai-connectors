@@ -144,6 +144,30 @@ async function project(adapters: ReturnType<typeof team>, setup: (dir: string) =
   return { dir, id: p.id, g };
 }
 
+/** A project with a remote and a deploy command that leaves a file behind when it runs. */
+async function shipping() {
+  const remote = tempDir(), outside = tempDir(), mark = join(outside, "deployed");
+  execFileSync("git", ["init", "-q", "--bare", "-b", "main"], { cwd: remote, stdio: "pipe" });
+  writeFileSync(join(outside, "deploy.cjs"), `require("fs").writeFileSync(${JSON.stringify(mark)}, "")\n`);
+  const command = `node "${join(outside, "deploy.cjs")}"`;
+  const made = await project(team());
+  const recipe = await loadRecipe(made.dir);
+  recipe.deploy = { command, timeoutMinutes: 1 };
+  writeFileSync(join(made.dir, RECIPE_FILE), recipeToYaml(recipe));
+  made.g("commit", "-q", "-am", "Set the deploy command");
+  made.g("remote", "add", "origin", remote);
+  made.g("push", "-q", "-u", "origin", "main");
+  return { ...made, command, engine: app!.engine, deployed: () => existsSync(mark), onRemote: () => execFileSync("git", ["rev-parse", "main"], { cwd: remote }).toString().trim() };
+}
+
+/** A ticket the team finished, waiting for you. */
+async function signedOff(engine: AppServer["engine"], id: string): Promise<Ticket> {
+  const t = await engine.createTicket(id, good);
+  await engine.settle(id);
+  expect((await engine.tickets(id)).tickets.find((x) => x.id === t.id)!.status).toBe("needs-approval");
+  return t;
+}
+
 const statuses = (t: Ticket) => t.history.map((h) => h.status);
 
 describe("tickets in the app", () => {
@@ -211,12 +235,56 @@ describe("tickets in the app", () => {
     expect((await engine.changes(id, (await engine.tickets(id)).tickets[0]!.run!)).warnings!.map((w) => w.path)).toEqual([".env"]);
     const held = await engine.approveTicket(id, t.id, {});
     expect(held.status).toBe("needs-approval");
-    expect(held.history.at(-1)!.note).toMatch(/\.env[\s\S]*Approve it to keep it anyway, or throw it away\./);
+    expect(held.history.at(-1)!.note).toMatch(/\.env[\s\S]*Press Keep to keep it anyway, or throw it away\./);
     expect(existsSync(join(dir, "notes.txt"))).toBe(false);
     // Only a plain yes counts, not just anything that is there.
     expect((await engine.approveTicket(id, t.id, { anyway: "no" })).status).toBe("needs-approval");
     expect((await engine.approveTicket(id, t.id, { anyway: true })).status).toBe("shipped");
     expect(existsSync(join(dir, ".env"))).toBe(true);
+  });
+
+  it("only keeps a ticket's changes, unless you ticked the push or the deploy", async () => {
+    const { dir, id, g, onRemote, engine, deployed } = await shipping();
+    const start = onRemote();
+    const kept = await signedOff(engine, id);
+    // Nothing ticked: it lands on your branch and stays on this computer.
+    const done = await engine.approveTicket(id, kept.id, { branch: "main", head: g("rev-parse", "HEAD") });
+    expect(done.status).toBe("shipped");
+    expect(done.history.at(-1)!.note).toBe("You approved it. Kept on main. Not pushed. Not deployed.");
+    expect(existsSync(join(dir, "notes.txt"))).toBe(true);
+    expect([onRemote(), deployed()]).toEqual([start, false]);
+  });
+
+  it("deploys without pushing when only the deploy is ticked, and only from the commit you were shown", async () => {
+    const { dir, id, g, onRemote, engine, deployed, command } = await shipping();
+    const start = onRemote();
+    const t = await signedOff(engine, id);
+    const head = g("rev-parse", "HEAD");
+    for (const seen of [{ branch: "main", head: "0".repeat(40) }, { branch: "other", head }]) {
+      await expect(engine.approveTicket(id, t.id, { ...seen, deploy: command })).rejects.toThrow(/changed since you looked, so nothing was kept or deployed/);
+    }
+    for (const seen of [{ deploy: command }, { remote: "origin", branch: "main" }]) await expect(engine.approveTicket(id, t.id, seen)).rejects.toThrow(/Say which branch and commit/);
+    expect([existsSync(join(dir, "notes.txt")), deployed()]).toEqual([false, false]);
+    const done = await engine.approveTicket(id, t.id, { branch: "main", head, deploy: command });
+    expect(done.status).toBe("deployed");
+    expect(done.history.at(-1)!.note).toMatch(/^You approved it\. Kept on main\. Not pushed\. Deployed main at /);
+    expect([onRemote(), deployed()]).toEqual([start, true]);
+  });
+
+  it("finishes a change from the chat with the same boxes as a ticket", async () => {
+    const { dir, id, g, onRemote, engine, deployed } = await shipping();
+    const start = onRemote();
+    const { run } = await engine.start(id, { task: "Add a notes file", quick: true });
+    await engine.settle(id);
+    await engine.approve(id, run).catch(() => undefined);
+    await engine.settle(id);
+    const head = g("rev-parse", "HEAD");
+    await expect(engine.finish(id, run, { branch: "main", head: "0".repeat(40), remote: "origin" })).rejects.toThrow(/nothing was kept or pushed/);
+    expect(existsSync(join(dir, "notes.txt"))).toBe(false);
+    expect(await engine.finish(id, run, { branch: "main", head, remote: "origin" })).toEqual({ status: "shipped", note: "Kept on main and pushed 2 commits to origin/main. Not deployed." });
+    expect(onRemote()).not.toBe(start);
+    expect(onRemote()).toBe(g("rev-parse", "HEAD"));
+    expect(deployed()).toBe(false);
   });
 
   it("ships a signed-off ticket on its own with autopilot on, but holds a critical one for you", async () => {

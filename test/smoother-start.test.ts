@@ -76,18 +76,6 @@ describe("what the chat says", () => {
   });
 });
 
-describe("keeping the changes", () => {
-  const done = { id: "r1", status: "done", branch: "ai-connectors/r1", changes: null };
-  it("opens the push card after Keep only when a push could go", async () => {
-    for (const [push, open] of [[{ blocked: "This project isn't on GitHub yet." }, false], [{ blocked: null, remote: { name: "origin", url: "u" }, upstream: "origin/main", branch: "main", ahead: 1, commits: [], head: "abc" }, true]] as const) {
-      const w = await app({ projects: [project()], runs: [done], push });
-      w.$("pushcard").hidden = true; w.$("plans").hidden = true;
-      await w.press("review", { "data-run": "r1", id: "keepchanges" });
-      expect(w.$("pushcard").hidden).toBe(!open);
-    }
-  });
-});
-
 describe("a folder with no git history", () => {
   let engine: AppEngine | undefined;
   afterEach(async () => { await engine?.stopAll(); });

@@ -226,9 +226,9 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
           }
           case "POST catchup":
             return send(200, await engine.catchUp(id, String((await readJson(req)).run ?? "")));
-          case "POST keeppush": {
+          case "POST finish": {
             const body = await readJson(req);
-            return send(200, await engine.keepAndPush(id, String(body.run ?? ""), body));
+            return send(200, await engine.finish(id, String(body.run ?? ""), body));
           }
           case "GET push":
             return send(200, await engine.pushInfo(id));

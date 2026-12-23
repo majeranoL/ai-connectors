@@ -310,18 +310,16 @@ describe("several offices waiting on you", () => {
     server.runs = [ready, ...server.runs];
     await p.tick();
     expect(p.$("keepchanges").getAttribute("data-run")).toBe("d1");
-    // Keeping asks first, so being asked is what a press of the Keep button looks like.
     await p.ctrlEnter();
-    expect(p.asked).toEqual([]);
+    expect(p.sent).toEqual([]);
     // Also when the card itself, not a field in it, had the focus.
     p.$("review").focus();
     await p.ctrlEnter();
-    expect(p.asked).toEqual(["Merge these changes into main?"]);
+    expect(p.sent.map((s) => [s.path, s.body!.run])).toEqual([["/api/projects/p1/finish", "d1"]]);
     server.runs = [{ ...ready, id: "d3" }, ...server.runs];
     await p.tick();
     await p.ctrlEnter();
-    expect(p.asked).toHaveLength(1);
-    expect(p.sent).toEqual([]);
+    expect(p.sent).toHaveLength(1);
   });
 
   /** Both offices wait; the press on dev's card is held open until the test answers it. */
@@ -336,19 +334,16 @@ describe("several offices waiting on you", () => {
       post: () => held,
       yes: true,
     });
-    if (what === "keeppush") p.$("keeppush").click();
-    p.$({ keep: "keepchanges", keeppush: "kpgo", discard: "dropchanges" }[what]!).click();
+    p.$({ finish: "keepchanges", discard: "dropchanges" }[what]!).click();
     await p.settle();
     expect(p.sent.map((s) => s.path)).toEqual([`/api/projects/p1/${what}`]);
     return { p, answer: async (status: number, body: Json) => { answer({ status, body }); await p.settle(); } };
   }
-  const done: Json = { target: "main", messageBy: null, pushed: 1, to: "origin/main" };
+  const done: Json = { status: "shipped", note: "Kept on main. Not pushed. No deploy command is set." };
 
   it.each([
-    ["keep", 200, "Development: Kept. The changes are committed and merged into main."],
-    ["keep", 409, "Development: Couldn't keep the changes: It is busy."],
-    ["keeppush", 200, "Development: Kept. The changes are merged into main. Pushed 1 commit to origin/main."],
-    ["keeppush", 409, "Development: Couldn't keep and push the changes: It is busy."],
+    ["finish", 200, "Development: Kept on main. Not pushed."],
+    ["finish", 409, "Development: Couldn't keep the changes: It is busy."],
     ["discard", 200, "Development: Thrown away."],
     ["discard", 409, "Development: Couldn't throw the changes away: It is busy."],
   ])("leaves another office's half-typed plan alone when %s ends with %s", async (what, status, says) => {
@@ -364,23 +359,21 @@ describe("several offices waiting on you", () => {
     expect(p.document.activeElement).toBe(field);
     expect(p.$("reviewmsg").textContent).toBe("");
     expect(p.$("chatmsg").textContent).toContain(says);
-    // The push card would fold the one being typed in.
-    expect(p.$("pushcard").hidden).toBe(true);
   });
 
-  it("closes its own card after Keep and opens the push card, and shows an error in it", async () => {
-    const good = await pressed("keep");
+  it("closes its own card after Keep, and shows an error in it", async () => {
+    const good = await pressed("finish");
     await good.answer(200, done);
-    expect(good.p.$("chatmsg").textContent).toMatch(/^Kept\. /);
-    expect(good.p.$("pushcard").hidden).toBe(false);
-    const bad = await pressed("keep");
+    expect(good.p.$("chatmsg").textContent).toMatch(/^Kept on main\./);
+    expect(good.p.$("pushcard").hidden).toBe(true);
+    const bad = await pressed("finish");
     await bad.answer(409, { error: "It is busy." });
     expect(bad.p.$("reviewmsg").textContent).toBe("It is busy.");
     expect(bad.p.$("keepchanges").disabled).toBe(false);
   });
 
   it.each([200, 409])("keeps the result of a Keep (%s) out of the project you changed to", async (status) => {
-    const { p, answer } = await pressed("keep");
+    const { p, answer } = await pressed("finish");
     await p.choose("p2");
     // The other project has no offices, so it shows its last run: the plan.
     const field = p.$("planfix");
@@ -390,8 +383,7 @@ describe("several offices waiting on you", () => {
     expect(p.$("planfix")).toBe(field);
     expect(p.document.activeElement).toBe(field);
     expect(p.$("reviewmsg").textContent).toBe("");
-    expect(p.$("pushcard").hidden).toBe(true);
-    expect(p.$("chatmsg").textContent).toMatch(status === 200 ? /^Shop, Development: Kept\. / : /^Shop, Development: Couldn't keep the changes: It is busy\./);
+    expect(p.$("chatmsg").textContent).toMatch(status === 200 ? /^Shop, Development: Kept on main\./ : /^Shop, Development: Couldn't keep the changes: It is busy\./);
   });
 
   it("doesn't carry a Show press over to another project", async () => {
@@ -445,7 +437,7 @@ describe("the tickets page", () => {
   const ticket = (more: Json = {}): Json => ({ id: "T-1", title: "Notes", type: "feature", description: "d", acceptance: ["a"], area: "", priority: "normal", status: "needs-approval", column: "you", run: "r1", questions: [], asked: [], answers: [], history: [{ at: "2026-12-20T00:00:00Z", status: "needs-approval", note: "Signed off." }], shipsItself: false, kept: null, ...more });
   const labels = { "needs-approval": "Needs your approval", failed: "Failed" };
   async function open(t: Json, checkoutBusy: boolean) {
-    const p = await page({ projects: [project()], tickets: { tickets: [t], line: [], labels, autoShip: true, checkoutBusy } });
+    const p = await page({ projects: [project()], tickets: { tickets: [t], line: [], labels, autoShip: true, checkoutBusy }, push: { branch: "main", head: "abc", remote: null, ahead: 0, commits: [], blocked: "Not on GitHub." }, deploy: { command: null } });
     p.$("nav").fire("click", { target: { closest: () => ({ getAttribute: () => "tickets" }), getAttribute: () => "tickets" } });
     return p;
   }
@@ -542,7 +534,7 @@ describe("the tickets page", () => {
   it("keeps the approval card as it was otherwise", async () => {
     const { html } = await painted(ticket());
     expect(html).toContain('class="tk wait"');
-    expect(words(html)).toContain("Nothing has left the run yet. Approving does this, in order: Keeps the changes on your branch . There's no remote, so nothing is pushed. No deploy command is set, so nothing is deployed. Approve and ship Throw it away");
+    expect(words(html)).toContain("Nothing has left the run yet. Keep merges it into main , and sends out only what you tick. No remote, so there is nowhere to push. No deploy command is set. Keep the changes Throw it away");
   });
 
   it("asks before closing with what really happens to the changes", async () => {
@@ -670,12 +662,12 @@ describe("changing to another project", () => {
     await p.settle();
   };
 
-  it("doesn't carry an open Approve and ship box, or the old tickets, over", async () => {
+  it("doesn't carry an open Keep box, or the old tickets, over", async () => {
     const slow = gate();
     const p = await page({ projects: two(), push, deploy, tickets: waits, hold: (path) => (path === "/api/projects/p2/tickets" ? slow.opened : undefined) });
     await toTickets(p);
     await p.press("tkboard", { "data-open": "T-1" });
-    expect(p.$("tklist").innerHTML).toContain("Approve and ship");
+    expect(p.$("tklist").innerHTML).toContain("Keep the changes");
     await p.choose("p2");
     // Nothing of the shop is left while the blog's tickets load.
     expect([p.$("tklist").innerHTML, p.$("tkboard").innerHTML, p.$("tkbox").hidden]).toEqual(["", "", true]);
@@ -684,7 +676,7 @@ describe("changing to another project", () => {
     await p.press("tkboard", { "data-open": "T-1" });
     expect(p.$("tklist").innerHTML).toContain("Ticket of B");
     await p.press("tklist", { "data-act": "approve", "data-id": "T-1" });
-    expect(p.sent).toEqual([{ method: "POST", path: "/api/projects/p2/tickets/T-1/approve", body: { remote: "origin", branch: "main", head: "B", deploy: "npm run deploy" } }]);
+    expect(p.sent).toEqual([{ method: "POST", path: "/api/projects/p2/tickets/T-1/approve", body: { branch: "main", head: "B" } }]);
   });
 
   it("drops a late answer to what approving would do", async () => {
@@ -783,18 +775,42 @@ describe("approving a ticket in the office", () => {
     const p = await open();
     expect(p.$("shipbox").hidden).toBe(false);
     const box = words(p.$("shipbox").innerHTML);
-    for (const part of ["notes.txt", "Tests passed", "Keeps the changes on main", "Pushes to origin/main (git@example.com:me/shop.git), never forced", "Then deploys with npm run deploy"]) expect(box).toContain(part);
+    for (const part of ["notes.txt", "Tests passed", "Keep merges it into main", "Push to origin/main git@example.com:me/shop.git, never forced.", "Deploy with npm run deploy"]) expect(box).toContain(part);
+    expect(p.$("shipbox").innerHTML).not.toContain(" checked");
     await p.press("shipbox", { "data-act": "approve", "data-id": "T-1" });
     expect(p.asked).toEqual([]);
-    expect(p.sent).toEqual([{ method: "POST", path: approve, body: { remote: "origin", branch: "main", head: "abc", deploy: "npm run deploy" } }]);
+    expect(p.sent).toEqual([{ method: "POST", path: approve, body: { branch: "main", head: "abc" } }]);
   });
 
-  it("leaves the deploy out once you untick it, also after the box is drawn again", async () => {
+  const tick = (p: Awaited<ReturnType<typeof open>>, what: string, to = true, box = "shipbox", of = "T-1") =>
+    p.$(box).fire("change", { target: { getAttribute: (k: string) => ({ "data-send": what, "data-for": of })[k] ?? null, checked: to } });
+
+  it("sends out only what you tick, also after the box is drawn again", async () => {
     const p = await open();
-    p.$("shipbox").fire("change", { target: { getAttribute: () => "T-1", checked: false } });
+    tick(p, "deploy");
     await p.tick();
     await p.press("shipbox", { "data-act": "approve", "data-id": "T-1" });
-    expect(p.sent[0]!.body).toEqual({ remote: "origin", branch: "main", head: "abc" });
+    tick(p, "push"); tick(p, "deploy"); tick(p, "deploy", false);
+    await p.press("shipbox", { "data-act": "approve", "data-id": "T-1" });
+    expect(p.sent.map((s) => s.body)).toEqual([{ branch: "main", head: "abc", deploy: "npm run deploy" }, { branch: "main", head: "abc", remote: "origin" }]);
+  });
+
+  it("offers the same boxes on changes from the chat, unticked again after a Keep that was turned down", async () => {
+    let status = 409;
+    const ready = { id: "d1", office: null, status: "done", branch: "ai/d1", changes: null, plans: null, approval: null, ticket: null };
+    const p = await page({ projects: [project()], runs: [ready], push, deploy, changes, post: async () => ({ status, body: status === 200 ? { status: "deployed", note: "Kept on main." } : { error: "Your branch changed." } }) });
+    const box = () => p.$("keepsends").innerHTML;
+    expect([...box().matchAll(/data-send="(\w+)" data-for="run:d1"/g)].map((m) => m[1])).toEqual(["push", "deploy"]);
+    expect(box()).not.toContain(" checked");
+    tick(p, "push", true, "review", "run:d1"); tick(p, "deploy", true, "review", "run:d1");
+    p.$("keepchanges").click();
+    await p.settle();
+    expect(p.$("reviewmsg").textContent).toBe("Your branch changed.");
+    status = 200;
+    p.$("keepchanges").click();
+    await p.settle();
+    const all = { run: "d1", anyway: false, branch: "main", head: "abc" };
+    expect(p.sent.map((s) => [s.path, s.body])).toEqual([["/api/projects/p1/finish", { ...all, remote: "origin", deploy: "npm run deploy" }], ["/api/projects/p1/finish", all]]);
   });
 
   it("stops at a file that may hold a key, and goes on only on your yes", async () => {
@@ -821,7 +837,7 @@ describe("approving a ticket in the office", () => {
     expect(p.sent.map((s) => s.body!.head)).toEqual(["abc", "def"]);
   });
 
-  it("can't be approved while the remote can't be pushed to", async () => {
+  it("can't be kept while there's no branch to keep it on", async () => {
     const p = await open({ push: { ...push, head: null, ahead: 0, blocked: "You're not on a branch." } });
     expect(words(p.$("shipbox").innerHTML)).toContain("You&#39;re not on a branch. Fix that, then look again.");
     expect(p.$("shipbox").innerHTML).not.toContain('data-act="approve"');

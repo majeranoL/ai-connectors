@@ -352,7 +352,7 @@ interface Kept {
 }
 
 /** What keeping and pushing in one press did. */
-interface KeptAndPushed extends Omit<Kept, "commit"> {
+interface KeptAndPushed extends Kept {
   pushed: number | null;
   to: string | null;
   pushError: string | null;
@@ -430,6 +430,25 @@ class KeptNotSavedError extends AppError {
 interface Shipped {
   status: "shipped" | "deployed" | "failed";
   note: string;
+}
+
+/** What goes with a Keep: the push and the deploy, each only if it was asked for, and the branch and commit that were looked at. */
+interface Sends {
+  branch: string | null;
+  head: string | null;
+  remote: string | null;
+  deploy: string | null;
+  /** Keep files that look like a key or a password too. */
+  anyway: boolean;
+}
+
+/** What you ticked beside Keep. A push or a deploy counts only together with the branch and commit you were shown. */
+function sendsOf(confirmed: unknown): Sends {
+  const c = (confirmed ?? {}) as Record<string, unknown>;
+  const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
+  const s: Sends = { branch: str(c.branch), head: str(c.head), remote: str(c.remote), deploy: str(c.deploy), anyway: c.anyway === true };
+  if ((s.remote || s.deploy) && !(s.branch && s.head)) throw new AppError("Say which branch and commit to push or deploy.", 400);
+  return s;
 }
 
 /**
@@ -1550,29 +1569,31 @@ export class AppEngine {
   }
 
   /**
-   * Keep a run's changes and push them in one press. You were shown the remote, the branch and the
+   * Finish a run that isn't a ticket's: keep its changes, then push and deploy only what you ticked. The
+   * same steps as a ticket's, with the same checks.
+   */
+  async finish(id: string, run: string, confirmed: unknown): Promise<Shipped> {
+    const p = await this.project(id);
+    const sends = sendsOf(confirmed);
+    return this.withCheckout(id, async () => {
+      const res = await this.shipSteps(p, run, sends, "");
+      return { ...res, note: res.note.trim() };
+    });
+  }
+
+  /**
+   * Keep and push, for work that already holds the checkout. You were shown the remote, the branch and the
    * commits already waiting; if any of that changed, nothing is kept or pushed. After the keep, it
    * pushes only if the branch moved by exactly the keep, so nothing you didn't see goes out.
    */
-  async keepAndPush(id: string, run: string, confirmed: unknown): Promise<KeptAndPushed> {
-    const p = await this.project(id);
-    return this.withCheckout(id, () => this.keepAndPushHeld(p, run, confirmed));
-  }
-
-  /** Keep and push, for work that already holds the checkout. */
-  private async keepAndPushHeld(p: Project, run: string, confirmed: unknown): Promise<KeptAndPushed> {
-    const c = (confirmed ?? {}) as { remote?: unknown; branch?: unknown; head?: unknown; anyway?: unknown };
-    if (typeof c.remote !== "string" || typeof c.branch !== "string" || typeof c.head !== "string") {
-      throw new AppError("Say which remote, branch and commit to push.", 400);
-    }
+  private async keepAndPushHeld(p: Project, run: string, c: { remote: string; branch: string; head: string; anyway: boolean }): Promise<KeptAndPushed> {
     const before = await pushStatus(p.path);
     // Nothing waiting to go yet is fine: the keep adds the commits that go.
     if (before.blocked && !(before.remote && before.ahead === 0)) throw new KeepRefusedError(`${before.blocked} Nothing was kept or pushed.`);
     if (before.remote?.name !== c.remote || before.branch !== c.branch || before.head !== c.head) {
       throw new KeepRefusedError("Your branch changed since you looked, so nothing was kept or pushed. Look again.");
     }
-    const kept = await this.keepHeld(p, run, c.anyway === true);
-    const done = { target: kept.target, files: kept.files, message: kept.message, messageBy: kept.messageBy };
+    const kept = await this.keepHeld(p, run, c.anyway);
     const after = await pushStatus(p.path);
     const movedByKeep =
       kept.target === c.branch &&
@@ -1582,15 +1603,15 @@ export class AppEngine {
       !!after.head &&
       (kept.commit ? after.head === kept.commit : after.head === c.head) &&
       (await isAncestor(p.path, c.head, after.head));
-    if (!kept.commit && !after.ahead) return { ...done, pushed: null, to: null, pushError: "No files changed, so there was nothing new to push." };
+    if (!kept.commit && !after.ahead) return { ...kept, pushed: null, to: null, pushError: "No files changed, so there was nothing new to push." };
     if (!movedByKeep) {
-      return { ...done, pushed: null, to: null, pushError: "The changes are kept, but your branch isn't where I expected, so I didn't push. Press Push to GitHub to see what would go." };
+      return { ...kept, pushed: null, to: null, pushError: "The changes are kept, but your branch isn't where I expected, so I didn't push. Press Push to GitHub to see what would go." };
     }
     try {
       const pushed = await this.pushHeld(p, { remote: c.remote, branch: c.branch, head: after.head });
-      return { ...done, pushed: pushed.pushed, to: pushed.to, pushError: null };
+      return { ...kept, pushed: pushed.pushed, to: pushed.to, pushError: null };
     } catch (err) {
-      return { ...done, pushed: null, to: null, pushError: (err as Error).message };
+      return { ...kept, pushed: null, to: null, pushError: (err as Error).message };
     }
   }
 
@@ -2049,8 +2070,8 @@ export class AppEngine {
   }
 
   /**
-   * Approve a ticket that QA and the PM signed off: keep its changes, push them if you were shown a
-   * remote (never forced), then run the deploy command you were shown, if any. Nothing else runs.
+   * Approve a ticket that QA and the PM signed off: keep its changes, then push them (never forced) and run
+   * the deploy command, each only if you ticked it. Nothing else runs.
    * A file that looks like a key or a password holds it, unless you said to keep it anyway.
    */
   async approveTicket(id: string, ticket: string, confirmed: unknown): Promise<Ticket> {
@@ -2062,20 +2083,12 @@ export class AppEngine {
   private async approveTaken(p: Project, ticket: string, confirmed: unknown): Promise<void> {
     const { store, t } = await this.ticketOf(p, ticket);
     if (t.status !== "needs-approval" || !t.run) throw new AppError("That ticket isn't waiting for your approval.", 409);
-    const c = (confirmed ?? {}) as { remote?: unknown; branch?: unknown; head?: unknown; deploy?: unknown; anyway?: unknown };
-    const push = typeof c.remote === "string" && typeof c.branch === "string" && typeof c.head === "string" ? { remote: c.remote, branch: c.branch, head: c.head } : null;
-    const deploy = typeof c.deploy === "string" && c.deploy.trim() ? c.deploy.trim() : null;
-    // A ticket that was already kept is only finished, so there's nothing to look at first.
-    const kept = (await new RunStore(p.path).load(t.run).catch(() => null))?.changes?.kept;
-    if (!push && !kept) {
-      const st = await pushStatus(p.path);
-      if (st.remote) throw new AppError("This project has a remote now, so look again before approving.", 409);
-    }
+    const sends = sendsOf(confirmed);
     await this.withCheckout(p.id, async () => {
       // Looked at again now that the checkout is held.
       const now = await store.get(t.id);
       if (now?.status !== "needs-approval" || !now.run) throw new AppError("That ticket isn't waiting for your approval.", 409);
-      await this.shipHeld(p, store, now, push, deploy, "You approved it.", c.anyway === true);
+      await this.shipHeld(p, store, now, sends, "You approved it.");
     });
   }
 
@@ -2535,16 +2548,15 @@ export class AppEngine {
         return;
       }
       const st = await pushStatus(p.path);
-      const push = st.remote && st.branch && st.head ? { remote: st.remote.name, branch: st.branch, head: st.head } : null;
       try {
-        await this.shipHeld(p, store, t, push, recipe.deploy?.command ?? null, "QA and the project manager signed it off, so autopilot shipped it.");
+        await this.shipHeld(p, store, t, { branch: st.branch, head: st.head, remote: st.remote?.name ?? null, deploy: recipe.deploy?.command ?? null, anyway: false }, "QA and the project manager signed it off, so autopilot shipped it.");
       } catch (err) {
         if (!(err instanceof KeepRefusedError)) throw err;
-        await yours(`QA and the project manager signed it off, but it couldn't be kept yet: ${err.message} Approve it once that's sorted.`);
+        await yours(`QA and the project manager signed it off, but it couldn't be kept yet: ${err.message} Press Keep once that's sorted.`);
       }
       return;
     }
-    await this.shipHeld(p, store, t, null, null, "");
+    await this.shipHeld(p, store, t, sendsOf(null), "");
   }
 
   /**
@@ -2556,20 +2568,18 @@ export class AppEngine {
     p: Project,
     store: TicketStore,
     t: Ticket,
-    push: { remote: string; branch: string; head: string } | null,
-    deployCommand: string | null,
+    sends: Sends,
     why: string,
-    anyway = false,
   ): Promise<void> {
     const key = this.shipKey(p, t);
     let end = this.unsaved.get(key);
     if (!end) {
       try {
-        end = await this.shipSteps(p, t.run!, push, deployCommand, why, anyway);
+        end = await this.shipSteps(p, t.run!, sends, why);
       } catch (err) {
         if (err instanceof SafetyHoldError) {
           // Never shipped on its own with a key or a password file in it: it waits for you.
-          await store.move(t.id, "needs-approval", `${err.message} Approve it to keep it anyway, or throw it away.`);
+          await store.move(t.id, "needs-approval", `${err.message} Press Keep to keep it anyway, or throw it away.`);
           return;
         }
         if (err instanceof KeepRefusedError) throw err;
@@ -2583,39 +2593,34 @@ export class AppEngine {
   }
 
   /** The steps of shipping, each only if the one before it went through. A step that fails fails the ticket. */
-  private async shipSteps(
-    p: Project,
-    run: string,
-    push: { remote: string; branch: string; head: string } | null,
-    deployCommand: string | null,
-    why: string,
-    anyway = false,
-  ): Promise<Shipped> {
+  private async shipSteps(p: Project, run: string, { branch, head, remote, deploy, anyway }: Sends, why: string): Promise<Shipped> {
     const { changes } = await this.loadRun(p, run);
     // Kept before, by you or before the app closed. Your checkout may be anywhere by now, so nothing is pushed or deployed from it.
     if (changes?.kept) return { status: "shipped", note: `${why} ${alreadyKept(changes)} Nothing was pushed or deployed now: use Push or Deploy if you still want that.` };
-    let target: string;
+    let kept: Kept;
     let pushNote: string;
-    if (push) {
-      const res = await this.keepAndPushHeld(p, run, { ...push, anyway });
-      target = res.target;
-      if (res.pushError) return { status: "failed", note: `${why} Kept on ${target}, but not pushed: ${res.pushError}` };
-      pushNote = res.pushed ? ` and pushed ${res.pushed} commit${res.pushed === 1 ? "" : "s"} to ${res.to}` : "";
+    if (remote && branch && head) {
+      const res = await this.keepAndPushHeld(p, run, { remote, branch, head, anyway });
+      kept = res;
+      if (res.pushError) return { status: "failed", note: `${why} Kept on ${kept.target}, but not pushed: ${res.pushError}` };
+      pushNote = ` and pushed ${res.pushed} commit${res.pushed === 1 ? "" : "s"} to ${res.to}`;
     } else {
-      target = (await this.keepHeld(p, run, anyway)).target;
-      pushNote = ". There's no remote to push to";
+      const now = await pushStatus(p.path);
+      if (deploy && (now.branch !== branch || now.head !== head)) throw new KeepRefusedError("Your branch changed since you looked, so nothing was kept or deployed. Look again.");
+      kept = await this.keepHeld(p, run, anyway);
+      pushNote = now.remote ? ". Not pushed" : ". There's no remote to push to";
     }
-    const keptNote = `${why} Kept on ${target}${pushNote}.`;
+    const keptNote = `${why} Kept on ${kept.target}${pushNote}.`;
     const recipe = await loadRecipe(p.path).catch(() => defaultRecipe());
-    if (!deployCommand || !recipe.deploy?.command) {
-      return { status: "shipped", note: `${keptNote}${recipe.deploy?.command ? " You didn't ask for the deploy." : " No deploy command is set."}` };
+    if (!deploy || !recipe.deploy?.command) {
+      return { status: "shipped", note: `${keptNote}${recipe.deploy?.command ? " Not deployed." : " No deploy command is set."}` };
     }
-    if (deployCommand !== recipe.deploy.command) {
+    if (deploy !== recipe.deploy.command) {
       return { status: "shipped", note: `${keptNote} The deploy command changed since you looked, so it didn't run.` };
     }
-    const head = (await pushStatus(p.path)).head;
     try {
-      const res = await this.deployHeld(p, { command: deployCommand, head });
+      // Only what you looked at plus this keep: if your branch moved in any other way, the deploy doesn't run.
+      const res = await this.deployHeld(p, { command: deploy, head: kept.commit ?? head });
       return res.ok ? { status: "deployed", note: `${keptNote} ${res.summary}` } : { status: "failed", note: `${keptNote} The deploy failed: ${res.summary}` };
     } catch (err) {
       return { status: "failed", note: `${keptNote} The deploy didn't run: ${(err as Error).message}` };
