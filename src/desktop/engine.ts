@@ -139,6 +139,8 @@ export type ShownTicket = Ticket & {
   column: Column;
   /** It only waits for the checkout, and ships without you. */
   shipsItself: boolean;
+  /** It failed, but its work or plan is there to go on with. */
+  goesOn: boolean;
   /** Its project's packages are being installed right now. */
   installing: boolean;
   /** Where its changes were kept already, if they were: approving then only finishes the ticket. Not set while it ships. */
@@ -1804,7 +1806,7 @@ export class AppEngine {
         return said(c, open.id, yes ? `${open.id} goes ahead.` : `Told the team on ${open.id}.`);
       }
       if (open.status === "failed" && CONTINUE.test(text)) {
-        await this.pickUpTicket(p, store, open);
+        await this.retryTicket(p.id, open.id);
         return said(c, open.id, `Picked ${open.id} back up.`);
       }
     }
@@ -1813,8 +1815,9 @@ export class AppEngine {
     if (c && open) {
       this.refuseTaken(p.id, open.id);
       if (await store.add(open.id, r.text)) {
-        if (open.status === "failed") await store.move(open.id, "new", "Back in line with what you added.", { run: null, questions: [], more: [] });
-        await this.pumpTickets(p.id).catch(() => undefined);
+        // It goes on in the work it has, with what you added.
+        if (open.status === "failed") await this.retryTicket(p.id, open.id);
+        else await this.pumpTickets(p.id).catch(() => undefined);
         return said(c, open.id, `Added to ${open.id}.`);
       }
     }
@@ -1846,23 +1849,6 @@ export class AppEngine {
   /** Whether a ticket's changes are on your branch already, whatever its status says. */
   private async keptRun(p: Project, t: Ticket): Promise<boolean> {
     return !!t.run && !!(await new RunStore(p.path).load(t.run).catch(() => null))?.changes?.kept;
-  }
-
-  /** Pick a ticket's run up where it stopped, or start it again when there's nothing to pick up. */
-  private async pickUpTicket(p: Project, store: TicketStore, t: Ticket): Promise<void> {
-    const saved = t.run ? await new RunStore(p.path).load(t.run).catch(() => null) : null;
-    if (!saved || saved.status === "done") return void (await this.retryTicket(p.id, t.id));
-    const where = await this.officeOfRun(p, saved);
-    if (this.busyIn(p.id, where)) throw this.busyError(where, "Another task is running in this project. Say it again once that finishes.");
-    await this.launch(
-      p.id,
-      where,
-      async (onEvent, signal) => {
-        if ((await store.move(t.id, "in-progress", "Picked up where it stopped."))?.status === "closed") throw new Error("You closed it.");
-        return (await this.runnerFor(p, saved.id, onEvent, signal)).runner.resume(saved.id);
-      },
-      { ticket: t.id },
-    );
   }
 
   /** Send one chat message. Answers once the router has picked who handles it; the reply lands in the conversation. */
@@ -2079,7 +2065,7 @@ export class AppEngine {
       all.map(async (t): Promise<ShownTicket> => {
         const run = t.run && !FINISHED.includes(t.status) ? await runs.load(t.run).catch(() => null) : null;
         const changes = this.taken.get(this.takeKey(p.id, t.id)) !== "ship" ? run?.changes : null;
-        return { ...t, column: columnOf(t, soon), shipsItself: shipsItself(t, soon), installing: t.status === "needs-install" && this.installing.has(id), kept: changes?.kept ? { target: changes.target, commit: changes.commit } : null, ...(run ? { tokens: tokensOf(run) } : {}) };
+        return { ...t, column: columnOf(t, soon), shipsItself: shipsItself(t, soon), installing: t.status === "needs-install" && this.installing.has(id), goesOn: t.status === "failed" && !!((await this.unfinished(p, t)) ?? (await this.finishedWork(p, t))), kept: changes?.kept ? { target: changes.target, commit: changes.commit } : null, ...(run ? { tokens: tokensOf(run) } : {}) };
       }),
     );
     return { tickets, line: inLine(all).map((t) => t.id), autoShip: !!recipe.tickets?.autoShip, labels: STATUS_LABEL, checkoutBusy: this.mainBusy(id) };
@@ -2298,14 +2284,77 @@ export class AppEngine {
     return (await store.move(t.id, "closed", `Closed. ${what}`, { questions: [] }))!;
   }
 
-  /** Put a failed ticket back in line, to start again from a fresh plan. */
+  /** A ticket's run that didn't finish, when its work and plan are still there to go on with. */
+  private async unfinished(p: Project, t: Ticket): Promise<RunState | null> {
+    const saved = t.run ? await new RunStore(p.path).load(t.run).catch(() => null) : null;
+    return saved && saved.status !== "done" && saved.status !== "running" && !saved.changes && (!saved.worktree || existsSync(saved.worktree.path)) ? saved : null;
+  }
+
+  /** A failed ticket's run that did finish, when its changes are still there to keep or were kept already. */
+  private async finishedWork(p: Project, t: Ticket): Promise<RunState | null> {
+    const saved = t.run ? await new RunStore(p.path).load(t.run).catch(() => null) : null;
+    return saved?.status === "done" && (saved.changes ? saved.changes.kept : !!saved.worktree && existsSync(saved.worktree.path)) ? saved : null;
+  }
+
+  /**
+   * Try a failed ticket again: it goes on in its earlier run, with the work and the plan it has. Finished work
+   * only waits for you again. A ticket with nothing to go on with starts from a new plan.
+   */
   async retryTicket(id: string, ticket: string): Promise<Ticket> {
     const p = await this.project(id);
     const { store, t } = await this.ticketOf(p, ticket);
     if (t.status !== "failed") throw new AppError("Only a failed ticket can be tried again.", 409);
-    const moved = (await store.move(t.id, "new", "Back in line to try again.", { questions: [], run: null }))!;
+    this.refuseTaken(id, t.id);
+    let moved: Ticket;
+    if (await this.finishedWork(p, t)) {
+      moved = (await store.move(t.id, "needs-approval", "Its work is finished already, so nothing ran again. Look it over, then keep it or throw it away.", { shipWhenFree: false }))!;
+    } else {
+      const saved = await this.unfinished(p, t);
+      if (saved?.status === "paused" && (saved.pm?.ask || (t.chat && saved.approval))) {
+        // It waits for your answer: going on without one would be a yes you didn't give.
+        moved = (await store.move(t.id, "needs-go-ahead", saved.pm?.ask?.text ?? "The plan is ready. Say go ahead, or what to change.", { plan: saved.approval?.plan ?? null }))!;
+      } else {
+        const note = saved ? "Back in line to go on where it stopped, with the work and the plan it has." : "Back in line to try again.";
+        moved = (await store.move(t.id, "new", note, { questions: [], installOk: false, ...(saved ? {} : { run: null, more: [] }) }))!;
+      }
+    }
     await this.pumpTickets(id);
     return (await store.get(t.id)) ?? moved;
+  }
+
+  /** Start a failed ticket over from a new plan. What it made before stays on its own branch. */
+  async startOverTicket(id: string, ticket: string): Promise<Ticket> {
+    const p = await this.project(id);
+    const { store, t } = await this.ticketOf(p, ticket);
+    if (t.status !== "failed") throw new AppError("Only a failed ticket can start over.", 409);
+    this.refuseTaken(id, t.id);
+    const saved = t.run ? await new RunStore(p.path).load(t.run).catch(() => null) : null;
+    const kept = saved?.worktree && !saved.changes ? ` The earlier work stays on ${saved.worktree.branch}.` : "";
+    const moved = (await store.move(t.id, "new", `You started it over, from a new plan.${kept}`, { questions: [], run: null, more: [], plan: null, checklist: [], pm: undefined, tokens: undefined, installOk: false }))!;
+    await this.pumpTickets(id);
+    return (await store.get(t.id)) ?? moved;
+  }
+
+  /** Go on in a ticket's earlier run, with what you added to the ticket since. */
+  private async goOn(id: string, p: Project, store: TicketStore, t: Ticket, saved: RunState, free: () => boolean): Promise<"started" | "not now"> {
+    const where = await this.officeOfRun(p, saved);
+    if (!free() || this.busyIn(id, where) || this.taken.has(this.takeKey(id, t.id))) return "not now";
+    const more = t.more?.join("\n\n");
+    try {
+      await this.launch(
+        id,
+        where,
+        async (onEvent, signal) => {
+          if ((await store.move(t.id, "in-progress", "Picked up where it stopped.", { more: [] }))?.status === "closed") throw new Error("You closed it.");
+          return (await this.runnerFor(p, saved.id, onEvent, signal)).runner.resume(saved.id, more ? { more } : {});
+        },
+        { ticket: t.id },
+      );
+      return "started";
+    } catch (err) {
+      await store.move(t.id, "failed", `I couldn't pick it up: ${(err as Error).message}`, { more: t.more ?? [] });
+      return "not now";
+    }
   }
 
   private async runnerFor(p: Project, run: string, onEvent: (e: RunEvent) => void, signal: AbortSignal) {
@@ -2427,6 +2476,11 @@ export class AppEngine {
         await store.move(t.id, "needs-install", NEEDS_PACKAGES, { install });
         return "refused";
       }
+      const before = await this.unfinished(p, t);
+      if (before) {
+        this.needTools(before.recipe);
+        return await this.goOn(id, p, store, t, before, free);
+      }
       // The PM always plans first, and the run stops after the plan so questions can come back.
       const everyPlan = recipe.approvePlan === true;
       recipe.approvePlan = true;
@@ -2472,7 +2526,7 @@ export class AppEngine {
         id,
         where,
         async (onEvent, signal) => {
-          if ((await store.move(t.id, "planning", note))?.status === "closed") throw new Error("You closed it.");
+          if ((await store.move(t.id, "planning", note, { more: [] }))?.status === "closed") throw new Error("You closed it.");
           const runner = new Runner({ repoDir: p.path, home: this.opts.home, others: (r: string) => this.othersAt(p, r), adapters: this.adaptersFor(recipe), onEvent, signal });
           if (!chat) return this.begin(runner, p.path, ticketTask(t), recipe, t.office, pm);
           const task = chatTicketTask(t) + (pm && chat.conversation ? `\n\nEarlier in the chat:\n${chat.conversation}` : "");
@@ -2681,7 +2735,7 @@ export class AppEngine {
       return;
     }
     const why = forApp(saved.reason || error);
-    await store.move(t.id, "failed", saved.status === "paused" ? `It paused: ${why ?? "the team couldn't finish it"}. Try again, or pick the run up in Chat.` : `It stopped: ${why ?? "the run didn't finish"}.`);
+    await store.move(t.id, "failed", saved.status === "paused" ? `It paused: ${why ?? "the team couldn't finish it"}. Try again goes on from there.` : `It stopped: ${why ?? "the run didn't finish"}.`);
   }
 
   /** Go on with what you added to a ticket, on the branch it already has. */

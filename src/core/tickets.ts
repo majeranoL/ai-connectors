@@ -371,7 +371,8 @@ export class TicketStore {
       const t = await this.get(id);
       if (!t || FINISHED.includes(t.status)) return null;
       t.description += `\n\nThen: ${text}`;
-      if (t.status !== "new" && t.status !== "failed" && t.status !== "needs-install") t.more = [...(t.more ?? []), text];
+      // Before its first run it is part of the ticket; after that, the team has to hear it as news.
+      if (t.run || !["new", "failed", "needs-install"].includes(t.status)) t.more = [...(t.more ?? []), text];
       t.history.push({ at: new Date().toISOString(), status: t.status, note: "You added to it." });
       t.updatedAt = new Date().toISOString();
       await this.save(t);

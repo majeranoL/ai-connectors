@@ -121,7 +121,7 @@ export interface ResumeOptions {
   budget?: number | null;
   /** PM mode: the size you picked for the ticket, in place of the PM's. */
   size?: Size;
-  /** For a finished run whose changes you haven't kept yet: what to do next, on the same branch. */
+  /** What you added to the task since: next for a finished run whose changes you haven't kept yet, or along with what is left. */
   more?: string;
 }
 
@@ -298,10 +298,16 @@ export class Runner {
 
   async resume(id: string, options: ResumeOptions = {}): Promise<RunState> {
     const state = await this.store.load(id);
+    const more = options.more?.trim();
     if (state.status === "done") {
-      const more = options.more?.trim();
       if (!more || !state.worktree) return state;
       this.addMore(state, more);
+    } else if (more) {
+      const added = `Added to this ticket since: ${more}`;
+      state.task = `${state.task}\n\n${added}`;
+      if (state.pm) options = { ...options, feedback: added };
+      // A fix step works from its findings, so there it is one of them.
+      else if (state.status === "stopped" || state.stage === "fix") state.baton.openFindings.push({ severity: "blocking", file: null, note: added });
     }
     // A run left as "running" was interrupted; it picks up at the step it was on.
     if (state.status === "stopped") {

@@ -1193,7 +1193,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     var act = function (what, word) { return '<button type="button" data-act="' + what + '" data-id="' + id + '">' + word + "</button>"; };
     var asks = over ? "" : tkAsksHtml(t, kept);
     // The changes have their own Throw it away, and work under way has Stop above the chat.
-    if ((t.column === "todo" || t.column === "you") && t.status !== "needs-approval") asks += '<div class="row">' + (t.status === "failed" ? act("goon", "Pick it up again") : "") + act("close", "Close ticket") + (t.status === "needs-install" || t.status === "needs-info" || t.status === "needs-go-ahead" ? "" : '<span class="msg" data-msg="' + id + '"></span>') + "</div>";
+    if ((t.column === "todo" || t.column === "you") && t.status !== "needs-approval") asks += '<div class="row">' + tkAgainHtml(t) + act("close", "Close ticket") + (t.status === "needs-install" || t.status === "needs-info" || t.status === "needs-go-ahead" ? "" : '<span class="msg" data-msg="' + id + '"></span>') + "</div>";
     return '<div class="tk inchat' + (tkWaits(t) ? " wait" : "") + '" data-tk="' + id + '"><div class="head"><span class="id">' + id + '</span><button type="button" class="ttl" data-ticket="' + id + '" title="Open it on the Tickets page">' + esc(t.title) + "</button>" + tkState(t) + "</div>" +
       (ok && t.summary ? '<div class="sum">' + md(t.summary) + "</div>" : "") +
       (t.status === "needs-install" || t.status === "needs-approval" || t.status === "needs-info" || t.status === "needs-go-ahead" ? "" : '<div class="tknote">' + esc(last.note) + "</div>") + used +
@@ -1972,6 +1972,12 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (t.status === "needs-approval") h += tkApproveHtml(t);
     return h;
   }
+  // A failed ticket goes on with what it has. Starting over is a press of its own, since it is paid for again.
+  function tkAgainHtml(t) {
+    if (t.status !== "failed") return "";
+    var b = function (act, word, tip) { return '<button type="button" data-act="' + act + '" data-id="' + esc(t.id) + '" title="' + tip + '">' + word + "</button>"; };
+    return t.goesOn ? b("retry", "Try again", "Goes on with the work and the plan it has") + b("startover", "Start over", "Plans and builds it again from nothing, which uses tokens again") : b("retry", "Try again", "Starts from a new plan");
+  }
   function tkKept(t) { return "Its changes are already kept on " + (t.kept.target || "your branch"); }
   // Typing in an answer box survives a refresh.
   function tkTyped(root) {
@@ -2005,7 +2011,7 @@ export const APP_PAGE = String.raw`<!doctype html>
         return "<li><time>" + esc(timeOf(e.at)) + "</time><span>" + esc(tkData.labels[e.status] || e.status) + "</span><span>" + esc(e.note) + "</span></li>";
       }).join("") + "</ul>" +
       '<div class="row" style="margin-top:10px">' +
-      (t.status === "failed" ? '<button data-act="retry" data-id="' + esc(t.id) + '">Try again</button>' : "") +
+      tkAgainHtml(t) +
       (t.status !== "closed" && t.status !== "shipped" && t.status !== "deployed" && t.status !== "needs-approval" ? '<button data-act="close" data-id="' + esc(t.id) + '">Close ticket</button>' : "") +
       (t.run ? '<button data-act="run" data-id="' + esc(t.id) + '">See the work in the office</button>' : "") +
       // The boxes above have a line of their own for what went wrong.
@@ -2162,7 +2168,6 @@ export const APP_PAGE = String.raw`<!doctype html>
     var id = b.getAttribute("data-id"), act = b.getAttribute("data-act");
     if (act === "done") return closeOfficeTicket();
     if (act === "shut") return closeTicket();
-    if (act === "goon") { b.disabled = true; return chatSay("go on", function () { b.disabled = false; }); }
     if (tkRoot() === "#tklist") tkOpen = id;
     if (act === "look") { delete ships[id]; tkSeen = ""; return paintTickets(); }
     if (act === "run") { show("office"); return; }
@@ -2196,6 +2201,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       if (held) body.anyway = true;
       ship.busy = true;
     }
+    if (act === "startover" && !confirm("Start " + id + " over? It plans and builds everything again, which uses tokens again. The work it has stays on its own branch.")) return;
     if (act === "close" && !confirm("Close " + id + "? " + (kept ? tkKept(tk) + " and stay there." :
       tk && tk.run && (tk.shipsItself || tkData.checkoutBusy) ? "Your checkout is in use, so its changes may stay on their branch." : "Any changes it made are thrown away."))) return;
     b.disabled = true;

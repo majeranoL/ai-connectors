@@ -391,7 +391,7 @@ describe("tickets in the app", () => {
     expect(now.history.at(-1)!.note).toMatch(/^It (paused|stopped):/);
     await expect(engine.approveTicket(id, t.id, {})).rejects.toThrow(/isn't waiting for your approval/);
     now = await engine.retryTicket(id, t.id);
-    expect(["new", "planning"]).toContain(now.status);
+    expect(["new", "in-progress"]).toContain(now.status);
     await engine.settle(id);
   });
 
