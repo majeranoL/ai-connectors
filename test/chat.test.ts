@@ -16,6 +16,9 @@ describe("router", () => {
     expect(classify("can you add a test for the parser").kind).toBe("change");
     expect(classify("Build a new feature: a dashboard for HOA dues with charts").kind).toBe("big");
     expect(classify("Add these:\n- a\n- b\n- c").kind).toBe("big");
+    expect(["Put the phone number on it too", "hide the banner", "let people reply to a comment"].map((t) => classify(t).kind)).toEqual(["change", "change", "change"]);
+    expect(["show me the menu", "let me know what's left"].map((t) => classify(t).kind)).toEqual(["question", "question"]);
+    expect(classify("Redesign the shop from scratch").kind).toBe("big");
     expect(classify("hmm, not sure about this").kind).toBe("question");
   });
 

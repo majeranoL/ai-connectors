@@ -108,6 +108,18 @@ export function agentLabel(agent: AgentName, worker = 1): string {
   return worker > 1 ? `${name} ${worker}` : name;
 }
 
+/** For a ticket made from one chat message: the session that does the work also writes it up, so that costs no session of its own. */
+export const WRITE_UP =
+  "This ticket is one chat message, so write it up before anything else, and work from that: title (what changes, under 80 characters) and doneWhen " +
+  "(1 to 6 short checks that say it's done, covering everything the message asks for).";
+
+const ASK_FIRST = " If something the work can't go on without is unclear, change nothing and put your questions in ask. Otherwise leave ask empty and take the simplest reading.";
+
+/** The same for a plan or build step, which can also ask you something first. */
+export function withWriteUp(prompt: string): string {
+  return `${prompt}\n\n${WRITE_UP}${ASK_FIRST}`;
+}
+
 /** Keep prompts well under the OS limit on a single argument. */
 const MAX_INLINE_BATON = 40_000;
 const MAX_PLAN = 30_000;

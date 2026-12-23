@@ -1482,7 +1482,7 @@ ${OFFICE_SCENE}
     if (!w) return;
     $("askText").textContent = w.text;
     $("askWhere").textContent = w.kind === "ticket"
-      ? (w.ticket === "info" ? "Answer the questions" : w.ticket === "finish" ? "Finish it" : "Keep it or throw it away") + (inApp ? " on the Tickets page, next to Office above." : " on the Tickets page in the ai-connectors app.")
+      ? (w.ticket === "info" ? "Answer it" : w.ticket === "finish" ? "Finish it" : "Keep it or throw it away") + (inApp ? " on the Tickets page, next to Office above." : " on the Tickets page in the ai-connectors app.")
       : (inApp ? WHERE_APP : WHERE_CLI)[w.kind] || "";
     $("askShow").hidden = !askId;
   }

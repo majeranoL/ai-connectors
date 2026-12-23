@@ -20,7 +20,6 @@ describe("pressing Pro", () => {
       "Claude's own model, for anyone with none set, becomes Sonnet.",
       "Tickets run in PM mode, in one Claude session for the whole team.",
       "QA is the only one who checks apart. It uses Haiku when it has no model of its own.",
-      "Small changes in the chat start without a plan to approve. You still look over every change before it's kept.",
       "Token saving and light start are on.",
       "Limits count tokens by price: 200k for a small ticket, 600k for a normal one.",
     ]);

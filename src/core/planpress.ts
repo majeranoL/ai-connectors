@@ -64,7 +64,7 @@ export function pressPlan(before: Recipe, plan: PlanName, skills: ReadonlyArray<
     const problems = pmProblems(r);
     if (!before.pm.on || !before.saving.oneSession) changes.push(...(problems.length ? problems : ["Tickets run in PM mode, in one Claude session for the whole team."]));
     if (was.qaModel !== pm.qaModel) changes.push(`QA is the only one who checks apart. It uses ${capital(pm.qaModel!)} when it has no model of its own.`);
-    if (r.approvePlan !== false) changes.push("Small changes in the chat start without a plan to approve. You still look over every change before it's kept.");
+    if (r.approvePlan) changes.push("Small changes in the chat start without a plan to approve. You still look over every change before it's kept.");
     r.approvePlan = false;
   } else {
     if (was.pmModel !== pm.pmModel || was.workerModel !== pm.workerModel) changes.push(`The PM runs on ${capital(pm.pmModel)} when it has no model of its own.`);

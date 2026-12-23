@@ -54,8 +54,8 @@ function nextAgent(recipe: RouteRecipe, agent: AgentName, needsEdit: boolean, ok
 const QUESTION_START =
   /^(what|why|how|where|when|which|who|whose|is|are|was|were|does|do|did|has|have|should|would|will|explain|describe|tell me|show me|summari[sz]e|list|compare|walk me through|help me understand|any idea|what's|whats|how's)\b/i;
 const CHANGE_VERB =
-  "fix|add|change|update|rename|remove|delete|write|create|make|refactor|implement|move|replace|bump|upgrade|convert|clean ?up|tidy|format|improve|optimi[sz]e|speed up|split|merge|extract|wire|hook up|set up|setup|build|generate|translate|port|patch|debug|resolve|handle|support|test|document|comment";
-const CHANGE_START = new RegExp(`^(?:(?:can|could|would|will) you |please |pls |go ahead and |now |then |also |and )*(?:${CHANGE_VERB})\\b`, "i");
+  "fix|add|change|update|rename|remove|delete|write|create|make|refactor|implement|move|replace|bump|upgrade|convert|clean ?up|tidy|format|improve|optimi[sz]e|speed up|split|merge|extract|wire|hook up|set up|setup|build|generate|translate|port|patch|debug|resolve|handle|support|test|document|comment|put|redesign|rewrite|migrate|integrate|turn|switch|swap|hide|show(?! me| us)|let(?! me| us)|allow|enable|disable|use|center|align|shorten|increase|reduce|adjust|correct|undo|revert";
+const CHANGE_START = new RegExp(`^(?:(?:can|could|would|will) you |please |pls |let's |go ahead and |now |then |also |and )*(?:${CHANGE_VERB})\\b`, "i");
 const BIG_HINTS =
   /\b(new feature|from scratch|whole (?:app|project|system|codebase)|entire (?:app|project|system|codebase)|end[- ]to[- ]end|migrate|migration|redesign|rewrite|re-architect|architecture|multi[- ]step|several (?:files|parts|steps)|full (?:feature|system|flow)|authentication system|payment(?:s)? (?:flow|system)|dashboard|integrate with)\b/i;
 

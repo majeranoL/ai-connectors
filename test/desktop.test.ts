@@ -320,6 +320,8 @@ describe("desktop app server", () => {
       },
     );
     await open({ claude, codex });
+    // As the chat worked before changes became tickets: a plan it left waiting still goes all the way.
+    Object.assign(app!.engine, { chatToTicket: async () => null });
     const { dir, id } = await addRepo();
 
     const first = await call(`/api/projects/${id}/chat`, { method: "POST", body: { message: "Where does the app start?" } });

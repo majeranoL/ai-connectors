@@ -16,6 +16,7 @@ import { lean } from "./saving.js";
 import { oneSessionFor } from "./onesession.js";
 import type { AgentName, Finding } from "./schemas.js";
 import { RunStore, STATE_DIR, type RunEvent, type RunState } from "./store.js";
+import { ticketLabel, TicketStore } from "./tickets.js";
 import { UsageStore } from "./usage.js";
 
 export interface ChatOptions {
@@ -87,7 +88,7 @@ function tidy(text: string): string {
   return t ? t[0]!.toUpperCase() + t.slice(1) : t;
 }
 
-const CONTINUE = /^(?:ok(?:ay)?,?\s+)?(?:go on|continue|keep going|resume|try again|carry on|pick it up)\b[.!]*$/i;
+export const CONTINUE = /^(?:ok(?:ay)?,?\s+)?(?:go on|continue|keep going|resume|try again|carry on|pick it up)\b[.!]*$/i;
 
 const NAME = AGENT_LABEL;
 
@@ -150,6 +151,25 @@ export async function runToResume(conversation: Conversation, text: string, repo
   const waiting = last.status === "paused" ? await new RunStore(repoDir).load(last.run).catch(() => null) : null;
   const answer: ResumeOptions | null = waiting?.status === "paused" && waiting.approval ? (approvesPlan(text) ? { approve: true } : { feedback: text }) : null;
   return answer || CONTINUE.test(text) ? { last, run: last.run, answer } : null;
+}
+
+/** Keep a message that became a ticket, or was added to one, in its conversation. The ticket itself says how it goes. */
+export async function saveTicketTurn(repoDir: string, recipe: Recipe, conversation: Conversation, text: string, ticket: string, reply: string, now = new Date()): Promise<void> {
+  const at = now.toISOString();
+  await new ConversationStore(repoDir).add(conversation, [{ at, from: "you", text }, { at, from: "ai", text: reply, kind: "change", ticket }]);
+  await writeConversationNote(new Brain(repoDir, recipe.brain), conversation).catch(() => undefined);
+}
+
+/** The conversation as an agent reads it: a turn about a ticket says how that ticket stands now. */
+export async function chatContext(repoDir: string, c: Conversation, maxTurns: number): Promise<string> {
+  const store = new TicketStore(repoDir);
+  const turns = await Promise.all(
+    c.turns.slice(maxTurns > 0 ? -maxTurns : c.turns.length).map(async (t) => {
+      const k = t.ticket ? await store.get(t.ticket) : null;
+      return k ? { ...t, text: `Ticket ${k.id}, ${k.title}: ${ticketLabel(k)}.${k.summary ? ` ${k.summary}` : ""}` } : t;
+    }),
+  );
+  return renderContext({ ...c, turns }, maxTurns);
 }
 
 /**
@@ -234,10 +254,8 @@ export async function chatTurn(message: string, opts: ChatOptions): Promise<Chat
   if (!r.text) throw new Error("Say what you'd like after the @name or /command.");
 
   // The agent sees the conversation before this message; the message itself is the task.
-  const context = renderContext(conversation, lean(opts.recipe).chat.history);
-  conversation.turns.push({ at: now().toISOString(), from: "you", text });
-  conversation.updatedAt = now().toISOString();
-  await store.save(conversation);
+  const context = await chatContext(opts.repoDir, conversation, lean(opts.recipe).chat.history);
+  await store.add(conversation, [{ at: now().toISOString(), from: "you", text }]);
   opts.onRoute?.({ conversation, route: r });
 
   // A follow-up question goes on in the session that answered the last one: that costs a twentieth of reading it all again.
@@ -299,9 +317,7 @@ export async function chatTurn(message: string, opts: ChatOptions): Promise<Chat
     ...(state.status === "paused" && state.approval ? { waits: "plan" as const } : {}),
     ...(r.kind === "question" && opts.recipe.saving?.oneSession && Object.keys(state.sessions).length ? { session: { ids: state.sessions, ...(state.sessionUsd ? { usd: state.sessionUsd } : {}) } } : {}),
   };
-  conversation.turns.push(reply);
-  conversation.updatedAt = reply.at;
-  await store.save(conversation);
+  await store.add(conversation, [reply]);
   await writeConversationNote(new Brain(opts.repoDir, opts.recipe.brain), conversation).catch(() => undefined);
   return { conversation, route: r, reply, state };
 }

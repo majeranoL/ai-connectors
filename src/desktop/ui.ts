@@ -393,7 +393,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       <li id="st-tools"><span class="num">1</span><div><b>Claude Code or Codex</b><div id="st-toolsmsg" class="help">Checking this computer...</div></div><button id="st-toolsbtn" type="button" hidden>How to install</button></li>
       <li><span class="num">2</span><div><b>Pick your project folder</b><div class="help">Search by name or browse. Pick your own project, not ai-connectors itself.</div></div><button id="st-pick" class="primary" type="button">Choose a folder</button></li>
       <li><span class="num">3</span><div><b>Set up your team</b><div class="help">Pick the AI and take the suggested team. Change it any time on the Team page.</div></div></li>
-      <li><span class="num">4</span><div><b>Say what to build</b><div class="help">Type it in the chat. You approve the plan first, then keep the changes or throw them away.</div></div></li>
+      <li><span class="num">4</span><div><b>Say what to build</b><div class="help">Type it in the chat. It becomes a ticket, and you keep what changed or throw it away.</div></div></li>
     </ol>
   </div>
 
@@ -605,7 +605,7 @@ export const APP_PAGE = String.raw`<!doctype html>
         <button id="onlysave" type="button">Use this</button>
       </div>
       <div id="onlymsg" class="msg"></div>
-      <label style="display:flex;gap:8px;align-items:center;margin-top:12px"><input id="approvePlan" type="checkbox"> Ask me to approve the plan before any file changes</label>
+      <label style="display:flex;gap:8px;align-items:center;margin-top:12px"><input id="approvePlan" type="checkbox"> Show me the plan of every change first. Without this, only big changes wait for your yes.</label>
     </div>
     <details id="settings-advanced" class="advanced">
       <summary>Advanced</summary>
@@ -1194,6 +1194,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     var html = turns.map(function (t) {
       if (t.from === "you") return '<div class="bubble you">' + esc(t.text) + "</div>";
       var who = t.kind === "memory" ? "Shared memory" : tag(t.agent, t.name) + " " + didWord(t) + (t.reviewer ? " · checked by " + tag(t.reviewer, t.reviewerName) : "");
+      if (t.ticket) return '<div class="bubble ai">' + md(t.text) + '<div class="row"><button type="button" data-ticket="' + esc(t.ticket) + '">Open ' + esc(t.ticket) + "</button></div></div>";
       return '<div class="bubble ai">' + md(t.text) + '<div class="who" title="' + esc(t.reason || "") + '">' + who + "</div></div>";
     }).join("");
     if (pending && (conv ? pending.conversation === conv.id : !newChat)) {
@@ -1203,12 +1204,16 @@ export const APP_PAGE = String.raw`<!doctype html>
       html += '<div class="bubble ai pending"><div class="now">' + (pending.stopping ? "Stopping..." : doer + " is working on it" + (checker ? ", then " + esc(checker) + " checks it" : "") + "...") + "</div>" +
         (steps ? '<ul class="steps">' + steps + "</ul>" : "") + '<div class="who">' + esc(pending.reason) + "</div></div>";
     }
-    if (!html) html = '<div class="hello">Ask anything about ' + esc((proj() || {}).name || "this project") + ' or say what to change. <span id="helloplan">For a change, you get a plan to approve first, then the changes to keep or throw away.</span> Plans, decisions and lessons all go into the shared memory. Say "remember that ..." to save something yourself.</div>';
+    if (!html) html = '<div class="hello">Ask anything about ' + esc((proj() || {}).name || "this project") + ' or say what to change. <span id="helloplan">A change becomes a ticket: you see what changed, then keep it or throw it away. A big one shows you its plan first.</span> Plans, decisions and lessons all go into the shared memory. Say "remember that ..." to save something yourself.</div>';
     var box = $("messages"); box.innerHTML = html; box.scrollTop = box.scrollHeight;
     var list = box.querySelector(".steps"); if (list) list.scrollTop = list.scrollHeight;
     $("send").disabled = !!pending;
     showStop();
   }
+  $("messages").addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-ticket]");
+    if (b) { tkOpen = b.getAttribute("data-ticket"); tkSeen = ""; show("tickets"); }
+  });
   var whoKey = "", lastMembers = null;
   function setWho(members) {
     lastMembers = members;
@@ -1744,9 +1749,9 @@ export const APP_PAGE = String.raw`<!doctype html>
   var vaultLoading = false, askingPlan = false;
   // A project that starts small changes without a plan doesn't list that step, except while a bigger one waits for it.
   function paintPlanStep() {
-    var off = settings.recipe.approvePlan === false;
+    var off = settings.recipe.approvePlan !== true;
     $("fl-2").hidden = off && !askingPlan;
-    if (off && $("helloplan")) $("helloplan").textContent = "For a change, you see what changed, then keep it or throw it away. A big one shows you its plan first.";
+    if (!off && $("helloplan")) $("helloplan").textContent = "A change becomes a ticket: you approve its plan first, then keep what changed or throw it away.";
   }
   function paintVault() {
     if (!current) return;
@@ -1839,6 +1844,8 @@ export const APP_PAGE = String.raw`<!doctype html>
       '<ul class="files">' + filesHtml(c) + "</ul>" + qaHtml(c.qa) +
       (w.length ? '<div class="safety"><b>Look at ' + (w.length === 1 ? "this file" : "these files") + " before you keep it:</b><ul>" +
         w.map(function (x) { return "<li><code>" + esc(x.path) + "</code> " + esc(x.why) + "</li>"; }).join("") + "</ul></div>" : "") +
+      (c.clash ? '<div class="clash"><b>These changes clash with what\'s on <code>' + esc(c.target) + "</code> now.</b> Bring them up to date first. Your own files aren't touched." +
+        '<div class="row" style="margin-top:6px"><button data-act="catchup" data-id="' + esc(t.id) + '">Bring them up to date</button></div></div>' : "") +
       (c.diff ? '<details data-tkdiff="' + esc(t.id) + '"' + (tkDiffOpen[t.id] ? " open" : "") + "><summary>See what changed</summary>" +
         '<div class="diff">' + esc(c.diff + (c.truncated ? "\n… (cut short; the rest is on the branch)" : "")) + "</div></details>" : "") +
       "</div>";
@@ -1856,7 +1863,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     var chg = tkChangesHtml(t), c = tkChg[t.id], st = e.st, read = !t.run || !!(c && (c.c || c.err));
     var stuck = e.stuck = e.err || (st && !(st.branch && st.head) ? st.blocked + " Fix that, then look again." : "");
     var away = '<button data-act="close" data-id="' + id + '">Throw it away</button>';
-    return chg + '<div class="tkbox ship"><b>QA and the project manager signed this off.</b> ' + (t.shipsItself ? "It ships on its own once the work on your checkout is done." : "Nothing has left the run yet.") +
+    return chg + '<div class="tkbox ship"><b>' + (t.chat ? "The changes are ready." : "QA and the project manager signed this off.") + "</b> " + (t.shipsItself ? "It ships on its own once the work on your checkout is done." : "Nothing has left the run yet.") +
       (stuck ? '<div class="row" style="margin-top:8px"><button data-act="look" data-id="' + id + '">Look again</button>' + away + msg(stuck) + "</div>" :
       !st ? '<p class="tknote">Looking at what could go out...</p>' :
         " Keep merges it into <b>" + esc(st.branch) + "</b>, and sends out only what you tick." + sendsHtml(e, t.id) +
@@ -1879,25 +1886,29 @@ export const APP_PAGE = String.raw`<!doctype html>
       '<button id="tkclose" type="button" data-act="shut">Close</button></div>' +
       '<div class="tknote">' + esc(last.note) + "</div>" + tkPmLine(t);
     h += '<div class="body">';
+    var asker = t.chat ? "The team asks:" : "The project manager asks:";
     if (t.status === "needs-info") {
-      h += '<div class="tkbox"><b>The project manager asks:</b><ul>' + t.questions.map(function (q) { return "<li>" + esc(q) + "</li>"; }).join("") + "</ul>" +
+      h += '<div class="tkbox"><b>' + asker + '</b><ul>' + t.questions.map(function (q) { return "<li>" + esc(q) + "</li>"; }).join("") + "</ul>" +
         '<textarea data-answer="' + esc(t.id) + '" placeholder="Your answer">' + esc(kept[t.id] || "") + "</textarea>" +
         '<div class="row" style="margin-top:8px"><button class="primary" data-act="answer" data-id="' + esc(t.id) + '">Send answer</button><span class="msg" data-msg="' + esc(t.id) + '"></span></div></div>';
     }
     if (t.status === "needs-go-ahead") {
       var plan = t.pm && t.pm.ask && t.pm.ask.kind === "plan";
-      h += '<div class="tkbox"><b>The project manager asks:</b> ' + esc(t.pm && t.pm.ask ? t.pm.ask.text : last.note) +
-        '<textarea data-answer="' + esc(t.id) + '" placeholder="A note for the PM (optional)">' + esc(kept[t.id] || "") + "</textarea>" +
+      h += '<div class="tkbox"><b>' + (t.pm && t.pm.ask ? asker : "The plan is ready.") + "</b> " + esc(t.pm && t.pm.ask ? t.pm.ask.text : "Nothing in your files has changed yet.") +
+        (t.plan ? '<div class="md">' + md(t.plan) + "</div>" : "") +
+        '<textarea data-answer="' + esc(t.id) + '" placeholder="' + (t.plan ? "What to change in the plan, or a note to go with it" : "A note for the team (optional)") + '" aria-label="Your note">' + esc(kept[t.id] || "") + "</textarea>" +
         '<div class="row" style="margin-top:8px">' +
         (plan ? '<select data-size="' + esc(t.id) + '"><option value="">Keep it big</option><option value="normal">Make it normal</option><option value="small">Make it small</option></select>' : "") +
-        '<button class="primary" data-act="go" data-id="' + esc(t.id) + '">Go ahead</button><span class="msg" data-msg="' + esc(t.id) + '"></span></div></div>';
+        '<button class="primary" data-act="go" data-id="' + esc(t.id) + '">Go ahead</button>' +
+        (t.plan ? '<button data-act="replan" data-id="' + esc(t.id) + '">Change the plan</button>' : "") +
+        '<span class="msg" data-msg="' + esc(t.id) + '"></span></div></div>';
     }
     if (t.pm && t.pm.workers && Object.keys(t.pm.workers).length) {
       h += "<h4>Tokens by member</h4><ul>" + Object.keys(t.pm.workers).map(function (n) { return "<li>" + esc(n) + ": " + esc(tokWord(t.pm.workers[n])) + "</li>"; }).join("") + "</ul>";
     }
     if (t.status === "needs-approval") h += tkApproveHtml(t);
     h += "<h4>" + esc(t.type.charAt(0).toUpperCase() + t.type.slice(1)) + (t.area ? " · " + esc(t.area) : "") + '</h4><div class="desc">' + esc(t.description) + "</div>" +
-      "<h4>Acceptance criteria</h4><ol>" + t.acceptance.map(function (a) { return "<li>" + esc(a) + "</li>"; }).join("") + "</ol>" +
+      (t.acceptance.length ? "<h4>" + (t.chat ? "Done when" : "Acceptance criteria") + "</h4><ol>" + t.acceptance.map(function (a) { return "<li>" + esc(a) + "</li>"; }).join("") + "</ol>" : "") +
       (t.answers.length ? "<h4>Your answers</h4><ol>" + t.answers.map(function (a) { return "<li>" + esc(a) + "</li>"; }).join("") + "</ol>" : "") +
       '<h4>History</h4><ul class="hist">' + t.history.slice().reverse().map(function (e) {
         return "<li><time>" + esc(timeOf(e.at)) + "</time><span>" + esc(tkData.labels[e.status] || e.status) + "</span><span>" + esc(e.note) + "</span></li>";
@@ -2058,7 +2069,13 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (!tkOffice) tkOpen = id;
     if (act === "look") { delete ships[id]; tkSeen = ""; return paintTickets(); }
     if (act === "run") { show("office"); return; }
-    var body = {}, tk = ((tkData && tkData.tickets) || []).filter(function (t) { return t.id === id; })[0], kept = !!(tk && tk.kept);
+    var body = {}, tk = ((tkData && tkData.tickets) || []).filter(function (t) { return t.id === id; })[0], kept = !!(tk && tk.kept), to = "/tickets/" + id + "/" + act;
+    if (act === "catchup") { to = "/catchup"; body.run = tk.run; }
+    if (act === "replan") {
+      var fix = document.querySelector('#tklist textarea[data-answer="' + id + '"]');
+      if (!fix || !fix.value.trim()) return tkSay(id, "Type what should change in the plan first.");
+      to = "/tickets/" + id + "/go"; body = { note: fix.value.trim(), change: true };
+    }
     if (act === "answer") {
       var a = document.querySelector('#tklist textarea[data-answer="' + id + '"]');
       body.answer = a ? a.value : "";
@@ -2083,8 +2100,8 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (act === "close" && !confirm("Close " + id + "? " + (kept ? tkKept(tk) + " and stay there." :
       tk && tk.run && (tk.shipsItself || tkData.checkoutBusy) ? "Your checkout is in use, so its changes may stay on their branch." : "Any changes it made are thrown away."))) return;
     b.disabled = true;
-    tkSay(id, act !== "approve" ? "" : kept ? "Finishing the ticket..." : sendsWord(ships[id]), true);
-    api("POST", "/api/projects/" + pid + "/tickets/" + id + "/" + act, body).then(function () {
+    tkSay(id, act === "catchup" ? "Bringing the changes up to date. If both sides changed the same lines, a member sorts it out, which can take a few minutes..." : act !== "approve" ? "" : kept ? "Finishing the ticket..." : sendsWord(ships[id]), true);
+    api("POST", "/api/projects/" + pid + to, body).then(function () {
       if (pid !== current) return loadProjects();
       tkSeen = "";
       return Promise.all([loadTickets(), loadProjects()]).then(function () {
@@ -2352,7 +2369,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     $("qaTests").checked = qa.tests !== false; $("qaStart").value = qa.start || ""; $("qaUrl").value = qa.url || "";
     $("deploycmd").value = (r.deploy && r.deploy.command) || "";
     $("autoship").checked = !!(r.tickets && r.tickets.autoShip);
-    $("approvePlan").checked = r.approvePlan !== false;
+    $("approvePlan").checked = r.approvePlan === true;
     renderOnlyPick(r);
     var pm = r.pm || { on: false, limits: { small: 500000, normal: 4000000 }, alwaysQa: ["logins", "payments", "deleting data", "database changes"], maxDevs: 2, extrasWhenNeeded: true, chatAlone: true, retries: 1, fixRounds: 1, pmModel: "sonnet", workerModel: "sonnet", lightStart: true, qaDiffOnly: true };
     $("pmon").checked = !!pm.on; $("pmsmall").value = tokWord(pm.limits.small); $("pmnormal").value = tokWord(pm.limits.normal); $("pmcount").value = pm.countBy || "tokens";
@@ -2468,7 +2485,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     r.tickets = r.tickets || {}; r.tickets.autoShip = $("autoship").checked;
     r.brain.vault = blank($("vault").value); r.brain.folder = $("folder").value.trim() || "AI Office";
     r.brain.memoryBudget = Number($("budget").value); r.brain.agentFiles = $("agentFiles").checked;
-    r.approvePlan = $("approvePlan").checked;
+    if ($("approvePlan").checked !== !!r.approvePlan) r.approvePlan = $("approvePlan").checked;
     var budget = readTokens($("runTokens").value);
     if (budget === undefined) return $("settings-advanced").open = true, say("settingsmsg","Give the token budget as a number, like 300000 or 300k, or leave it empty.");
     r.saving = { on: $("savingOn").checked, runTokens: budget, lightStart: $("savingLight").checked, oneSession: $("savingOne").checked };

@@ -66,6 +66,14 @@ export const WorkReport = z.object({
 });
 export type WorkReport = z.infer<typeof WorkReport>;
 
+/** What the first session on a chat message adds to its report, whatever kind of report that is: the ticket, written up. */
+export const WriteUp = z.object({ title: z.string().default(""), doneWhen: z.array(z.string()).default([]) });
+export type WriteUp = z.infer<typeof WriteUp>;
+
+/** A work report on a chat message: the write-up, and what it has to ask before it can do the work. */
+export const ChatWorkReport = WorkReport.extend({ ...WriteUp.shape, ask: z.array(z.string()).default([]) });
+export type ChatWorkReport = z.infer<typeof ChatWorkReport>;
+
 /** What a review step hands back. */
 export const ReviewReport = z.object({
   summary: z.string(),
