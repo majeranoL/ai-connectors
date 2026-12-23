@@ -103,6 +103,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   #tkform .grid { grid-template-columns: 110px minmax(0, 1fr); }
   #tkform .grid input, #tkform .grid select { width: 100%; }
   #tkbox .sheet { padding: 0; border: 0; overflow: hidden; } #tkbox .tk { margin: 0; overflow: auto; } #tkbox .tk > .head { cursor: default; position: sticky; top: 0; background: var(--panel); z-index: 1; } #tkbox .ttl { white-space: normal; }
+  .tk .installing { margin: 8px 0 0; color: var(--muted); } .mine { margin: 12px 0; } .mine .sends { margin-bottom: 0; }
   /* What goes with Keep, beside it on every ticket and in the chat: each a box to tick. */
   .sends, .tk .tkbox ul.sends { list-style: none; margin: 8px 0 12px; padding: 0; } .sends li { padding: 4px 0; }
   .sends label { display: flex; gap: 8px; align-items: baseline; cursor: pointer; } .sends code { overflow-wrap: anywhere; }
@@ -1950,7 +1951,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       h += '<div class="tkbox"><b>' + "This project's packages aren't installed.</b> Its tests can't run without them, so no AI has started. Install runs this on your computer, with the packages' own set-up scripts:" +
         "<ul>" + (t.install || []).map(function (s) { return "<li><code>" + esc(s.command) + "</code> in <code>" + esc(s.dir || (proj() || {}).path || "") + "</code></li>"; }).join("") + "</ul>" +
         (tried ? '<div class="diff">' + esc(last.note) + "</div>" : "") +
-        (t.installing ? '<p class="tknote">Installing. This can take a few minutes...</p></div>' :
+        (t.installing ? '<p class="installing" role="status">Installing. This can take a few minutes...</p></div>' :
           '<div class="row" style="margin-top:8px"><button class="primary" data-act="install" data-id="' + tid + '">Install</button><button data-act="skipinstall" data-id="' + tid + '" title="Tests that need the packages will not run">Start without them</button><span class="msg" data-msg="' + tid + '"></span></div></div>');
     }
     if (t.status === "needs-info") {
@@ -2036,7 +2037,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   var TK_COLS = [["todo", "To do"], ["building", "Building"], ["qa", "QA"], ["you", "Needs you"], ["done", "Done"]], TK_DONE = 10;
   function tkById(id) { return ((tkData && tkData.tickets) || []).filter(function (t) { return t.id === id; })[0]; }
   function tkWhy(t) {
-    if (t.column === "done" && (t.saved || []).length) return "Work is still saved on " + t.saved[0].branch + ".";
+    if (t.column === "done" && (t.saved || []).length) return "Its work is still saved. Open it to see where.";
     if (t.status === "needs-info" && t.questions.length) return t.questions[0];
     if (t.pm && t.pm.ask && t.status === "needs-go-ahead") return t.pm.ask.text;
     return (t.history[t.history.length - 1] || { note: "" }).note;
@@ -2050,7 +2051,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     return '<li class="tc' + (t.column === "you" ? " wait" : "") + '" data-card="' + id + '"' + (line ? ' draggable="true"' : "") + ">" +
       '<button class="open" type="button" data-open="' + id + '">' + esc(t.title) + "</button>" +
       '<div class="by"><span class="id">' + id + "</span>" + tkTags(t) + (line ? '<span class="mv">' + move("-1", up, "up", "&uarr;") + move("1", down, "down", "&darr;") + "</span>" : tkState(t)) + "</div>" +
-      (t.column === "you" ? '<p class="why">' + esc(tkWhy(t)) + "</p>" : "") + "</li>";
+      (t.column === "you" || (t.column === "done" && (t.saved || []).length) ? '<p class="why">' + esc(tkWhy(t)) + "</p>" : "") + "</li>";
   }
   function paintBoard(list) {
     if (!list.length) { $("tkboard").innerHTML = '<div class="empty">No tickets yet. Press + Ticket, and the project manager takes it from there: plan, build, QA, review, then ship.</div>'; return; }

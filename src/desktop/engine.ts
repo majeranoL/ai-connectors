@@ -2324,7 +2324,7 @@ export class AppEngine {
     const closed = (await store.move(t.id, "closed", `Closed. ${what}`, { questions: [] }))!;
     const earlier = ((await this.savedWork(p, [closed])).get(t.id) ?? []).filter((s) => s.run !== t.run);
     if (!earlier.length) return closed;
-    closed.history.at(-1)!.note += ` Work from an earlier run is still saved on ${earlier.map((s) => s.branch).join(" and ")}.`;
+    closed.history.at(-1)!.note = `Closed.${t.run ? ` ${what}` : ""} Work from an earlier run is still saved on ${earlier.map((s) => s.branch).join(" and ")}.`;
     await store.save(closed);
     return closed;
   }
@@ -2779,7 +2779,7 @@ export class AppEngine {
       await store.move(t.id, t.status, `Waiting for a usage limit to reset. ${forApp(saved.reason) ?? ""}`.trim());
       return;
     }
-    const why = forApp(saved.reason || error);
+    const why = forApp(saved.reason || error)?.replace(/\.$/, "");
     await store.move(t.id, "failed", saved.status === "paused" ? `It paused: ${why ?? "the team couldn't finish it"}. Try again goes on from there.` : `It stopped: ${why ?? "the run didn't finish"}.`);
   }
 
