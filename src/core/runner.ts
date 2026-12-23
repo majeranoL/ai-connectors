@@ -17,7 +17,8 @@ import {
   hasCommits,
   removePartWorktree,
 } from "./git.js";
-import { checkPage, detectTestCommand, formatMs, linkDependencies, qaFinding, runCommand, type QaResult } from "./qa.js";
+import { linkDependencies } from "./packages.js";
+import { checkPage, detectSuites, qaFinding, runSuites, suitesCommand, testNote, type QaResult, type TestSuite } from "./qa.js";
 import { agentLabel, buildPrompt, followUpPrompt, withWriteUp, WRITE_UP, type OtherWork, type Profile, type PromptContext } from "./prompts.js";
 import { findOffice, needsGit, ownBranchOffice } from "./offices.js";
 import { findSkills, skillsForPrompt, type Skill } from "./skills.js";
@@ -652,7 +653,6 @@ export class Runner {
     }, settings.countBy);
     const key = sessionKey(agent, crew.pm.worker);
     const resumes = state.sessions[key];
-    const test = this.testCommand(state);
     let outcome: StepOutcome;
     try {
       outcome = await adapter.run({
@@ -661,7 +661,7 @@ export class Runner {
         access: req.access,
         schema: req.schema,
         sessionId: resumes,
-        allowedCommands: test && req.access === "write" ? [test] : [],
+        allowedCommands: req.access === "write" ? this.testCommands(state) : [],
         model: pmModel(crew, settings),
         agents: req.agents,
         tools: req.tools,
@@ -1215,13 +1215,14 @@ export class Runner {
   /** The app runs the project's tests on the branch (no tokens). A failure goes back to the PM's team, then to you. */
   private async pmCheck(state: RunState, pm: PmState): Promise<"done" | "again" | "stop"> {
     const qa = state.recipe.qa;
-    const command = qa?.tests ? this.testCommand(state) : null;
+    const suites = qa?.tests ? this.testSuites(state) : [];
+    const command = suitesCommand(suites);
     if (!qa || !command || this.stopped) return this.stopped ? (await this.finish(state, "paused", STOPPED_REASON), "stop") : "done";
     if (state.worktree) await linkDependencies(state.worktree.path, this.opts.repoDir).catch(() => false);
     await this.emit(state, { type: "qa.started", what: "tests", command });
-    const res = await runCommand(command, this.workDir(state), qa.timeoutMinutes * 60_000);
+    const res = await runSuites(suites, this.workDir(state), qa.timeoutMinutes * 60_000);
     state.qa = { tests: { ...res, at: this.now().toISOString() }, page: null };
-    const note = res.missing ? `\`${command}\` couldn't run on this computer, so QA skipped the tests.` : res.passed ? `\`${command}\` passed in ${formatMs(res.ms)}.` : res.timedOut ? `\`${command}\` took longer than ${qa.timeoutMinutes} minutes, so QA stopped it.` : `\`${command}\` failed (exit code ${res.code}).`;
+    const note = testNote(res, qa.timeoutMinutes);
     await this.emit(state, { type: "qa.finished", what: "tests", command, passed: res.missing ? null : res.passed, note, ms: res.ms });
     state.baton.tests = { command, passed: res.missing ? null : res.passed };
     if (res.passed || res.missing) return "done";
@@ -1369,13 +1370,27 @@ export class Runner {
     if (next) await this.handoff(state, this.holder(state, next, "author"), next.name, `on to ${next.name}`);
   }
 
-  /** The test command for this run: the one you set, else the one QA found in the project. */
-  private testCommand(state: RunState): string | null {
+  /** This run's tests: the command you set, else the ones QA found in the project and its folders. */
+  private testSuites(state: RunState): TestSuite[] {
     // A simple office's work isn't code, so it has no tests.
-    if (this.officeOf(state)) return null;
-    if (state.recipe.test) return state.recipe.test;
-    if (state.qa?.tests?.command) return state.qa.tests.command;
-    return detectTestCommand(this.workDir(state));
+    if (this.officeOf(state)) return [];
+    if (state.recipe.test) return [{ dir: "", command: state.recipe.test }];
+    // What ran before stays, also when the work took its test script away. Folders that got tests since come along.
+    const ran = state.qa?.tests;
+    const before = ran?.suites?.map(({ dir, command }) => ({ dir, command })) ?? (ran?.command ? [{ dir: "", command: ran.command }] : []);
+    if (before.some((s) => !s.dir)) return before;
+    const found = detectSuites(this.workDir(state));
+    return before.length ? [...before, ...found.filter((s) => s.dir && !before.some((b) => b.dir === s.dir))] : found;
+  }
+
+  /** The same as one command line, for prompts. */
+  private testCommand(state: RunState): string | null {
+    return suitesCommand(this.testSuites(state));
+  }
+
+  /** The commands an agent may run without asking: each folder's own, since it goes there first. */
+  private testCommands(state: RunState): string[] {
+    return [...new Set(this.testSuites(state).map((s) => s.command))];
   }
 
   /**
@@ -1392,7 +1407,8 @@ export class Runner {
     let failed: Finding | null = null;
 
     if (qa.tests) {
-      const command = this.testCommand(state);
+      const suites = this.testSuites(state);
+      const command = suitesCommand(suites);
       if (!command) {
         result.noTests = true;
         if (!state.qa?.noTests) {
@@ -1407,15 +1423,9 @@ export class Runner {
       } else {
         if (state.worktree) await linkDependencies(state.worktree.path, this.opts.repoDir).catch(() => false);
         await this.emit(state, { type: "qa.started", what: "tests", command });
-        const res = await runCommand(command, cwd, qa.timeoutMinutes * 60_000);
+        const res = await runSuites(suites, cwd, qa.timeoutMinutes * 60_000);
         result.tests = { ...res, at: at() };
-        const note = res.missing
-          ? `\`${command}\` couldn't run on this computer, so QA skipped the tests. Check the test command in Settings.`
-          : res.timedOut
-            ? `\`${command}\` took longer than ${qa.timeoutMinutes} minutes, so QA stopped it.`
-            : res.passed
-              ? `\`${command}\` passed in ${formatMs(res.ms)}.`
-              : `\`${command}\` failed (exit code ${res.code}).`;
+        const note = testNote(res, qa.timeoutMinutes) + (res.missing && !res.suites ? " Check the test command in Settings." : "");
         await this.emit(state, { type: "qa.finished", what: "tests", command, passed: res.missing ? null : res.passed, note, ms: res.ms });
         state.baton.tests = { command, passed: res.missing ? null : res.passed };
         if (!res.passed && !res.missing) failed = qaFinding("tests", note, res.output);
@@ -1484,6 +1494,8 @@ export class Runner {
   private async setUpWorktree(state: RunState): Promise<void> {
     if (!(await this.canBranch())) return;
     state.worktree = await createWorktree(this.opts.repoDir, state.id);
+    // The team can run a test while it builds, too.
+    await linkDependencies(state.worktree.path, this.opts.repoDir).catch(() => false);
   }
 
   /** Usage for one agent right now: plan limits if the CLI reported them, else the recipe budget. */
@@ -1793,7 +1805,7 @@ export class Runner {
         schema: isReview ? REVIEW_SCHEMA : writes ? CHAT_WORK_SCHEMA : WORK_SCHEMA,
         // Helpers start fresh each step: the baton tells them what they need.
         sessionId: resumes,
-        allowedCommands: testCmd && can.runCommands ? [testCmd] : [],
+        allowedCommands: can.runCommands ? this.testCommands(state) : [],
         model,
         light: state.recipe.saving?.lightStart === true,
         short: state.recipe.saving?.oneSession === true && phase.kind !== "answer",

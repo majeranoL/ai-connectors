@@ -1621,9 +1621,12 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (!qa) return "";
     var out = "";
     if (qa.tests) {
-      var t = qa.tests, secs = Math.round(t.ms / 1000);
-      var word = t.missing ? "couldn't run" : t.timedOut ? "took too long" : t.passed ? "passed" : "failed";
-      out += '<p class="qa ' + (t.passed ? "ok" : "bad") + '">Tests ' + word + ": <code>" + esc(t.command) + "</code>" + (t.missing ? "" : " (" + secs + "s)") + "</p>";
+      var t = qa.tests;
+      // Tests in the project's folders get a line for each folder.
+      out += (t.suites || [t]).map(function (x) {
+        var word = x.missing ? "couldn't run" : x.timedOut ? "took too long" : x.passed ? "passed" : "failed";
+        return '<p class="qa ' + (x.passed ? "ok" : "bad") + '">Tests ' + (x.dir ? "in <code>" + esc(x.dir) + "</code> " : "") + word + ": <code>" + esc(x.command) + "</code>" + (x.missing ? "" : " (" + Math.round(x.ms / 1000) + "s)") + "</p>";
+      }).join("");
       if (!t.passed && t.output) out += "<details><summary>What the tests printed</summary><div class=\"diff\">" + esc(t.output.slice(-6000)) + "</div></details>";
     } else if (qa.noTests) {
       out += '<p class="qa">No tests ran: no test command was set or found. <button type="button" data-setting="testcmd">Set one</button></p>';

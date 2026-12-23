@@ -1,0 +1,110 @@
+import { execFile } from "node:child_process";
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
+import { appendFile, mkdir, readFile, symlink, unlink } from "node:fs/promises";
+import { join } from "node:path";
+import { promisify } from "node:util";
+
+const exec = promisify(execFile);
+
+/** Folders that never hold a part of the project itself: packages, build output, and sample projects for tests or docs. */
+const SKIP = new Set(["node_modules", "dist", "build", "out", "coverage", "vendor", "target", "venv", "test", "tests", "__tests__", "fixtures", "__fixtures__", "examples"]);
+/** Deep enough for apps/web and packages/ui/core, without walking every folder of source code. */
+const MAX_DEPTH = 3;
+
+/** The project's own folders, the root ("") first, each with / between names. Links and hidden folders are left out. */
+export function projectFolders(root: string): string[] {
+  const out = [""];
+  let level = [""];
+  for (let depth = 0; depth < MAX_DEPTH; depth++) {
+    const next: string[] = [];
+    for (const at of level) {
+      let entries;
+      try {
+        entries = readdirSync(join(root, at), { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const e of entries) if (e.isDirectory() && !e.name.startsWith(".") && !SKIP.has(e.name)) next.push(at ? `${at}/${e.name}` : e.name);
+    }
+    out.push(...next.sort());
+    level = next;
+  }
+  return out;
+}
+
+export interface PackageJson {
+  scripts?: Record<string, string>;
+  packageManager?: string;
+  dependencies?: Record<string, string>;
+  devDependencies?: Record<string, string>;
+  workspaces?: unknown;
+}
+
+/** A folder's package.json, or null when there is none or it can't be read. */
+export function readPackage(dir: string): PackageJson | null {
+  try {
+    const json = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as unknown;
+    return json && typeof json === "object" ? (json as PackageJson) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The package manager a folder uses, by its package.json or its lock file. */
+export function packageManager(dir: string, pkg: PackageJson): "npm" | "pnpm" | "yarn" | "bun" {
+  const pm = typeof pkg.packageManager === "string" ? pkg.packageManager.split("@")[0] : "";
+  if (pm === "pnpm" || existsSync(join(dir, "pnpm-lock.yaml"))) return "pnpm";
+  if (pm === "yarn" || existsSync(join(dir, "yarn.lock"))) return "yarn";
+  if (pm === "bun" || existsSync(join(dir, "bun.lockb")) || existsSync(join(dir, "bun.lock"))) return "bun";
+  return "npm";
+}
+
+/**
+ * A run's branch is a fresh checkout without node_modules, so its tests can't run. Link each folder's to the
+ * one in your project (read-only use; nothing is installed) and keep the links out of git.
+ */
+export async function linkDependencies(worktreeDir: string, repoDir: string): Promise<boolean> {
+  let linked = false;
+  for (const at of projectFolders(worktreeDir)) {
+    const theirs = join(repoDir, at, "node_modules");
+    const ours = join(worktreeDir, at, "node_modules");
+    if (!existsSync(theirs) || existsSync(ours) || isLink(ours)) continue;
+    await symlink(theirs, ours, process.platform === "win32" ? "junction" : "dir");
+    await keepOutOfGit(worktreeDir, at ? `${at}/node_modules` : "node_modules");
+    linked = true;
+  }
+  return linked;
+}
+
+/** Take those links away again before the branch's folder is deleted, so nothing can follow one and delete your packages. */
+export async function unlinkDependencies(worktreeDir: string): Promise<void> {
+  for (const at of projectFolders(worktreeDir)) {
+    const link = join(worktreeDir, at, "node_modules");
+    if (isLink(link)) await unlink(link);
+  }
+}
+
+async function keepOutOfGit(worktreeDir: string, path: string): Promise<void> {
+  try {
+    await exec("git", ["check-ignore", "-q", path], { cwd: worktreeDir });
+  } catch {
+    // Not ignored as a link (a "node_modules/" rule only matches folders): add it to git's own exclude list.
+    const { stdout } = await exec("git", ["rev-parse", "--git-common-dir"], { cwd: worktreeDir });
+    const common = stdout.trim();
+    const base = common.match(/^([A-Za-z]:)?[\\/]/) ? common : join(worktreeDir, common);
+    const info = join(base, "info");
+    await mkdir(info, { recursive: true });
+    const exclude = join(info, "exclude");
+    const now = existsSync(exclude) ? await readFile(exclude, "utf8") : "";
+    // Any folder's node_modules, so one line does for all of them.
+    if (!/^node_modules$/m.test(now)) await appendFile(exclude, `${now && !now.endsWith("\n") ? "\n" : ""}# added by ai-connectors for run branches\nnode_modules\n`);
+  }
+}
+
+function isLink(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}

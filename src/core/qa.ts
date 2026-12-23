@@ -1,13 +1,10 @@
 import { spawn, execFile } from "node:child_process";
-import { existsSync, readFileSync, lstatSync } from "node:fs";
-import { appendFile, mkdir, symlink, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { delimiter, join } from "node:path";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
-import { promisify } from "node:util";
+import { packageManager, projectFolders, readPackage } from "./packages.js";
 import type { Finding } from "./schemas.js";
-
-const exec = promisify(execFile);
 
 /** Keep this much of a command's output: the end is where test runners print what failed. */
 const KEEP_CHARS = 64_000;
@@ -25,7 +22,17 @@ export interface CommandResult {
   ms: number;
   /** The end of what it printed, stdout and stderr together. */
   output: string;
+  /** Tests found in the project's folders: how each folder's went. */
+  suites?: SuiteResult[];
 }
+
+/** A test command and the project folder it runs in: "" is the project itself. */
+export interface TestSuite {
+  dir: string;
+  command: string;
+}
+
+export type SuiteResult = TestSuite & Pick<CommandResult, "code" | "passed" | "missing" | "timedOut" | "ms">;
 
 /** What QA found on a run's branch. Kept on the run, shown on the Keep card. */
 export interface QaResult {
@@ -58,6 +65,14 @@ export function killTree(pid: number | undefined): void {
 }
 
 /**
+ * This app's environment without the package tools of whatever started it. Started with npm run, its own vitest is
+ * on the path, and a project without its packages would run that one and fail, instead of saying it can't run.
+ */
+function ownPath(): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(process.env).map(([k, v]) => [k, /^path$/i.test(k) ? v?.split(delimiter).filter((p) => !/node_modules[\\/]\.bin[\\/]?$/.test(p)).join(delimiter) : v]));
+}
+
+/**
  * Run a shell command you set (tests, deploy, start) in a folder and keep the end of its output.
  * CI=1 keeps test runners like Jest and Vitest from waiting in watch mode.
  */
@@ -72,7 +87,7 @@ export function runCommand(command: string, cwd: string, timeoutMs: number, env:
       shell: true,
       detached: process.platform !== "win32",
       windowsHide: true,
-      env: { ...process.env, CI: "1", FORCE_COLOR: "0", NO_COLOR: "1", ...env },
+      env: { ...ownPath(), CI: "1", FORCE_COLOR: "0", NO_COLOR: "1", ...env },
       stdio: ["ignore", "pipe", "pipe"],
     });
     const add = (chunk: Buffer) => {
@@ -118,27 +133,80 @@ function stripAnsi(text: string): string {
 }
 
 /**
- * The test command for a folder when you haven't set one: package.json's test script, or the usual
- * command for Python, Rust, Go and Makefile projects. null when there's nothing to run.
+ * The tests a project has when you haven't set a command: the project's own, or each of its folders' (like
+ * backend and frontend, each with its own package.json) when the top folder has none.
  */
-export function detectTestCommand(dir: string): string | null {
-  const pkg = join(dir, "package.json");
-  if (existsSync(pkg)) {
-    try {
-      const json = JSON.parse(readFileSync(pkg, "utf8")) as { scripts?: Record<string, string>; packageManager?: string };
-      const script = json.scripts?.test;
-      // npm init's placeholder only prints an error.
-      if (script && !/no test specified/i.test(script)) {
-        const pm = json.packageManager?.split("@")[0];
-        if (pm === "pnpm" || existsSync(join(dir, "pnpm-lock.yaml"))) return "pnpm test";
-        if (pm === "yarn" || existsSync(join(dir, "yarn.lock"))) return "yarn test";
-        if (pm === "bun" || existsSync(join(dir, "bun.lockb")) || existsSync(join(dir, "bun.lock"))) return "bun test";
-        return "npm test";
-      }
-    } catch {
-      // A broken package.json: fall through to the others.
-    }
+export function detectSuites(root: string): TestSuite[] {
+  const own = testCommandOf(root);
+  if (own) return [{ dir: "", command: own }];
+  const found: TestSuite[] = [];
+  for (const dir of projectFolders(root).slice(1)) {
+    // A folder inside one that has tests is part of those.
+    if (found.some((s) => dir.startsWith(`${s.dir}/`))) continue;
+    const command = testCommandOf(join(root, dir));
+    if (command) found.push({ dir, command });
   }
+  return found;
+}
+
+/** The suites as one command line you could run in the project's folder, for prompts and settings. null when there are none. */
+export function suitesCommand(suites: readonly TestSuite[]): string | null {
+  let at = "";
+  const steps: string[] = [];
+  for (const s of suites) {
+    if (s.dir) {
+      const to = (at ? "../".repeat(at.split("/").length) : "") + s.dir;
+      steps.push(`cd ${/^[\w./-]+$/.test(to) ? to : `"${to}"`}`);
+      at = s.dir;
+    }
+    steps.push(s.command);
+  }
+  return steps.join(" && ") || null;
+}
+
+/** The project's test command when you haven't set one, or null when there's nothing to run. */
+export function detectTestCommand(dir: string): string | null {
+  return suitesCommand(detectSuites(dir));
+}
+
+/** Run every suite, each in its own folder, and put the results together. A failure in one doesn't hide the others. */
+export async function runSuites(suites: readonly TestSuite[], root: string, timeoutMs: number): Promise<CommandResult> {
+  const results: CommandResult[] = [];
+  for (const s of suites) results.push(await runCommand(s.command, join(root, s.dir), timeoutMs));
+  if (results.length === 1 && !suites[0]!.dir) return results[0]!;
+  const failed = results.filter((r) => !r.passed && !r.missing);
+  const show = results.map((r, i) => ({ r, dir: suites[i]!.dir })).filter(({ r }) => (failed.length ? failed.includes(r) : !r.passed));
+  return {
+    command: suitesCommand(suites) ?? "",
+    code: failed.length ? failed[0]!.code : (results.find((r) => !r.passed)?.code ?? 0),
+    passed: results.every((r) => r.passed),
+    missing: !failed.length && results.some((r) => r.missing),
+    timedOut: failed.some((r) => r.timedOut),
+    ms: results.reduce((n, r) => n + r.ms, 0),
+    // The builder gets only the end of this, so with more than one failure each keeps a share of it.
+    output: show.map(({ r, dir }) => `In ${dir}, ${r.command}:\n${tail(r.output, show.length > 1 ? Math.floor(FOR_BUILDER_CHARS / show.length) - 100 : KEEP_CHARS)}`).join("\n\n"),
+    suites: results.map((r, i) => ({ dir: suites[i]!.dir, command: r.command, code: r.code, passed: r.passed, missing: r.missing, timedOut: r.timedOut, ms: r.ms })),
+  };
+}
+
+/** How a test run went, in one line: each folder's command, and what came of it. */
+export function testNote(res: CommandResult, timeoutMinutes: number): string {
+  return (res.suites ?? [{ ...res, dir: "" }])
+    .map((s) => {
+      const what = `\`${s.command}\`${s.dir ? ` in ${s.dir}` : ""}`;
+      if (s.missing) return `${what} couldn't run on this computer, so QA skipped ${s.dir ? "those" : "the"} tests.`;
+      if (s.timedOut) return `${what} took longer than ${timeoutMinutes} minutes, so QA stopped it.`;
+      return s.passed ? `${what} passed in ${formatMs(s.ms)}.` : `${what} failed (exit code ${s.code}).`;
+    })
+    .join(" ");
+}
+
+/** One folder's own test command: package.json's test script, or the usual command for Python, Rust, Go and Makefile projects. */
+function testCommandOf(dir: string): string | null {
+  const pkg = readPackage(dir);
+  const script = pkg?.scripts?.test;
+  // npm init's placeholder only prints an error.
+  if (pkg && script && !/no test specified/i.test(script)) return `${packageManager(dir, pkg)} test`;
   if (existsSync(join(dir, "pytest.ini")) || existsSync(join(dir, "conftest.py")) || hasText(join(dir, "pyproject.toml"), "pytest")) return "python -m pytest -q";
   if (existsSync(join(dir, "manage.py"))) return "python manage.py test";
   if (existsSync(join(dir, "Cargo.toml"))) return "cargo test";
@@ -157,39 +225,6 @@ function readSafe(path: string): string {
 
 function hasText(path: string, text: string): boolean {
   return readSafe(path).includes(text);
-}
-
-/**
- * A run's branch is a fresh checkout without node_modules, so its tests can't run. Link it to your
- * project's node_modules (read-only use; nothing is installed) and keep the link out of git.
- */
-export async function linkDependencies(worktreeDir: string, repoDir: string): Promise<boolean> {
-  const theirs = join(repoDir, "node_modules");
-  const ours = join(worktreeDir, "node_modules");
-  if (!existsSync(theirs) || existsSync(ours) || isLink(ours)) return false;
-  await symlink(theirs, ours, process.platform === "win32" ? "junction" : "dir");
-  try {
-    await exec("git", ["check-ignore", "-q", "node_modules"], { cwd: worktreeDir });
-  } catch {
-    // Not ignored as a link (a "node_modules/" rule only matches folders): add it to git's own exclude list.
-    const { stdout } = await exec("git", ["rev-parse", "--git-common-dir"], { cwd: worktreeDir });
-    const common = stdout.trim();
-    const base = common.match(/^([A-Za-z]:)?[\\/]/) ? common : join(worktreeDir, common);
-    const info = join(base, "info");
-    await mkdir(info, { recursive: true });
-    const exclude = join(info, "exclude");
-    const now = existsSync(exclude) ? await readFile(exclude, "utf8") : "";
-    if (!/^\/?node_modules\/?$/m.test(now)) await appendFile(exclude, `${now && !now.endsWith("\n") ? "\n" : ""}# added by ai-connectors for run branches\n/node_modules\n`);
-  }
-  return true;
-}
-
-function isLink(path: string): boolean {
-  try {
-    return lstatSync(path).isSymbolicLink();
-  } catch {
-    return false;
-  }
 }
 
 /** Ask a local address once. Resolves with the status code, or null when nothing answers. */

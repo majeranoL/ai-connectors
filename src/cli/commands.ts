@@ -1,5 +1,5 @@
 import { addOffice, removeOffice } from "../core/company.js";
-import { checkPage, detectTestCommand, formatMs, runCommand as runShell } from "../core/qa.js";
+import { checkPage, detectSuites, detectTestCommand, runSuites, suitesCommand, testNote } from "../core/qa.js";
 import { deployInfo, deploySummary, runDeploy } from "../core/deploy.js";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -1395,13 +1395,14 @@ export async function qaCommand(cwd: string, action: string | undefined, args: s
     case "run": {
       // Run the checks now on this folder as it is. No agent is asked, so no tokens are used.
       const r = await loadRecipe(repoDir);
-      const command = r.test ?? detectTestCommand(repoDir);
+      const suites = r.test ? [{ dir: "", command: r.test }] : detectSuites(repoDir);
+      const command = suitesCommand(suites);
       let ok = true;
       if (command) {
         print(`Running \`${command}\`...`);
-        const res = await runShell(command, repoDir, r.qa.timeoutMinutes * 60_000);
+        const res = await runSuites(suites, repoDir, r.qa.timeoutMinutes * 60_000);
         if (res.output) print(res.output.split("\n").slice(-30).join("\n"));
-        print(res.passed ? `Tests passed in ${formatMs(res.ms)}.` : res.missing ? `\`${command}\` couldn't run on this computer.` : `Tests failed (exit code ${res.code}).`);
+        print(testNote(res, r.qa.timeoutMinutes));
         ok = res.passed;
       } else print("No test command was set or found.");
       if (ok && r.qa.start && r.qa.url) {

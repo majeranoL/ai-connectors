@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentAdapter, StepOutcome, StepRequest } from "../src/adapters/types.js";
@@ -91,3 +91,48 @@ export const planAt = (usedPercent: number, name = "five_hour"): LimitReading =>
 });
 
 export const limit = (message = "You've hit your usage limit"): StepOutcome => ({ kind: "limit", message });
+
+/** The two folders of a CommunityOS-like project, each with its own packages and tests. */
+export const COMMUNITY = { back: "Community-os-backend", front: "Community-os-frontend" };
+
+/**
+ * A git project laid out like CommunityOS: a backend tested by jest and a frontend tested by vitest, each in its own
+ * folder with its own package.json and lock file, and a top package.json that lists packages but has no test script.
+ * The runners are stand-ins (see installCommunity) that fail while the folder's result.txt says "fail".
+ */
+export function communityRepo(): string {
+  const dir = tempGitRepo();
+  const pkg = (at: string, body: object) => {
+    mkdirSync(join(dir, at, "src"), { recursive: true });
+    writeFileSync(join(dir, at, "package.json"), JSON.stringify(body, null, 2));
+    writeFileSync(join(dir, at, "package-lock.json"), "{}");
+    writeFileSync(join(dir, at, "src", "index.ts"), "export {};\n");
+    writeFileSync(join(dir, at, "result.txt"), "pass\n");
+  };
+  pkg(COMMUNITY.back, { name: "community-os-backend", scripts: { build: "nest build", test: "jest" }, devDependencies: { jest: "^30.0.0" } });
+  pkg(COMMUNITY.front, { name: "community-os-frontend", scripts: { build: "vite build", test: "vitest run" }, devDependencies: { vitest: "^4.0.0" } });
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ license: "MIT", dependencies: { ms: "^2.1.3" } }));
+  writeFileSync(join(dir, ".gitignore"), "node_modules/\n/package-lock.json\n");
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], { cwd: dir, stdio: "pipe" });
+  git("add", ".");
+  git("commit", "-q", "-m", "community");
+  return dir;
+}
+
+/** What npm would put in place: the folder's test runner, and the top folder's own package. */
+export function installCommunity(dir: string, only: string[] = ["", COMMUNITY.back, COMMUNITY.front]): void {
+  for (const at of only) {
+    const modules = join(dir, at, "node_modules");
+    const name = at === COMMUNITY.back ? "jest" : at === COMMUNITY.front ? "vitest" : "ms";
+    mkdirSync(join(modules, name), { recursive: true });
+    mkdirSync(join(modules, ".bin"), { recursive: true });
+    writeFileSync(join(modules, name, "package.json"), JSON.stringify({ name }));
+    writeFileSync(
+      join(modules, name, "run.cjs"),
+      `const said = require("fs").readFileSync("result.txt", "utf8").trim();\nconsole.log("${name}: " + said + " in " + process.cwd());\nprocess.exit(said === "fail" ? 1 : 0);\n`,
+    );
+    writeFileSync(join(modules, ".bin", name), `#!/bin/sh\nexec node "$(dirname "$0")/../${name}/run.cjs" "$@"\n`);
+    chmodSync(join(modules, ".bin", name), 0o755);
+    writeFileSync(join(modules, ".bin", `${name}.cmd`), `@node "%~dp0\\..\\${name}\\run.cjs" %*\r\n`);
+  }
+}
