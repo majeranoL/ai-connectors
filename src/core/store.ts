@@ -66,6 +66,8 @@ export interface RunState {
   use?: StepUse[];
   /** What each session had cost after its last call, since Claude Code reports a session's whole cost each time. */
   sessionUsd?: Record<string, number>;
+  /** What each session had used after its last call, for a CLI that reports the session's whole count. */
+  sessionUse?: Record<string, TokenUse>;
   /** Newest plan-limit reading per agent (from this run, or carried over from earlier runs). */
   limits?: Partial<Record<AgentName, LimitReading>>;
   /** Highest usage warning already shown per agent, so each shows once. */

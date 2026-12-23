@@ -8,6 +8,7 @@ import { inTurn, readShared, writeAtomic } from "./files.js";
 import type { MessageKind } from "./router.js";
 import type { AgentName } from "./schemas.js";
 import { STATE_DIR } from "./store.js";
+import type { TokenUse } from "./tokens.js";
 
 export interface Turn {
   at: string;
@@ -30,8 +31,8 @@ export interface Turn {
   waits?: "plan";
   /** The ticket this message became, or was added to. */
   ticket?: string;
-  /** The CLI session that wrote it and what it had cost, so the next question can go on in it. */
-  session?: { ids: Partial<Record<string, string>>; usd?: Record<string, number> };
+  /** The CLI session that wrote it and what it had cost and used, so the next question can go on in it. */
+  session?: { ids: Partial<Record<string, string>>; usd?: Record<string, number>; use?: Record<string, TokenUse> };
 }
 
 export interface Conversation {

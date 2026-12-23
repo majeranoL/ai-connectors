@@ -48,6 +48,19 @@ describe("one session for the whole team", () => {
     expect([worksAsOne(recipe(), crewOf(recipe())!), worksAsOne(mixed, crewOf(mixed)!)]).toEqual([true, false]);
   });
 
+  it("hears your note together with what QA found, also when its session is gone", async () => {
+    for (const gone of [false, true]) {
+      const claude = new FakeAgent("claude")
+        .then(builds("notes.txt"), ok(review([blocking("Saves empty notes")])))
+        .then(...(gone ? [{ kind: "error", message: "No conversation found with session ID: one" } as const] : []), builds("notes.txt"), ok(review()));
+      const { runner } = run(claude);
+      const paused = await runner.start("T-1", recipe({ pm: { on: true, fixRounds: 0 } }), { pm: { size: null } });
+      expect(paused.pm!.ask).toMatchObject({ kind: "stuck" });
+      expect((await runner.resume(paused.id, { approve: true, feedback: "Trim them first" })).status).toBe("done");
+      expect(claude.calls.at(-2)!.prompt).toMatch(/Saves empty notes[\s\S]*Trim them first/);
+    }
+  });
+
   it("gives each file to the member whose job it is", () => {
     const crew = crewOf(recipe())!;
     expect(["src/components/Nav.tsx", "server/api/users.ts", ".github/workflows/ci.yml", "notes.txt"].map((f) => partOwner(crew, f, null)?.name)).toEqual(["Fay", "Ben", "Ops", "Fay"]);
