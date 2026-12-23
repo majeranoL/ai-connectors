@@ -173,6 +173,8 @@ export const QaSettings = z
     url: LocalUrl.nullable().default(null),
     /** When a ticket changed page files, open those pages and take pictures. The app does it, and only in projects where you said yes to Try it. */
     pictures: z.boolean().default(true),
+    /** On normal and big tickets that change a page, QA uses the app in a hidden window, up to 60k tokens on Haiku. Only where you said yes to Try it. */
+    browser: z.boolean().default(true),
   })
   .strict();
 export type QaSettings = z.infer<typeof QaSettings>;

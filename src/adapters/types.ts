@@ -26,6 +26,8 @@ export interface StepRequest {
   agents?: Record<string, { description: string; prompt: string; tools: string[]; model: string; skills?: string[] }> | undefined;
   /** Only these built-in tools are loaded (Claude Code's --tools), in place of the step's usual set. */
   tools?: string[] | undefined;
+  /** Only the page tools of a browser test (Claude Code only): no files, no commands, and none of the person's own MCP servers. */
+  page?: { url: string; key: string } | undefined;
   /** Start light: skip MCP servers, and load only the built-in tools the step needs. */
   light?: boolean | undefined;
   /** The work goes on without a long break, so a cache of five minutes will do: saving to it costs less than to the hour's. */

@@ -34,6 +34,20 @@ export function useKeyCipher(c: KeyCipher | null): void {
   cipher = c;
 }
 
+/** A text only this user on this computer can open again, or null where the system can't do that. */
+export function seal(plain: string): string | null {
+  return cipher ? SEALED + cipher.encrypt(plain) : null;
+}
+
+export function openSealed(sealed: string): string | null {
+  if (!cipher || !sealed.startsWith(SEALED)) return null;
+  try {
+    return cipher.decrypt(sealed.slice(SEALED.length));
+  } catch {
+    return null;
+  }
+}
+
 /** Where saved keys live. AI_CONNECTORS_KEYS_FILE moves it, for tests and portable setups. */
 export function keysFile(env: NodeJS.ProcessEnv = process.env, home = homedir()): string {
   const own = env.AI_CONNECTORS_KEYS_FILE?.trim();

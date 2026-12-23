@@ -4,6 +4,7 @@ import { delimiter, join } from "node:path";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { packageManager, projectFolders, readPackage } from "./packages.js";
+import type { BrowserTest } from "./browsertest.js";
 import type { PageCheck } from "./pages.js";
 import type { Finding } from "./schemas.js";
 
@@ -43,6 +44,8 @@ export interface QaResult {
   page: { url: string; ok: boolean; status: number | null; note: string; at: string } | null;
   /** The pages a ticket changed, opened and pictured. */
   pages?: PageCheck;
+  /** QA used the app in a browser. */
+  browser?: BrowserTest;
 }
 
 function tail(text: string, max: number): string {

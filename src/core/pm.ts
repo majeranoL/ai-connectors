@@ -644,8 +644,8 @@ export function memberOf(crew: Crew, subagent: string): CrewMember | null {
 export type PmAskKind = "plan" | "limit" | "bigger" | "stuck";
 
 export interface PmState {
-  /** size: the PM reads and plans. work: the PM and its crew build and check. check: the app runs the tests. qa: QA on another AI checks the change. */
-  stage: "size" | "work" | "check" | "qa";
+  /** size: the PM reads and plans. work: the PM and its crew build and check. check: the app runs the tests. qa: QA on another AI checks the change. browser: QA uses the app. */
+  stage: "size" | "work" | "check" | "qa" | "browser";
   size: Size | null;
   /** Who picked the size: the PM, or you on the ticket. */
   sizeBy: "pm" | "you" | null;
@@ -674,6 +674,10 @@ export interface PmState {
   pages?: string[];
   /** A page had a problem this many times. */
   pageFails?: number;
+  /** QA found something broken in the browser this many times. */
+  browserFails?: number;
+  /** The points to test again in the browser after a fix, by their place in the list. */
+  retest?: number[] | undefined;
   /** QA on another AI found problems this many times. Left out by tickets saved before QA could be on another AI. */
   qaRounds?: number;
   /** Jobs the PM handed to members on other AIs that haven't run yet. */

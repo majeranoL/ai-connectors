@@ -1,5 +1,6 @@
 import { lstatSync, readFileSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { isAbsolute, join, join as join_, relative } from "node:path";
 import type { Adapters, AgentAdapter, StepOutcome, StepRequest } from "../adapters/types.js";
 import { capabilitiesOf, looksTransient } from "../adapters/types.js";
@@ -20,8 +21,9 @@ import {
   removePartWorktree,
 } from "./git.js";
 import { linkDependencies, unlinkDependencies } from "./packages.js";
+import { brokenForBuilder, brokenPoints, type BrowserTest, newTokens, notTested, type QaTools, RETEST_TOKENS, TEST_ANSWER, TEST_TOKENS, testPrompt, type TestSession, testWords } from "./browsertest.js";
+import { browserTicks, failedPoints, renumbered, settledTicks, ticksFor, worstTicks } from "./ticks.js";
 import { attachedTo, canSee, picturesNote } from "./attached.js";
-import { failedPoints, renumbered, settledTicks, ticksFor, worstTicks } from "./ticks.js";
 import { pageProblems, pagesForBuilder, pagesForQa, touchesPages, type PageCheck } from "./pages.js";
 import { checkPage, detectSuites, qaFinding, runSuites, suitesCommand, testNote, type CommandResult, type QaResult, type TestSuite } from "./qa.js";
 import { agentLabel, buildPrompt, followUpPrompt, withWriteUp, WRITE_UP, type OtherWork, type Profile, type PromptContext } from "./prompts.js";
@@ -104,9 +106,27 @@ export interface RunnerOptions {
   others?: (run: string) => Promise<OtherWork[]>;
   /** Opens the pages a ticket changed and takes pictures. The app passes it in; the command line has no window for it. */
   pages?: (state: RunState, asked: string[], stopped: () => boolean) => Promise<PageCheck>;
+  /** Runs a ticket's app and lends QA the tools to use it. The app passes it in, for the same reason. */
+  browse?: Browse;
   /** How long to wait before each new try after a passing problem (a dropped connection, a busy server). For tests. */
   retryWaitsMs?: number[];
 }
+
+/** What a browser test works with while the ticket's app is up. */
+export interface Browsing {
+  session: TestSession;
+  tools: QaTools;
+  mode: BrowserTest["mode"];
+  title: string;
+  signedIn: boolean;
+  loginFailed: string | null;
+}
+
+/**
+ * Start a ticket's app, let work use it, and stop it again. Answers with what was recorded, or a note on why nothing
+ * was tested. Throws when something borrowed is still in the ticket's copy.
+ */
+export type Browse = (state: RunState, o: { by: string; canLook: boolean; limit: number; only?: number[] | undefined; stopped: () => boolean }, work: (b: Browsing) => Promise<void>) => Promise<BrowserTest>;
 
 /** Waits before the second and third try of a step that hit a passing problem. */
 const RETRY_WAITS_MS = [5_000, 20_000];
@@ -195,6 +215,9 @@ export function couldNotReach(who: string, message: string): string {
 export function unfinished(who: string, phase: string, role: string, message: string): string {
   return `${who} couldn't finish ${role === "review" ? "the review" : `the ${phase} step`}: ${message}`;
 }
+
+/** The numbers of what was broken, to test only that again. */
+const pointsToRetest = (t: BrowserTest): number[] => t.points.flatMap((p, i) => (p.went === "broken" ? [i] : []));
 
 /** What a session that the usage brake stopped, or never let start, says. */
 const HELD = "Stopped at the usage brake.";
@@ -322,7 +345,7 @@ export class Runner {
     const more = options.more?.trim() || (state.brake?.ask && !state.pm ? options.feedback?.trim() : undefined);
     if (options.pictures?.length) state.pictures = [...(state.pictures ?? []), ...options.pictures];
     // Your words can change what "done" means, so the list may be written again. Without them it stays as it is.
-    if (state.writeUp && (more || options.feedback?.trim())) state.writeUp.open = true;
+    if (state.writeUp && ((more && !this.fixesBroken(state, more)) || options.feedback?.trim())) state.writeUp.open = true;
     if (state.status === "done") {
       if (!more || !state.worktree) return state;
       this.addMore(state, more);
@@ -381,17 +404,26 @@ export class Runner {
     return this.advance(state);
   }
 
+  /** Whether what you added is Fix these: the points QA found broken, and nothing of your own. */
+  private fixesBroken(state: RunState, more: string): boolean {
+    const tested = state.qa?.browser;
+    return !!tested && brokenPoints(tested).length > 0 && more === brokenForBuilder(tested);
+  }
+
   /** Open a finished run again for what you added to it. The work so far stays on its branch, and so do the sessions. */
   private addMore(state: RunState, more: string): void {
     const added = `Added to this ticket, with the work so far already on this branch: ${more}`;
     state.task = `${state.task}\n\n${added}`;
-    state.qa = null;
+    // Fix these: what QA found broken is all that is new, so only that is tested again.
+    const fixing = this.fixesBroken(state, more) ? state.qa!.browser! : null;
+    if (state.pm) state.pm.retest = fixing ? pointsToRetest(fixing) : undefined;
+    state.qa = fixing ? { tests: null, page: null, browser: fixing } : null;
     if (state.brake) goOnBrake(state.brake);
     if (state.recipe.saving?.runTokens) state.recipe.saving.runTokens = spentSoFar(state).tokens + (state.budgetStep ?? state.recipe.saving.runTokens);
     const pm = state.pm;
     if (pm) {
       const settings = pmSettings(state.recipe);
-      Object.assign(pm, { stage: "work", tries: 0, qaNudged: false, testFails: 0, qaRounds: 0, handoffFails: 0, note: added, nextPrompt: null });
+      Object.assign(pm, { stage: "work", tries: 0, qaNudged: false, testFails: 0, qaRounds: 0, browserFails: 0, handoffFails: 0, note: added, nextPrompt: null });
       pm.limit = Math.max(pm.limit ?? 0, pm.tokens) + limitFor(pm.size ?? "normal", settings, null);
       if (pm.planFirst) Object.assign(pm, { stage: "size", sizing: null, planOk: false, announced: false });
       return;
@@ -440,7 +472,7 @@ export class Runner {
     const note = o.feedback?.trim() || null;
     const ask = pm.ask;
     pm.ask = null;
-    if (note && (pm.stage === "check" || pm.stage === "qa")) {
+    if (note && (pm.stage === "check" || pm.stage === "qa" || pm.stage === "browser")) {
       // The tests and QA don't take notes, so the PM hears yours first.
       pm.nextPrompt ??= "The change is built but not checked yet. Do what the person says below, then answer.";
       pm.stage = "work";
@@ -495,6 +527,7 @@ export class Runner {
       pm.qaNudged = false;
       pm.testFails = 0;
       pm.pageFails = 0;
+      pm.browserFails = 0;
       pm.qaRounds = 0;
       pm.handoffFails = 0;
       pm.note = "The person asked you to try again.";
@@ -530,13 +563,16 @@ export class Runner {
         const seen = checked === "done" ? await this.pmPages(state, pm, crew) : "again";
         if (seen === "stop") break;
         if (checked === "done" && seen === "done") {
-          if (this.pmOutsideQa(state, pm, crew)) pm.stage = "qa";
-          else await this.finish(state, "done", null);
+          pm.stage = this.pmOutsideQa(state, pm, crew) ? "qa" : "browser";
         }
-      } else {
+      } else if (pm.stage === "qa") {
         const checked = await this.pmQaStep(state, pm, crew, brain);
         if (checked === "stop") break;
-        if (checked === "done") await this.finish(state, "done", null);
+        if (checked === "done") pm.stage = "browser";
+      } else {
+        const tested = await this.pmBrowser(state, pm, crew);
+        if (tested === "stop") break;
+        if (tested === "done") await this.finish(state, "done", null);
       }
       await this.persist(state);
     }
@@ -1368,7 +1404,7 @@ export class Runner {
     if (!qa || !command || this.stopped) return this.stopped ? (await this.finish(state, "paused", STOPPED_REASON), "stop") : "done";
     await this.emit(state, { type: "qa.started", what: "tests", command });
     const res = await this.runTests(state, suites, qa.timeoutMinutes);
-    state.qa = { tests: { ...res, at: this.now().toISOString() }, page: null };
+    state.qa = { tests: { ...res, at: this.now().toISOString() }, page: null, ...(state.qa?.browser ? { browser: state.qa.browser } : {}) };
     const note = testNote(res, qa.timeoutMinutes);
     await this.emit(state, { type: "qa.finished", what: "tests", command, passed: res.missing ? null : res.passed, note, ms: res.ms });
     state.baton.tests = { command, passed: res.missing ? null : res.passed };
@@ -1389,13 +1425,9 @@ export class Runner {
     return "stop";
   }
 
-  /**
-   * The app opens the pages the ticket changed and takes pictures (no tokens). A page that scrolls sideways on a phone or
-   * doesn't open goes back to the builder, for the fix rounds the settings allow; after that it goes on, and you see it.
-   */
-  private async pmPages(state: RunState, pm: PmState, crew: PmCrew): Promise<"done" | "again" | "stop"> {
-    const qa = state.recipe.qa;
-    if (!this.opts.pages || !qa.pictures || !state.worktree || this.stopped) return "done";
+  /** Whether the ticket's changes touch files that a page is made of. */
+  private async changesPages(state: RunState): Promise<boolean> {
+    if (!state.worktree) return false;
     const copy = state.worktree.path;
     const read = (f: string) => {
       try {
@@ -1406,7 +1438,150 @@ export class Runner {
         return "";
       }
     };
-    if (!touchesPages(await changedFiles(copy, state.worktree.base).catch(() => []), read)) return "done";
+    return touchesPages(await changedFiles(copy, state.worktree.base).catch(() => []), read);
+  }
+
+  /**
+   * QA uses the ticket's app in a browser, once everything else passed: on normal and big tickets that change a page.
+   * What it finds broken goes back to the builder for the fix rounds the settings allow; then it comes to you.
+   */
+  private async pmBrowser(state: RunState, pm: PmState, crew: PmCrew): Promise<"done" | "again" | "stop"> {
+    if (this.stopped) {
+      await this.finish(state, "paused", STOPPED_REASON);
+      return "stop";
+    }
+    const again = pm.retest;
+    if (!this.opts.browse || !crew.qa || (!again && (!state.recipe.qa.browser || (pm.size ?? pm.sizing?.size) === "small" || !(await this.changesPages(state))))) return "done";
+    const settings = pmSettings(state.recipe);
+    const { why, used } = await this.testInBrowser(state, crew.qa.desk, again);
+    // A cap of its own: it doesn't take from what the ticket may use to build.
+    pm.tokens += used;
+    if (pm.limit !== null) pm.limit += used;
+    pm.workers[crew.qa.desk.name] = (pm.workers[crew.qa.desk.name] ?? 0) + used;
+    await this.emit(state, { type: "pm.tokens", tokens: pm.tokens, limit: pm.limit });
+    if (why === "stopped") await this.finish(state, "paused", STOPPED_REASON);
+    else if (why === "held") await this.pauseAtBrake(state);
+    else if (why === "limit") {
+      if (!state.exhausted.includes(crew.qa.desk.agent)) state.exhausted.push(crew.qa.desk.agent);
+      await this.pauseForLimits(state);
+    } else if (why !== "ok") await this.pmAsk(state, pm, "stuck", `${firstLine(why)} No AI works in the ticket's copy until that is done. Go ahead then, or close the ticket.`);
+    if (why !== "ok") return "stop";
+    pm.retest = undefined;
+    const test = state.qa!.browser!;
+    const broken = brokenPoints(test);
+    if (!broken.length) return "done";
+    pm.browserFails = (pm.browserFails ?? 0) + 1;
+    if (pm.browserFails > settings.fixRounds) return "done";
+    const one = worksAsOne(state.recipe, crew);
+    pm.nextPrompt = `${brokenForBuilder(test)}\n\n${one || pmEdits(pm.size, settings) ? "Fix them yourself" : "Have the dev fix them"}, then answer. The app has ${crew.qa.desk.name} test them again after.`;
+    pm.qaNudged = false;
+    pm.retest = pointsToRetest(test);
+    pm.stage = "work";
+    return "again";
+  }
+
+  /**
+   * One browser test: the app is started, and QA gets a session with the page tools and nothing else: no files and no
+   * commands, since your .env files are in the ticket's copy meanwhile. Ends itself at its token limit; what was
+   * recorded by then counts. why: ok, or what kept it from ending: stopped, held, limit, or a problem to tell you.
+   */
+  private async testInBrowser(state: RunState, qa: Pick<TeamDesk, "agent" | "worker" | "name">, only?: number[]): Promise<{ why: string; used: number }> {
+    const adapter = this.opts.adapters[qa.agent];
+    const at = () => this.now().toISOString();
+    const keep = (t: BrowserTest) => (state.qa = { ...(state.qa ?? { tests: null, page: null }), browser: t });
+    if (!adapter || (adapter.type ?? "claude") !== "claude") {
+      keep(notTested(`Not tested in a browser: ${qa.name} runs on ${toolName(qa.agent)}, and this needs a QA on Claude Code.`, at()));
+      return { why: "ok", used: 0 };
+    }
+    // Haiku reads pages well enough and costs the least. A provider's own models are the member's choice.
+    const plan = capabilitiesOf(adapter).billing === "plan";
+    const model = plan ? "haiku" : deskModelFor(state.recipe, qa.agent, qa.worker);
+    const limit = only ? RETEST_TOKENS : TEST_TOKENS;
+    const before = only ? (state.qa?.browser?.tokens ?? 0) : 0;
+    // Copied: a retest writes on the points of the last one.
+    const last = (state.qa?.browser?.points ?? []).map((p) => ({ ...p }));
+    const spent = newTokens();
+    let why = "ok", outcome: StepOutcome | null = null, note: string | null = null;
+    await this.emit(state, { type: "qa.started", what: "page", command: "browser" });
+    const step = (state.step += 1);
+    await this.emit(state, { type: "step.started", step, phase: PM_BUILD.name, role: "review", agent: qa.agent, round: 0, worker: qa.worker, name: qa.name, lead: true, part: "tests it in the browser", ...(model ? { model } : {}) });
+    const cwd = await mkdtemp(join(tmpdir(), "ai-connectors-qa-"));
+    let test: BrowserTest;
+    try {
+      test = await this.opts.browse!(state, { by: qa.name, canLook: plan && canSee(state.recipe, qa.agent, model), limit, only, stopped: () => this.stopped || this.held }, async (b) => {
+        if (this.stopped || this.heldBack(state)) return;
+        const full = new AbortController();
+        outcome = await adapter.run({
+          prompt: testPrompt({ name: qa.name, title: b.title, points: b.session.points, only, mode: b.mode, built: state.baton.history.filter((h) => h.role !== "review").at(-1)?.summary ?? state.baton.summary, pages: state.pm?.pages ?? [], signedIn: b.signedIn, loginFailed: b.loginFailed }),
+          cwd,
+          access: "read",
+          schema: TEST_ANSWER,
+          page: b.tools,
+          model,
+          short: true,
+          ...this.brakeWatch(state),
+          onLine: (line) => void (b.session.used(spent.feed(line)) && full.abort()),
+          signal: AbortSignal.any([full.signal, this.hold.signal, ...(this.opts.signal ? [this.opts.signal] : [])]),
+        });
+        if (outcome.kind !== "ok" && !full.signal.aborted && !this.stopped && !this.held) note = `${qa.name}'s session ended early: ${firstLine(outcome.message)}`;
+      });
+    } catch (err) {
+      await rm(cwd, { recursive: true, force: true }).catch(() => undefined);
+      return { why: (err as Error).message, used: 0 };
+    }
+    await rm(cwd, { recursive: true, force: true }).catch(() => undefined);
+    const done = outcome as StepOutcome | null;
+    const used = spent.total;
+    const total = done?.use ? totalOf(done.use) : used;
+    if (done) {
+      const usd = this.usdOf(state, done, undefined);
+      for (const bucket of [this.costOf(state, qa.agent), this.workerBucket(state, qa.agent, qa.worker)]) {
+        bucket.steps += 1;
+        bucket.usd += usd;
+        bucket.tokens += total;
+      }
+      this.recordUse(state, { name: qa.name, agent: qa.agent, job: "browser test", model: model ?? null, resumed: false, use: done.use, usd, limits: done.limits });
+      await this.recordLimits(state, qa.agent, done.limits);
+    }
+    if (this.stopped) why = "stopped";
+    else if (this.held) why = "held";
+    else if (done?.kind === "limit") why = "limit";
+    keep({ ...test, tokens: before + used, note: test.note ?? note, at: at() });
+    state.ticks = browserTicks(state.ticks ?? [], this.pointsOf(state), test.points, last, qa.name);
+    const words = test.points.length ? `${qa.name} tested it in the browser: ${testWords(test)}.` : (test.note ?? "Not tested in a browser.");
+    await this.emit(state, { type: "step.finished", step, phase: PM_BUILD.name, role: "review", agent: qa.agent, round: 0, summary: words, worker: qa.worker, name: qa.name, lead: true });
+    await this.emit(state, { type: "qa.finished", what: "page", command: "browser", passed: !test.points.length ? null : !brokenPoints(test).length, note: words });
+    return { why, used };
+  }
+
+  /** Test it: QA tests a finished ticket in the browser because you asked. Nothing is fixed until you say so. */
+  async testNow(id: string): Promise<RunState> {
+    const state = await this.store.load(id);
+    if (state.status !== "done" || !state.worktree || state.changes || !this.opts.browse) return state;
+    this.hold = new AbortController();
+    const desk = crewOf(state.recipe)?.qa?.desk ?? (state.recipe.team ? teamDesks(state.recipe.team).find((d) => d.roles.includes("review")) : undefined) ?? { agent: "claude" as AgentName, worker: 1, name: "QA" };
+    // You asked for this one, so what the ticket used before doesn't hold it.
+    if (state.brake) goOnBrake(state.brake);
+    await this.emit(state, { type: "run.resumed" });
+    const { why, used } = await this.testInBrowser(state, desk);
+    if (state.pm) {
+      state.pm.tokens += used;
+      if (state.pm.limit !== null) state.pm.limit += used;
+      state.pm.workers[desk.name] = (state.pm.workers[desk.name] ?? 0) + used;
+    }
+    const said = why === "stopped" ? "You stopped it." : why === "held" ? "It stopped at the usage brake." : why === "limit" ? "A usage limit stopped it." : why === "ok" ? null : firstLine(why);
+    if (said) state.qa = { ...(state.qa ?? { tests: null, page: null }), browser: { ...(state.qa?.browser ?? notTested("", this.now().toISOString())), note: said } };
+    await this.persist(state);
+    return state;
+  }
+
+  /**
+   * The app opens the pages the ticket changed and takes pictures (no tokens). A page that scrolls sideways on a phone or
+   * doesn't open goes back to the builder, for the fix rounds the settings allow; after that it goes on, and you see it.
+   */
+  private async pmPages(state: RunState, pm: PmState, crew: PmCrew): Promise<"done" | "again" | "stop"> {
+    const qa = state.recipe.qa;
+    if (!this.opts.pages || !qa.pictures || this.stopped || !(await this.changesPages(state))) return "done";
     await this.emit(state, { type: "qa.started", what: "page", command: "pictures" });
     let check: PageCheck;
     try {
@@ -1420,7 +1595,7 @@ export class Runner {
       return "stop";
     }
     state.qa = { ...(state.qa ?? { tests: null, page: null }), pages: check };
-    forPerson(state, check.pages.filter((p) => p.login).map((p) => `Look at ${p.page} yourself: it needs a login, so the app took no picture of it.`));
+    forPerson(state, check.pages.filter((p) => p.login).map((p) => `Look at ${p.page} yourself: ${p.why ? `the test account couldn't get in (${p.why})` : "it needs a login"}, so the app took no picture of it.`));
     const wrong = pageProblems(check);
     const note = wrong.length ? `${wrong.join(". ")}.` : check.note ?? "The changed pages open, and none scrolls sideways on a phone.";
     await this.emit(state, { type: "qa.finished", what: "page", command: "pictures", passed: wrong.length ? false : check.note ? null : true, note });

@@ -445,9 +445,9 @@ ${OFFICE_SCENE}
       { stage: "size", name: "size", by: pm, title: "Sizing the ticket" },
       { stage: "work", name: "build", by: [pm].concat(builders).join(" + "), title: "Building it" },
       // Past the test step with no test result: no test command was set, so nothing ran.
-      { stage: "check", name: "tests", by: s.qa && s.qa.tests ? "the app" : (s.status === "done" || s.pm.stage === "qa") ? "none set" : "the app", title: "Running the tests" },
+      { stage: "check", name: "tests", by: s.qa && s.qa.tests ? "the app" : (s.status === "done" || s.pm.stage === "qa" || s.pm.stage === "browser") ? "none set" : "the app", title: "Running the tests" },
       { stage: "qa", name: "QA", by: qa.join(" + ") || "nobody yet", title: "QA is checking it" },
-    ];
+    ].concat(s.pm.stage === "browser" || (s.qa && s.qa.browser && s.qa.browser.points.length) ? [{ stage: "browser", name: "browser", by: (s.qa && s.qa.browser && s.qa.browser.by) || "QA", title: "QA is testing it in the browser" }] : []);
   }
   var teamDesks = {};
   function setTeam(team) {
@@ -1718,7 +1718,7 @@ ${OFFICE_SCENE}
     if (e.type === "swap" && e.toName) return "<li>" + t + esc(e.reason) + "</li>";
     if (e.type === "swap") return "<li>" + t + esc(label(e.from)) + (e.early ? " is close to its limit (" + esc(e.reason) + "), so " : " is out of usage, so ") + esc(label(e.to)) + " takes over</li>";
     if (e.type === "budget") return "<li>" + t + esc(e.note) + "</li>";
-    if (e.type === "qa.started") return "<li>" + t + "QA " + (e.what === "tests" ? "is running the tests: " : "is starting the app to check its page: ") + "<code>" + esc(e.command) + "</code></li>";
+    if (e.type === "qa.started") return "<li>" + t + "QA " + (e.command === "browser" ? "is testing the app " : e.what === "tests" ? "is running the tests: " : "is starting the app to check its page: ") + (e.command === "browser" ? "in the browser" : "<code>" + esc(e.command) + "</code>") + "</li>";
     if (e.type === "qa.finished") return "<li" + (e.passed === false ? ' class="bad"' : "") + ">" + t + "QA: " + esc(String(e.note || "").split(String.fromCharCode(96)).join("")) + "</li>";
     if (e.type === "usage.warning") return "<li>" + t + '<span class="who ' + esc(e.agent) + '">' + esc(label(e.agent)) + "</span> has used <b>" + esc(e.percent) + "%</b> of " + (/^your /.test(e.label) ? "" : "the ") + esc(e.label) + "</li>";
     if (e.type === "retry" && e.wait != null) return "<li>" + t + esc(e.name || label(e.agent, e.worker)) + " ran into a passing problem (" + esc(e.reason) + "), so it tries again in " + esc(e.wait) + "s (try " + esc(e.attempt) + " of " + esc(e.of) + ")</li>";
