@@ -113,6 +113,31 @@ describe("keeping a run's changes", () => {
     await expect(keepChanges(repo, wt2, "keep", ["notes/vault"])).rejects.toThrow("aren't committed yet");
   });
 
+  it("doesn't count a setting you saved, unless the ticket changed that file too", async () => {
+    const repo = tempGitRepo();
+    writeFileSync(join(repo, "ai-connectors.yaml"), "a: 1\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-qm", "set up");
+    const wt = await createWorktree(repo, "run-5"), both = await createWorktree(repo, "run-6");
+    writeFileSync(join(wt.path, "new.txt"), "x\n");
+    writeFileSync(join(both.path, "ai-connectors.yaml"), "a: 3\n");
+    writeFileSync(join(repo, "ai-connectors.yaml"), "a: 2\n");
+    expect((await keepChanges(repo, wt, "keep")).files).toBe(1);
+    expect(readFileSync(join(repo, "ai-connectors.yaml"), "utf8")).toBe("a: 2\n");
+    await expect(keepChanges(repo, both, "keep")).rejects.toThrow("aren't committed yet");
+  });
+
+  it("doesn't count a changed AGENTS.md when it is the only one", async () => {
+    const repo = tempGitRepo();
+    writeFileSync(join(repo, "AGENTS.md"), "# Agents\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-qm", "set up");
+    const wt = await createWorktree(repo, "run-7");
+    writeFileSync(join(wt.path, "new.txt"), "x\n");
+    writeFileSync(join(repo, "AGENTS.md"), "# Agents\n- Use zod\n");
+    expect((await keepChanges(repo, wt, "keep")).files).toBe(1);
+  });
+
   it("knows which paths the shared memory writes", () => {
     expect(isSharedMemoryPath(".ai-connectors/brain/AI Office/Memory/Lessons.md")).toBe(true);
     expect(isSharedMemoryPath('".ai-connectors/brain/AI Office/Decisions.md"')).toBe(true);

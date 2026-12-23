@@ -66,7 +66,7 @@ async function page(server: {
       setAttribute: (k: string, v: string) => void (attrs[k] = v),
       hasAttribute: (k: string) => k in attrs,
       removeAttribute: (k: string) => void delete attrs[k],
-      querySelector: () => null, querySelectorAll: () => [], closest: () => null, insertAdjacentHTML() {}, scrollIntoView() {}, focus: () => { document.activeElement = el; }, appendChild() {},
+      querySelector: () => null, querySelectorAll: () => [], closest: () => null, insertAdjacentHTML() {}, insertAdjacentElement() {}, scrollIntoView() {}, focus: () => { document.activeElement = el; }, appendChild() {},
       contentWindow: { postMessage() {}, focus() {} },
     };
     for (const m of tag.matchAll(/ (data-[a-z]+)="([^"]*)"/g)) attrs[m[1]!] = m[2]!;
@@ -997,7 +997,7 @@ describe("the plan choice in Settings", () => {
     const press = pressPlan(defaultRecipe(), "pro", []);
     const saved = { recipe: defaultRecipe(), plans: PLANS, ticketBrake: null, agentList: [], newAgents: [], skills: [], keys: [], providers: [], offices: [], roles: [], desks: [], teamNotes: [], pmProblems: [], presets: {}, models: { catalog: {}, efforts: {} } };
     const p = await open(defaultRecipe(), async (path) => ({ status: 200, body: structuredClone(path.endsWith("/plan") ? press : saved) }));
-    const typed = (inKeys: boolean) => p.$("settings-advanced").fire("input", { target: { id: "pmsmall", value: "350k", closest: (q: string) => (inKeys && q === "#keyscard" ? {} : null) } });
+    const typed = (inKeys: boolean) => p.$("view-settings").fire("input", { target: { id: inKeys ? "key-kimi" : "pmsmall", value: "350k", closest: () => null } });
     await p.press("planpick", { "data-plan": "pro" });
     // A key saves with a button of its own, so typing one leaves the plan's changes on the page.
     typed(true);
@@ -1006,15 +1006,16 @@ describe("the plan choice in Settings", () => {
     p.$("plansave").click();
     await p.press("planpick", { "data-plan": "pro" });
     expect([p.$("planbox").hidden, p.sent.length]).toEqual([true, 1]);
-    expect(p.$("planmsg").textContent).toBe("You changed a setting. Press Save settings first, then pick the plan again.");
+    expect(p.$("planmsg").textContent).toBe("A setting isn't saved yet. Fix it first, then pick the plan again.");
 
-    p.$("savesettings").click();
+    p.$("pmsmall").value = "350k";
+    p.$("view-settings").fire("change", { target: { id: "pmsmall", value: "350k", closest: () => null } });
     await p.settle();
     await p.press("planpick", { "data-plan": "pro" });
     expect(p.$("planbox").hidden).toBe(false);
   });
 
-  it("drops a plan's changes that arrive after you saved the settings", async () => {
+  it("saves a setting changed meanwhile after the plan is worked out, and then drops the plan", async () => {
     const press = pressPlan(defaultRecipe(), "pro", []);
     const saved = { recipe: defaultRecipe(), plans: PLANS, ticketBrake: null, agentList: [], newAgents: [], skills: [], keys: [], providers: [], offices: [], roles: [], desks: [], teamNotes: [], pmProblems: [], presets: {}, models: { catalog: {}, efforts: {} } };
     let arrive = () => undefined as void;
@@ -1024,7 +1025,8 @@ describe("the plan choice in Settings", () => {
       return { status: 200, body: structuredClone(path.endsWith("/plan") ? press : saved) };
     });
     await p.press("planpick", { "data-plan": "pro" });
-    p.$("savesettings").click();
+    p.$("warnAt").value = "61";
+    p.$("view-settings").fire("change", { target: { id: "warnAt", value: "61", closest: () => null } });
     await p.settle();
     arrive();
     await p.settle();

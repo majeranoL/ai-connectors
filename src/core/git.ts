@@ -167,6 +167,25 @@ export function isSharedMemoryPath(path: string, sharedDirs: string[] = []): boo
 }
 
 /**
+ * Whether the checkout holds uncommitted work of yours. The shared memory writes to its own files after each run, and
+ * Settings writes ai-connectors.yaml; those don't count, unless the yaml is staged or in `touched`, the files about to change.
+ */
+async function hasOwnWork(repoDir: string, sharedDirs: string[], touched: string[]): Promise<boolean> {
+  const { stdout } = await run("git", ["status", "--porcelain", "-z", "--untracked-files=no"], { cwd: repoDir, maxBuffer: 16 * 1024 * 1024, windowsHide: true });
+  const parts = stdout.split("\0");
+  for (let i = 0; i < parts.length; i++) {
+    const line = parts[i]!;
+    if (!line) continue;
+    const paths = [line.slice(3)];
+    // A renamed file's old name comes after it, as a part of its own.
+    if (/[RC]/.test(line.slice(0, 2))) paths.push(parts[++i] ?? "");
+    const setting = line.startsWith(" M") && /(^|\/)ai-connectors\.yaml$/.test(paths[0]!) && !touched.includes(paths[0]!);
+    if (!setting && !paths.every((p) => isSharedMemoryPath(p, sharedDirs))) return true;
+  }
+  return false;
+}
+
+/**
  * Keep a run's changes: commit them on the run's branch, merge that branch into the branch your
  * checkout is on, then remove the worktree and the branch. If the merge can't go through cleanly,
  * nothing in your checkout changes and the run's branch stays as it was.
@@ -179,11 +198,7 @@ export async function keepChanges(
 ): Promise<{ target: string; commit: string | null; files: number }> {
   const target = await currentBranch(repoDir);
   if (!target) throw new KeepRefused("Your project isn't on a branch right now, so there's nowhere to merge the changes. Check out a branch first.");
-  // The shared memory writes to its own files after each run; those don't count as your work.
-  const dirty = (await git(repoDir, ["status", "--porcelain", "--untracked-files=no"]))
-    .split("\n")
-    .filter((l) => l.trim() && !l.slice(3).split(" -> ").every((path) => isSharedMemoryPath(path, sharedDirs)));
-  if (dirty.length) throw new KeepRefused("Your project has changes that aren't committed yet. Commit or stash them first, so nothing of yours gets mixed in.");
+  if (await hasOwnWork(repoDir, sharedDirs, existsSync(worktree.path) ? await changedFiles(worktree.path, worktree.base) : [])) throw new KeepRefused("Your project has changes that aren't committed yet. Commit or stash them first, so nothing of yours gets mixed in.");
   const who = await identity(repoDir);
   let files = 0;
   if (existsSync(worktree.path)) {

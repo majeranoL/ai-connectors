@@ -53,7 +53,7 @@ describe("simpler app tabs", () => {
     const advBlock = block("settings-advanced");
     for (const id of ["onlyPick", "approvePlan", "replies", "brakeAt"]) expect(view.indexOf(`id="${id}"`)).toBeGreaterThan(-1), expect(view.indexOf(`id="${id}"`)).toBeLessThan(adv);
     for (const id of ["keyscard", "phases", "warnAt", "qaTests", "savingOn", "vault", "runchecks"]) expect(advBlock).toContain(`id="${id}"`);
-    for (const id of ["savesettings", "removeproj"]) { expect(advBlock).not.toContain(`id="${id}"`); expect(view).toContain(`id="${id}"`); }
+    for (const id of ["setnote", "removeproj"]) { expect(advBlock).not.toContain(`id="${id}"`); expect(view).toContain(`id="${id}"`); }
   });
 
   it("puts presets in one menu and folds team details", () => {
@@ -111,20 +111,9 @@ describe("simpler app tabs", () => {
       expect(script).toMatch(/if \(focusKey\) \{\s*unfold\("keyrows"\);/);
     });
 
-    it("saves the approve-plan tick as soon as it changes", () => {
-      expect(script).toMatch(/\$\("approvePlan"\)\.addEventListener\("change"/);
-    });
-
     it("refreshes a note's lines after saving it", () => {
       const handler = script.slice(script.indexOf('var name = e.target.getAttribute("data-save")'));
       expect(handler.slice(0, 900)).toContain("noteLines(");
-    });
-
-    it("opens Advanced when Save settings points at a field inside it", () => {
-      const save = script.slice(script.indexOf('$("savesettings").addEventListener'));
-      const body = save.slice(0, save.indexOf("save(r, \"settingsmsg\""));
-      // The app check, the run's token limit, and the project manager's token limits.
-      expect([...body.matchAll(/unfold\("(\w+)"\)/g)].map((m) => m[1])).toEqual(["qaStart", "runTokens", "pmsmall"]);
     });
 
     it("counts the lines it shows", () => {

@@ -127,6 +127,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   .q:hover::after, .q:focus::after { content: attr(data-tip); position: absolute; left: 0; top: 22px; z-index: 20; width: 280px; max-width: 70vw; padding: 8px 10px; border-radius: 8px; background: #0b151b; border: 1px solid var(--line); color: var(--ink); font-size: 12px; font-weight: 400; line-height: 1.4; text-align: left; white-space: normal; box-shadow: 0 6px 18px rgba(0,0,0,.4); }
   .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
   /* Save stays in sight while something isn't saved. */
+  .setnote { margin-top: 6px; display: flex; gap: 10px; align-items: baseline; font-size: 13px; } .grid > .setnote { grid-column: 2; margin: 0; } .setnote .msg { margin: 0; }
   .savebar .help, #agentsunsaved { color: var(--warn); }
   .savebar.on { position: sticky; bottom: -18px; z-index: 5; margin: 0 -18px; padding: 12px 18px; background: var(--bg); border-top: 1px solid var(--line); }
   .grid { display: grid; grid-template-columns: 190px 1fr; gap: 8px 14px; align-items: center; }
@@ -664,7 +665,6 @@ export const APP_PAGE = String.raw`<!doctype html>
       <h2>Reply style</h2>
       <p class="help">How answers in the chat read. Warnings, errors and explanations you ask for stay full length.</p>
       <select id="replies" aria-label="Reply style"><option value="short">Short and plain</option><option value="caveman">Caveman: fewest words</option></select>
-      <div id="repliesmsg" class="msg" role="status"></div>
     </div>
     <div class="card" id="brakecard">
       <h2>Ticket pause</h2>
@@ -710,7 +710,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     </details>
     <details class="card fold" id="browsercard">
       <summary><h2>Testing in the browser</h2><span>The account and data QA may use.</span></summary>
-      <p class="help">QA opens a ticket's app and says what works. These two are saved right away, on this computer only.</p>
+      <p class="help">QA opens a ticket's app and says what works. Both stay on this computer only.</p>
       <form id="acctform" autocomplete="off">
         <h3>Test account</h3>
         <p class="help">Make one just for this, never a real one: no AI sees its password, but the ticket's own code does.</p>
@@ -782,12 +782,8 @@ export const APP_PAGE = String.raw`<!doctype html>
         <div id="reportmsg" class="msg"></div>
       </details>
     </details>
-    <div id="setbar" class="row savebar">
-      <button id="savesettings" class="primary">Save settings</button>
-      <button id="setundo" type="button" hidden>Undo my changes</button>
-      <span id="setunsaved" class="help" role="status" hidden>Not saved yet</span>
-    </div>
-    <div id="settingsmsg" class="msg"></div>
+    <div id="settingsmsg" class="msg" role="status"></div>
+    <div id="setnote" class="setnote" role="status" hidden><span id="setsaid" class="msg"></span><button id="setundo" class="link" type="button" hidden>Undo</button></div>
     <div class="card" style="margin-top:18px">
       <h2>This project</h2>
       <p class="help">Folder: <code id="setpath"></code></p>
@@ -1337,6 +1333,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (v !== "office") { officeBig(false, true); closeOfficeTicket(); }
     view = v;
     if (v !== "tickets") closeTicket();
+    if (v !== "settings") { undoTo = null; $("setnote").hidden = true; }
     document.querySelectorAll("nav button[data-view]").forEach(function (b) { b.classList.toggle("on", b.getAttribute("data-view") === v); });
     renderProjects();
     if (!current) return;
@@ -2731,8 +2728,8 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (fam === "other") custom.focus();
   });
 
-  // ---- changes on Settings and Team you haven't saved: kept while you look at another tab ----
-  // unsaved: the Settings boxes you changed, by id. unsavedSteps: the steps table, for a project with a "team" or a "classic" one.
+  // ---- changes on Settings and Team that aren't saved: kept while you look at another tab ----
+  // unsaved: the Settings boxes you're typing in, or that hold something that can't be saved, by id. unsavedSteps: the steps table, for a project with a "team" or a "classic" one.
   var unsaved = {}, unsavedSteps = null, unsavedTeam = false, unsavedAgents = false;
   function unsavedWhere() {
     var w = [];
@@ -2742,7 +2739,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     return w.join(" and ");
   }
   function showUnsaved() {
-    [["set", !!Object.keys(unsaved).length || !!unsavedSteps], ["team", unsavedTeam], ["agents", unsavedAgents]].forEach(function (b) {
+    [["team", unsavedTeam], ["agents", unsavedAgents]].forEach(function (b) {
       $(b[0] + "bar").classList.toggle("on", b[1]);
       $(b[0] + "undo").hidden = $(b[0] + "unsaved").hidden = !b[1];
     });
@@ -2750,36 +2747,44 @@ export const APP_PAGE = String.raw`<!doctype html>
   }
   function forgetSettings() { unsaved = {}; unsavedSteps = null; showUnsaved(); }
   function forgetTeam() { unsavedTeam = false; showUnsaved(); }
-  function forgetUnsaved() { unsavedAgents = false; forgetSettings(); forgetTeam(); }
+  function forgetUnsaved() { unsavedAgents = false; undoTo = null; $("setnote").hidden = true; forgetSettings(); forgetTeam(); }
   function teamTouched() { unsavedTeam = true; showUnsaved(); }
   function stepsTouched() { unsavedSteps = settings && settings.recipe.team ? "team" : "classic"; showUnsaved(); }
   function putUnsavedBack() {
     Object.keys(unsaved).forEach(function (k) { $(k)[typeof unsaved[k] === "boolean" ? "checked" : "value"] = unsaved[k]; });
   }
   ["input", "change"].forEach(function (type) {
-    ["settings-advanced", "brakecard"].forEach(function (part) { $(part).addEventListener(type, function (e) {
-      var t = e.target;
-      if (t.closest("#keyscard")) return;
-      if (t.closest("#phases")) return stepsTouched();
-      if (t.id) { unsaved[t.id] = t.type === "checkbox" ? t.checked : t.value; showUnsaved(); }
-    }); });
+    $("view-settings").addEventListener(type, function (e) {
+      var t = e.target, steps = t.closest("#phases");
+      if (steps) stepsTouched();
+      else if (!SET[t.id]) return;
+      else { unsaved[t.id] = t.type === "checkbox" ? t.checked : t.value; showUnsaved(); }
+      if (type === "change") saveSetting(steps ? "phases" : t.id);
+    });
     $("view-team").addEventListener(type, function (e) {
       if (e.target.closest("#sides")) { unsavedAgents = true; showUnsaved(); }
       else if (e.target.id !== "teamoffice") teamTouched();
     });
   });
-  $("setundo").addEventListener("click", function () { forgetSettings(); renderSettings(); say("settingsmsg", ""); });
+  $("setundo").addEventListener("click", function () {
+    var u = undoTo; if (!u) return;
+    var ask = settingAsks(u.id, u.recipe, settings.recipe);
+    if (ask && !confirm(ask)) return;
+    inTurn(function () { return putSettings(u.recipe).then(function () { forgetSettings(); renderSettings(); setNote(u.id, "Undone.", true); }, function (err) { setNote(u.id, err.message); }); });
+  });
   $("agentsundo").addEventListener("click", function () { unsavedAgents = false; showUnsaved(); renderAgents(); say("agentsmsg", ""); });
   $("teamundo").addEventListener("click", function () { forgetTeam(); renderTeam(); say("teammsg", ""); });
 
   // ---- agents and models ----
   function loadSettings() {
     var id = current;
-    return api("GET", "/api/projects/" + id + "/settings").then(function (s) {
-      if (id !== current) return;
-      settings = s;
-      renderAgents(); renderSettings(); renderTeam();
-    }).catch(function (err) { say(view === "team" ? "teammsg" : "settingsmsg", err.message); });
+    return inTurn(function () {
+      return api("GET", "/api/projects/" + id + "/settings").then(function (s) {
+        if (id !== current) return;
+        settings = s;
+        renderAgents(); renderSettings(); renderTeam();
+      }).catch(function (err) { say(view === "team" ? "teammsg" : "settingsmsg", err.message); });
+    });
   }
   var NAMES = { claude: "Claude", codex: "Codex" };
   // Every agent the project has: Claude, Codex and any it adds (like ds-pro from the DeepSeek office).
@@ -2838,7 +2843,8 @@ export const APP_PAGE = String.raw`<!doctype html>
   // saved: what to forget once it's saved, before the page draws it.
   function save(recipe, msgId, saved) {
     say(msgId, "");
-    return api("PUT", "/api/projects/" + current + "/settings", { recipe: recipe }).then(function (s) {
+    undoTo = null; $("setnote").hidden = true;
+    return inTurn(function () { return api("PUT", "/api/projects/" + current + "/settings", { recipe: recipe }); }).then(function (s) {
       if (saved) saved();
       settings = s; renderAgents(); renderSettings(); renderTeam(); say(msgId, "Saved.", true); return loadProjects().then(function () { return true; }, function () { return true; });
     }).catch(function (err) { say(msgId, err.message); return false; });
@@ -2904,7 +2910,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     $("autoship").checked = !!(r.tickets && r.tickets.autoShip);
     $("approvePlan").checked = r.approvePlan === true; $("replies").value = (r.chat && r.chat.replies) || "short";
     renderOnlyPick(r);
-    var pm = r.pm || { on: false, limits: { small: 500000, normal: 4000000 }, alwaysQa: ["logins", "payments", "deleting data", "database changes"], maxDevs: 2, extrasWhenNeeded: true, chatAlone: true, retries: 1, fixRounds: 1, pmModel: "sonnet", workerModel: "sonnet", lightStart: true, qaDiffOnly: true };
+    var pm = r.pm || pmStart();
     $("pmon").checked = !!pm.on; $("pmsmall").value = tokWord(pm.limits.small); $("pmnormal").value = tokWord(pm.limits.normal); $("pmcount").value = pm.countBy || "tokens";
     $("pmalways").value = (pm.alwaysQa || []).join(", "); $("pmdevs").value = pm.maxDevs; $("pmbuilds").checked = pm.pmBuildsNormal !== false; $("pmextras").checked = pm.extrasWhenNeeded !== false;
     $("pmchat").checked = pm.chatAlone !== false; $("pmretries").value = pm.retries; $("pmfixes").value = pm.fixRounds;
@@ -2930,7 +2936,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   ["savingOn", "savingLight", "savingOne", "pmsmall", "pmnormal", "pmcount", "pmmodel", "pmworkermodel", "pmqamodel", "brakeOn", "brakeAt"].forEach(function (b) { $(b).addEventListener("change", function () { if (settings) showPlan(boxesPlan()); }); });
   // A plan saves the settings and team as they were, so it waits until what you changed is saved or undone.
   function planWaits() {
-    if (Object.keys(unsaved).length || unsavedSteps) return "You changed a setting. Press Save settings first, then pick the plan again.";
+    if (Object.keys(unsaved).length || unsavedSteps) return "A setting isn't saved yet. Fix it first, then pick the plan again.";
     return unsavedTeam || unsavedAgents ? "You changed something on the Team page. Save or undo it there first, then pick the plan again." : "";
   }
   $("planpick").addEventListener("click", function (e) {
@@ -2938,9 +2944,12 @@ export const APP_PAGE = String.raw`<!doctype html>
     var k = b.getAttribute("data-plan"), p = settings.plans[k];
     say("planmsg", ""); planFor = null; $("planbox").hidden = true;
     if (!p) { showPlan("own"); $("settings-advanced").open = true; return; }
+    inTurn(function () { return pickPlan(k); });
+  });
+  function pickPlan(k) {
     if (planWaits()) return say("planmsg", planWaits());
     var from = current, was = settings, name = k === "pro" ? "Pro" : "Max";
-    api("POST", "/api/projects/" + from + "/plan", { plan: k }).then(function (res) {
+    return api("POST", "/api/projects/" + from + "/plan", { plan: k }).then(function (res) {
       // Settings saved in the meantime make this answer an old one.
       if (current !== from || settings !== was) return;
       if (planWaits()) return say("planmsg", planWaits());
@@ -2951,7 +2960,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       $("plansave").textContent = "Save " + name;
       $("planbox").hidden = false; $("plansave").focus();
     }).catch(function (err) { say("planmsg", err.message); });
-  });
+  }
   // What the last press would save, until you save it or let it go.
   var planFor = null;
   $("plansave").addEventListener("click", function () {
@@ -2977,7 +2986,8 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (!settings) return;
     var pick = $("onlyPick").value;
     say("onlymsg", "");
-    api("POST", "/api/projects/" + current + "/only", { only: pick === "both" ? null : pick }).then(function (s) {
+    undoTo = null; $("setnote").hidden = true;
+    inTurn(function () { return api("POST", "/api/projects/" + current + "/only", { only: pick === "both" ? null : pick }); }).then(function (s) {
       // The members may have moved to another AI, so the saved team is the one to show.
       unsavedAgents = false; forgetTeam();
       settings = s; renderAgents(); renderSettings(); renderTeam();
@@ -2989,66 +2999,120 @@ export const APP_PAGE = String.raw`<!doctype html>
   });
   $("addphase").addEventListener("click", function () {
     $("phases").insertAdjacentHTML("beforeend", phaseRow({ name: "review", kind: "build", author: "claude", reviewer: "codex", maxRounds: 2, worktree: true }));
-    stepsTouched();
+    stepsTouched(); saveSetting("phases");
   });
-  $("phases").addEventListener("click", function (e) { if (e.target.hasAttribute("data-remove")) { e.target.closest("tr").remove(); stepsTouched(); } });
-  $("savesettings").addEventListener("click", function () {
-    if (!settings) return;
-    var r = clone(settings.recipe);
-    r.phases = Array.prototype.map.call($("phases").querySelectorAll("tr"), function (tr) {
-      var get = function (k) { return tr.querySelector("[data-k=" + k + "]"); };
-      if (r.team) {
-        var old = r.phases.filter(function (p) { return p.name === get("name").value.trim(); })[0] || {};
-        var out = { name: get("name").value.trim(), kind: get("kind").value, review: get("review").checked, maxRounds: Number(get("maxRounds").value), worktree: get("worktree").checked, reviewer: old.reviewer || null };
-        if (old.author) out.author = old.author;
+  $("phases").addEventListener("click", function (e) { if (e.target.hasAttribute("data-remove")) { e.target.closest("tr").remove(); stepsTouched(); saveSetting("phases"); } });
+  // ---- each setting saves itself: a tick or a menu right away, a box when you leave it ----
+  function pmStart() { return { on: false, limits: { small: 500000, normal: 4000000 }, alwaysQa: ["logins", "payments", "deleting data", "database changes"], maxDevs: 2, extrasWhenNeeded: true, chatAlone: true, retries: 1, fixRounds: 1, pmModel: "sonnet", workerModel: "sonnet", lightStart: true, qaDiffOnly: true }; }
+  function tick(id) { return $(id).checked; }
+  function text(id) { return blank($(id).value); }
+  function whole(id, lo, hi) { var v = $(id).value.trim(), n = Number(v); if (!v || Math.floor(n) !== n || n < lo || n > hi) throw new Error("Give a whole number from " + lo + " to " + hi + "."); return n; }
+  function tokens(id, none) { var n = readTokens($(id).value); if (n === undefined || (!n && !none)) throw new Error("Give a number, like 300000 or 300k" + (none ? ", or leave it empty." : ".")); return n; }
+  function pmOf(r) { return r.pm || (r.pm = pmStart()); }
+  function qaOf(r) { return r.qa || (r.qa = { tests: true, start: null, url: null }); }
+  function savingOf(r) { return r.saving || (r.saving = { on: false, runTokens: null }); }
+  function setBrake(r) { r.usage.pauseTicketAt = tick("brakeOn") ? whole("brakeAt", 1, 100) : null; }
+  function setPage(r) {
+    var q = qaOf(r); q.start = text("qaStart"); q.url = text("qaUrl");
+    if (!q.start !== !q.url) throw new Error("The start command and the page address save together, once both are filled in or both are empty.");
+  }
+  // What each box changes in the saved settings. One that can't be read throws what's wrong with it.
+  var SET = {
+    replies: function (r) { r.chat.replies = $("replies").value; },
+    approvePlan: function (r) { r.approvePlan = tick("approvePlan"); },
+    brakeOn: setBrake, brakeAt: setBrake,
+    warnAt: function (r) { r.usage.warnAt = whole("warnAt", 1, 100); },
+    swapAt: function (r) { r.usage.swapAt = text("swapAt") ? whole("swapAt", 1, 100) : null; },
+    swapOnLimit: function (r) { r.swapOnLimit = tick("swapOnLimit"); },
+    qaTests: function (r) { qaOf(r).tests = tick("qaTests"); },
+    qaPictures: function (r) { qaOf(r).pictures = tick("qaPictures"); },
+    qaBrowser: function (r) { qaOf(r).browser = tick("qaBrowser"); },
+    qaStart: setPage, qaUrl: setPage,
+    testcmd: function (r) { r.test = text("testcmd"); },
+    deploycmd: function (r) { r.deploy = r.deploy || {}; r.deploy.command = text("deploycmd"); },
+    autoship: function (r) { r.tickets = r.tickets || {}; r.tickets.autoShip = tick("autoship"); },
+    vault: function (r) { r.brain.vault = text("vault"); },
+    folder: function (r) { r.brain.folder = text("folder") || "AI Office"; },
+    budget: function (r) { r.brain.memoryBudget = whole("budget", 0, 1000000); },
+    agentFiles: function (r) { r.brain.agentFiles = tick("agentFiles"); },
+    savingOn: function (r) { savingOf(r).on = tick("savingOn"); },
+    savingLight: function (r) { savingOf(r).lightStart = tick("savingLight"); },
+    savingOne: function (r) { savingOf(r).oneSession = tick("savingOne"); },
+    runTokens: function (r) { savingOf(r).runTokens = tokens("runTokens", true); },
+    pmon: function (r) { pmOf(r).on = tick("pmon"); },
+    pmsmall: function (r) { pmOf(r).limits.small = tokens("pmsmall"); },
+    pmnormal: function (r) { pmOf(r).limits.normal = tokens("pmnormal"); },
+    pmcount: function (r) { pmOf(r).countBy = $("pmcount").value; },
+    pmalways: function (r) { pmOf(r).alwaysQa = $("pmalways").value.split(",").map(function (x) { return x.trim(); }).filter(Boolean); },
+    pmdevs: function (r) { pmOf(r).maxDevs = whole("pmdevs", 1, 4); },
+    pmbuilds: function (r) { pmOf(r).pmBuildsNormal = tick("pmbuilds"); },
+    pmextras: function (r) { pmOf(r).extrasWhenNeeded = tick("pmextras"); },
+    pmchat: function (r) { pmOf(r).chatAlone = tick("pmchat"); },
+    pmretries: function (r) { pmOf(r).retries = whole("pmretries", 0, 3); },
+    pmfixes: function (r) { pmOf(r).fixRounds = whole("pmfixes", 0, 3); },
+    pmmodel: function (r) { pmOf(r).pmModel = text("pmmodel") || "sonnet"; },
+    pmworkermodel: function (r) { pmOf(r).workerModel = text("pmworkermodel") || "sonnet"; },
+    pmqamodel: function (r) { pmOf(r).qaModel = text("pmqamodel"); },
+    pmlight: function (r) { pmOf(r).lightStart = tick("pmlight"); },
+    pmdiff: function (r) { pmOf(r).qaDiffOnly = tick("pmdiff"); },
+    phases: function (r) {
+      r.phases = Array.prototype.map.call($("phases").querySelectorAll("tr"), function (tr) {
+        var get = function (k) { return tr.querySelector("[data-k=" + k + "]"); };
+        var out = { name: get("name").value.trim(), kind: get("kind").value, maxRounds: Number(get("maxRounds").value), worktree: get("worktree").checked };
+        if (r.team) {
+          var old = r.phases.filter(function (p) { return p.name === out.name; })[0] || {};
+          out.review = get("review").checked; out.reviewer = old.reviewer || null;
+          if (old.author) out.author = old.author;
+        } else { out.author = get("author").querySelector("select").value; out.reviewer = get("reviewer").querySelector("select").value || null; }
         return out;
-      }
-      return {
-        name: get("name").value.trim(), kind: get("kind").value,
-        author: get("author").querySelector("select").value, reviewer: get("reviewer").querySelector("select").value || null,
-        maxRounds: Number(get("maxRounds").value), worktree: get("worktree").checked
-      };
+      });
+    }
+  };
+  // Boxes that are saved as one.
+  var TOGETHER = [["qaStart", "qaUrl"], ["brakeOn", "brakeAt"]];
+  // The changes that ask first, by what they set off: r is the settings with the change, was is without it.
+  function settingAsks(id, r, was) {
+    var ships = r.tickets && r.tickets.autoShip;
+    if (id === "autoship" && ships) return "Keep, push and deploy finished tickets without asking you? Tickets that QA and the project manager approve go out by themselves" + (r.deploy && r.deploy.command ? ", and this runs each time: " + r.deploy.command : "") + ". Critical ones still wait for you.";
+    if (id === "deploycmd" && ships && r.deploy.command) return "Tickets ship without asking you, so this command will run by itself: " + r.deploy.command + ". Use it?";
+    if (id === "vault" || id === "folder") return "Keep the shared memory in " + (r.brain.vault || "this project") + ", in the folder " + r.brain.folder + ", from now on? The notes you have stay in " + (was.brain.vault || "this project") + ", in " + was.brain.folder + ".";
+    return "";
+  }
+  // One save at a time, each on top of the one before it.
+  var saving = Promise.resolve(), undoTo = null;
+  function inTurn(go) { return (saving = saving.then(go, go)); }
+  function putSettings(recipe) {
+    var from = current;
+    undoTo = null;
+    return api("PUT", "/api/projects/" + from + "/settings", { recipe: recipe }).then(function (s) {
+      if (current !== from) return;
+      settings = s; planFor = null; $("planbox").hidden = true;
+      showPlan(boxesPlan()); showPmNote(); loadProjects().catch(function () {});
     });
-    r.usage.warnAt = Number($("warnAt").value);
-    r.usage.swapAt = $("swapAt").value === "" ? null : Number($("swapAt").value);
-    var brake = Number($("brakeAt").value);
-    if ($("brakeOn").checked && !(brake >= 1 && brake <= 100)) return say("settingsmsg", "Give the share a ticket may use as a number from 1 to 100.");
-    r.usage.pauseTicketAt = $("brakeOn").checked ? brake : null;
-    r.swapOnLimit = $("swapOnLimit").checked; r.test = blank($("testcmd").value);
-    r.qa = r.qa || {}; r.qa.tests = $("qaTests").checked; r.qa.pictures = $("qaPictures").checked; r.qa.browser = $("qaBrowser").checked; r.qa.start = blank($("qaStart").value); r.qa.url = blank($("qaUrl").value);
-    if (!!r.qa.start !== !!r.qa.url) return unfold("qaStart"), say("settingsmsg", "To check the app, give both the start command and the page address, or leave both empty.");
-    r.deploy = r.deploy || {}; r.deploy.command = blank($("deploycmd").value);
-    r.tickets = r.tickets || {}; r.tickets.autoShip = $("autoship").checked;
-    r.brain.vault = blank($("vault").value); r.brain.folder = $("folder").value.trim() || "AI Office";
-    r.brain.memoryBudget = Number($("budget").value); r.brain.agentFiles = $("agentFiles").checked;
-    if ($("approvePlan").checked !== !!r.approvePlan) r.approvePlan = $("approvePlan").checked;
-    var budget = readTokens($("runTokens").value);
-    if (budget === undefined) return unfold("runTokens"), say("settingsmsg", "Give the token limit per run as a number, like 300000 or 300k, or leave it empty.");
-    r.saving = { on: $("savingOn").checked, runTokens: budget, lightStart: $("savingLight").checked, oneSession: $("savingOne").checked };
-    var pmSmall = readTokens($("pmsmall").value), pmNormal = readTokens($("pmnormal").value);
-    if (!pmSmall || !pmNormal) return unfold("pmsmall"), say("settingsmsg", "Give the project manager's token limits as numbers, like 500k or 4m.");
-    r.pm = {
-      on: $("pmon").checked, limits: { small: pmSmall, normal: pmNormal }, countBy: $("pmcount").value,
-      alwaysQa: $("pmalways").value.split(",").map(function (x) { return x.trim(); }).filter(Boolean),
-      maxDevs: Number($("pmdevs").value) || 2, pmBuildsNormal: $("pmbuilds").checked, extrasWhenNeeded: $("pmextras").checked, chatAlone: $("pmchat").checked,
-      retries: Number($("pmretries").value) || 0, fixRounds: Number($("pmfixes").value) || 0,
-      pmModel: $("pmmodel").value.trim() || "sonnet", workerModel: $("pmworkermodel").value.trim() || "sonnet", qaModel: blank($("pmqamodel").value), lightStart: $("pmlight").checked, qaDiffOnly: $("pmdiff").checked
-    };
-    save(r, "settingsmsg", forgetSettings);
-  });
-  // The approve-plan tick sits beside "Use this", away from Save settings, so it saves on its own.
-  $("approvePlan").addEventListener("change", function (e) {
-    if (!settings) return;
-    var r = clone(settings.recipe);
-    r.approvePlan = e.target.checked;
-    save(r, "onlymsg");
-  });
-  $("replies").addEventListener("change", function () {
-    if (!settings) return;
-    var r = clone(settings.recipe);
-    r.chat.replies = $("replies").value;
-    save(r, "repliesmsg");
-  });
+  }
+  // Says how it went right under the box.
+  function setNote(id, said, good) {
+    var el = $(id), at = id === "phases" ? el.closest("table") : el.closest("label") || el.closest(".row") || el;
+    if (at) at.insertAdjacentElement("afterend", $("setnote"));
+    say("setsaid", said, good); $("setundo").hidden = !undoTo; $("setnote").hidden = !said;
+  }
+  function saveSetting(id) {
+    var from = current;
+    return inTurn(function () {
+      if (current !== from || !settings) return;
+      var was = settings.recipe, r = clone(was), ids = TOGETHER.filter(function (g) { return g.indexOf(id) >= 0; })[0] || [id];
+      try { SET[id](r); } catch (err) { undoTo = null; return setNote(id, err.message); }
+      var sent = ids.map(function (k) { return unsaved[k]; });
+      var done = function () { if (id === "phases") unsavedSteps = null; ids.forEach(function (k, i) { if (unsaved[k] === sent[i]) delete unsaved[k]; }); showUnsaved(); };
+      if (JSON.stringify(r) === JSON.stringify(was)) return done(), setNote(id, "");
+      var ask = settingAsks(id, r, was);
+      if (ask && !confirm(ask)) { done(); renderSettings(); return setNote(id, ""); }
+      return putSettings(r).then(function () {
+        if (current !== from) return;
+        done(); undoTo = { id: id, recipe: was }; setNote(id, "Saved.", true);
+      }, function (err) { if (current === from) setNote(id, err.message); });
+    });
+  }
 
   // ---- team ----
   var ROLES = ["plan", "code", "review", "answer"];
@@ -3464,7 +3528,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   });
   $("presetlean").addEventListener("click", function () {
     if (!settings || !settings.presets || !settings.presets.softwareLean) return;
-    if (Object.keys(unsaved).length || unsavedSteps) return say("teammsg", "You changed something in Settings. Save or undo it there first.");
+    if (Object.keys(unsaved).length || unsavedSteps) return say("teammsg", "A setting isn't saved yet. Fix it in Settings first.");
     var from = current, was = settings;
     api("POST", "/api/projects/" + from + "/plan", { plan: "pro", team: "low-usage" }).then(function (res) {
       if (current === from && settings === was) showPreset({ team: res.recipe.team, suggestions: settings.presets.softwareLean.suggestions }, true, res.recipe, res.changes);
