@@ -212,6 +212,29 @@ export async function keepChanges(
   return { target, commit, files };
 }
 
+/** The files of a folder as they are now, for putBack. Files git ignores aren't in it. */
+export async function snapshot(cwd: string): Promise<string> {
+  await unlocked(() => git(cwd, ["add", "-A"]));
+  return git(cwd, ["write-tree"]);
+}
+
+/** Put a folder's files back as they were at the snapshot: what was added since goes, what changed or went comes back. */
+export async function putBack(cwd: string, tree: string): Promise<void> {
+  if ((await snapshot(cwd)) !== tree) await unlocked(() => git(cwd, ["read-tree", "--reset", "-u", tree]));
+}
+
+/** Another look at the same folder may hold git's lock for a moment. */
+async function unlocked<T>(go: () => Promise<T>): Promise<T> {
+  for (let left = 10; ; left--) {
+    try {
+      return await go();
+    } catch (err) {
+      if (!left || !/index\.lock/.test((err as Error).message)) throw err;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  }
+}
+
 /** Throw a run's changes away: remove its worktree and delete its branch. */
 export async function discardChanges(repoDir: string, worktree: { path: string; branch: string }): Promise<void> {
   await removePartWorktree(repoDir, worktree.path, worktree.branch);

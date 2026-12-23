@@ -571,7 +571,7 @@ ${OFFICE_SCENE}
   }
   function roleWord(role, kind) {
     if (role === "review") return kind === "plan" ? "reviewing the plan" : "reviewing the code";
-    if (role === "fix") return kind === "plan" ? "revising the plan" : "fixing review findings";
+    if (role === "fix") return kind === "plan" ? "revising the plan" : "fixing what the review found";
     return kind === "plan" ? "writing the plan" : kind === "answer" ? "answering" : "building";
   }
   // The one line on a working person's tag: what they do now, and the tokens the run used so far. The number
@@ -1211,7 +1211,7 @@ ${OFFICE_SCENE}
         var e = open[m.name.toLowerCase()], task = clip(String(s.task).split("\n")[0], 60);
         out[m.name.toLowerCase()] = e && s.status === "running"
           ? { state: "working", doing: "Busy " + roleWord(e.role, phase ? phase.kind : "build"), say: "Busy " + roleWord(e.role, phase ? phase.kind : "build") + ": " + task, live: liveOf(s, e, d.events) }
-          : { state: "waiting", doing: "Waiting for the baton", say: "On " + task };
+          : { state: "waiting", doing: "Waiting for their turn", say: "On " + task };
       });
     });
     return out;
@@ -1282,7 +1282,7 @@ ${OFFICE_SCENE}
 
     setTeam(s.recipe.team);
     var phase = s.recipe.phases[s.phaseIndex];
-    $("phaseTitle").textContent = phase ? (phase.name + (s.round ? " · review round " + s.round + " of " + phase.maxRounds : "")) : "All phases done";
+    $("phaseTitle").textContent = phase ? (phase.name + (s.round ? " · review round " + s.round + " of " + phase.maxRounds : "")) : "All steps done";
     // PM mode: the PM's own steps, not the plan and build phases a full team would go through.
     var pmWorked = s.pm ? pmWorkers(s) : null;
     if (s.pm) {
@@ -1317,7 +1317,7 @@ ${OFFICE_SCENE}
     var latestLead = null;
     events.forEach(function (e) { if (e.type === "step.finished" && leads(e)) latestLead = e; });
     var holder = lead ? rawSeat(lead) : latestLead && latestLead.agent === s.baton.agent ? rawSeat(latestLead) : s.baton.agent;
-    if (lastHolder && lastHolder !== holder) heard[holder] = { text: "Got the baton from " + label(lastHolder.split("#")[0], Number(lastHolder.split("#")[1]) || 1), until: Date.now() + 5000 };
+    if (lastHolder && lastHolder !== holder) heard[holder] = { text: "Got the work from " + label(lastHolder.split("#")[0], Number(lastHolder.split("#")[1]) || 1), until: Date.now() + 5000 };
     lastHolder = holder;
     var lastFinished = null, beats = 0, trips = 0, tripBy = null;
     events.forEach(function (e) {
@@ -1327,7 +1327,7 @@ ${OFFICE_SCENE}
 
     var agents = {}, kind = phase ? phase.kind : "build";
     function seatState(a, id) {
-      var o = open[seatFor(id)], state = "waiting", doing = id === a ? "Waiting for the baton" : "Waiting to help";
+      var o = open[seatFor(id)], state = "waiting", doing = id === a ? "Waiting for their turn" : "Waiting to help";
       var lim = window.OfficeScene.limitOf(a, s.exhausted, data.usage);
       if (lim) { state = "out"; doing = "Out of usage for now"; }
       else if (o && s.status === "running") { state = "working"; doing = o.merge ? "Merging the plans" : o.part ? "Building " + o.part : "Busy " + roleWord(o.role, kind); }
@@ -1381,7 +1381,7 @@ ${OFFICE_SCENE}
     scene.update({
       run: s.id, status: s.status, holder: seatFor(holder), agents: agents, beats: beats, lastBy: lastFinished ? seatOf(lastFinished) : null,
       trips: trips, tripBy: tripBy, visits: visitsNow(events, s, !!data.ticket, agents), waiting: askId ? { seat: askId, kind: data.waiting.kind } : null,
-      phaseTitle: phase ? phase.name.charAt(0).toUpperCase() + phase.name.slice(1) + (s.round ? " · review round " + s.round : "") : "All phases done",
+      phaseTitle: phase ? phase.name.charAt(0).toUpperCase() + phase.name.slice(1) + (s.round ? " · review round " + s.round : "") : "All steps done",
       phases: s.recipe.phases.map(function (p, i) { return { name: p.name, state: i < s.phaseIndex ? "past" : i === s.phaseIndex ? "now" : "next" }; })
     });
 
@@ -1713,7 +1713,7 @@ ${OFFICE_SCENE}
     var t = "<time>" + esc(timeOf(e.at)) + "</time>";
     if (e.type === "run.started") return "<li>" + t + "Task started: " + esc(e.task) + "</li>";
     if (e.type === "run.resumed") return "<li>" + t + "Picked the task back up</li>";
-    if (e.type === "handoff") return "<li>" + t + '<span class="who ' + esc(e.from) + '">' + esc(e._fromName || label(e.from)) + "</span> passed the baton to " +
+    if (e.type === "handoff") return "<li>" + t + '<span class="who ' + esc(e.from) + '">' + esc(e._fromName || label(e.from)) + "</span> handed the work to " +
       '<span class="who ' + esc(e.to) + '">' + esc(e._toName || label(e.to)) + "</span>: " + esc(e.note) + "</li>";
     if (e.type === "swap" && e.toName) return "<li>" + t + esc(e.reason) + "</li>";
     if (e.type === "swap") return "<li>" + t + esc(label(e.from)) + (e.early ? " is close to its limit (" + esc(e.reason) + "), so " : " is out of usage, so ") + esc(label(e.to)) + " takes over</li>";

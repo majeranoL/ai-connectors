@@ -2382,7 +2382,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
         tags[id].className = "lbl agent helper " + seat.a + " " + (st.state || "waiting") + (askId === id ? " ask" : "");
         tags[id].setAttribute("aria-label", "Open " + (st.name || "this desk") + "'s desk");
         tags[id].innerHTML = '<div class="nm"><b>' + esc(st.name || (seat.a === "claude" ? "Claude " : "Codex ") + seat.n) + "</b>" +
-          (model.holder === id ? '<span class="has">baton</span>' : "") +
+          (model.holder === id ? '<span class="has">working now</span>' : "") +
           (askId === id ? '<span class="needs">needs you</span>' : "") +
           (pct == null ? "" : '<span class="pc ' + esc(st.level) + '">' + pct + "%</span>") + "</div>" +
           meta(st) +
@@ -2397,7 +2397,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
         tags[a].className = "lbl agent " + a + " " + (st.state || "waiting") + (askId === a ? " ask" : "");
         tags[a].setAttribute("aria-label", "Open " + (st.name || (a === "claude" ? "Claude" : "Codex")) + "'s desk");
         tags[a].innerHTML = '<div class="nm"><b>' + esc(st.name || (a === "claude" ? "Claude" : "Codex")) + "</b>" +
-          (model.holder === a ? '<span class="has">baton</span>' : "") +
+          (model.holder === a ? '<span class="has">working now</span>' : "") +
           (askId === a ? '<span class="needs">needs you</span>' : "") +
           (pct == null ? "" : '<span class="pc ' + esc(st.level) + '">' + pct + "%</span>") + "</div>" +
           meta(st) +

@@ -68,16 +68,18 @@ export interface InstallStep {
 /**
  * What to install before this project's tests can run: a command for each folder with tests, and for the top one,
  * whose listed packages aren't all there. Only looks; nothing is installed and no tokens are used.
+ * To start the app, `all` looks at every folder that lists packages. `lender` is the project whose packages a run's
+ * copy borrows, for the folders where the copy has none of its own.
  */
-export function missingPackages(root: string): InstallStep[] {
+export function missingPackages(root: string, { all = false, lender = null as string | null } = {}): InstallStep[] {
   const top = readPackage(root);
-  const tested = projectFolders(root).filter((at) => readPackage(join(root, at))?.scripts?.test);
+  const tested = projectFolders(root).filter((at) => (all ? readPackage(join(root, at)) : readPackage(join(root, at))?.scripts?.test));
   if (!tested.length || existsSync(join(root, ".pnp.cjs"))) return [];
   const steps: InstallStep[] = [];
   for (const at of new Set(["", ...tested])) {
     const dir = join(root, at);
     const pkg = readPackage(dir);
-    if (!pkg || Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).every((name) => isInstalled(dir, name))) continue;
+    if (!pkg || Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).every((name) => isInstalled(dir, name) || (lender && !existsSync(join(dir, "node_modules")) && isInstalled(join(lender, at), name)))) continue;
     // Workspaces are installed together, from the top.
     const shared = !!top && (!!top.workspaces || existsSync(join(root, "pnpm-workspace.yaml")));
     const step = shared ? { dir: "", command: installCommand(root, top) } : { dir: at, command: installCommand(dir, pkg) };

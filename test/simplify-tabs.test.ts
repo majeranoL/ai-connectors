@@ -60,7 +60,7 @@ describe("simpler app tabs", () => {
     const view = block("view-team"), presets = block("presets"), adv = block("team-advanced");
     expect(openTag("presets")).toMatch(/^<details\b/);
     expect(openTag("presets")).not.toMatch(/\bopen\b/);
-    expect(presets).toContain("<summary>Start from a preset</summary>");
+    expect(presets).toContain("<summary>Start with a ready-made team</summary>");
     for (const id of ["fromagents", "presetsoftware", "presetlean", "officerow"]) expect(presets).toContain(`id="${id}"`);
     expect(presets).not.toContain('id="addmember"');
     expect(view).toContain('id="addmember"');

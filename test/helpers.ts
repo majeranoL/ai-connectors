@@ -6,7 +6,7 @@ import type { AgentAdapter, StepOutcome, StepRequest } from "../src/adapters/typ
 import { initCommand } from "../src/cli/commands.js";
 import { loadRecipe, type Recipe, RECIPE_FILE, recipeToYaml } from "../src/core/recipe.js";
 import { RunStore } from "../src/core/store.js";
-import { startApp } from "../src/desktop/server.js";
+import { startApp, type AppServerOptions } from "../src/desktop/server.js";
 import type { AgentName, Part, ReviewReport, WorkReport } from "../src/core/schemas.js";
 import type { LimitReading } from "../src/core/usage.js";
 
@@ -156,7 +156,7 @@ export type Call = "plan" | "build" | "review" | "answer";
  * The app on a project, with a team that plans, builds and reviews by itself. `on` changes what a step does: throw
  * nothing, return an outcome to use it, or nothing for the usual answer. Every build writes its number to work.txt.
  */
-export async function officeOn(dir: string, on: (call: Call, req: StepRequest, nth: number) => StepOutcome | void | Promise<StepOutcome | void> = () => undefined, change: (r: Recipe) => void = () => {}) {
+export async function officeOn(dir: string, on: (call: Call, req: StepRequest, nth: number) => StepOutcome | void | Promise<StepOutcome | void> = () => undefined, change: (r: Recipe) => void = () => {}, more: Partial<AppServerOptions> = {}) {
   const calls: Call[] = [], prompts: string[] = [];
   const answer = async (req: StepRequest): Promise<StepOutcome> => {
     const props = (req.schema as { properties?: object }).properties ?? {};
@@ -177,7 +177,7 @@ export async function officeOn(dir: string, on: (call: Call, req: StepRequest, n
   };
   const claude = agent("claude"), codex = agent("codex");
   const configDir = tempDir();
-  const start = () => startApp({ configDir, key: "k", limitGraceMs: 0, adapters: () => ({ claude, codex }) });
+  const start = () => startApp({ configDir, key: "k", limitGraceMs: 0, adapters: () => ({ claude, codex }), ...more });
   const app = await start();
   await initCommand(dir, { classic: true }, () => {});
   const recipe = await loadRecipe(dir);
@@ -188,5 +188,5 @@ export async function officeOn(dir: string, on: (call: Call, req: StepRequest, n
   git("commit", "-q", "-m", "Set up ai-connectors");
   const { id } = await app.engine.addProject(dir);
   const ticket = async (n = 1) => (await app.engine.tickets(id)).tickets.find((t) => t.id === `T-${n}`)!;
-  return { app, start, id, engine: app.engine, calls, prompts, git, ticket, runs: () => new RunStore(dir).list() };
+  return { app, start, configDir, id, engine: app.engine, calls, prompts, git, ticket, runs: () => new RunStore(dir).list() };
 }

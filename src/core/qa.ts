@@ -261,13 +261,114 @@ export function probe(url: string, timeoutMs = 3000): Promise<number | null> {
 }
 
 /**
+ * A start command's programs: "cd backend && npm run dev & cd frontend && npm run dev" is two. sh runs what stands
+ * around a lone & side by side, but Windows' cmd waits for the first to end, so each is started on its own everywhere.
+ */
+export function startParts(command: string): string[] {
+  const parts = [""];
+  for (const bit of command.match(/"[^"]*"|'[^']*'|\s&(?=\s|$)|[\s\S]/g) ?? []) {
+    if (/^\s&$/.test(bit)) parts.push("");
+    else parts[parts.length - 1] += bit;
+  }
+  return parts.map((p) => p.trim()).filter(Boolean);
+}
+
+/** Your app, started from a folder. */
+export interface StartedApp {
+  /** Each program, with its exit code once it ended: null when it was stopped or couldn't start. */
+  parts: Array<{ command: string; code?: number | null }>;
+  /** The end of what they printed. */
+  output(): string;
+  /** Every program ended. */
+  ended: Promise<void>;
+  /** End them all, with everything they started. Answers once they are gone. */
+  stop(): Promise<void>;
+}
+
+export function launchApp(start: string, cwd: string): StartedApp {
+  let out = "";
+  const add = (c: Buffer | string) => {
+    out = tail(out + stripAnsi(c.toString("utf8")), 8000);
+  };
+  const running = startParts(start).map((command) => {
+    const child = spawn(command, {
+      cwd,
+      shell: true,
+      detached: process.platform !== "win32",
+      windowsHide: true,
+      env: { ...ownPath(), CI: "1", BROWSER: "none", FORCE_COLOR: "0" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const part: StartedApp["parts"][number] = { command };
+    child.stdout?.on("data", add);
+    child.stderr?.on("data", add);
+    const gone = new Promise<void>((resolve) => {
+      child.on("exit", (code) => resolve(void (part.code = code)));
+      child.on("error", (err) => {
+        add(`\n${err.message}`);
+        resolve(void (part.code ??= null));
+      });
+    });
+    return { child, part, gone };
+  });
+  return {
+    parts: running.map((r) => r.part),
+    output: () => out.trim(),
+    ended: Promise.all(running.map((r) => r.gone)).then(() => undefined),
+    stop: async () => void (await Promise.all(running.map((r) => endTree(r.child.pid, r.gone)))),
+  };
+}
+
+const STOP_MS = 4_000;
+
+/** Stop a program and everything it started, by force if asking doesn't do it, and wait until it is gone. */
+async function endTree(pid: number | undefined, gone: Promise<void>): Promise<void> {
+  if (!pid) return;
+  if (process.platform === "win32") {
+    // Once the program itself ended, Windows may have given its number to another one.
+    if (await Promise.race([gone.then(() => true), pause(0).then(() => false)])) return;
+    await new Promise<void>((r) => execFile("taskkill", ["/pid", String(pid), "/T", "/F"], () => r()));
+    await Promise.race([gone, pause(STOP_MS)]);
+    return;
+  }
+  for (const signal of ["SIGTERM", "SIGKILL"] as const) {
+    for (let waited = 0; waited < STOP_MS; waited += 50) {
+      try {
+        // The whole group, also what is left of it after its first program ended.
+        process.kill(-pid, waited ? 0 : signal);
+      } catch {
+        return;
+      }
+      await pause(50);
+    }
+  }
+}
+
+function pause(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+/** Wait until the started app's page answers. A null status says it didn't, with why. */
+export async function waitForPage(app: StartedApp, url: string, waitMs = 90_000, given: () => boolean = () => false): Promise<{ status: number | null; note: string }> {
+  const started = Date.now();
+  while (Date.now() - started < waitMs && !given()) {
+    // One of several may end well by itself, like one that only prepares something.
+    const over = app.parts.find((p) => p.code) ?? (app.parts.every((p) => p.code !== undefined) ? app.parts[0] : undefined);
+    if (over) return { status: null, note: `\`${over.command}\` stopped before ${url} answered (exit code ${over.code ?? "unknown"}).` };
+    const status = await probe(url, 2000);
+    if (status !== null) return { status, note: `${url} answered with ${status}.` };
+    await pause(1000);
+  }
+  return { status: null, note: `${url} didn't answer within ${Math.round(waitMs / 1000)} seconds.` };
+}
+
+/**
  * Start your app from the run's branch, wait for its page to answer, and stop it again.
  * Says plainly when something else is already answering there, so the check can't mix up the two.
  */
 export async function checkPage(
   opts: { start: string; url: string; cwd: string; waitMs?: number },
 ): Promise<{ ok: boolean; status: number | null; note: string; output: string }> {
-  const waitMs = opts.waitMs ?? 90_000;
   if ((await probe(opts.url, 1500)) !== null) {
     return {
       ok: true,
@@ -276,47 +377,18 @@ export async function checkPage(
       output: "",
     };
   }
-  let out = "";
-  let exited: number | null | undefined;
-  const child = spawn(opts.start, {
-    cwd: opts.cwd,
-    shell: true,
-    detached: process.platform !== "win32",
-    windowsHide: true,
-    env: { ...process.env, CI: "1", BROWSER: "none", FORCE_COLOR: "0" },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  const add = (c: Buffer) => {
-    out = tail(out + stripAnsi(c.toString("utf8")), 8000);
-  };
-  child.stdout?.on("data", add);
-  child.stderr?.on("data", add);
-  child.on("exit", (code) => (exited = code));
-  child.on("error", (err) => {
-    exited = null;
-    out += `\n${err.message}`;
-  });
-  const started = Date.now();
+  const app = launchApp(opts.start, opts.cwd);
   try {
-    while (Date.now() - started < waitMs) {
-      if (exited !== undefined) {
-        return { ok: false, status: null, note: `\`${opts.start}\` stopped before ${opts.url} answered (exit code ${exited ?? "unknown"}).`, output: out.trim() };
-      }
-      const status = await probe(opts.url, 2000);
-      if (status !== null) {
-        const ok = status < 500;
-        return {
-          ok,
-          status,
-          note: ok ? `${opts.url} answered with ${status} after starting \`${opts.start}\`.` : `${opts.url} answered with an error (${status}).`,
-          output: out.trim(),
-        };
-      }
-      await new Promise((r) => setTimeout(r, 1000));
-    }
-    return { ok: false, status: null, note: `${opts.url} didn't answer within ${Math.round(waitMs / 1000)} seconds of starting \`${opts.start}\`.`, output: out.trim() };
+    const { status, note } = await waitForPage(app, opts.url, opts.waitMs);
+    const ok = status !== null && status < 500;
+    return {
+      ok,
+      status,
+      note: ok ? `${opts.url} answered with ${status} after starting \`${opts.start}\`.` : status !== null ? `${opts.url} answered with an error (${status}).` : note,
+      output: app.output(),
+    };
   } finally {
-    killTree(child.pid);
+    await app.stop();
   }
 }
 

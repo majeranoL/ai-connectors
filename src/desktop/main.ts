@@ -64,7 +64,7 @@ async function main(): Promise<void> {
 
   let server: AppServer;
   try {
-    server = await startApp({ configDir: join(homedir(), ".ai-connectors", "app") });
+    server = await startApp({ configDir: join(homedir(), ".ai-connectors", "app"), openUrl: (url) => void shell.openExternal(url) });
   } catch (err) {
     dialog.showErrorBox("ai-connectors couldn't start", (err as Error).message);
     app.quit();

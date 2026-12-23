@@ -108,6 +108,10 @@ export const APP_PAGE = String.raw`<!doctype html>
   .sends, .tk .tkbox ul.sends { list-style: none; margin: 8px 0 12px; padding: 0; } .sends li { padding: 4px 0; }
   .sends label { display: flex; gap: 8px; align-items: baseline; cursor: pointer; } .sends code { overflow-wrap: anywhere; }
   .sends small { display: block; margin-left: 24px; color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; } .sends .none { color: var(--muted); }
+  /* Trying a change before Keep: how it stands, under the buttons. */
+  .tryline { margin-top: 8px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; } .tryline:empty { display: none; } .tryline b, .tryline a { color: var(--ink); } .tryline .bad { color: var(--bad); }
+  .tryline .diff { margin: 8px 0; max-height: 160px; }
+  #tryform { width: min(560px, 100%); overflow: auto; } #tryform p { margin: 0; } #tryform ul { margin: 4px 0 0; padding-left: 20px; } #tryform .grid { grid-template-columns: 110px minmax(0, 1fr); } #tryform .grid input { width: 100%; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 14px; }
   .card h2 { font-size: 15px; margin: 0 0 10px; }
   .card p.help { color: var(--muted); margin: -4px 0 12px; }
@@ -481,7 +485,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       <h2>Your team<span class="q" tabindex="0" role="img" aria-label="Help: One row per AI agent: its name, the AI that runs it, a model and its roles. Open Job, skills and what it may do under an agent to change its job title, skills and how it works." data-tip="One row per AI agent: its name, the AI that runs it, a model and its roles. Open Job, skills and what it may do under an agent to change its job title, skills and how it works.">?</span></h2>
       <details class="more"><summary>How members share the work</summary><p class="help" style="margin:4px 0 8px">Members with a role work on its steps together. A job title steers the work to the right person.<span class="q" tabindex="0" role="img" aria-label="Help: Planners each write a plan, then the lead planner merges them; reviewers each check the work; coders share a build that splits into parts. Frontend work goes to the frontend developer, backend work to the backend developer." data-tip="Planners each write a plan, then the lead planner merges them; reviewers each check the work; coders share a build that splits into parts. Frontend work goes to the frontend developer, backend work to the backend developer.">?</span></p></details>
       <div id="noteam" class="help" hidden>No team yet: Claude and Codex share the work the classic way.</div>
-      <div id="emptyteam" class="emptyteam" hidden><b>No AI agents yet, only the brain.</b><span class="help">Add your first agent, or start from a preset below.</span></div>
+      <div id="emptyteam" class="emptyteam" hidden><b>No AI agents yet, only the brain.</b><span class="help">Add your first agent, or start with a ready-made team below.</span></div>
       <div id="rolepick" class="rolepick" hidden></div>
       <div id="presetinfo" class="preset" hidden></div>
       <div class="teambox"><table class="team"><thead><tr><th>Name</th><th>AI that runs it</th><th>Model</th><th>Plans</th><th>Codes</th><th>Reviews</th><th>Answers</th><th></th></tr></thead><tbody id="members"></tbody></table></div>
@@ -489,11 +493,11 @@ export const APP_PAGE = String.raw`<!doctype html>
         <button id="addmember" type="button" class="primary">Add an AI agent</button>
       </div>
       <details id="presets" class="advanced">
-        <summary>Start from a preset</summary>
+        <summary>Start with a ready-made team</summary>
         <div class="row">
           <button id="fromagents" type="button">Start from my current agents</button>
-          <button id="presetsoftware" type="button">Use the software team preset</button>
-          <button id="presetlean" type="button">Use the low-usage preset (Claude Pro)</button>
+          <button id="presetsoftware" type="button">Use the software team</button>
+          <button id="presetlean" type="button">Use the low-usage team (Claude Pro)</button>
         </div>
         <div class="row" id="officerow" style="margin-top:8px"></div>
       </details>
@@ -732,6 +736,20 @@ export const APP_PAGE = String.raw`<!doctype html>
 <div id="tkbox" class="modal" hidden role="dialog" aria-modal="true" aria-label="Ticket">
   <div id="tklist" class="sheet"></div>
 </div>
+<div id="trybox" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="tryhead">
+  <form id="tryform" class="sheet" autocomplete="off">
+    <div class="row"><h2 id="tryhead">Try it before you keep it</h2><button id="tryclose" type="button">Close</button></div>
+    <div id="tryasks"></div>
+    <div id="trystarts">
+      <div class="grid">
+        <label for="trystart">Start the app with</label><input id="trystart" placeholder="Like npm run dev">
+        <label for="tryurl">Then open</label><input id="tryurl" placeholder="Like http://localhost:3000">
+      </div>
+      <p class="help" style="margin-top:8px">Saved for this project. Put &amp; between two commands that run side by side, like a backend and a frontend.</p>
+    </div>
+    <div class="row"><button id="trygo" class="primary" type="submit">Start</button><button id="tryskip" type="button" hidden>Start without them</button><span id="trymsg" class="msg"></span></div>
+  </form>
+</div>
 <div id="tknew" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="tknewtitle">
   <div class="sheet">
     <div class="row"><h2 id="tknewtitle">New ticket</h2><button id="tknewclose" type="button">Close</button></div>
@@ -942,6 +960,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     closeOfficeTicket(); tkData = null; tkSeen = ""; tkOpen = null; tkChg = {}; ships = {}; tkDiffOpen = {}; tkAll = false;
     ["tklist", "tkboard"].forEach(function (b) { $(b).innerHTML = ""; }); $("tkbox").hidden = true; say("tkdone", "");
     say("chatmsg", "");
+    trial = null; tryErr = {}; closeTry(); if (id) loadTry();
   }
   // What to put before a line about a project that isn't the one on screen any more.
   function elsewhere(id, name) { return id === current ? "" : name + ": "; }
@@ -1140,7 +1159,8 @@ export const APP_PAGE = String.raw`<!doctype html>
   });
   document.addEventListener("keydown", function (e) {
     if (e.key !== "Escape") return;
-    if (!$("quickadd").hidden) closeQuickAdd();
+    if (!$("trybox").hidden) closeTry();
+    else if (!$("quickadd").hidden) closeQuickAdd();
     else if (!$("tknew").hidden) closeTicketForm();
     else if (!$("tkbox").hidden) closeTicket();
     else if (document.body.classList.contains("officebig")) officeBig(false, true);
@@ -1156,7 +1176,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   }
   document.addEventListener("click", function (e) {
     var b = e.target.closest && e.target.closest("[data-setting]");
-    if (b) openSetting(b.getAttribute("data-setting"));
+    if (b) { closeTry(); openSetting(b.getAttribute("data-setting")); }
   });
 
   function show(v) {
@@ -1192,6 +1212,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   function chatCard(t, kept) {
     var id = esc(t.id), last = t.history[t.history.length - 1] || { note: "" }, over = t.column === "done", ok = t.status === "needs-approval" || over;
     var used = !t.pm && t.tokens ? '<div class="tknote">' + tokWord(t.tokens) + " tokens</div>" : tkPmLine(t);
+    used += tkLimit(t);
     var act = function (what, word) { return '<button type="button" data-act="' + what + '" data-id="' + id + '">' + word + "</button>"; };
     var asks = (over ? "" : tkAsksHtml(t, kept)) + tkSavedHtml(t);
     // The changes have their own Throw it away, and work under way has Stop above the chat.
@@ -1537,23 +1558,23 @@ export const APP_PAGE = String.raw`<!doctype html>
       return;
     }
     box.innerHTML = "<h3>The changes are ready</h3>" +
-      '<p class="help">They are on their own branch, <code>' + esc(ready.branch) + "</code>. Your own files haven't changed yet.</p>" +
+      '<p class="help">They are in their own copy, on <code>' + esc(ready.branch) + "</code>. Your own files haven't changed yet.</p>" +
       '<ul id="changefiles" class="files"><li>Reading what changed…</li></ul>' +
       '<div id="qaline"></div>' +
       '<div id="safetywarn" class="safety" hidden></div>' +
       '<div id="clashbox" class="clash" hidden></div>' +
       '<details><summary>See what changed</summary><div id="changediff" class="diff"></div></details>' +
       '<div id="keepsends"></div>' +
-      '<div class="row"><button id="keepchanges" class="primary" type="button" data-run="' + esc(ready.id) + '" title="Ctrl+Enter in this card">Keep the changes</button>' +
+      '<div class="row"><button id="keepchanges" class="primary" type="button" data-run="' + esc(ready.id) + '" title="Ctrl+Enter in this card">Keep the changes</button><span id="trybtn">' + tryButton(ready.id) + "</span>" +
       '<button id="dropchanges" class="stop" type="button" data-run="' + esc(ready.id) + '">Throw them away</button></div>' +
-      '<div id="reviewmsg" class="msg"></div>';
+      '<div id="tryline" class="tryline" role="status">' + tryLine(ready.id) + '</div><div id="reviewmsg" class="msg"></div>';
     reviewWarnings = [];
     lookAtSends(ready.id);
     api("GET", "/api/projects/" + current + "/changes?run=" + encodeURIComponent(ready.id)).then(function (c) {
       if (shownReview !== key) return;
       if (c.target) $("keepchanges").textContent = "Keep the changes (merge into " + c.target + ")";
       $("changefiles").innerHTML = filesHtml(c);
-      $("changediff").textContent = c.diff + (c.truncated ? "\n… (cut short; the rest is on the branch)" : "");
+      $("changediff").textContent = c.diff + (c.truncated ? "\n… (cut short; the rest is in the ticket's copy)" : "");
       $("qaline").innerHTML = qaHtml(c.qa);
       reviewWarnings = c.warnings || [];
       $("safetywarn").hidden = !reviewWarnings.length;
@@ -1562,6 +1583,92 @@ export const APP_PAGE = String.raw`<!doctype html>
       showClash(c.clash ? c.target : null, ready.id);
     }).catch(function (e) { if (shownReview === key) say("reviewmsg", e.message); });
   }
+  // ---- Try it: a change's own version of your app, started before you keep it ----
+  // trial: what is being tried in this project, or last failed to start. tryErr: a press that was turned down, by run.
+  var trial = null, tryErr = {}, tryAsk = null, tryTimer = 0;
+  function tryButton(run) {
+    var t = trial && trial.run === run && trial.state !== "failed" ? trial : null, b = function (what, more, word) { return '<button type="button" data-try="' + what + '" data-run="' + esc(run) + '"' + more + ">" + word + "</button>"; };
+    return t ? b("stop", t.state === "installing" || t.state === "stopping" ? " disabled" : "", "Stop") : b("start", ' title="Opens this version of your app in your browser. Nothing is kept yet."', "Try it");
+  }
+  function names(list) { return list.map(function (f) { return "<code>" + esc(f) + "</code>"; }).join(", "); }
+  function tryLine(run) {
+    if (tryErr[run]) return '<span class="bad">' + esc(plain(tryErr[run])) + "</span>";
+    var t = trial && trial.run === run ? trial : null; if (!t) return "";
+    var said = t.output ? '<div class="diff">' + esc(t.output) + "</div>" : "";
+    if (t.state === "installing") return "Installing the packages. This can take a few minutes...";
+    if (t.state === "starting") return "Starting this version of your app...";
+    if (t.state === "stopping") return "Stopping...";
+    if (t.state === "failed") return '<b>It isn\'t running.</b> <span class="bad">' + esc(plain(t.note)) + "</span>" + said + '<div class="row"><button type="button" data-try="change" data-run="' + esc(run) + '">Change how it starts</button></div>';
+    return 'Running at <a href="' + esc(t.url) + '" target="_blank" rel="noopener">' + esc(t.url) + "</a>." + (t.files.length ? " Borrowed until you stop it: " + names(t.files) + "." : "") +
+      (t.note ? ' <span class="bad">' + esc(plain(t.note)) + "</span>" + said : "");
+  }
+  function setTrial(t) {
+    var was = trial;
+    if (JSON.stringify(t) !== JSON.stringify(was)) {
+      trial = t;
+      // The app opens your own browser by itself; in a browser, this page does.
+      if (t && t.state === "running" && was && was.run === t.run && was.state !== "running" && !desktop && window.open) window.open(t.url, "_blank", "noopener");
+      paintTry();
+    }
+    clearTimeout(tryTimer);
+    if (t && t.state !== "running" && t.state !== "failed") tryTimer = setTimeout(loadTry, 1000);
+  }
+  function paintTry() {
+    tkSeen = "";
+    if (tkData) paintTickets();
+    if (shownReview.indexOf("changes:") !== 0) return;
+    var run = shownReview.slice(8);
+    $("trybtn").innerHTML = tryButton(run); $("tryline").innerHTML = tryLine(run);
+  }
+  function loadTry() {
+    var id = current; if (!id) return;
+    return api("GET", "/api/projects/" + id + "/try").then(function (r) { if (id === current) setTrial(r.trial || null); }).catch(function () {});
+  }
+  function closeTry() { $("trybox").hidden = true; tryAsk = null; }
+  function openTry(run, a) {
+    tryAsk = { run: run, a: a };
+    var held = a.held.length ? "<p>Not borrowed: " + names(a.held) + ". Git wouldn't ignore " + (a.held.length === 1 ? "it" : "them") + " in the ticket's copy, so Keep would commit " + (a.held.length === 1 ? "it" : "them") + ".</p>" : "";
+    $("tryasks").innerHTML =
+      (a.first ? '<div class="safety"><b>This runs code an AI wrote, with your keys and your database.</b><ul><li>The ticket\'s copy borrows your .env files while it runs, so its code can use every key in them.</li>' +
+        "<li>It uses the same database as your own copy. Data you add or delete there is real, and if your app updates its database when it starts, that happens too.</li></ul></div>" +
+        '<p class="help">I ask this once in each project.</p>' : "") +
+      (a.files.length ? "<p>Borrowed until you stop it: " + names(a.files) + ".</p>" : a.first && !held ? "<p>This project has no .env files to borrow.</p>" : "") + held +
+      (a.fromSettings ? "<p>It starts with <code>" + esc(a.start) + "</code> and opens <code>" + esc(a.url) + '</code>. <button type="button" class="link" data-setting="qaStart">Change it in Settings</button></p>' : "") +
+      (a.install ? "<p><b>" + (a.install.where === "copy" ? "This ticket needs packages your project doesn't have." : "This project's packages aren't installed.") + "</b> Install runs this on your computer, with the packages' own set-up scripts" + (a.install.where === "copy" ? ", in the ticket's copy" : "") + ":</p><ul>" +
+        a.install.steps.map(function (s) { return "<li><code>" + esc(s.command) + "</code>" + (s.dir ? " in <code>" + esc(s.dir) + "</code>" : "") + "</li>"; }).join("") + "</ul>" : "") +
+      '<p class="help">What the app writes in the ticket\'s copy while you try it isn\'t kept.</p>';
+    $("trystarts").hidden = a.fromSettings;
+    $("trystart").value = a.start; $("tryurl").value = a.url;
+    $("trygo").textContent = a.install ? "Install and start" : a.first ? "OK, start it" : "Start";
+    $("tryskip").hidden = !a.install;
+    say("trymsg", ""); $("trybox").hidden = false; $(a.start ? "trygo" : "trystart").focus();
+  }
+  function postTry(run, body) {
+    var id = current;
+    delete tryErr[run]; body.run = run;
+    return api("POST", "/api/projects/" + id + "/try", body).then(function (r) {
+      if (id !== current) return;
+      setTrial(r.trial);
+      if (r.ask) openTry(run, r.ask); else closeTry();
+    });
+  }
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest("button[data-try]"); if (!b) return;
+    var id = current, run = b.getAttribute("data-run"), what = b.getAttribute("data-try");
+    b.disabled = true;
+    (what === "stop" ? api("DELETE", "/api/projects/" + id + "/try").then(function (r) { if (id === current) { delete tryErr[run]; setTrial(r.trial); } }) : postTry(run, what === "change" ? { change: true } : {}))
+      .catch(function (err) { if (id === current) tryErr[run] = err.message; })
+      .then(function () { if (id === current) paintTry(); });
+  });
+  function sendTry(more) {
+    if (!tryAsk) return;
+    var a = tryAsk.a, body = Object.assign({ ok: true }, a.fromSettings ? {} : { start: $("trystart").value, url: $("tryurl").value }, a.install ? { steps: a.install.steps } : {}, more);
+    $("trygo").disabled = $("tryskip").disabled = true;
+    postTry(tryAsk.run, body).catch(function (err) { say("trymsg", err.message); }).then(function () { $("trygo").disabled = $("tryskip").disabled = false; });
+  }
+  $("tryform").addEventListener("submit", function (e) { e.preventDefault(); sendTry({}); });
+  $("tryskip").addEventListener("click", function () { sendTry({ skip: true }); });
+  $("tryclose").addEventListener("click", closeTry);
   // ---- what goes with Keep: a push and a deploy, each a box that starts unticked every time it is read ----
   // By ticket id, or "run:" and the run for changes with no ticket. It never changes by itself under your press;
   // the server turns down a press on something that has moved on since.
@@ -1579,7 +1686,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       return '<li><label><input type="checkbox" data-send="' + what + '" data-for="' + esc(key) + '"' + (e[what] ? " checked" : "") + "><span>" + label + "</span></label>" + (more ? "<small>" + more + "</small>" : "") + "</li>";
     }
     return '<ul class="sends">' +
-      (st.remote ? box("push", "Push to <b>" + esc(st.remote.name + "/" + (st.branch || "")) + "</b>", esc(st.remote.url) + ", never forced." +
+      (st.remote ? box("push", "Send to <b>" + (st.remote.url.indexOf("github.com") >= 0 ? "GitHub" : esc(st.remote.name)) + " (" + esc(st.branch || "") + ")</b>", "<code>" + esc(st.remote.name + "/" + (st.branch || "")) + "</code> at " + esc(st.remote.url) + ", never forced." +
         (st.ahead ? " " + st.ahead + (st.ahead === 1 ? " commit" : " commits") + " already waiting " + (st.ahead === 1 ? "goes" : "go") + " too" +
           (n ? ": " + esc(st.commits.slice(0, 5).map(function (c) { return c.subject; }).join("; ")) + (st.ahead > Math.min(n, 5) ? "; and " + (st.ahead - Math.min(n, 5)) + " more" : "") : "") + "." : "")) :
         '<li class="none">No remote, so there is nowhere to push.</li>') +
@@ -1657,7 +1764,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     }).catch(function (err) { say("chatmsg", err.message); });
   }
   $("review").addEventListener("click", function (e) {
-    var b = e.target.closest("button[data-run]"); if (!b) return;
+    var b = e.target.closest("button[data-run]"); if (!b || b.hasAttribute("data-try")) return;
     var run = b.getAttribute("data-run");
     if (b.id === "planok" || b.id === "planchange") {
       var fix = $("planfix").value.trim(), noHistory = (proj() || {}).noHistory;
@@ -1665,7 +1772,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       reviewPost(b, "/approve", { run: run, feedback: b.id === "planchange" ? fix : null }, "Couldn't send your answer to the plan", function (r, about, here) {
         delete drafts["plan:" + run];
         var id = current;
-        sayUnderWay(about + (b.id === "planok" ? (noHistory ? "Approved. The team is changing your files now." : "Approved. The team is making the changes on their own branch.") : "Sent back. The planner is redoing the plan with your changes."));
+        sayUnderWay(about + (b.id === "planok" ? (noHistory ? "Approved. The team is changing your files now." : "Approved. The team is making the changes in their own copy.") : "Sent back. The planner is redoing the plan with your changes."));
         return loadProjects().then(function () { if (r.conversation && here && id === current) loadChat(r.conversation); });
       });
       return;
@@ -1679,7 +1786,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       say("reviewmsg", sendsWord(ship), true);
       reviewPost(b, "/finish", sendsBody(ship, { run: run, anyway: anyway === true }), "Couldn't keep the changes", function (r, about, here) {
         say("chatmsg", about + plain(r.note), r.status !== "failed");
-        if (here) refreshRuns();
+        if (here) { refreshRuns(); loadTry(); }
         loadProjects();
       });
       return;
@@ -1697,7 +1804,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       if (!confirm("Throw these changes away? Your own files stay as they are.")) return;
       reviewPost(b, "/discard", { run: run }, "Couldn't throw the changes away", function (r, about, here) {
         say("chatmsg", about + "Thrown away. Your files are as they were.", true);
-        if (here) refreshRuns();
+        if (here) { refreshRuns(); loadTry(); }
         loadProjects();
       });
     }
@@ -1889,6 +1996,12 @@ export const APP_PAGE = String.raw`<!doctype html>
     bits.push(tokWord(p.tokens) + (p.limit ? " of " + tokWord(p.limit) : "") + " tokens");
     return '<div class="tknote tkpm">' + esc(bits.join(" · ")) + "</div>";
   }
+  // While it works: how much of the 5-hour limit it used, as Claude Code last said.
+  function tkLimit(t) {
+    if (!t.limit) return "";
+    return '<div class="tknote tklimit" title="Your other Claude use in that time counts too. Codex and other AIs are not in this number.">' +
+      (t.limit.of == null ? t.limit.used + "% of your 5-hour limit used" : t.limit.used + "% of its " + t.limit.of + "% used") + "</div>";
+  }
   // What a signed-off ticket would keep, as the chat's Keep card shows it: the files, the tests and the diff.
   // Read once per run; a fresh run (after Try again) is read again.
   var tkChg = {}, tkDiffOpen = {};
@@ -1913,7 +2026,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       (c.clash ? '<div class="clash"><b>These changes clash with what\'s on <code>' + esc(c.target) + "</code> now.</b> Bring them up to date first. Your own files aren't touched." +
         '<div class="row" style="margin-top:6px"><button data-act="catchup" data-id="' + esc(t.id) + '">Bring them up to date</button></div></div>' : "") +
       (c.diff ? '<details data-tkdiff="' + esc(t.id) + '"' + (tkDiffOpen[t.id] ? " open" : "") + "><summary>See what changed</summary>" +
-        '<div class="diff">' + esc(c.diff + (c.truncated ? "\n… (cut short; the rest is on the branch)" : "")) + "</div></details>" : "") +
+        '<div class="diff">' + esc(c.diff + (c.truncated ? "\n… (cut short; the rest is in the ticket's copy)" : "")) + "</div></details>" : "") +
       "</div>";
   }
   function tkLook(t, note) {
@@ -1938,11 +2051,11 @@ export const APP_PAGE = String.raw`<!doctype html>
     var chg = tkChangesHtml(t), c = tkChg[t.id], st = e.st, read = !t.run || !!(c && (c.c || c.err));
     var stuck = e.stuck = e.err || (st && !(st.branch && st.head) ? st.blocked + " Fix that, then look again." : "");
     var away = '<button data-act="close" data-id="' + id + '">Throw it away</button>';
-    return chg + tkCheckHtml(t) + '<div class="tkbox ship"><b>' + (t.chat ? "The changes are ready." : "QA and the project manager signed this off.") + "</b> " + (t.shipsItself ? "It ships on its own once the work on your checkout is done." : "Nothing has left the run yet.") +
+    return chg + tkCheckHtml(t) + '<div class="tkbox ship"><b>' + (t.chat ? "The changes are ready." : "QA and the project manager signed this off.") + "</b> " + (t.shipsItself ? "It ships on its own once the work in your project folder is done." : "Nothing has left the run yet.") +
       (stuck ? '<div class="row" style="margin-top:8px"><button data-act="look" data-id="' + id + '">Look again</button>' + away + msg(stuck) + "</div>" :
       !st ? '<p class="tknote">Looking at what could go out...</p>' :
         " Keep merges it into <b>" + esc(st.branch) + "</b>, and sends out only what you tick." + sendsHtml(e, t.id) +
-        '<div class="row"><button class="primary" data-act="approve" data-id="' + id + '"' + (read && !e.busy ? "" : " disabled") + ">Keep the changes</button>" + away + (e.busy ? msg(sendsWord(e), true) : msg(e.note)) + "</div>") + "</div>";
+        '<div class="row"><button class="primary" data-act="approve" data-id="' + id + '"' + (read && !e.busy ? "" : " disabled") + ">Keep the changes</button>" + tryButton(t.run) + away + (e.busy ? msg(sendsWord(e), true) : msg(e.note)) + "</div>" + '<div class="tryline" role="status">' + tryLine(t.run) + "</div>") + "</div>";
   }
   // What a ticket asks of you now: its questions, its plan or its changes. The same on the Tickets page and in the chat.
   function tkAsksHtml(t, kept) {
@@ -1965,7 +2078,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       h += '<div class="tkbox"><b>It paused before using more of your limit.</b> ' + esc(t.brake) +
         '<textarea data-answer="' + esc(t.id) + '" placeholder="A note for the team (optional)" aria-label="Your note" style="margin-top:8px">' + esc(kept[t.id] || "") + "</textarea>" +
         '<div class="row" style="margin-top:8px"><button class="primary" data-act="go" data-id="' + esc(t.id) + '">Go on</button>' +
-        '<button data-act="stophere" data-id="' + esc(t.id) + '" title="Ends the ticket. The work so far stays saved on its branch.">Stop here</button>' +
+        '<button data-act="stophere" data-id="' + esc(t.id) + '" title="Ends the ticket. The work so far stays saved in the ticket\'s copy.">Stop here</button>' +
         '<span class="msg" data-msg="' + esc(t.id) + '"></span></div></div>';
     } else if (t.status === "needs-go-ahead") {
       var plan = t.pm && t.pm.ask && t.pm.ask.kind === "plan";
@@ -2015,7 +2128,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     var h = '<div class="tk' + (tkWaits(t) ? " wait" : "") + '" data-tk="' + esc(t.id) + '">' +
       '<div class="head"><span class="id">' + esc(t.id) + '</span><span class="ttl">' + esc(t.title) + "</span>" + tkTags(t) + tkState(t) +
       '<button id="tkclose" type="button" data-act="shut">Close</button></div>' +
-      '<div class="tknote">' + esc(last.note) + "</div>" + tkPmLine(t);
+      '<div class="tknote">' + esc(last.note) + "</div>" + tkPmLine(t) + tkLimit(t);
     h += '<div class="body">';
     h += tkAsksHtml(t, kept) + tkSavedHtml(t);
     if (t.pm && t.pm.workers && Object.keys(t.pm.workers).length) {
@@ -2058,7 +2171,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     };
     return '<li class="tc' + (t.column === "you" ? " wait" : "") + '" data-card="' + id + '"' + (line ? ' draggable="true"' : "") + ">" +
       '<button class="open" type="button" data-open="' + id + '">' + esc(t.title) + "</button>" +
-      '<div class="by"><span class="id">' + id + "</span>" + tkTags(t) + (line ? '<span class="mv">' + move("-1", up, "up", "&uarr;") + move("1", down, "down", "&darr;") + "</span>" : tkState(t)) + "</div>" +
+      '<div class="by"><span class="id">' + id + "</span>" + tkTags(t) + (line ? '<span class="mv">' + move("-1", up, "up", "&uarr;") + move("1", down, "down", "&darr;") + "</span>" : tkState(t)) + "</div>" + tkLimit(t) +
       (t.column === "you" || (t.column === "done" && (t.saved || []).length) ? '<p class="why">' + esc(tkWhy(t)) + "</p>" : "") + "</li>";
   }
   function paintBoard(list) {
@@ -2220,14 +2333,15 @@ export const APP_PAGE = String.raw`<!doctype html>
       if (held) body.anyway = true;
       ship.busy = true;
     }
-    if (act === "startover" && !confirm("Start " + id + " over? It plans and builds everything again, which uses tokens again. The work it has stays on its own branch.")) return;
+    if (act === "startover" && !confirm("Start " + id + " over? It plans and builds everything again, which uses tokens again. The work it has stays in the ticket's earlier copy.")) return;
     if (act === "close" && !confirm("Close " + id + "? " + (kept ? tkKept(tk) + " and stay there." :
-      tk && tk.run && (tk.shipsItself || tkData.checkoutBusy) ? "Your checkout is in use, so its changes may stay on their branch." : "Any changes it made are thrown away."))) return;
+      tk && tk.run && (tk.shipsItself || tkData.checkoutBusy) ? "Your project folder is in use, so its changes may stay in the ticket's copy." : "Any changes it made are thrown away."))) return;
     b.disabled = true;
     tkSay(id, act === "catchup" ? "Bringing the changes up to date. If both sides changed the same lines, a member sorts it out, which can take a few minutes..." : act !== "approve" ? "" : kept ? "Finishing the ticket..." : sendsWord(ships[id]), true);
     api("POST", "/api/projects/" + pid + to, body).then(function () {
       if (pid !== current) return loadProjects();
       tkSeen = "";
+      if (trial) loadTry();
       return Promise.all([loadTickets(), loadProjects()]).then(function () {
         if (pid !== current) return;
         // Still waiting after the press: a file held it back, so what it holds is read again.
@@ -2263,6 +2377,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   // Look every 4 seconds on any page, so the title and the sidebar say when something waits on you.
   setInterval(function () {
     if (!projects.length || firstrun) return;
+    if (trial) loadTry();
     loadProjects().then(function () { if (current && view === "office") refreshRuns(); if (current && (view === "tickets" || tkOffice || (view === "office" && chatTickets()))) loadTickets(); }).catch(function () {});
   }, 4000);
 
@@ -3003,7 +3118,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     var intro = isLean
       ? "The same six jobs on cheaper models: Opus only plans, Sonnet and Codex build at medium effort, Haiku and Codex Luna review at low effort. One member works on each step, picked by job, and each has one skill plus caveman for short answers. Saving the team turns token saving on."
       : "Six members with job titles, so frontend work goes to the frontend developer, backend work to the backend developer, and so on.";
-    return "<h3>" + (isLean ? "Low-usage software team" : "Software team preset") + ", not saved yet</h3>" +
+    return "<h3>" + (isLean ? "Low-usage software team" : "Software team") + ", not saved yet</h3>" +
       '<div class="help">' + intro + ' Ticked skills were found on this computer. Look over each member below, untick any skill you don\'t want, then press Save team.</div>' +
       "<ul>" + rows + "</ul>" +
       '<button type="button" id="presetundo">Put my team back</button>';
@@ -3178,7 +3293,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     var st = k.fromEnv ? ["ok", "Using " + k.env + " from this computer"] : k.saved ? ["ok", "Saved on this computer"] : k.usedBy.length ? ["bad", "No key yet, and this project uses it"] : ["warn", "No key yet"];
     var more = [];
     if (k.usedBy.length) more.push("Used by " + k.usedBy.join(", ") + ".");
-    if (k.office) more.push("Can run the whole office: Team, under Start from a preset.");
+    if (k.office) more.push("Can run the whole office: Team, under Start with a ready-made team.");
     if (k.fromEnv && k.saved) more.push("A key is also saved in the app; it's used if " + k.env + " is unset.");
     if (k.note) more.push(k.note);
     return '<form class="keyrow" data-provider="' + esc(k.id) + '"><b>' + esc(k.label) + '</b><span class="kst ' + st[0] + '">' + esc(st[1]) + "</span>" +

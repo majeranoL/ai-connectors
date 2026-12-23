@@ -73,6 +73,7 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
  */
 export async function startApp(opts: AppServerOptions): Promise<AppServer> {
   const engine = new AppEngine(opts);
+  await engine.tidyTrials();
   const key = opts.key ?? randomBytes(24).toString("base64url");
   let origin = "";
   let host = "";
@@ -230,6 +231,13 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
             const body = await readJson(req);
             return send(200, await engine.finish(id, String(body.run ?? ""), body));
           }
+          case "GET try":
+            await engine.project(id);
+            return send(200, { trial: engine.trial(id) });
+          case "POST try":
+            return send(200, await engine.tryIt(id, await readJson(req)));
+          case "DELETE try":
+            return send(200, await engine.stopTrying(id));
           case "GET push":
             return send(200, await engine.pushInfo(id));
           case "POST push":

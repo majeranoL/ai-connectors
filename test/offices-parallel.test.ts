@@ -797,7 +797,7 @@ describe("shipping a ticket while the checkout is busy", () => {
     const t = await app!.engine.createTicket(id, ticket("Notes MOBILE-a", "mobile"));
     await expect.poll(async () => (await new TicketStore(dir).get(t.id))?.status, { timeout: 15_000 }).toBe("needs-approval");
     expect((await getTicket(dir, t.id)).history.at(-1)!.note).toBe(
-      "QA and the project manager signed it off. It waits for the work on your checkout to finish (Development's task, or a keep, push or deploy), then ships on its own. You can also approve it yourself once that's done.",
+      "QA and the project manager signed it off. It waits for the work in your project folder to finish (Development's task, or a keep, push or deploy), then ships on its own. You can also approve it yourself once that's done.",
     );
     gates.dev.open();
     await app!.engine.settle(id);
@@ -1340,7 +1340,7 @@ describe("what a ticket says about itself", () => {
     expect((await run(id, "dev")).status).toBe(200);
     await gates.dev.waiting;
     const busy = await app!.engine.closeTicket(id, made[0]!.id);
-    expect(busy.history.at(-1)!.note).toBe(`Closed. Its changes weren't thrown away, because your checkout was in use. They are still on ${branch}.`);
+    expect(busy.history.at(-1)!.note).toBe(`Closed. Its changes weren't thrown away, because your project folder was in use. They are still on ${branch}.`);
     expect(g("branch", "--list", branch)).toContain(branch);
     gates.dev.open();
     await app!.engine.settle(id);

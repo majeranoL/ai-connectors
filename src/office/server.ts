@@ -134,6 +134,11 @@ export function appWords(text: string | null): string | null {
     .replace(/Run `ai-connectors resume [^`]*`/g, "Press Pick up where it stopped in the chat");
 }
 
+/** What a run wrote down for its next step, in everyday words. The files keep the words they were saved with. */
+function plainNext(text: string): string {
+  return text.replace("No blocking findings. Move to the next phase.", "No problems to fix. On to the next step.").replace(/^All phases are done\./, "All steps are done.");
+}
+
 function inAppWords<T extends { reason?: string | null }>(r: T): T {
   return { ...r, reason: appWords(r.reason ?? null) };
 }
@@ -156,7 +161,8 @@ export async function officeApi(store: RunStore, path: string, shipsSoon?: boole
     const id = decodeURIComponent(m[1]);
     if (!RUN_ID.test(id)) return { code: 400, body: { error: "bad run id" } };
     const loaded = await store.load(id);
-    const state = app ? { ...loaded, reason: appWords(loaded.reason), baton: { ...loaded.baton, next: appWords(loaded.baton.next) } } : loaded;
+    const next = plainNext(loaded.baton.next);
+    const state = { ...loaded, reason: app ? appWords(loaded.reason) : loaded.reason, baton: { ...loaded.baton, next: app ? appWords(next) : next } };
     const events = await store.events(id);
     const ticket = await ticketAt(store.repoDir, loaded);
     return { code: 200, body: { state, events: events.slice(-400), usage: await runUsage(store.repoDir, state), waiting: ticket ? ticketWaiting(ticket, !!state.changes?.kept, shipsSoon) : await waitingOn(state, store.repoDir), ticket: ticket ? ticketView(ticket, shipsSoon) : null } };

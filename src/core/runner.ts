@@ -5,7 +5,7 @@ import { capabilitiesOf, looksTransient } from "../adapters/types.js";
 import { applyReview, applyWork, blockingFindings, emptyBaton, forPerson, renderFinding, settled, type StepInfo } from "./baton.js";
 import { agentFilesCurrent, syncAgentFiles } from "./agentfiles.js";
 import { Brain } from "./brain.js";
-import { brakeHit, brakeText, goOnBrake, newBrake, readBrake, restBrake, startBrake, ticketBrake } from "./brake.js";
+import { brakeHit, brakeText, goOnBrake, limitUsed, newBrake, readBrake, restBrake, startBrake, ticketBrake } from "./brake.js";
 import { toolName } from "./agents.js";
 import { inTurn } from "./files.js";
 import {
@@ -286,8 +286,7 @@ export class Runner {
       ...(extra.office ? { office: extra.office, workDir: extra.workDir ?? null } : {}),
       budgetStep: recipe.saving?.runTokens ?? null,
     };
-    const share = extra.ticket ? ticketBrake(recipe) : null;
-    if (share) startBrake((state.brake = newBrake(share)), state.limits?.claude, at);
+    if (extra.ticket) startBrake((state.brake = newBrake(ticketBrake(recipe))), state.limits?.claude, at);
     // PM mode is for a development office's tickets, with a team that fits it.
     if (extra.pm && !extra.workDir && recipe.pm?.on) {
       const problem = pmProblem(recipe);
@@ -854,7 +853,7 @@ export class Runner {
       }
       if (over) {
         pm.limit = cap;
-        await this.pmAsk(state, pm, "limit", `It reached its ${formatTokens(cap)}-token limit after using ${formatTokens(pm.tokens)}. The work so far is kept on its branch. Go ahead to give it ${formatTokens(limitFor(pm.size ?? "normal", settings, null))} more, or close the ticket.`);
+        await this.pmAsk(state, pm, "limit", `It reached its ${formatTokens(cap)}-token limit after using ${formatTokens(pm.tokens)}. The work so far is kept in the ticket's copy. Go ahead to give it ${formatTokens(limitFor(pm.size ?? "normal", settings, null))} more, or close the ticket.`);
         return false;
       }
       if (outcome.kind !== "ok") {
@@ -1012,7 +1011,7 @@ export class Runner {
       }
       if (over === "limit") {
         const step = limitFor(size, settings, s.estimateTokens);
-        await this.pmAsk(state, pm, "limit", `It reached its ${formatTokens(pm.limit ?? 0)}-token limit after using ${formatTokens(pm.tokens)}. The work so far is kept on its branch. Go ahead to give it ${formatTokens(step)} more, or close the ticket.`);
+        await this.pmAsk(state, pm, "limit", `It reached its ${formatTokens(pm.limit ?? 0)}-token limit after using ${formatTokens(pm.tokens)}. The work so far is kept in the ticket's copy. Go ahead to give it ${formatTokens(step)} more, or close the ticket.`);
         return false;
       }
       if (over === "devs") {
@@ -1177,7 +1176,7 @@ export class Runner {
       await this.persist(state);
       if (pm.limit !== null && pm.tokens > pm.limit) {
         const step = limitFor(pm.size ?? pm.sizing!.size, settings, pm.sizing?.estimateTokens ?? null);
-        await this.pmAsk(state, pm, "limit", `It reached its ${formatTokens(pm.limit)}-token limit after using ${formatTokens(pm.tokens)}. The work so far is kept on its branch. Go ahead to give it ${formatTokens(step)} more, or close the ticket.`);
+        await this.pmAsk(state, pm, "limit", `It reached its ${formatTokens(pm.limit)}-token limit after using ${formatTokens(pm.tokens)}. The work so far is kept in the ticket's copy. Go ahead to give it ${formatTokens(step)} more, or close the ticket.`);
         return false;
       }
     }
@@ -2593,13 +2592,15 @@ export class Runner {
     return this.held;
   }
 
-  /** For a ticket with the usage brake: follow the 5-hour limit while a session works. */
+  /** For a ticket: follow the 5-hour limit while a session works, for the usage brake and for what the ticket shows. */
   private brakeWatch(state: RunState): Pick<StepRequest, "onLimits"> {
     const brake = state.brake;
     if (!brake) return {};
     return {
       onLimits: (reading) => {
         readBrake(brake, reading);
+        const now = limitUsed(brake);
+        if (now) this.opts.onEvent?.({ at: this.now().toISOString(), run: state.id, type: "limit.used", ...now });
         this.heldBack(state);
       },
     };
