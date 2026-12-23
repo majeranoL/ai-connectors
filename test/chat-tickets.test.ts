@@ -225,8 +225,12 @@ describe("a chat ticket and the rest", () => {
     const chats = new ConversationStore(dir), c = chats.create("make the login button blue");
     c.turns.push({ at: c.createdAt, from: "you", text: "make the login button blue" }, { at: c.createdAt, from: "ai", text: "Here's the plan", kind: "change", run, status: "paused", waits: "plan" });
     await chats.save(c);
+    // A ticket made meanwhile doesn't hide it.
+    await say("make the menu blue");
+    expect((await engine.projects()).find((p) => p.id === id)!.waiting).toMatchObject({ kind: "plan" });
+    await engine.closeTicket(id, "T-1");
     expect(await say("yes", c.id)).toMatchObject({ run });
-    expect((await engine.tickets(id)).tickets).toEqual([]);
+    expect((await engine.tickets(id)).tickets).toHaveLength(1);
   });
 });
 

@@ -93,7 +93,7 @@ async function page(server: {
   const store: Record<string, string> = { "aic.firstrun": "done", "aic.project": server.projects[0]!.id, ...server.kept };
   /** What the tickets page looks up by selector: a ticket's message line, in the list or in the office's box. */
   const query = (sel: string): Json | null => {
-    const msg = /^#(tklist|shipbox) \[data-msg="(.+)"\]$/.exec(sel);
+    const msg = /^#(tklist|shipbox|messages) \[data-msg="(.+)"\]$/.exec(sel);
     const at = msg && byId(msg[1]!)!;
     return at && at.innerHTML.includes(`data-msg="${msg[2]}"`) ? { set textContent(v: string) { said[msg[2]!] = v; } } : null;
   };
@@ -984,5 +984,69 @@ describe("the plan choice in Settings", () => {
     const p = await open(starterRecipe());
     await p.press("planpick", { "data-plan": "own" });
     expect([p.sent, picked(p), (p.$("settings-advanced") as Json).open]).toEqual([[], "own", true]);
+  });
+});
+
+describe("a ticket in the chat", () => {
+  const at = "2026-12-23T00:00:00Z";
+  const ticket = (more: Json = {}): Json => ({ id: "T-1", title: "Blue menu", type: "change", description: "make the menu blue", acceptance: ["It is blue"], area: "", priority: "normal", status: "needs-approval", column: "you", run: "r1", questions: [], asked: [], answers: [], history: [{ at, status: "needs-approval", note: "It's done." }], shipsItself: false, kept: null, chat: { conversation: "c1", say: "/do x" }, tokens: 42_000, summary: "The menu is blue.", ...more });
+  const you = (text: string) => ({ at, from: "you", text }), about = (text: string) => ({ at, from: "ai", text, kind: "change", ticket: "T-1" });
+  const open = async (t: Json, turns: Json[] = [you("make the menu blue"), about("This is ticket T-1 now.")], more: Partial<Parameters<typeof page>[0]> = {}) => {
+    const p = await page({
+      projects: [project()], tickets: { tickets: [t], line: [], labels: { "needs-approval": "Needs your approval", "in-progress": "In progress", shipped: "Shipped" }, autoShip: false, checkoutBusy: false },
+      chat: { conversations: [{ id: "c1", title: "Menu" }], current: { id: "c1", turns }, pending: null, pendingByOffice: {}, error: null },
+      push: { branch: "main", head: "abc", ahead: 0, commits: [], remote: { name: "origin", url: "git@example.com:me/shop.git" } }, deploy: { command: null },
+      changes: { files: [{ path: "menu.css", status: "added", added: 1, removed: 0 }], diff: "", by: {}, target: "main" }, ...more,
+    });
+    await p.settle();
+    return p;
+  };
+
+  it("is one live card, with what it did, its tokens, its files and Keep with its boxes", async () => {
+    const p = await open(ticket(), [you("make the menu blue"), about("This is ticket T-1 now."), you("and the footer"), about("Added to T-1.")]);
+    const html = p.$("messages").innerHTML, said = words(html);
+    expect(html.match(/data-tk="T-1"/g)).toHaveLength(1);
+    expect(said).toMatch(/This is ticket T-1 now\. and the footer T-1 Blue menu Needs your approval The menu is blue\. 42k tokens What it changes menu\.css new/);
+    expect(html).not.toContain(" checked");
+    p.$("messages").fire("change", { target: { getAttribute: (k: string) => ({ "data-send": "push", "data-for": "T-1" })[k] ?? null, checked: true } });
+    await p.press("messages", { "data-act": "approve", "data-id": "T-1" });
+    expect(p.sent).toEqual([{ method: "POST", path: "/api/projects/p1/tickets/T-1/approve", body: { branch: "main", head: "abc", remote: "origin" } }]);
+    // The old Keep card is for work with no ticket.
+    expect(p.$("review").hidden).toBe(true);
+  });
+
+  it("asks its questions and shows its plan in the chat", async () => {
+    expect(words((await open(ticket({ status: "needs-info", questions: ["Which blue?"] }))).$("messages").innerHTML)).toContain("The team asks: Which blue? Send answer");
+    expect(words((await open(ticket({ status: "needs-go-ahead", plan: "1. Blue it" }))).$("messages").innerHTML)).toContain("1. Blue it Go ahead Change the plan");
+  });
+
+  it("follows the ticket while the team works, and folds up once it's kept", async () => {
+    let now = ticket({ status: "in-progress", column: "building", history: [{ at, status: "in-progress", note: "The team is building it." }] });
+    const p = await open(now, undefined, { tickets: () => ({ tickets: [now], line: [], labels: { "in-progress": "In progress", shipped: "Shipped" }, autoShip: false, checkoutBusy: false }) });
+    expect(words(p.$("messages").innerHTML)).toContain("T-1 Blue menu In progress The team is building it. 42k tokens Close ticket");
+    now = ticket({ status: "shipped", column: "done", history: [{ at, status: "shipped", note: "Kept on main." }] });
+    await p.tick();
+    expect(words(p.$("messages").innerHTML)).toMatch(/T-1 Blue menu Shipped The menu is blue\. Kept on main\. 42k tokens$/);
+  });
+
+  it("picks a stopped one up again where it was", async () => {
+    const p = await open(ticket({ status: "failed" }));
+    await p.press("messages", { "data-act": "goon", "data-id": "T-1" });
+    expect(p.sent).toEqual([{ method: "POST", path: "/api/projects/p1/chat", body: { message: "go on", conversation: "c1", office: null } }]);
+  });
+
+  it("makes a ticket of a message that only got an answer", async () => {
+    const p = await open(ticket(), [you("/ask the menu should be blue"), { at, from: "ai", text: "It is red now.", kind: "question", agent: "claude" }]);
+    expect(words(p.$("messages").innerHTML)).toContain("It is red now. Claude answered Make it a ticket");
+    await p.press("messages", { "data-make": "0" });
+    expect(p.sent).toEqual([{ method: "POST", path: "/api/projects/p1/chat", body: { message: "/do the menu should be blue", conversation: "c1", office: null } }]);
+  });
+
+  it("leaves the card of work that waited before tickets where it was", async () => {
+    const run = (id: string, more: Json) => ({ id, office: null, status: "done", branch: null, changes: null, plans: null, approval: null, ticket: null, ...more });
+    const p = await open(ticket(), undefined, { runs: [run("r1", { ticket: "T-1", branch: "ai/r1" }), run("old", { status: "paused", approval: { plan: "1. Old plan" } })] });
+    await p.tick();
+    expect(words(p.$("review").innerHTML)).toContain("The plan is ready");
+    expect(p.$("review").innerHTML).toContain('data-run="old"');
   });
 });

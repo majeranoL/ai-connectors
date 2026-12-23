@@ -50,6 +50,11 @@ import { oneSessionFor } from "../core/onesession.js";
 import { pmProblem, pmProblems, SIZES, type PmState, type Size } from "../core/pm.js";
 import { chatTicket, chatTicketTask, checkTicket, type Column, columnOf, FINISHED, type TicketPm, inLine, MAX_INFO_ROUNDS, nextUp, shipsItself, STATUS_LABEL, TicketError, ticketLabel, TicketStore, ticketTask, WAITS_ON_YOU, type Ticket, type TicketStatus } from "../core/tickets.js";
 
+/** What a run used so far, over everyone who worked on it. */
+function tokensOf(run: RunState): number {
+  return Object.values(run.cost ?? {}).reduce((sum, c) => sum + (c?.tokens ?? 0), 0);
+}
+
 /** A plain commit subject from a task, for when no agent writes the message. */
 function commitSubject(task: string): string {
   const line = firstLineOf(task).replace(/\.$/, "");
@@ -766,20 +771,18 @@ export class AppEngine {
     return this.withHistory.has(path);
   }
 
-  /** What the newest run (of one office, when given) waits on you for: a plan to approve, plans to pick from or changes to keep. A push you can make any time isn't counted. */
+  /** What the newest run that isn't a ticket's (of one office, when given) waits on you for: a plan to approve, plans to pick from or changes to keep. A push you can make any time isn't counted. */
   private async waitingFor(dir: string, ticketRuns?: Set<string>, office?: { id: string; mainId: string }): Promise<Waiting | null> {
     try {
       const store = new RunStore(dir);
-      const last = office ? (await store.list()).find((r) => (r.office ?? office.mainId) === office.id) : await store.latest();
-      return last ? await this.runWaiting(last, dir, ticketRuns) : null;
+      const last = (await store.list()).find((r) => !ticketRuns?.has(r.id) && (!office || (r.office ?? office.mainId) === office.id));
+      return last ? await this.runWaiting(last, dir) : null;
     } catch {
       return null;
     }
   }
 
-  private async runWaiting(run: RunState, dir: string, ticketRuns?: Set<string>): Promise<Waiting | null> {
-    // A ticket's run is the ticket's business: it says itself when it waits on you.
-    if (ticketRuns?.has(run.id)) return null;
+  private async runWaiting(run: RunState, dir: string): Promise<Waiting | null> {
     const w = await waitingOn(run, dir).catch(() => null);
     return w && w.kind !== "push" ? w : null;
   }
@@ -793,11 +796,12 @@ export class AppEngine {
     const newest = new Map<string, RunState | null>([[mainId, null]]);
     for (const r of await new RunStore(p.path).list().catch(() => [] as RunState[])) {
       const office = r.office ?? mainId;
-      if (!newest.get(office)) newest.set(office, r);
+      // A ticket's run is the ticket's business: it says itself when it waits on you.
+      if (!ticketRuns?.has(r.id) && !newest.get(office)) newest.set(office, r);
     }
     const out = new Map<string, Waiting | null>();
     for (const [office, run] of newest) {
-      const w = run ? await this.runWaiting(run, p.path, ticketRuns) : null;
+      const w = run ? await this.runWaiting(run, p.path) : null;
       const busy = this.busyIn(p.id, { id: office, name: office, hasOffices: true, main: office === mainId });
       out.set(office, busy || (w?.kind === "keep" && this.mainBusy(p.id)) ? null : w);
     }
@@ -2062,8 +2066,9 @@ export class AppEngine {
     const soon = this.shipsSoon(id);
     const tickets = await Promise.all(
       all.map(async (t): Promise<ShownTicket> => {
-        const changes = t.run && !FINISHED.includes(t.status) && this.taken.get(this.takeKey(p.id, t.id)) !== "ship" ? (await runs.load(t.run).catch(() => null))?.changes : null;
-        return { ...t, column: columnOf(t, soon), shipsItself: shipsItself(t, soon), kept: changes?.kept ? { target: changes.target, commit: changes.commit } : null };
+        const run = t.run && !FINISHED.includes(t.status) ? await runs.load(t.run).catch(() => null) : null;
+        const changes = this.taken.get(this.takeKey(p.id, t.id)) !== "ship" ? run?.changes : null;
+        return { ...t, column: columnOf(t, soon), shipsItself: shipsItself(t, soon), kept: changes?.kept ? { target: changes.target, commit: changes.commit } : null, ...(run ? { tokens: tokensOf(run) } : {}) };
       }),
     );
     return { tickets, line: inLine(all).map((t) => t.id), autoShip: !!recipe.tickets?.autoShip, labels: STATUS_LABEL, checkoutBusy: this.mainBusy(id) };
@@ -2508,9 +2513,9 @@ export class AppEngine {
       return;
     }
     // PM mode: the ticket shows its size, estimate and running token total, and waits when the PM asks you.
-    if (t.chat && saved.writeUp?.title) {
-      const { title, doneWhen } = saved.writeUp;
-      if (title !== t.title || doneWhen.join("\n") !== t.acceptance.join("\n")) t = (await store.move(t.id, t.status, t.history[t.history.length - 1]!.note, { title, acceptance: doneWhen })) ?? t;
+    if (t.chat) {
+      const { title, doneWhen } = saved.writeUp?.title ? saved.writeUp : { title: t.title, doneWhen: t.acceptance }, tokens = tokensOf(saved);
+      if (title !== t.title || doneWhen.join("\n") !== t.acceptance.join("\n") || tokens !== t.tokens) t = (await store.move(t.id, t.status, t.history[t.history.length - 1]!.note, { title, acceptance: doneWhen, tokens })) ?? t;
     }
     const pmNow = pmView(saved.pm);
     if (pmNow) t = (await store.move(t.id, t.status, t.history[t.history.length - 1]!.note, { pm: pmNow })) ?? t;
