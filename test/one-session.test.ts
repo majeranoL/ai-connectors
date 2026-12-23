@@ -119,6 +119,8 @@ describe("one session for the whole team", () => {
     const first = run(new FakeAgent("claude").then(small(60_000)), repo);
     const one = await first.runner.start("T-1", byPrice, { pm: { size: null } });
     expect(first.events.find((e) => e.type === "pm.sized")).toMatchObject({ estimate: 40_000 });
+    // One session and QA's check, twice with a fix round, whatever the recipe's phases say.
+    expect(first.events.find((e) => e.type === "budget")).toMatchObject({ note: expect.stringContaining("2 to 4 steps") });
     expect(one.pm).toMatchObject({ guess: 20_000, tokens: 60_000, sizing: { estimateTokens: 40_000 } });
     const second = run(new FakeAgent("claude").then(small(1000)), repo);
     await second.runner.start("T-2", byPrice, { pm: { size: null } });

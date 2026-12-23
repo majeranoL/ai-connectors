@@ -297,7 +297,7 @@ export class Runner {
     if (recipe.saving?.on || recipe.saving?.runTokens) {
       await this.loadPerStep(recipe);
       const limit = recipe.saving.runTokens ?? null;
-      await this.emit(state, { type: "budget", note: describeEstimate(estimateRun(recipe, this.perStep, !!state.pm), limit), tokens: 0, limit });
+      await this.emit(state, { type: "budget", note: describeEstimate(estimateRun(recipe, this.perStep, !!state.pm && !!recipe.saving.oneSession), limit), tokens: 0, limit });
     }
     await this.persist(state);
     return this.advance(state);

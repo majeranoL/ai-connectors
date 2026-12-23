@@ -181,7 +181,7 @@ describe("estimates and the budget", () => {
     expect(tokensPerStep(runs, Recipe.parse({ saving: { on: true, lightStart: true, oneSession: true } }))).toBeNull();
   });
 
-  it("count a PM ticket as the PM's session and QA's check, with a fix round for each it may take", () => {
+  it("count a ticket in one session as that session and QA's check, with a fix round for each it may take", () => {
     const e = estimateRun(Recipe.parse({ pm: { on: true, fixRounds: 1 } }), 90_000, true);
     expect([e.steps, e.most, e.tokens, e.mostTokens]).toEqual([2, 4, 180_000, 360_000]);
   });

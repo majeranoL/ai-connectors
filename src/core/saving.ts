@@ -116,11 +116,11 @@ function stepsFor(recipe: Recipe, phase: Phase): { authors: number; reviewers: n
   return { authors: 1, reviewers: reviewer ? 1 + (recipe.agents[reviewer]?.helpers ?? 0) : 0 };
 }
 
-/** About how many tokens a run of this recipe will use, from this project's own average step when there is one. A PM ticket is the PM's session and QA's check, however many phases the recipe has. */
-export function estimateRun(recipe: Recipe, perStep: number | null, pmTicket = false): Estimate {
-  let steps = pmTicket ? 2 : 0;
-  let most = pmTicket ? 2 * (1 + recipe.pm.fixRounds) : 0;
-  for (const phase of pmTicket ? [] : recipe.phases) {
+/** About how many tokens a run of this recipe will use, from this project's own average step when there is one. A ticket in one session is that session and QA's check, however many phases the recipe has. */
+export function estimateRun(recipe: Recipe, perStep: number | null, oneSession = false): Estimate {
+  let steps = oneSession ? 2 : 0;
+  let most = oneSession ? 2 * (1 + recipe.pm.fixRounds) : 0;
+  for (const phase of oneSession ? [] : recipe.phases) {
     const { authors, reviewers } = stepsFor(recipe, phase);
     steps += authors + reviewers;
     most += authors + reviewers * phase.maxRounds + (reviewers ? phase.maxRounds - 1 : 0);
