@@ -192,6 +192,27 @@ describe("settings that save themselves", () => {
     expect([w.recipes.shop.tickets.autoShip, w.asked.length]).toEqual([false, n + 1]);
   });
 
+  it("undo nothing when leaving another box for Undo saved that box first", async () => {
+    const w = await app();
+    await w.go("settings");
+    await w.edit("testcmd", "make test", "view-settings");
+    w.$("warnAt").value = "60";
+    await Promise.all([w.fire("view-settings", "change", w.$("warnAt")), w.click("setundo")]);
+    expect([w.recipes.shop.usage.warnAt, w.recipes.shop.test]).toEqual([60, "make test"]);
+    await w.click("setundo");
+    expect([w.recipes.shop.usage.warnAt === 60, w.recipes.shop.test]).toEqual([false, "make test"]);
+  });
+
+  it("never land in another project you went to while they waited", async () => {
+    const w = await app();
+    await w.go("team");
+    await w.go("settings");
+    const blog = structuredClone(w.recipes.blog);
+    w.$("testcmd").value = "make test";
+    await Promise.all([w.fire("view-settings", "change", w.$("testcmd")), w.click("saveteam"), w.pick("blog")]);
+    expect(w.recipes.blog).toEqual(blog);
+  });
+
   it("don't lose a change when two are made in a row", async () => {
     const w = await app();
     await w.go("settings");

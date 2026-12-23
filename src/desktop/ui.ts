@@ -2768,9 +2768,18 @@ export const APP_PAGE = String.raw`<!doctype html>
   });
   $("setundo").addEventListener("click", function () {
     var u = undoTo; if (!u) return;
-    var ask = settingAsks(u.id, u.recipe, settings.recipe);
-    if (ask && !confirm(ask)) return;
-    inTurn(function () { return putSettings(u.recipe).then(function () { forgetSettings(); renderSettings(); setNote(u.id, "Undone.", true); }, function (err) { setNote(u.id, err.message); }); });
+    inTurn(function () {
+      // Leaving a box to press Undo saved that box first: this Undo was for the change before it.
+      if (undoTo !== u) return;
+      var ask = settingAsks(u.id, u.recipe, settings.recipe);
+      if (ask && !confirm(ask)) return;
+      var from = current;
+      return putSettings(u.recipe).then(function () {
+        if (current !== from) return;
+        if (u.id === "phases") unsavedSteps = null; else delete unsaved[u.id];
+        renderSettings(); setNote(u.id, "Undone.", true);
+      }, function (err) { if (current === from) setNote(u.id, err.message); });
+    });
   });
   $("agentsundo").addEventListener("click", function () { unsavedAgents = false; showUnsaved(); renderAgents(); say("agentsmsg", ""); });
   $("teamundo").addEventListener("click", function () { forgetTeam(); renderTeam(); say("teammsg", ""); });
@@ -2844,7 +2853,9 @@ export const APP_PAGE = String.raw`<!doctype html>
   function save(recipe, msgId, saved) {
     say(msgId, "");
     undoTo = null; $("setnote").hidden = true;
-    return inTurn(function () { return api("PUT", "/api/projects/" + current + "/settings", { recipe: recipe }); }).then(function (s) {
+    var from = current;
+    return inTurn(function () { if (current === from) return api("PUT", "/api/projects/" + from + "/settings", { recipe: recipe }); }).then(function (s) {
+      if (!s || current !== from) return false;
       if (saved) saved();
       settings = s; renderAgents(); renderSettings(); renderTeam(); say(msgId, "Saved.", true); return loadProjects().then(function () { return true; }, function () { return true; });
     }).catch(function (err) { say(msgId, err.message); return false; });
@@ -2987,7 +2998,9 @@ export const APP_PAGE = String.raw`<!doctype html>
     var pick = $("onlyPick").value;
     say("onlymsg", "");
     undoTo = null; $("setnote").hidden = true;
-    inTurn(function () { return api("POST", "/api/projects/" + current + "/only", { only: pick === "both" ? null : pick }); }).then(function (s) {
+    var from = current;
+    inTurn(function () { if (current === from) return api("POST", "/api/projects/" + from + "/only", { only: pick === "both" ? null : pick }); }).then(function (s) {
+      if (!s || current !== from) return;
       // The members may have moved to another AI, so the saved team is the one to show.
       unsavedAgents = false; forgetTeam();
       settings = s; renderAgents(); renderSettings(); renderTeam();
