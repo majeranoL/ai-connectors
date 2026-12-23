@@ -1777,7 +1777,10 @@ export class AppEngine {
     const store = new TicketStore(p.path);
     const mine = c ? ((await store.list()).find((t) => t.chat?.conversation === c.id && (t.office ?? mainOffice(recipe).id) === where.id) ?? null) : null;
     const open = mine && !FINISHED.includes(mine.status) && !(await this.keptRun(p, mine)) ? mine : null;
-    if (c && open && !/^(?:@\S+\s+)?\/(?:ask|do|plan)\b/i.test(text)) {
+    // Asked with a question mark, it's a question, unless it asks for something ("can you keep the logo?"). The
+    // words alone don't say: "When they log in" is a fine answer.
+    const asks = r.kind === "question" && /\?\s*$/.test(text) && !/^(?:can|could|would|will) you\b/i.test(text);
+    if (c && open && !asks && !/^(?:@\S+\s+)?\/(?:ask|do|plan)\b/i.test(text)) {
       // It waits on you, so this is your answer.
       if (open.status === "needs-info") {
         await this.answerTicket(p.id, open.id, text);
