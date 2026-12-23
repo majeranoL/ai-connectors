@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
-import { appendFile, mkdir, readFile, symlink, unlink } from "node:fs/promises";
+import { appendFile, mkdir, readdir, readFile, symlink, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 
@@ -124,6 +124,18 @@ export async function unlinkDependencies(worktreeDir: string): Promise<void> {
   for (const at of projectFolders(worktreeDir)) {
     const link = join(worktreeDir, at, "node_modules");
     if (isLink(link)) await unlink(link);
+  }
+}
+
+/**
+ * Before a branch's folder is deleted: take away every link to a folder in it, wherever it leads, so deleting can't
+ * go on into your own files. Installed packages keep the links among themselves.
+ */
+export async function unlinkFolders(dir: string): Promise<void> {
+  for (const e of await readdir(dir, { withFileTypes: true })) {
+    const at = join(dir, e.name);
+    if (isLink(at)) await unlink(at);
+    else if (e.isDirectory() && e.name !== "node_modules" && e.name !== ".git") await unlinkFolders(at);
   }
 }
 

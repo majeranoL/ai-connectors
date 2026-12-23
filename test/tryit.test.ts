@@ -243,7 +243,7 @@ describe("Try it on a ticket", () => {
     // Only the frontend runs, as Windows doesn't let go of a folder a program works in.
     await begin({ start: `cd ${front} && npm run dev` });
     await until(() => engine.trial(id)?.state === "running");
-    const lent = join(copy, back, ".env");
+    const lent = join(copy, back, ".env"), yours = readdirSync(join(dir, back));
     renameSync(join(copy, back), join(copy, "moved"));
     symlinkSync(join(dir, back), join(copy, back), "junction");
     expect(existsSync(lent)).toBe(true);
@@ -253,8 +253,9 @@ describe("Try it on a ticket", () => {
     expect((await ticket()).status).toBe("needs-approval");
     // Throwing it away still works: the whole copy goes.
     await engine.closeTicket(id, "T-1");
-    expect(existsSync(copy)).toBe(false);
     expect(readFileSync(join(dir, back, ".env"), "utf8")).toContain(SECRET);
+    expect(readdirSync(join(dir, back))).toEqual(yours);
+    expect(existsSync(copy)).toBe(false);
   }, 60_000);
 
   it("says why it didn't start, without your keys, and leaves the ticket as it was", async () => {
