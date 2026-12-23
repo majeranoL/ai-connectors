@@ -1,6 +1,7 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { checkSignIn, type SignIn } from "../core/connect.js";
 import type { AgentSettings } from "../core/recipe.js";
 import type { AgentName } from "../core/schemas.js";
 import { keyHint, providerKey, type Provider } from "../core/providers.js";
@@ -180,6 +181,14 @@ export class ClaudeAdapter implements AgentAdapter {
     // Stopped halfway, the session can still be picked up, so what it read and did isn't paid for again.
     if (res.aborted && out.kind !== "ok") return { kind: "error", message: "Stopped.", sessionId: out.sessionId, limits: out.limits, use: out.use };
     return out;
+  }
+
+  get program(): string | undefined {
+    return this.provider ? undefined : this.command;
+  }
+
+  signIn(): Promise<SignIn> {
+    return checkSignIn("claude", this.command, this.exec);
   }
 
   async check(): Promise<AgentCheck> {
@@ -394,7 +403,7 @@ export function withProviderHint(message: string, label: string): string {
  */
 export function withSignInHint(message: string): string {
   if (/please run \/login|oauth token (?:has )?(?:expired|been revoked)/i.test(message)) {
-    return "Claude Code isn't signed in on this computer. Open a terminal, run claude, sign in with your Claude account, then try again";
+    return "Claude Code isn't signed in on this computer. Connect it in the app, or run `claude auth login` in a terminal, then try again";
   }
   if (!/credit balance is too low/i.test(message)) return message;
   return (
