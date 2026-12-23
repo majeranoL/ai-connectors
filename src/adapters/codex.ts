@@ -219,7 +219,7 @@ export function parseCodexOutput(stdout: string, stderr: string, code: number | 
   if (output === undefined) {
     return { kind: "error", message: "Codex did not return a JSON answer.", sessionId, limits };
   }
-  return { kind: "ok", output, sessionId, tokens: totalOf(use) || undefined, limits, ...(totalOf(use) ? { use } : {}) };
+  return { kind: "ok", output, sessionId, tokens: totalOf(use) || undefined, limits, ...(totalOf(use) ? { use, useOfSession: true } : {}) };
 }
 
 function toWindow(name: string, w: CodexWindow | null | undefined, eventMs: number): LimitWindow | null {

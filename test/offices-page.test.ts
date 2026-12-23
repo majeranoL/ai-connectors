@@ -937,6 +937,17 @@ describe("the plan choice in Settings", () => {
     expect(p.sent[2]).toMatchObject({ method: "PUT", path: "/api/projects/p1/settings", body: { recipe: { only: "claude", saving: { on: true, runTokens: 400000, oneSession: true } } } });
   });
 
+  it("says who writes the code while the PM builds normal tickets itself", async () => {
+    const recipe = Recipe.parse({ ...defaultRecipe(), pm: { on: true } });
+    const p = await page({ projects: [project()], settings: { recipe, plans: PLANS, ticketBrake: null, agentList: [], newAgents: [], skills: [], keys: [], providers: [], offices: [], roles: [], desks: [], teamNotes: [], pmProblems: [], pmBuildNotes: ["Pia writes the code."], presets: {}, models: { catalog: {}, efforts: {} } } });
+    p.$("nav").fire("click", { target: { closest: () => ({ getAttribute: () => "settings" }), getAttribute: () => "settings" } });
+    await p.settle();
+    expect([p.$("pmnote").hidden, p.$("pmnote").innerHTML]).toEqual([false, "Pia writes the code."]);
+    p.$("pmbuilds").checked = false;
+    p.$("pmbuilds").fire("change", {});
+    expect(p.$("pmnote").hidden).toBe(true);
+  });
+
   it("won't save a plan over changes under Advanced you haven't saved", async () => {
     const press = pressPlan(defaultRecipe(), "pro", []);
     const saved = { recipe: defaultRecipe(), plans: PLANS, ticketBrake: null, agentList: [], newAgents: [], skills: [], keys: [], providers: [], offices: [], roles: [], desks: [], teamNotes: [], pmProblems: [], presets: {}, models: { catalog: {}, efforts: {} } };

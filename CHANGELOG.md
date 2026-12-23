@@ -74,7 +74,10 @@ The whole office from the app, on any AI you bring.
 - In PM mode, QA checks the change from its `git diff` and opens a file only when the diff isn't enough, and leaves the tests to the app, which runs them on the branch for no tokens once the PM finishes. The PM hands QA the acceptance criteria and a few lines, not code. `pm.qaDiffOnly: false` goes back to QA reading files and running the tests itself.
 - In PM mode, QA can be on any AI, like Codex or a plain API key, for a check by a different AI. It checks the finished change in its own step after the app's tests, and what it finds goes back to the PM for the fix rounds you allow.
 - In PM mode, devs, a designer and DevOps can be on another AI than the PM, like Codex or Claude Code on another provider. The PM hands them jobs, the app runs each in its own step on the ticket's branch, and the PM goes on with their reports.
-- The PM itself can run on Codex. It builds small and normal tickets itself and hands every other job off, since Codex has no subagents for it, and QA checks the finished change in its own session.
+- The PM itself can run on Codex. It builds small and normal tickets itself and hands every other job off, since Codex has no subagents for it, and QA checks the finished change in its own session. Settings and the Team page say so when no dev is on the PM's AI, and how to give the devs the normal tickets.
+- A note you add when you let a waiting ticket go on always reaches the team, together with what QA found, the failed tests or the workers' reports.
+- When a ticket reaches its token limit right after a handed-off job, the PM still gets the reports, so finished jobs aren't handed out again.
+- A Codex session's tokens count once when it goes on. Codex gives the whole session's total each time, which was added up again on every step.
 - The PM runs on Sonnet by default, like the rest of the team, so a ticket uses less of a Pro plan. Set `pm.pmModel: opus` (or a model on the Team page) for a stronger PM.
 - A member can run on a provider's plain API, text only, from the Team page and + Worker (like DeepSeek API: plans, reviews and answers), with no editing of ai-connectors.yaml.
 

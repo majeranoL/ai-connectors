@@ -165,6 +165,26 @@ export function pmProblems(recipe: Recipe): string[] {
   });
 }
 
+/** Said beside the PM mode switch when the PM is on another AI than every dev: its AI writes the code, not theirs. */
+export function pmBuildNotes(recipe: Recipe): string[] {
+  const offices = recipe.offices.length ? listOffices(recipe).filter((o) => o.flow !== "simple").map((o) => recipeForOffice(recipe, o.id)) : [recipe];
+  return offices.flatMap((r) => {
+    const crew = crewOf(r);
+    if (!pmSettings(recipe).pmBuildsNormal || !crew || pmProblem(r) || crew.devs.some((d) => d.desk.agent === crew.pm.agent)) return [];
+    const { pm, devs } = crew;
+    const names = devs.map((d) => d.desk.name).join(" and ");
+    const tools = [...new Set(devs.map((d) => toolName(d.desk.agent)))].join(" and ");
+    return [
+      `${pm.name}, the PM, is on ${toolName(pm.agent)} and writes the code for small and normal tickets itself. ${names} on ${tools} only ${devs.length > 1 ? "get" : "gets"} big ones. To give ${names} the normal ones too, untick "The PM builds normal tickets itself" under PM mode in Settings.`,
+    ];
+  });
+}
+
+/** What the PM or a worker is told next, with what you said when you let the ticket go on. */
+export function withNote(text: string, note: string | null): string {
+  return note ? `${text}\n\nFrom the person: ${note}` : text;
+}
+
 /** True when the PM runs on Claude Code (on any provider), whose sessions can call the crew as subagents. A PM on Codex hands every job off. */
 export function pmHasSubagents(crew: Crew): boolean {
   return agentInfo(crew.pm.agent).type === "claude";

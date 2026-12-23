@@ -70,6 +70,17 @@ export function addUse(a: TokenUse, b: TokenUse): TokenUse {
   };
 }
 
+/**
+ * What a call used, when its CLI may have said the whole session's total instead, earlier calls included.
+ * shortcut: a call's own count that is above everything before it in every kind reads as a total, so it counts low.
+ */
+export function sinceLast(said: TokenUse, before: TokenUse | undefined): { use: TokenUse; total: TokenUse } {
+  if (!before) return { use: said, total: said };
+  if (said.fresh < before.fresh || said.read < before.read || said.output <= before.output) return { use: said, total: addUse(before, said) };
+  const k = { fresh: said.fresh - before.fresh, saved5m: 0, saved1h: 0, read: said.read - before.read, output: said.output - before.output };
+  return { use: { ...k, weighted: said.weighted - before.weighted, turns: said.turns, start: k.fresh + k.read }, total: said };
+}
+
 interface StreamMessage {
   type?: string;
   parent_tool_use_id?: string | null;

@@ -49,6 +49,7 @@ import {
   SizingReport,
   sizingPrompt,
   subagentsFor,
+  withNote,
   workPrompt,
   type Crew as PmCrew,
   type PmAskKind,
@@ -83,7 +84,7 @@ import {
   type JoinInfo,
   type NewRunEvent, type RunEvent, type RunState, type RunStatus, type StepUse } from "./store.js";
 import { MAX_CRITERIA, MAX_INFO_ROUNDS, MAX_TITLE, writtenUp } from "./tickets.js";
-import { countOf, totalOf, type TokenUse } from "./tokens.js";
+import { countOf, sinceLast, totalOf, type TokenUse } from "./tokens.js";
 import { computeUsage, freeAgainAt, newestLimits, timeText, usageSettings, UsageStore, type LimitReading, type UsageView } from "./usage.js";
 
 export interface RunnerOptions {
@@ -271,6 +272,7 @@ export class Runner {
       step: 0,
       sessions: { ...extra.session?.ids },
       ...(extra.session?.usd ? { sessionUsd: { ...extra.session.usd } } : {}),
+      ...(extra.session?.use ? { sessionUse: { ...extra.session.use } } : {}),
       ...(extra.routed ? { routed: true } : {}),
       exhausted: [],
       cost: { claude: { usd: 0, tokens: 0, steps: 0 }, codex: { usd: 0, tokens: 0, steps: 0 } },
@@ -406,6 +408,11 @@ export class Runner {
     const note = o.feedback?.trim() || null;
     const ask = pm.ask;
     pm.ask = null;
+    if (note && (pm.stage === "check" || pm.stage === "qa")) {
+      // The tests and QA don't take notes, so the PM hears yours first.
+      pm.nextPrompt ??= "The change is built but not checked yet. Do what the person says below, then answer.";
+      pm.stage = "work";
+    }
     state.approval = null;
     if (o.size) {
       pm.forced = o.size;
@@ -698,6 +705,7 @@ export class Runner {
     endPart(watch.total, watch.raw);
     await chain;
     if (outcome.sessionId) state.sessions[key] = outcome.sessionId;
+    this.ownUse(state, outcome, resumes);
     // The result has the real count of what the session wrote; a session that was stopped has only what was watched.
     const use = outcome.use ?? (watch.total ? watch.use() : undefined);
     const said = outcome.kind === "ok" ? (outcome.tokens ?? 0) : 0;
@@ -826,7 +834,7 @@ export class Runner {
     const stepNo = (state.step += 1);
     await this.emit(state, { type: "step.started", step: stepNo, phase: "build", role: "author", agent: boss.agent, round: 0, worker: boss.worker, name: boss.name, lead: true, ...this.pmModelOf(crew, settings) });
     const base = started
-      ? (pm.nextPrompt ?? goOnPrompt({ planOk: pm.planOk, size: pm.sizing ? pm.forced : null, note: pm.note, ...(pm.planFirst ? { planFirst: true } : {}) }))
+      ? (pm.nextPrompt ? withNote(pm.nextPrompt, pm.note) : goOnPrompt({ planOk: pm.planOk, size: pm.sizing ? pm.forced : null, note: pm.note, ...(pm.planFirst ? { planFirst: true } : {}) }))
       : onePrompt({
           task: state.task, crew, settings, forced: pm.forced, limit: cap, testCommand: test, note: pm.note,
           about: (name) => state.recipe.team?.members.find((m) => m.name === name)?.about ?? null,
@@ -853,7 +861,8 @@ export class Runner {
         if (started && lostSession(outcome)) {
           // It hears the ticket again, with whatever it was to do next.
           delete state.sessions[sessionKey(boss.agent, boss.worker)];
-          pm.note = pm.nextPrompt ?? pm.note;
+          pm.note = [pm.nextPrompt, pm.note].filter(Boolean).join("\n\n") || null;
+          pm.nextPrompt = null;
           return true;
         }
         if ((await this.pmTrouble(state, pm, crew, outcome)) === "again") continue;
@@ -983,7 +992,7 @@ export class Runner {
     const check: QaCheck = { diffOnly: settings.qaDiffOnly, appRunsTests: settings.qaDiffOnly && !!state.recipe.qa?.tests && !!test, base: state.worktree?.base ?? null };
     const outside = outsideWorkers(crew, size, s, settings);
     // Jobs the PM handed to members on other AIs run first; the PM hears their reports next.
-    if (pm.handoffs?.length && !(await this.pmHandoffs(state, pm, crew, brain))) return false;
+    if ((pm.handoffs?.length || pm.handoffDone?.length) && !(await this.pmHandoffs(state, pm, crew, brain))) return false;
     const agents = subagentsFor(crew, size, s, settings, profile, test, check);
     const qaId = crew.qa && agents[crew.qa.id] ? crew.qa.id : null;
     const outsideQaFor = this.pmOutsideQa(state, pm, crew) ? { name: crew.qa!.desk.name, tool: toolName(crew.qa!.desk.agent) } : null;
@@ -992,7 +1001,7 @@ export class Runner {
     await this.emit(state, { type: "step.started", step: stepNo, phase: "build", role: "author", agent: crew.pm.agent, round: 0, worker: crew.pm.worker, name: crew.pm.name, lead: true, ...this.pmModelOf(crew, settings) });
     let formatIssue: string | null = null;
     for (;;) {
-      const base = pm.nextPrompt ?? workPrompt({ task: state.task, crew, size, sizing: s, settings, agents, limit: pm.limit ?? limitFor(size, settings, s.estimateTokens), qaRequired, testCommand: test, note: pm.note, check, outsideQa: outsideQaFor, outside });
+      const base = pm.nextPrompt ? withNote(pm.nextPrompt, pm.note) : workPrompt({ task: state.task, crew, size, sizing: s, settings, agents, limit: pm.limit ?? limitFor(size, settings, s.estimateTokens), qaRequired, testCommand: test, note: pm.note, check, outsideQa: outsideQaFor, outside });
       const prompt = formatIssue ? `${base}\n\nYour last answer didn't match the format asked (${formatIssue}). Answer again in that format.` : base;
       const callsBefore = pm.calls.length;
       const { outcome, over } = await this.pmCall(state, pm, crew, { prompt, access: "write", schema: PM_REPORT_SCHEMA, tools: pmTools(size, Object.keys(agents).length > 0, pmEdits(size, settings)), agents, cap: pm.limit });
@@ -1121,7 +1130,7 @@ export class Runner {
       const d = m.desk;
       const tool = toolName(d.agent);
       const title = firstLine(h.job).slice(0, 80);
-      const desk: Desk = { worker: d.worker, cwd: this.workDir(state), extra: { part: { part: { title, brief: h.job, files: h.files, owner: d.name }, index: 0, others: [] } }, lead: true, name: d.name };
+      const desk: Desk = { worker: d.worker, cwd: this.workDir(state), extra: { part: { part: { title, brief: withNote(h.job, pm.note), files: h.files, owner: d.name }, index: 0, others: [] } }, lead: true, name: d.name };
       const stepNo = state.step + 1;
       await this.handoff(state, d.agent, PM_BUILD.name, `on to ${d.name}`);
       await this.emit(state, { type: "step.started", step: stepNo, phase: PM_BUILD.name, role: "author", agent: d.agent, round: 0, worker: d.worker, name: d.name, lead: true, part: title, ...this.modelOf(state, d.agent, d.worker) });
@@ -1630,6 +1639,15 @@ export class Runner {
     return outcome.costUsd >= before ? outcome.costUsd - before : outcome.costUsd;
   }
 
+  /** Leaves in the outcome only what this call used, when the CLI may have given its session's whole count. */
+  private ownUse(state: RunState, outcome: StepOutcome, resumes: string | undefined): void {
+    if (outcome.kind !== "ok" || !outcome.useOfSession || !outcome.use || !outcome.sessionId) return;
+    const { use, total } = sinceLast(outcome.use, resumes === outcome.sessionId ? state.sessionUse?.[resumes] : undefined);
+    state.sessionUse = { ...state.sessionUse, [outcome.sessionId]: total };
+    outcome.use = use;
+    outcome.tokens = totalOf(use);
+  }
+
   /** Keep what a call used, for the run's token report. */
   private recordUse(state: RunState, o: Omit<StepUse, "at" | "step" | "use" | "limits"> & { use: TokenUse | undefined; limits: LimitReading | undefined }): void {
     if (!o.use) return;
@@ -1869,6 +1887,7 @@ export class Runner {
       });
       if (lead && outcome.sessionId) state.sessions[key] = outcome.sessionId;
       const usd = this.usdOf(state, outcome, resumes);
+      this.ownUse(state, outcome, resumes);
       this.recordUse(state, { name: desk.name ?? agentLabel(agent, desk.worker), agent, job: `${phase.name} ${role}`, model, resumed: !!resumes, use: outcome.use, usd, limits: outcome.limits });
       if (this.stopped && outcome.kind !== "ok") return { kind: "error", message: STOPPED_REASON };
       if (resumes && lostSession(outcome)) {

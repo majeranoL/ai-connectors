@@ -50,7 +50,7 @@ import { waitingOn, type Waiting } from "../office/server.js";
 import { oneSessionFor } from "../core/onesession.js";
 import { type InstallStep, missingPackages } from "../core/packages.js";
 import { runCommand, testsToRun } from "../core/qa.js";
-import { pmProblem, pmProblems, SIZES, type PmState, type Size } from "../core/pm.js";
+import { pmBuildNotes, pmProblem, pmProblems, SIZES, type PmState, type Size } from "../core/pm.js";
 import { answersFor, chatTicket, chatTicketTask, checkTicket, type Column, columnOf, FINISHED, type TicketPm, inLine, leftBehind, mayGoOn, MAX_INFO_ROUNDS, nextUp, shipsItself, STATUS_LABEL, TicketError, ticketFor, ticketLabel, TicketStore, ticketTask, WAITS_ON_YOU, type Ticket, type TicketStatus } from "../core/tickets.js";
 
 /** What a run used so far, over everyone who worked on it. */
@@ -991,9 +991,11 @@ export class AppEngine {
       // Where the shared memory is, and whether that folder is already an Obsidian vault.
       brain: { dir: brain.baseDir, vault: brain.vaultDir, obsidian: existsSync(join(brain.vaultDir, ".obsidian")) },
       desks: deskList(recipe),
-      teamNotes: recipe.team ? [...teamNotes(recipe), ...(recipe.pm?.on ? pmProblems(recipe) : [])] : [],
+      teamNotes: recipe.team ? [...teamNotes(recipe), ...(recipe.pm?.on ? [...pmProblems(recipe), ...pmBuildNotes(recipe)] : [])] : [],
       // What PM mode can't do with this team; the Settings card shows it while PM mode is ticked.
       pmProblems: recipe.team ? pmProblems(recipe) : [],
+      // Who writes the code when the PM is on another AI than the devs; shown the same way.
+      pmBuildNotes: recipe.team ? pmBuildNotes(recipe) : [],
       fromAgents: teamFromAgents(recipe),
       // What each plan choice sets.
       plans: PLANS,

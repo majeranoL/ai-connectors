@@ -2162,11 +2162,12 @@ export const APP_PAGE = String.raw`<!doctype html>
   function tkSay(id, text, good) { var el = document.querySelector(tkRoot() + ' [data-msg="' + id + '"]'); if (el) { el.textContent = text || ""; el.className = "msg " + (good ? "good" : text ? "bad" : ""); } }
   // While PM mode is ticked, say what it can't do with this team, before any ticket runs.
   function showPmNote() {
-    var notes = (settings && settings.pmProblems) || [], on = $("pmon").checked && notes.length > 0;
+    var notes = ((settings && settings.pmProblems) || []).concat($("pmbuilds").checked ? (settings && settings.pmBuildNotes) || [] : []), on = $("pmon").checked && notes.length > 0;
     $("pmnote").hidden = !on;
     $("pmnote").innerHTML = on ? notes.map(function (n) { return esc(n); }).join("<br>") : "";
   }
   $("pmon").addEventListener("change", showPmNote);
+  $("pmbuilds").addEventListener("change", showPmNote);
   ["tklist", "shipbox", "messages"].forEach(function (box) {
     $(box).addEventListener("toggle", function (e) {
       var d = e.target;

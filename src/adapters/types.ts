@@ -50,6 +50,8 @@ export type StepOutcome =
       costUsd?: number | undefined;
       /** costUsd is the session's whole cost, earlier calls included, as Claude Code gives it since 2.1.277. */
       costOfSession?: boolean | undefined;
+      /** use may be the session's whole count, earlier calls included, as Codex gives it when a session goes on. */
+      useOfSession?: boolean | undefined;
       tokens?: number | undefined;
       /** Built-in subagents the step started, where the CLI's output shows them. */
       subagents?: number | undefined;

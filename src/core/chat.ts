@@ -318,7 +318,7 @@ export async function chatTurn(message: string, opts: ChatOptions): Promise<Chat
     reason: r.reason,
     status: state.status,
     ...(state.status === "paused" && state.approval ? { waits: "plan" as const } : {}),
-    ...(r.kind === "question" && opts.recipe.saving?.oneSession && Object.keys(state.sessions).length ? { session: { ids: state.sessions, ...(state.sessionUsd ? { usd: state.sessionUsd } : {}) } } : {}),
+    ...(r.kind === "question" && opts.recipe.saving?.oneSession && Object.keys(state.sessions).length ? { session: { ids: state.sessions, ...(state.sessionUsd ? { usd: state.sessionUsd } : {}), ...(state.sessionUse ? { use: state.sessionUse } : {}) } } : {}),
   };
   await store.add(conversation, [reply]);
   await writeConversationNote(new Brain(opts.repoDir, opts.recipe.brain), conversation).catch(() => undefined);
