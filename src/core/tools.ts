@@ -2,11 +2,14 @@
 import { homedir } from "node:os";
 import type { Exec } from "../adapters/process.js";
 import type { Adapters, AgentAdapter } from "../adapters/types.js";
+import type { SignIn } from "./connect.js";
 import type { AgentName } from "./schemas.js";
 
 export interface ToolStatus {
   name: "claude" | "codex" | "git";
   label: string;
+  /** The company that makes it. */
+  maker: string;
   /** Runs need it. Git is only recommended: without it, builds edit the folder directly. */
   required: boolean;
   ok: boolean;
@@ -21,6 +24,8 @@ export interface ToolStatus {
   after: string;
   /** The official page with the full steps. */
   link: string;
+  /** How its sign-in stands. Left out for git, and for a program that isn't here. */
+  signIn?: SignIn;
   /** Why it isn't needed after all, when the other AI is here by itself. */
   optional?: string;
 }
@@ -34,6 +39,7 @@ export interface FindToolsOptions {
 const STEPS: Record<ToolStatus["name"], (p: NodeJS.Platform) => Omit<ToolStatus, "ok" | "version" | "problem" | "name">> = {
   claude: (p) => ({
     label: "Claude Code",
+    maker: "Anthropic",
     required: true,
     why: "Plans, builds and reviews with your Claude plan.",
     install:
@@ -45,17 +51,19 @@ const STEPS: Record<ToolStatus["name"], (p: NodeJS.Platform) => Omit<ToolStatus,
   }),
   codex: (p) => ({
     label: "Codex",
+    maker: "OpenAI",
     required: true,
     why: "Plans, builds and reviews with your ChatGPT plan.",
     install:
       p === "win32"
-        ? ["npm install -g @openai/codex", 'powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"']
-        : ["npm install -g @openai/codex", "curl -fsSL https://chatgpt.com/codex/install.sh | sh"],
+        ? ['powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"', "npm install -g @openai/codex"]
+        : ["curl -fsSL https://chatgpt.com/codex/install.sh | sh", "npm install -g @openai/codex"],
     after: "Open a new terminal, run codex once and choose Sign in with ChatGPT.",
     link: "https://github.com/openai/codex",
   }),
   git: (p) => ({
     label: "Git",
+    maker: "the Git project",
     required: false,
     why: "Gives every build its own branch, so your work in progress is never touched. Claude Code also uses Git Bash on Windows.",
     install:
@@ -74,12 +82,13 @@ export function installSteps(name: ToolStatus["name"], platform: NodeJS.Platform
   return STEPS[name](platform);
 }
 
-/** Checks each tool by asking it for its version. Nothing is sent to Claude or Codex. */
+/** Checks each tool by asking it for its version, and for how its sign-in stands. Nothing is sent to Claude or Codex. */
 export async function findTools(opts: FindToolsOptions): Promise<ToolStatus[]> {
   const platform = opts.platform ?? process.platform;
   const agent = async (name: "claude" | "codex"): Promise<ToolStatus> => {
     const c = await opts.adapters[name].check();
-    return { name, ...STEPS[name](platform), ok: c.ok, version: c.ok ? (c.version ?? null) : null, problem: c.ok ? null : (c.message ?? "not found") };
+    const signIn = c.ok ? await opts.adapters[name].signIn?.() : undefined;
+    return { name, ...STEPS[name](platform), ok: c.ok, version: c.ok ? (c.version ?? null) : null, problem: c.ok ? null : (c.message ?? "not found"), ...(signIn ? { signIn } : {}) };
   };
   const git = async (): Promise<ToolStatus> => {
     const r = await opts.exec("git", ["--version"], { cwd: homedir(), timeoutMs: 15_000 });

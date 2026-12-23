@@ -162,13 +162,14 @@ describe("finding a fresh install on Windows", () => {
     });
   });
 
-  it("still prefers PATH, and lists npm and winget folders too", () => {
+  it("still prefers PATH, and lists the installers' own folders too", () => {
     const files = new Set([`${NODEJS}\\claude.exe`, `${HOME}\\.local\\bin\\claude.exe`].map((f) => f.toLowerCase()));
     expect(findOnWindows("claude", env, (p) => files.has(p.toLowerCase()))).toBe(`${NODEJS}\\claude.exe`);
     expect(installDirs(env)).toEqual([
       `${HOME}\\.local\\bin`,
       `${HOME}\\AppData\\Roaming\\npm`,
       `${HOME}\\AppData\\Local\\Microsoft\\WinGet\\Links`,
+      `${HOME}\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin`,
     ]);
     expect(installDirs({})).toEqual([]);
   });
@@ -219,7 +220,7 @@ describe("doctor --live", () => {
     const adapters = { claude: new ClaudeAdapter({ command: bin("fake-claude.mjs") }), codex: missing };
     expect(await doctorCommand(tempDir(), (l) => lines.push(l), adapters, { live: true, platform: "win32" })).toBe(false);
     expect(lines).toContain("FAIL codex: Codex isn't installed, or isn't on PATH yet.");
-    expect(lines).toContain("       install it with: npm install -g @openai/codex");
+    expect(lines).toContain('       install it with: powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"');
     expect(lines.some((l) => l.startsWith("       then: Open a new terminal, run codex once"))).toBe(true);
     expect(lines).toContain("skip codex live: install it first (see above).");
     expect(lines.some((l) => l.startsWith("ok   claude live: answered and picked its session up again"))).toBe(true);

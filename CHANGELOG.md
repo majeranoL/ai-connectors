@@ -8,6 +8,8 @@ The whole office from the app, on any AI you bring.
 - An adapter layer: DeepSeek, Kimi, Xiaomi MiMo, OpenRouter, Ollama or any OpenAI-style API joins the team next to Claude Code and Codex, and a whole office can run on one provider (#1, #2).
 - Keys go in the app under Settings, AI keys, and **Run the whole office on DeepSeek** (or Kimi, or MiMo) puts every member on that provider in one press (#3).
 
+- Connect Claude Code and Codex from the app, with no terminal. **Connect** starts the program's own sign-in, which opens the official page in your browser, and each AI shows whether it's connected, on your plan or on a paid key. **Install** shows the maker's own command and runs it after your OK. The app never reads, keeps or shows a sign-in, a link or a code.
+
 ### Your team and your offices
 - A new project starts with no agents, only the brain. Add named agents with a job, skills and a description, and the app suggests the job your team needs next (#6, #8, #10).
 - Offices: several teams in one project, each with its own chat, ticket queue and run slot, working at the same time (#13, #14, #15). The 3D picture draws one room per office (#16), and the chat, tickets, Team page and + Worker each pick an office (#17).

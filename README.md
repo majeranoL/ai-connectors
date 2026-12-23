@@ -45,7 +45,7 @@ Tools like Orca and Emdash run many agents side by side. Making different agents
 
 ## Requirements
 
-- The official [Claude Code](https://code.claude.com/docs) CLI (`claude`), the [Codex](https://developers.openai.com/codex) CLI (`codex`), or both, installed and signed in. With only one, see [Using only Claude](#using-only-claude).
+- The official [Claude Code](https://code.claude.com/docs) CLI (`claude`), the [Codex](https://developers.openai.com/codex) CLI (`codex`), or both. The app can install them and start their own sign-in: press **Install** or **Connect** on the start page or in Settings, under Your AIs. With only one, see [Using only Claude](#using-only-claude).
 - git (optional, but needed for the separate worktree and for Keep and Push)
 - For the command line or a build from source: Node.js 20 or newer. The installers bring their own.
 

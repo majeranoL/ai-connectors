@@ -25,7 +25,7 @@ describe("first-run check", () => {
     ]);
     const codex = tools[1]!;
     expect(codex.problem).toBe("spawn codex ENOENT");
-    expect(codex.install[0]).toBe("npm install -g @openai/codex");
+    expect(codex.install).toEqual(['powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"', "npm install -g @openai/codex"]);
     expect(codex.after).toContain("Sign in with ChatGPT");
     expect(tools[0]!.install[0]).toBe("irm https://claude.ai/install.ps1 | iex");
   });

@@ -120,6 +120,7 @@ export function installDirs(env: NodeJS.ProcessEnv): string[] {
     home && win32.join(home, ".local", "bin"), // Claude Code's native installer
     appData && win32.join(appData, "npm"), // npm install -g
     localAppData && win32.join(localAppData, "Microsoft", "WinGet", "Links"), // winget
+    localAppData && win32.join(localAppData, "Programs", "OpenAI", "Codex", "bin"), // Codex's own installer
   ].filter((d): d is string => !!d);
 }
 

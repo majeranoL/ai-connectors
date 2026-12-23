@@ -1,4 +1,5 @@
 import type { AdapterType } from "../core/agents.js";
+import type { SignIn } from "../core/connect.js";
 import type { AgentName, PerAgent } from "../core/schemas.js";
 import type { TokenUse } from "../core/tokens.js";
 import type { LimitReading } from "../core/usage.js";
@@ -119,6 +120,10 @@ export interface AgentAdapter {
   check(): Promise<AgentCheck>;
   /** What to tell the person when its provider's key is missing, or null. Costs nothing to ask. */
   keyProblem?(): string | null;
+  /** The program that holds the sign-in, for Claude Code and Codex on your own account. Left out on a provider's key. */
+  readonly program?: string;
+  /** How that sign-in stands, from the program itself. */
+  signIn?(): Promise<SignIn>;
 }
 
 /** An adapter's capabilities, or a full agent's for stand-ins that don't say. */
