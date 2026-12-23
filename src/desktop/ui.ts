@@ -1918,6 +1918,15 @@ export const APP_PAGE = String.raw`<!doctype html>
     return shipLook(t.id, t.run, pid, function () { if (tkData && tkData.project === pid) paintTickets(); }, note);
   }
   // The approval box, the same in the office and on the Tickets page.
+  // What only you can check, from QA and the reviews. Your ticks are kept on this computer.
+  function tkTicks(t) { try { return JSON.parse(localStorage.getItem("aic.ticks." + tkData.project + "." + t.id)) || []; } catch (e) { return []; } }
+  function tkCheckHtml(t) {
+    if (!t.checklist || !t.checklist.length) return "";
+    var done = tkTicks(t);
+    return '<div class="mine"><b>Only you can check this</b><ul class="sends">' + t.checklist.map(function (c, i) {
+      return '<li><label><input type="checkbox" data-tick="' + esc(t.id) + '" data-n="' + i + '"' + (done.indexOf(c) >= 0 ? " checked" : "") + "><span>" + esc(c) + "</span></label></li>";
+    }).join("") + "</ul></div>";
+  }
   function tkApproveHtml(t) {
     var id = esc(t.id), msg = function (text, good) { return '<span class="msg ' + (good ? "good" : "bad") + '" data-msg="' + id + '">' + esc(text || "") + "</span>"; };
     if (t.kept) return '<div class="tkbox ship"><b>' + esc(tkKept(t)) + ".</b> Finishing the ticket pushes and deploys nothing." +
@@ -1926,7 +1935,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     var chg = tkChangesHtml(t), c = tkChg[t.id], st = e.st, read = !t.run || !!(c && (c.c || c.err));
     var stuck = e.stuck = e.err || (st && !(st.branch && st.head) ? st.blocked + " Fix that, then look again." : "");
     var away = '<button data-act="close" data-id="' + id + '">Throw it away</button>';
-    return chg + '<div class="tkbox ship"><b>' + (t.chat ? "The changes are ready." : "QA and the project manager signed this off.") + "</b> " + (t.shipsItself ? "It ships on its own once the work on your checkout is done." : "Nothing has left the run yet.") +
+    return chg + tkCheckHtml(t) + '<div class="tkbox ship"><b>' + (t.chat ? "The changes are ready." : "QA and the project manager signed this off.") + "</b> " + (t.shipsItself ? "It ships on its own once the work on your checkout is done." : "Nothing has left the run yet.") +
       (stuck ? '<div class="row" style="margin-top:8px"><button data-act="look" data-id="' + id + '">Look again</button>' + away + msg(stuck) + "</div>" :
       !st ? '<p class="tknote">Looking at what could go out...</p>' :
         " Keep merges it into <b>" + esc(st.branch) + "</b>, and sends out only what you tick." + sendsHtml(e, t.id) +
@@ -2139,6 +2148,11 @@ export const APP_PAGE = String.raw`<!doctype html>
       var d = e.target;
       if (d && d.getAttribute && d.hasAttribute("data-tkdiff")) tkDiffOpen[d.getAttribute("data-tkdiff")] = d.open;
     }, true);
+    $(box).addEventListener("change", function (e) {
+      var id = e.target.getAttribute("data-tick"), t = id && tkById(id); if (!t) return;
+      var c = t.checklist[+e.target.getAttribute("data-n")], done = tkTicks(t).filter(function (x) { return x !== c; });
+      localStorage.setItem("aic.ticks." + tkData.project + "." + id, JSON.stringify(e.target.checked ? done.concat(c) : done));
+    });
     $(box).addEventListener("click", tkPress);
   });
   function tkPress(e) {

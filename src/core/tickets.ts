@@ -155,6 +155,8 @@ export interface Ticket extends TicketInput {
   more?: string[];
   /** The plan that waits for your yes. */
   plan?: string | null;
+  /** What only you can check before you keep it, like a real sign-in. */
+  checklist?: string[];
   /** What the team says it did, once it's done. */
   summary?: string;
   /** The tokens its work used, as of the last time the team stopped. */
@@ -222,7 +224,7 @@ const DONE_WHEN = "\n\nAcceptance criteria:\n";
 export function writtenUp(task: string, w: { title: string; doneWhen: string[] }): string {
   const [head] = task.split(DONE_WHEN) as [string];
   const titled = w.title ? head.replace(/^(T-\d+ · ).*/, (_, id: string) => id + w.title) : head;
-  return w.doneWhen.length ? `${titled}${DONE_WHEN}${w.doneWhen.map((a, i) => `${i + 1}. ${a}`).join("\n")}\nReviewers: report each of these that isn't met as a blocking finding.` : titled;
+  return w.doneWhen.length ? `${titled}${DONE_WHEN}${w.doneWhen.map((a, i) => `${i + 1}. ${a}`).join("\n")}\nReviewers: report each of these that isn't met as a blocking finding, and each that only the person can check with severity person.` : titled;
 }
 
 /** The task text a ticket's run works from. The PM plans from it and the reviewers check against it. */
@@ -244,7 +246,7 @@ export function ticketTask(t: Ticket): string {
     "",
     "How this ticket is worked: the planner acts as project manager. If something the plan needs is missing from this ticket, " +
       "list it under openQuestions and keep the plan to what you can say now. Reviewers sign off for the project manager: " +
-      "check every acceptance criterion, and report each one that isn't met as a blocking finding.",
+      "check every acceptance criterion, and report each one that isn't met as a blocking finding, and each one that only the person can check with severity person.",
   );
   return lines.join("\n");
 }

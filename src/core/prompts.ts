@@ -20,7 +20,7 @@ export interface PromptContext {
   /** The app runs that command on the finished change itself, so the agent needn't run it whole. */
   appRunsTests?: boolean;
   /** What QA's own test run on this branch found, if it ran. */
-  checked?: { command: string; passed: boolean } | null;
+  checked?: { command: string; passed: boolean; missing?: boolean } | null;
   /** Commit to diff against when reviewing a build. */
   reviewBase: string | null;
   /** Set when the step is retried because the last answer did not match the schema. */
@@ -234,7 +234,8 @@ function chatHeader(ctx: PromptContext, me: string, partner: string): string {
 }
 
 function findingsList(b: Baton): string {
-  return b.openFindings.map((f) => `- ${renderFinding(f)}`).join("\n");
+  // What only the person can check isn't the builder's to fix.
+  return b.openFindings.filter((f) => f.severity !== "person").map((f) => `- ${renderFinding(f)}`).join("\n");
 }
 
 const LESSONS_NOTE =
@@ -252,10 +253,16 @@ const WORK_FORMAT =
   "plan (the full plan in Markdown, or null if you did not write one), parts (null unless you were asked to split the plan), decisions (short statements), filesChanged (paths), " +
   "tests ({command, passed}, null where unknown), openQuestions, next (what the next agent should do), and lessons." + LESSONS_NOTE;
 
+/** What goes on your checklist instead of failing the work. */
+export const PERSON_ONLY =
+  "what no agent can check and only the person can, like a real sign-in with their own account, a real payment, an email that has to arrive, or how it looks on a real phone (never for failing tests, or for what the code or the tests can show)";
+
 const REVIEW_FORMAT =
   "Answer only with JSON matching the given schema: summary, and findings. Each finding has severity, file (or null) and note. " +
   'Use "blocking" only for problems that would make the result wrong, broken, unsafe or clearly off-task. ' +
-  'Use "minor" for style and nice-to-haves. Return an empty findings list if there is nothing to fix. Do not edit any files.' +
+  'Use "minor" for style and nice-to-haves. ' +
+  `Use "person" for ${PERSON_ONLY}: say in note what to try and what should happen. That goes on the person's checklist and doesn't block the work. ` +
+  'Return an empty findings list if there is nothing to report. Do not edit any files.' +
   " Also give lessons." +
   LESSONS_NOTE;
 
@@ -412,7 +419,9 @@ export function buildPrompt(ctx: PromptContext): string {
       "Check them against the plan and the task: correctness, missing pieces, tests, and anything unsafe.",
       ctx.checked?.passed
         ? `ai-connectors already ran \`${ctx.checked.command}\` on this branch and it passed, so you don't need to run it again. Look for what the tests don't cover.`
-        : "",
+        : ctx.checked?.missing
+          ? `ai-connectors couldn't run \`${ctx.checked.command}\` on this computer. That is on the person's checklist already, so don't report it.`
+          : "",
       ...focusNote(ctx),
       REVIEW_FORMAT,
     );

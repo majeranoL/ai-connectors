@@ -201,6 +201,12 @@ export function testNote(res: CommandResult, timeoutMinutes: number): string {
     .join(" ");
 }
 
+/** What to put on your checklist when tests couldn't run on this computer. */
+export function testsToRun(qa: QaResult | null | undefined): string[] {
+  const t = qa?.tests;
+  return (t?.suites ?? (t ? [{ ...t, dir: "" }] : [])).filter((s) => s.missing).map((s) => `Run the tests: \`${s.command}\`${s.dir ? ` in ${s.dir}` : ""} couldn't run on this computer.`);
+}
+
 /** One folder's own test command: package.json's test script, or the usual command for Python, Rust, Go and Makefile projects. */
 function testCommandOf(dir: string): string | null {
   const pkg = readPackage(dir);

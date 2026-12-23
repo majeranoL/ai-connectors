@@ -2,7 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { isAbsolute, join, join as join_, relative } from "node:path";
 import type { Adapters, AgentAdapter, StepOutcome } from "../adapters/types.js";
 import { capabilitiesOf, looksTransient } from "../adapters/types.js";
-import { applyReview, applyWork, blockingFindings, emptyBaton, renderFinding, type StepInfo } from "./baton.js";
+import { applyReview, applyWork, blockingFindings, emptyBaton, forPerson, renderFinding, settled, type StepInfo } from "./baton.js";
 import { agentFilesCurrent, syncAgentFiles } from "./agentfiles.js";
 import { Brain } from "./brain.js";
 import { toolName } from "./agents.js";
@@ -873,6 +873,11 @@ export class Runner {
         pm.announced = false;
         return this.pmDecide(state, pm, crew);
       }
+      const fails = r.outcome === "done" ? forPerson(state, r.forPerson) : null;
+      if (fails) {
+        await this.pmAsk(state, pm, "stuck", `${boss.name} says it isn't right yet: ${fails.replace(/\.$/, "")}. Go ahead for another try, or close the ticket.`);
+        return false;
+      }
       // Done: a size it turned out to have asks nothing any more.
       pm.planOk = true;
       pm.questionsDone = true;
@@ -1055,6 +1060,11 @@ export class Runner {
           await this.pmAsk(state, pm, "stuck", `QA still finds problems after the fixes: ${r.qa.findings.slice(0, 3).join("; ") || r.summary}. Go ahead for another try, or close the ticket.`);
           return false;
         }
+      }
+      const fails = forPerson(state, r.forPerson);
+      if (fails) {
+        await this.pmAsk(state, pm, "stuck", `${crew.pm.name} says it isn't right yet: ${fails.replace(/\.$/, "")}. Go ahead for another try, or close the ticket.`);
+        return false;
       }
       pm.stage = "check";
       return true;
@@ -1783,7 +1793,7 @@ export class Runner {
         memory: await this.memoryFor(state, adapter, desk.cwd, shared),
         testCommand: testCmd,
         ...(state.recipe.saving?.oneSession && state.recipe.qa?.tests ? { appRunsTests: true } : {}),
-        checked: state.qa?.tests && !state.qa.tests.missing ? { command: state.qa.tests.command, passed: state.qa.tests.passed } : null,
+        checked: state.qa?.tests ? { command: state.qa.tests.command, passed: state.qa.tests.passed, missing: state.qa.tests.missing } : null,
         reviewBase: state.worktree?.base ?? null,
         schemaError,
         worker: desk.worker,
@@ -1861,6 +1871,7 @@ export class Runner {
         }
         return { kind: "format", message: unreadable(desk.name ?? agentLabel(agent, desk.worker)) };
       }
+      if (isReview) (parsed.data as ReviewReport).findings = settled((parsed.data as ReviewReport).findings);
       if (writes) {
         const r = parsed.data as ChatWorkReport;
         this.takeWriteUp(state, r);
@@ -2267,6 +2278,7 @@ export class Runner {
     };
     if (isReview) {
       state.baton = applyReview(state.baton, info, report as ReviewReport);
+      if (phase.kind === "build") forPerson(state, (report as ReviewReport).findings.filter((f) => f.severity === "person").map((f) => f.note));
     } else {
       let work = report as WorkReport;
       if (phase.kind === "build" && state.worktree) {

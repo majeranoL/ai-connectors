@@ -58,6 +58,7 @@ The whole office from the app, on any AI you bring.
 - Your packages are safe when a run's branch is thrown away or kept: the links to them go first, before git deletes the folder.
 - A project without its packages says its tests can't run, instead of borrowing the test tools of the app itself and failing.
 - The app looks for a project's packages before any AI starts on a ticket, which costs no tokens. When the folders with tests miss some, the ticket says so and stops at **Needs packages**, with the exact commands, the folders and an **Install** button. Nothing installs until you press it, and only what you were shown runs. After that, every ticket that waited starts by itself. **Start without them** goes ahead anyway.
+- Only what the team can fix holds up its work. What no agent can check, like a real sign-in with your own account, a payment or an email that has to arrive, goes on a list with boxes to tick, and the ticket moves to **Needs your approval** with it. Tests that couldn't run on this computer are on that list too. A failing test, build or type check never is: it goes back to the team, also when a reviewer passed it on to you. A ticket with such a list never ships on autopilot. This adds no AI steps.
 
 ### PM mode
 - A ticket's token limits can count tokens by price (`pm.countBy: cost`), so one read again from Claude's cache counts a twentieth of a new one.

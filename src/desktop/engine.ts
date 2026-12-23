@@ -48,7 +48,7 @@ import { commitFromReport, gitHelperFor, keptOnto, pushBranch, PushError, pushSt
 import { waitingOn, type Waiting } from "../office/server.js";
 import { oneSessionFor } from "../core/onesession.js";
 import { type InstallStep, missingPackages } from "../core/packages.js";
-import { runCommand } from "../core/qa.js";
+import { runCommand, testsToRun } from "../core/qa.js";
 import { pmProblem, pmProblems, SIZES, type PmState, type Size } from "../core/pm.js";
 import { chatTicket, chatTicketTask, checkTicket, type Column, columnOf, FINISHED, type TicketPm, inLine, MAX_INFO_ROUNDS, nextUp, shipsItself, STATUS_LABEL, TicketError, ticketLabel, TicketStore, ticketTask, WAITS_ON_YOU, type Ticket, type TicketStatus } from "../core/tickets.js";
 
@@ -2632,6 +2632,9 @@ export class AppEngine {
       const summary = saved.baton.history.filter((h) => h.role !== "review").at(-1)?.summary ?? saved.baton.summary;
       const more = (await store.get(t.id))?.more;
       if (more?.length) return this.doMore(id, p, store, t, own);
+      const checklist = [...testsToRun(saved.qa), ...(saved.checklist ?? [])];
+      if (checklist.length || t.checklist?.length) t = (await store.move(t.id, t.status, t.history[t.history.length - 1]!.note, { checklist })) ?? t;
+      const yours = checklist.length ? ` ${checklist.length === 1 ? "One thing is" : `${checklist.length} things are`} left that only you can check.` : "";
       if (!saved.worktree && !saved.changes) {
         await store.move(t.id, "shipped", "Done, right in your folder: it has no git history, so there was no branch to keep.", { summary });
         return;
@@ -2643,17 +2646,19 @@ export class AppEngine {
           await store.move(t.id, "shipped", "Done. No files needed to change.", { summary });
           return;
         }
-        await store.move(t.id, "needs-approval", "It's done. Look it over, then keep it or throw it away.", { summary, shipWhenFree: false });
+        await store.move(t.id, "needs-approval", `It's done.${yours} Look it over, then keep it or throw it away.`, { summary, shipWhenFree: false });
         return;
       }
       const recipe = await loadRecipe(p.path).catch(() => defaultRecipe());
-      if (t.priority === "critical" || !recipe.tickets?.autoShip) {
+      if (t.priority === "critical" || !recipe.tickets?.autoShip || yours) {
         await store.move(
           t.id,
           "needs-approval",
           t.priority === "critical"
-            ? "QA and the project manager signed it off. It's critical, so it waits for your approval before it's kept, pushed and deployed."
-            : AUTOPILOT_OFF,
+            ? `QA and the project manager signed it off.${yours} It's critical, so it waits for your approval before it's kept, pushed and deployed.`
+            : yours
+              ? `QA and the project manager signed it off.${yours} It waits for your approval.`
+              : AUTOPILOT_OFF,
           { shipWhenFree: false },
         );
         return;

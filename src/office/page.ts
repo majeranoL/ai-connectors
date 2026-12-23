@@ -156,7 +156,7 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   .feed time { color: var(--muted); font-size: 12px; float: right; }
   .finding { font-size: 12px; margin: 3px 0 0 10px; }
   .sev { font-weight: 700; font-size: 11px; text-transform: uppercase; }
-  .sev.blocking { color: var(--bad); } .sev.minor { color: var(--muted); }
+  .sev.blocking { color: var(--bad); } .sev.person { color: var(--warn); } .sev.minor { color: var(--muted); }
   .next { font-size: 14px; }
   .reason { margin-top: 10px; padding: 8px 10px; border-radius: 8px; background: var(--floor); }
   .empty { color: var(--muted); padding: 40px; text-align: center; }
@@ -1387,7 +1387,7 @@ ${OFFICE_SCENE}
 
     $("next").textContent = s.baton.next;
     $("findings").innerHTML = s.baton.openFindings.map(function (f) {
-      return '<div class="finding"><span class="sev ' + esc(f.severity) + '">' + esc(f.severity) + "</span> " + (f.file ? "<code>" + esc(f.file) + "</code> " : "") + esc(f.note) + "</div>";
+      return '<div class="finding"><span class="sev ' + esc(f.severity) + '">' + (f.severity === "person" ? "for you to check" : esc(f.severity)) + "</span> " + (f.file ? "<code>" + esc(f.file) + "</code> " : "") + esc(f.note) + "</div>";
     }).join("");
     var reason = $("reason");
     reason.hidden = !s.reason; reason.textContent = appWords(s.reason) || "";
@@ -1732,7 +1732,7 @@ ${OFFICE_SCENE}
     if (e.type === "parts.merged") return "<li>" + t + "Parts joined: " + e.applied.length + " applied cleanly" + (e.left.length ? ", " + esc(label(e.agent)) + " joins " + e.left.map(esc).join(", ") + " by hand" : "") + "</li>";
     if (e.type === "step.finished") {
       var f = (e.findings || []).map(function (x) {
-        return '<div class="finding"><span class="sev ' + esc(x.severity) + '">' + esc(x.severity) + "</span> " + (x.file ? "<code>" + esc(x.file) + "</code> " : "") + esc(x.note) + "</div>";
+        return '<div class="finding"><span class="sev ' + esc(x.severity) + '">' + (x.severity === "person" ? "for you to check" : esc(x.severity)) + "</span> " + (x.file ? "<code>" + esc(x.file) + "</code> " : "") + esc(x.note) + "</div>";
       }).join("");
       return "<li>" + t + '<span class="who ' + esc(e.agent) + '">' + esc(label(e.agent, e.worker)) + "</span> " + esc(e.part ? "built " + e.part : stepDone(e.role, e.phase)) + ": " + esc(e.summary) + (e.subagents ? " (used " + e.subagents + " subagent" + (e.subagents === 1 ? "" : "s") + ")" : "") + f + "</li>";
     }

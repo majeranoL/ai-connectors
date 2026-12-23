@@ -4,7 +4,7 @@
 // whose part is being done, going by the files.
 import { z } from "zod";
 import { bestFit } from "./presets.js";
-import { crewOf, inPmSession, LEAN_LINES, pmHasSubagents, usesPm, type Crew } from "./pm.js";
+import { crewOf, forPersonLine, inPmSession, LEAN_LINES, pmHasSubagents, usesPm, type Crew } from "./pm.js";
 import { SIZES, type PmSettings, type Size } from "./pmsettings.js";
 import type { Recipe } from "./recipe.js";
 import { formatTokens } from "./saving.js";
@@ -30,6 +30,8 @@ export const OneReport = z.object({
   decisions: z.array(z.string()),
   /** Things the team should remember next time; saved to the shared brain. */
   lessons: z.array(z.string()),
+  /** What only the person can check, for their checklist. */
+  forPerson: z.array(z.string()).default([]),
 });
 export type OneReport = z.infer<typeof OneReport>;
 export const ONE_REPORT_SCHEMA = jsonSchemaFor(OneReport);
@@ -111,6 +113,7 @@ export function onePrompt(o: {
         : `- Run the tests with \`${o.testCommand}\` before you finish.`
       : "- Add or update a test for new logic when the project has tests.",
     `- The limit is ${formatTokens(o.limit)} tokens${s.countBy === "cost" ? ", counted by price (one read again from the cache counts a twentieth)" : ""}.`,
+    forPersonLine(),
     "- Put anything the team should remember next time in lessons.",
     ...LEAN_LINES.map((l) => `- ${l}`),
   ];

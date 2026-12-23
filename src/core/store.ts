@@ -96,6 +96,8 @@ export interface RunState {
   budgetStep?: number | null;
   /** What QA ran by itself on the run's branch: the tests and the app check. */
   qa?: QaResult | null;
+  /** What only you can check, from the reviews: a real sign-in, a payment, how it looks on your phone. */
+  checklist?: string[];
   /** How many times QA's checks failed in this build step, to stop a loop that isn't getting better. */
   qaTries?: number;
   /** Set for a ticket in PM mode: where the PM's work stands. */
