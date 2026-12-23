@@ -325,7 +325,7 @@ export class Runner {
     // PM mode is for a development office's tickets, with a team that fits it.
     if (extra.pm && !extra.workDir && recipe.pm?.on) {
       const problem = pmProblem(recipe);
-      if (problem) throw new Error(`This ticket can't run in PM mode: ${problem}. Fix the team, or turn PM mode off in Settings.`);
+      if (problem) throw new Error(`This ticket can't run in project manager mode: ${problem}. Fix the team, or turn project manager mode off in Settings.`);
       state.pm = newPmState(extra.pm.size, extra.writeUp?.planFirst);
     }
     await this.emit(state, { type: "run.started", task });
@@ -547,7 +547,7 @@ export class Runner {
         break;
       }
       if (!crew) {
-        await this.finish(state, "failed", `This ticket can't run in PM mode: ${pmProblem(state.recipe) ?? "the team changed"}.`);
+        await this.finish(state, "failed", `This ticket can't run in project manager mode: ${pmProblem(state.recipe) ?? "the team changed"}.`);
         break;
       }
       if (one && (pm.stage === "size" || pm.stage === "work")) {

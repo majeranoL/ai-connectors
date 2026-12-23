@@ -338,7 +338,7 @@ describe("tickets in the app", () => {
     expect(all.find((x) => x.id === critical.id)!.status).toBe("closed");
     const shipped = all.find((x) => x.id === normal.id)!;
     expect(shipped.status).toBe("deployed");
-    expect(shipped.history.at(-1)!.note).toMatch(/autopilot shipped it\. Kept on main and pushed \d+ commits? to origin\/main\./);
+    expect(shipped.history.at(-1)!.note).toMatch(/it went out without asking you\. Kept on main and pushed \d+ commits? to origin\/main\./);
     expect(execFileSync("git", ["rev-parse", "main"], { cwd: remote }).toString().trim()).toBe(g("rev-parse", "HEAD"));
   });
 

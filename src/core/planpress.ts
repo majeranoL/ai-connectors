@@ -63,7 +63,7 @@ export function pressPlan(before: Recipe, plan: PlanName, skills: ReadonlyArray<
   if (plan === "pro") {
     pm.on = true;
     const problems = pmProblems(r);
-    if (!before.pm.on || !before.saving.oneSession) changes.push(...(problems.length ? problems : ["Tickets run in PM mode, in one Claude session for the whole team."]));
+    if (!before.pm.on || !before.saving.oneSession) changes.push(...(problems.length ? problems : ["The project manager runs tickets, in one Claude session for the whole team."]));
     if (was.qaModel !== pm.qaModel) changes.push(`QA is the only one who checks apart. It uses ${capital(pm.qaModel!)} when it has no model of its own.`);
     if (r.approvePlan) changes.push("Small changes in the chat start without a plan to approve. You still look over every change before it's kept.");
     r.approvePlan = false;
@@ -71,9 +71,9 @@ export function pressPlan(before: Recipe, plan: PlanName, skills: ReadonlyArray<
     if (was.pmModel !== pm.pmModel || was.workerModel !== pm.workerModel) changes.push(`The PM runs on ${capital(pm.pmModel)} when it has no model of its own.`);
     if (before.saving.oneSession) changes.push("Each member works in a session of its own again.");
   }
-  if (before.saving.on !== saving.on || before.saving.lightStart !== saving.lightStart) changes.push(`Token saving and light start are ${saving.on ? "on" : "off"}.`);
+  if (before.saving.on !== saving.on || before.saving.lightStart !== saving.lightStart) changes.push(saving.on ? "Token saving is on, and agents load only the tools they need." : "Token saving is off, and agents load all their tools.");
   if (was.countBy !== pm.countBy || was.limits.small !== pm.limits.small || was.limits.normal !== pm.limits.normal) {
-    changes.push(`Limits count ${pm.countBy === "cost" ? "tokens by price" : "every token"}: ${formatTokens(pm.limits.small)} for a small ticket, ${formatTokens(pm.limits.normal)} for a normal one.`);
+    changes.push(`Limits count ${pm.countBy === "cost" ? "tokens weighted by price" : "every token"}: ${formatTokens(pm.limits.small)} for a small ticket, ${formatTokens(pm.limits.normal)} for a normal one.`);
   }
   const had = ticketBrake(before), brake = ticketBrake(r);
   if (had !== brake) changes.push(brake ? `Each ticket pauses and asks you once it has used ${brake}% of your 5-hour limit.` : `Tickets no longer pause at ${had}% of your 5-hour limit.`);

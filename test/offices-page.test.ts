@@ -961,7 +961,7 @@ describe("the plan choice in Settings", () => {
     p.$("plansave").click();
     await p.press("planpick", { "data-plan": "pro" });
     expect([p.$("planbox").hidden, p.sent.length]).toEqual([true, 1]);
-    expect(p.$("planmsg").textContent).toBe("You changed something under Advanced. Press Save settings first, then pick the plan again.");
+    expect(p.$("planmsg").textContent).toBe("You changed a setting. Press Save settings first, then pick the plan again.");
 
     p.$("savesettings").click();
     await p.settle();

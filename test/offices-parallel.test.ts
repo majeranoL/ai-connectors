@@ -886,7 +886,7 @@ describe("shipping a ticket while the checkout is busy", () => {
     await expectStatus(dir, second.id, "needs-approval");
     const left = await getTicket(dir, second.id);
     expect(left.shipWhenFree).toBe(false);
-    expect(left.history.at(-1)!.note).toBe("QA and the project manager signed it off. Autopilot shipping is off, so it waits for your approval.");
+    expect(left.history.at(-1)!.note).toBe("QA and the project manager signed it off. It waits for your OK.");
     expect(g("ls-files")).not.toContain(file);
     expect(execFileSync("git", ["ls-tree", "--name-only", "main"], { cwd: remote }).toString()).not.toContain(file);
     expect(readFileSync(log, "utf8")).toBe("deploy\n");

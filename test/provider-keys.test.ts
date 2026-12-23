@@ -96,7 +96,7 @@ describe("where a provider's key comes from", () => {
     const a = new ClaudeAdapter({ id: "ds-pro", provider: ds, exec, env: {} });
     const before = await a.check();
     expect(before.ok).toBe(false);
-    expect(before.message).toMatch(/Settings, AI providers and keys/);
+    expect(before.message).toMatch(/Settings, under Advanced, AI keys/);
     expect(before.message).toContain("DEEPSEEK_API_KEY");
     new KeyStore().set("DEEPSEEK_API_KEY", SECRET);
     expect((await a.check()).ok).toBe(true);

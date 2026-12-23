@@ -51,7 +51,7 @@ describe("simpler app tabs", () => {
     const view = block("view-settings");
     const adv = view.indexOf('id="settings-advanced"');
     const advBlock = block("settings-advanced");
-    for (const id of ["onlyPick", "approvePlan"]) expect(view.indexOf(`id="${id}"`)).toBeGreaterThan(-1), expect(view.indexOf(`id="${id}"`)).toBeLessThan(adv);
+    for (const id of ["onlyPick", "approvePlan", "replies", "brakeAt"]) expect(view.indexOf(`id="${id}"`)).toBeGreaterThan(-1), expect(view.indexOf(`id="${id}"`)).toBeLessThan(adv);
     for (const id of ["keyscard", "phases", "warnAt", "qaTests", "savingOn", "vault", "runchecks"]) expect(advBlock).toContain(`id="${id}"`);
     for (const id of ["savesettings", "removeproj"]) { expect(advBlock).not.toContain(`id="${id}"`); expect(view).toContain(`id="${id}"`); }
   });
@@ -108,7 +108,7 @@ describe("simpler app tabs", () => {
     const noteLines = (text: string): string[] => new Function(`${src}; return noteLines;`)()(text);
 
     it("opens Advanced before jumping to a provider key", () => {
-      expect(script).toMatch(/if \(focusKey\) \{\s*\$\("settings-advanced"\)\.open = true;/);
+      expect(script).toMatch(/if \(focusKey\) \{\s*unfold\("keyrows"\);/);
     });
 
     it("saves the approve-plan tick as soon as it changes", () => {
@@ -123,8 +123,8 @@ describe("simpler app tabs", () => {
     it("opens Advanced when Save settings points at a field inside it", () => {
       const save = script.slice(script.indexOf('$("savesettings").addEventListener'));
       const body = save.slice(0, save.indexOf("save(r, \"settingsmsg\""));
-      // The usage brake, the app check, the token budget, and PM mode's token limits.
-      expect(body.match(/\$\("settings-advanced"\)\.open = true/g)?.length).toBe(4);
+      // The app check, the run's token limit, and the project manager's token limits.
+      expect([...body.matchAll(/unfold\("(\w+)"\)/g)].map((m) => m[1])).toEqual(["qaStart", "runTokens", "pmsmall"]);
     });
 
     it("counts the lines it shows", () => {
@@ -147,5 +147,45 @@ describe("simpler app tabs", () => {
 
   it("serves a page whose script parses", () => {
     expect(() => new Function(script)).not.toThrow();
+  });
+});
+
+describe("plain and short screens", () => {
+  it("says in one line what each tab is for", () => {
+    for (const id of ["view-tickets", "view-team", "view-memory", "view-settings"]) {
+      const line = /<p class="tabline">([^<]*)<\/p>/.exec(block(id))?.[1] ?? "";
+      expect(line.length).toBeGreaterThan(10);
+      expect(line.length).toBeLessThan(60);
+    }
+  });
+
+  it("keeps every part of Advanced closed, with its name and one line", () => {
+    const folds = [...block("settings-advanced").matchAll(/<details class="card fold"([^>]*)>\s*<summary><h2>([^<]+)<\/h2><span>([^<]+)<\/span><\/summary>/g)];
+    expect(folds.map((f) => f[2])).toEqual(["AI keys", "Work steps", "When usage runs low", "Tests and deploy", "Testing in the browser", "Project manager mode", "Token saving", "Shared memory", "Is everything ready", "Report a problem"]);
+    expect(folds.some((f) => /open/.test(f[1]!))).toBe(false);
+  });
+
+  it("keeps ? tips to three short sentences or so", () => {
+    for (const [, tip] of markup.matchAll(/data-tip="([^"]*)"/g)) expect(tip!.length).toBeLessThan(270);
+  });
+
+  it("leaves the technical words off the screen", () => {
+    const seen = APP_PAGE.replace(/^\s*\/\/.*$/gm, "");
+    for (const word of ["PM mode", "Light start", "MCP server", "utopilot", "Acceptance criteria", "The CLI", "other CLI", "hand-over", "lead planner"]) expect(seen).not.toContain(word);
+  });
+
+  it("keeps every warning about keys, real data and AI-written code whole", () => {
+    for (const w of [
+      "This runs code an AI wrote, with your keys and your database.",
+      "so its code can use every key in them.",
+      "It uses the same database as your own copy. Data you add or delete there is real, and if your app updates its database when it starts, that happens too.",
+      "After you confirm, QA really adds, changes and deletes data there.",
+      "its presses can send real emails, texts or payments. What it sees goes to the AI it runs on.",
+      "Make one just for this, never a real one: no AI sees its password, but the ticket's own code does.",
+      "Starts a ticket's app with your .env files before you look at it, where you said yes to Try it.",
+      "Install runs this on your computer, with the packages' own set-up scripts",
+      "There is no Keep step in this folder.",
+      "They never go into the project, ai-connectors.yaml, the shared memory or git",
+    ]) expect(APP_PAGE.replace(/\\'/g, "'")).toContain(w);
   });
 });

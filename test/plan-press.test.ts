@@ -22,10 +22,10 @@ describe("pressing Pro", () => {
       "Only Claude works here. Ben moves from Codex to Claude.",
       "Mia goes from Opus to Sonnet. Opus stays in the model menus.",
       "Claude's own model, for anyone with none set, becomes Sonnet.",
-      "Tickets run in PM mode, in one Claude session for the whole team.",
+      "The project manager runs tickets, in one Claude session for the whole team.",
       "QA is the only one who checks apart. It uses Haiku when it has no model of its own.",
-      "Token saving and light start are on.",
-      "Limits count tokens by price: 200k for a small ticket, 600k for a normal one.",
+      "Token saving is on, and agents load only the tools they need.",
+      "Limits count tokens weighted by price: 200k for a small ticket, 600k for a normal one.",
       "Each ticket pauses and asks you once it has used 5% of your 5-hour limit.",
     ]);
     expect(recipe).toMatchObject({ only: "claude", approvePlan: false, pm: { on: true, countBy: "cost", qaModel: "haiku" }, saving: { on: true, lightStart: true, oneSession: true } });
@@ -59,7 +59,7 @@ describe("pressing Pro", () => {
 
   it("says why tickets can't run in one session yet when the team doesn't fit", () => {
     const { changes } = pressPlan(Recipe.parse({ team: { members: [members[2]] } }), "pro", []);
-    expect(changes.find((c) => /PM mode/.test(c))).toBe("PM mode can't run the tickets: PM mode needs a team with a planner, who acts as the PM. Until then the full team works them.");
+    expect(changes.find((c) => /roject manager mode/.test(c))).toBe("Project manager mode can't run the tickets: project manager mode needs a team with a planner, who acts as the PM. Until then the full team works them.");
   });
 
   it("keeps what you set that has nothing to do with the plan", () => {
@@ -76,7 +76,7 @@ describe("pressing Pro", () => {
     expect(changes).toEqual([
       "The PM runs on Opus when it has no model of its own.",
       "Each member works in a session of its own again.",
-      "Token saving and light start are off.",
+      "Token saving is off, and agents load all their tools.",
       "Limits count every token: 500k for a small ticket, 4M for a normal one.",
       "Tickets no longer pause at 5% of your 5-hour limit.",
     ]);

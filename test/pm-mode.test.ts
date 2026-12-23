@@ -125,7 +125,7 @@ describe("PM mode: who works a ticket", () => {
     expect(pmProblem(Recipe.parse({ team: { members: [TEAM.members[0], TEAM.members[1]] } }))).toMatch(/needs a QA/);
     // Said before any ticket runs, on the Team page and next to the PM mode switch.
     expect(pmProblems(Recipe.parse({ team: { members: [TEAM.members[0], TEAM.members[1]] } }))).toEqual([
-      expect.stringMatching(/^PM mode can't run the tickets: PM mode needs a QA .*\. Until then the full team works them\.$/),
+      expect.stringMatching(/^Project manager mode can't run the tickets: project manager mode needs a QA .*\. Until then the full team works them\.$/),
     ]);
     expect(pmProblems(recipe())).toEqual([]);
     const codex = Recipe.parse({ team: { members: [TEAM.members[0], { ...TEAM.members[1], agent: "codex" }, TEAM.members[3]] } });
@@ -863,7 +863,7 @@ describe("PM mode in the app", () => {
     })();
     const t = await app!.engine.createTicket(id, good);
     const first = (await app!.engine.tickets(id)).tickets.find((x) => x.id === t.id)! as Ticket;
-    expect(first.history.some((h) => /PM mode is on, but .*full team works this ticket/.test(h.note))).toBe(true);
+    expect(first.history.some((h) => /Project manager mode is on, but .*full team works this ticket/.test(h.note))).toBe(true);
     await app!.engine.closeTicket(id, t.id).catch(() => undefined);
   });
 
@@ -872,7 +872,7 @@ describe("PM mode in the app", () => {
     expect(APP_PAGE).toContain('data-act="go"');
     expect(APP_PAGE).toContain('id="pmon"');
     expect(APP_PAGE).toContain("needs-go-ahead");
-    expect(readFileSync(join(process.cwd(), "README.md"), "utf8")).toMatch(/PM mode/);
+    expect(readFileSync(join(process.cwd(), "README.md"), "utf8")).toMatch(/roject manager mode/);
   });
 });
 
@@ -930,6 +930,6 @@ describe("PM mode: the skills you tick on the Team page", () => {
 
   it("shows on the Team page about how many tokens each skill adds", () => {
     expect(APP_PAGE).toContain('class="sz"');
-    expect(APP_PAGE).toContain("how many tokens a skill adds each time this member starts");
+    expect(APP_PAGE).toContain("how many tokens a skill adds each time this agent starts");
   });
 });

@@ -6,7 +6,7 @@ The whole office from the app, on any AI you bring.
 
 ### Bring your own AI
 - An adapter layer: DeepSeek, Kimi, Xiaomi MiMo, OpenRouter, Ollama or any OpenAI-style API joins the team next to Claude Code and Codex, and a whole office can run on one provider (#1, #2).
-- Keys go in the app under Settings, AI providers and keys, and **Run the whole office on DeepSeek** (or Kimi, or MiMo) puts every member on that provider in one press (#3).
+- Keys go in the app under Settings, AI keys, and **Run the whole office on DeepSeek** (or Kimi, or MiMo) puts every member on that provider in one press (#3).
 
 ### Your team and your offices
 - A new project starts with no agents, only the brain. Add named agents with a job, skills and a description, and the app suggests the job your team needs next (#6, #8, #10).
@@ -16,6 +16,13 @@ The whole office from the app, on any AI you bring.
 - The first start is one screen: it says which AI is here, and the install steps show only when none is. The guide picks the AI you have and holds back the ones that can't run yet.
 - A folder with no git history says so, on the office page and on the plan card: the team changes its files directly there, with no Keep or Throw away step.
 - The chat says what really happened (**wrote the plan**, **paused**, **couldn't finish**) instead of "changed it" every time, puts a missing Claude Code sign-in in plain words, and shows the plan or Keep card as soon as the work ends. The push card opens after Keep only when there's somewhere to push, and lines that named a setting now have a button that takes you there.
+
+### Shorter and plainer
+- Answers in the chat come first and in at most three short sentences. Lists, code, warnings, errors and explanations you ask for stay whole. **Reply style** in Settings has caveman as a choice (`chat.replies`), for chat answers only, so commit messages stay in plain words.
+- The Team page shows one line per agent: its name, what it does and what runs it. A press opens the rest.
+- Each tab says in one line what it's for, help texts are one or two short sentences, and technical words are now everyday ones, like **Project manager mode** for PM mode and **Work steps** for the steps of a full run. The commands and the names in ai-connectors.yaml are the same.
+- Settings shows your plan, which AI does the work, the reply style and the ticket pause. Everything else is under Advanced, one closed part per subject.
+- New low-usage teams no longer get the caveman skill, since short replies are built in. Saved teams keep theirs.
 
 ### The AI Office
 - Usage shown as a share of your plan, and cost only for members on a paid key (#4).
