@@ -92,7 +92,7 @@ describe("QA runs the tests by itself", () => {
 
   it("keeps QA settings out of the file until you change them, and only checks local addresses", () => {
     const r = defaultRecipe();
-    expect(r.qa).toEqual({ tests: true, timeoutMinutes: 10, start: null, url: null, pictures: true });
+    expect(r.qa).toEqual({ tests: true, timeoutMinutes: 10, start: null, url: null, pictures: true, browser: true });
     expect(r.deploy).toEqual({ command: null, timeoutMinutes: 15 });
     expect(recipeToYaml(r)).not.toMatch(/^qa:|^deploy:/m);
     r.qa.start = "npm run dev";

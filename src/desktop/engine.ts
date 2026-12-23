@@ -36,7 +36,7 @@ import { UsageStore } from "../core/usage.js";
 import { checkOfficeReady, findOffice, mainOffice, officeDir, recipeForOffice, requireOffice, startInOffice } from "../core/offices.js";
 import { addOffice, companyOf, officesFromRooms, putInOffice, removeOffice, updateOffice } from "../core/company.js";
 import { ConversationStore, type Conversation } from "../core/conversation.js";
-import { Runner, type RunnerOptions } from "../core/runner.js";
+import { type Browse, type Browsing, Runner, type RunnerOptions } from "../core/runner.js";
 import { AGENTS, type AgentName } from "../core/schemas.js";
 import { RunStore, STATE_DIR, type RunEvent, type RunState } from "../core/store.js";
 import { checkChanges, describeWarnings, type SafetyWarning } from "../core/safety.js";
@@ -51,6 +51,10 @@ import { commitFromReport, gitHelperFor, keptOnto, pushBranch, PushError, pushSt
 import { waitingOn, type Waiting } from "../office/server.js";
 import { oneSessionFor } from "../core/onesession.js";
 import { type InstallStep, missingPackages } from "../core/packages.js";
+import { type BrowserTest, brokenForBuilder, brokenPoints, EXPECTED_TOKENS, notTested, type OpenHands, serveTools, TEST_TOKENS, type TestPoint, TestSession } from "../core/browsertest.js";
+import { withoutPassword } from "../core/pagegate.js";
+import { portsInUse } from "../core/ports.js";
+import { AccountError, databasesOf, envMark, sameEnv, TestAccounts } from "../core/testaccount.js";
 import { MAX_PAGES, PAGE_WIDTHS, type PageCheck, pageProblems, pagesToOpen, type PageTaker, tidyErrors } from "../core/pages.js";
 import { probe, runCommand, testsToRun } from "../core/qa.js";
 import { envFiles, LeftBehind, missingToStart, type StartWith, suggestStart, type Trial, TryError, TryIt, type TryInstall } from "../core/tryit.js";
@@ -240,6 +244,8 @@ export interface EngineOptions {
   openUrl?: (url: string) => void;
   /** Takes pictures of a ticket's pages in a window nobody sees. Only the desktop app has one. */
   takePictures?: PageTaker;
+  /** Lends QA a window nobody sees to use a ticket's app in. The same. */
+  openHands?: OpenHands;
 }
 
 /** Wait this long after a limit's reset time before picking a task back up, so the CLI sees the new window. */
@@ -714,6 +720,13 @@ export class AppEngine {
         this.wakeAt(p.id, r.id, r.resumeAt);
       }
     }
+    // A finished ticket whose browser test was cut off waits for you again.
+    const tickets = new TicketStore(p.path);
+    for (const t of await tickets.list().catch(() => [] as Ticket[])) {
+      if (t.status !== "in-qa" || !t.run || live.has(t.run)) continue;
+      const r = await store.load(t.run).catch(() => null);
+      if (r?.status === "done" && r.worktree && !r.changes) await tickets.move(t.id, "needs-approval", "The app closed while QA was testing it. The changes are ready, and you can test it again.").catch(() => undefined);
+    }
   }
 
   /** After a run ends: if it paused to wait out a usage limit, pick it back up once the limit resets. */
@@ -911,6 +924,8 @@ export class AppEngine {
     if (this.trials.current()?.project === id) await this.stopTrying(id);
     const projects = await this.load();
     await this.save(projects.filter((p) => p.id !== id));
+    await this.testAccounts.remove(id);
+    await this.testAccounts.unconfirm(id);
   }
 
   async project(id: string): Promise<Project> {
@@ -1539,12 +1554,96 @@ export class AppEngine {
   }
 
   /** What a run needs to have its pages pictured, where the app can. */
-  private pagesOf(p: Project): { pages?: RunnerOptions["pages"] } {
-    return this.opts.takePictures ? { pages: (state, asked, stopped) => this.takePages(p, state, asked, stopped) } : {};
+  private pagesOf(p: Project): Pick<RunnerOptions, "pages" | "browse"> {
+    return {
+      ...(this.opts.takePictures ? { pages: (state: RunState, asked: string[], stopped: () => boolean) => this.takePages(p, state, asked, stopped) } : {}),
+      ...(this.opts.openHands ? { browse: (...a: Parameters<Browse>) => this.browse(p, ...a) } : {}),
+    };
   }
 
-  /** The folder of a run's page pictures, beside its copy and so ignored by git. */
-  private picturesOf(p: Project, run: string): string {
+  /** Where this app itself answers, so no page of yours can reach it. */
+  ownPort = 0;
+
+  /** How the app can start a ticket's version by itself, or why it can't. */
+  private async startable(p: Project, state: RunState): Promise<{ use: StartWith; copy: string } | string> {
+    const copy = state.worktree!.path;
+    if (resolve(dirname(copy)) !== resolve(p.path, STATE_DIR, "worktrees")) return "this ticket has no copy of its own.";
+    const { qa } = await loadRecipe(p.path).catch(() => defaultRecipe());
+    const notes = await this.trials.notes();
+    const use: StartWith | null = qa.start && qa.url ? { start: qa.start, url: qa.url } : (notes.start[p.id] ?? null);
+    if (!use || !notes.agreed.includes(p.id)) return "press Try it once in this project to turn this on.";
+    if (missingToStart(p.path, copy)) return "packages are missing. Try it can install them.";
+    if ((await probe(use.url, 1500)) !== null) return `something is running at ${use.url} already, probably your own copy.`;
+    return { use, copy };
+  }
+
+  /** You said this project uses test data, and this ticket's version doesn't bring other settings of its own. */
+  private async onTestData(p: Project, state: RunState): Promise<boolean> {
+    return (await this.testAccounts.isTestData(p.id, p.path)) && sameEnv(p.path, state.worktree!.path, (await envFiles(p.path, state.worktree!.path)).files);
+  }
+
+  /** The test accounts, and which projects use test data. */
+  private get testAccounts(): TestAccounts {
+    return new TestAccounts(this.opts.configDir);
+  }
+
+  /**
+   * Let QA use a ticket's version of your app: started like for its pictures, in a window that signs in by itself. QA
+   * presses and types only where you said the data is test data. Elsewhere it opens pages nobody has to sign in for.
+   */
+  private async browse(p: Project, state: RunState, o: Parameters<Browse>[1], work: (b: Browsing) => Promise<void>): Promise<BrowserTest> {
+    const at = new Date().toISOString();
+    const before = o.only ? (state.qa?.browser?.points ?? []) : [];
+    const none = (note: string): BrowserTest => ({ ...notTested(note, at), points: before });
+    const ready = await this.startable(p, state);
+    if (typeof ready === "string") return none(`Not tested in a browser: ${ready}`);
+    const { use, copy } = ready;
+    const testData = await this.onTestData(p, state);
+    const account = testData ? await this.testAccounts.get(p.id) : null;
+    const mode = testData ? "use" : "look";
+    const seen = state.qa?.pages?.pages ?? [];
+    // Nothing for QA to see, so no tokens go to finding that out.
+    if (!testData && seen.length && seen.every((x) => x.login || x.behind)) return none("Not tested in a browser: its pages are behind your login, and QA goes there only once you say in Settings that this project uses test data.");
+    const ticket = ticketFor(state, await new TicketStore(p.path).list());
+    const texts = state.writeUp?.doneWhen.length ? state.writeUp.doneWhen : (ticket?.acceptance ?? []);
+    const title = state.writeUp?.title || ticket?.title || commitSubject(state.task);
+    const points: TestPoint[] = o.only
+      ? before.map((x, i) => (o.only!.includes(i) ? { ...x } : x))
+      : (texts.length ? texts : [title]).map((text) => ({ text, went: "not reached", saw: "", steps: "" }));
+    const folder = this.picturesOf(p, state.id);
+    await mkdir(folder, { recursive: true });
+    try {
+      const inUse = await portsInUse();
+      return await this.trials.during({ ...use, project: p.id, run: state.id, repo: p.path, copy, stopped: o.stopped }, async (live) => {
+        const hands = await this.opts.openHands!({ base: use.url, mode, own: [this.ownPort], before: inUse, account, hide: live.hide });
+        try {
+          const session = new TestSession(hands, points, { mode, canLook: o.canLook, limit: o.limit, only: o.only, gone: live.over, file: (n) => join(folder, `t${n}.png`) });
+          const server = await serveTools(session);
+          try {
+            await work({ session, tools: server.tools, mode, title, signedIn: hands.signedIn, loginFailed: hands.loginFailed });
+          } finally {
+            await server.close();
+          }
+          // A point that was tested again and got no result is no longer known to be broken, nor to work.
+          for (const i of o.only ?? []) if (points[i] && !session.recorded.has(i)) Object.assign(points[i], { went: "not reached", picture: false });
+          const note = hands.loginFailed ? `The test account couldn't sign in: ${hands.loginFailed}.` : null;
+          return { mode, points, note, tokens: 0, by: o.by, at, ...(session.over || session.full ? { cut: true } : {}), ...(hands.held.length ? { held: hands.held.slice(0, 5) } : {}) };
+        } finally {
+          await hands.close();
+        }
+      });
+    } catch (err) {
+      if (err instanceof LeftBehind) throw err;
+      return none(`Not tested in a browser: the app didn't start. ${(err as Error).message}`);
+    }
+  }
+
+  /**
+   * The folder of a run's page pictures, beside its copy and so ignored by git. Those that may show real people's data
+   * go to the app's own folder, away from where the team works.
+   */
+  private picturesOf(p: Project, run: string, onlyYou = false): string {
+    if (onlyYou) return join(this.opts.configDir, "pictures", p.id.replace(/[^\w-]/g, "_"), basename(run));
     return join(p.path, STATE_DIR, "worktrees", `${basename(run)}-pages`);
   }
 
@@ -1555,21 +1654,19 @@ export class AppEngine {
    */
   private async takePages(p: Project, state: RunState, asked: string[], stopped: () => boolean): Promise<PageCheck> {
     const none = (note: string, failed = false): PageCheck => ({ pages: [], note, ...(failed ? { failed } : {}) });
+    const testData = await this.onTestData(p, state), account = await this.testAccounts.get(p.id);
     const folder = this.picturesOf(p, state.id);
-    await rm(folder, { recursive: true, force: true });
-    const copy = state.worktree!.path;
-    if (resolve(dirname(copy)) !== resolve(p.path, STATE_DIR, "worktrees")) return none("No pictures: this ticket has no copy of its own.");
-    const { qa } = await loadRecipe(p.path).catch(() => defaultRecipe());
-    const notes = await this.trials.notes();
-    const use: StartWith | null = qa.start && qa.url ? { start: qa.start, url: qa.url } : (notes.start[p.id] ?? null);
-    if (!use || !notes.agreed.includes(p.id)) return none("No pictures of the changed pages yet: press Try it once in this project to turn them on.");
-    if (missingToStart(p.path, copy)) return none("No pictures: packages are missing. Try it can install them.");
-    if ((await probe(use.url, 1500)) !== null) return none(`No pictures: something is running at ${use.url} already, probably your own copy.`);
+    for (const mine of [true, false]) await rm(this.picturesOf(p, state.id, mine), { recursive: true, force: true });
+    const ready = await this.startable(p, state);
+    if (typeof ready === "string") return none(`No pictures of the changed pages: ${ready}`);
+    const { use, copy } = ready;
     try {
+      const inUse = await portsInUse();
       return await this.trials.during({ ...use, project: p.id, run: state.id, repo: p.path, copy, stopped }, async (at) => {
-        const seen = await this.opts.takePictures!({ base: use.url, pages: pagesToOpen(use.url, asked), folder, stopped: at.over });
-        const pages = seen.map((s) => ({ ...s, errors: tidyErrors(s.errors.map(at.hide)) }));
-        return { pages, note: null, ...(pages.some((s) => s.problem) ? { output: at.output() } : {}) };
+        const seen = await this.opts.takePictures!({ base: use.url, pages: pagesToOpen(use.url, asked), folder, privately: this.picturesOf(p, state.id, !testData), stopped: at.over, own: [this.ownPort], before: inUse, account, clicks: testData });
+        const hide = (text: string) => withoutPassword(at.hide(text), account?.password);
+        const pages = seen.map((s) => ({ ...s, errors: tidyErrors(s.errors.map(hide)), ...(s.behind && !testData ? { onlyYou: true, errors: [] } : {}) }));
+        return { pages, note: null, ...(pages.some((s) => s.problem) && !pages.some((s) => s.onlyYou) ? { output: withoutPassword(at.output(), account?.password) } : {}) };
       });
     } catch (err) {
       if (err instanceof LeftBehind) throw err;
@@ -1583,7 +1680,18 @@ export class AppEngine {
     const p = await this.project(id);
     const saved = await this.loadRun(p, run);
     if (!Number.isInteger(page) || page < 1 || page > MAX_PAGES || !(PAGE_WIDTHS as readonly number[]).includes(width)) throw new AppError("There is no such picture.", 404);
-    return readFile(join(this.picturesOf(p, saved.id), `${page}-${width}.png`)).catch(() => {
+    const name = `${page}-${width}.png`;
+    return readFile(join(this.picturesOf(p, saved.id, true), name)).catch(() => readFile(join(this.picturesOf(p, saved.id), name))).catch(() => {
+      throw new AppError("There is no such picture.", 404);
+    });
+  }
+
+  /** The picture of a point that QA found broken in the browser. */
+  async testPicture(id: string, run: string, point: number): Promise<Buffer> {
+    const p = await this.project(id);
+    const saved = await this.loadRun(p, run);
+    if (!Number.isInteger(point) || !saved.qa?.browser?.points[point - 1]?.picture) throw new AppError("There is no such picture.", 404);
+    return readFile(join(this.picturesOf(p, saved.id), `t${point}.png`)).catch(() => {
       throw new AppError("There is no such picture.", 404);
     });
   }
@@ -1928,7 +2036,8 @@ export class AppEngine {
     state.changes = { ...outcome, at: new Date().toISOString() };
     state.worktree = null;
     if (state.qa?.pages) delete state.qa.pages;
-    await rm(this.picturesOf(p, state.id), { recursive: true, force: true }).catch(() => undefined);
+    for (const point of state.qa?.browser?.points ?? []) delete point.picture;
+    for (const mine of [true, false]) await rm(this.picturesOf(p, state.id, mine), { recursive: true, force: true }).catch(() => undefined);
     state.baton = { ...state.baton, next: outcome.kept ? `The changes are merged into ${outcome.target}.` : "The changes were thrown away." };
     state.updatedAt = new Date().toISOString();
     await new RunStore(p.path).save(state);
@@ -2555,6 +2664,70 @@ export class AppEngine {
     });
   }
 
+  /** Test it: QA uses a finished ticket's app in the browser now. It only records; nothing is fixed until you press Fix these. */
+  async testTicket(id: string, ticket: string): Promise<Ticket> {
+    const p = await this.project(id);
+    const { store, t } = await this.ticketOf(p, ticket);
+    if (t.status !== "needs-approval" || !t.run) throw new AppError("Only a ticket that waits for your approval can be tested.", 409);
+    if (!this.opts.openHands) throw new AppError("Testing in a browser needs the desktop app.", 409);
+    const saved = await this.loadRun(p, t.run);
+    if (!saved.worktree || saved.changes) throw new AppError("That ticket has no changes left to test.", 409);
+    const where = await this.officeOfRun(p, saved);
+    if (this.busyIn(id, where)) throw this.busyError(where, "Another task is running in this project. Test it once that finishes.");
+    this.refuseTaken(p.id, t.id);
+    await this.endTrial(saved);
+    const ready = await this.startable(p, saved);
+    if (typeof ready === "string") throw new AppError(`It can't be tested yet: ${ready}`, 409);
+    await this.launch(
+      id,
+      where,
+      async (onEvent, signal) => {
+        if ((await store.move(t.id, "in-qa", "QA is testing it in the browser."))?.status === "closed") throw new Error("You closed it.");
+        return (await this.runnerFor(p, saved.id, onEvent, signal)).runner.testNow(saved.id);
+      },
+      { ticket: t.id },
+    );
+    return (await store.get(t.id))!;
+  }
+
+  /** Fix these: what QA found broken in the browser goes to the team, and only that is tested again after. */
+  async fixTicket(id: string, ticket: string): Promise<Ticket> {
+    const p = await this.project(id);
+    const { store, t } = await this.ticketOf(p, ticket);
+    if (t.status !== "needs-approval" || !t.run) throw new AppError("That ticket isn't waiting for your approval.", 409);
+    this.refuseTaken(p.id, t.id);
+    const saved = await this.loadRun(p, t.run);
+    if (!saved.worktree || !brokenPoints(saved.qa?.browser).length) throw new AppError("QA found nothing broken in the browser.", 409);
+    const where = await this.officeOfRun(p, saved);
+    if (this.busyIn(id, where)) throw this.busyError(where, "Another task is running in this project. Send these once that finishes.");
+    await store.move(t.id, t.status, "You sent what QA found broken back to the team.", { more: [brokenForBuilder(saved.qa!.browser!)], shipWhenFree: false });
+    await this.doMore(id, p, store, (await store.get(t.id))!);
+    return (await store.get(t.id))!;
+  }
+
+  /** What Settings shows about testing in a browser. Never the password. */
+  async browserTest(id: string) {
+    const p = await this.project(id);
+    const agreed = (await this.trials.notes()).agreed.includes(id);
+    return { account: await this.testAccounts.shown(id), testData: await this.testAccounts.isTestData(id, p.path), databases: databasesOf(p.path), mark: envMark(p.path), tried: agreed, tokens: { ...EXPECTED_TOKENS, most: TEST_TOKENS } };
+  }
+
+  /** Save or remove the test account, or say whether the project's data is test data. */
+  async saveBrowserTest(id: string, raw: unknown) {
+    const b = (raw ?? {}) as { account?: unknown; testData?: unknown; mark?: unknown };
+    const p = await this.project(id);
+    try {
+      if (b.account === null) await this.testAccounts.remove(id);
+      else if (b.account && typeof b.account === "object") await this.testAccounts.save(id, b.account);
+      if (b.testData === true) await this.testAccounts.confirm(id, p.path, b.mark);
+      else if (b.testData === false) await this.testAccounts.unconfirm(id);
+    } catch (err) {
+      if (err instanceof AccountError) throw new AppError(err.message);
+      throw err;
+    }
+    return this.browserTest(id);
+  }
+
   /**
    * Close a ticket: its changes, if any, are thrown away, unless they were kept already. Your own branch is untouched.
    * Refused from before it ships until how that ended is saved, and while its run works or the ticket is moved on.
@@ -3021,6 +3194,7 @@ export class AppEngine {
       const yours = checklist.length ? ` ${checklist.length === 1 ? "One thing is" : `${checklist.length} things are`} left that only you can check.` : "";
       const no = ticks?.filter((x) => x?.result === "failed").length ?? 0;
       const unmet = no ? ` ${no === 1 ? "One point of its list isn't" : `${no} points of its list aren't`} met.` : "";
+      const broken = !no && brokenPoints(saved.qa?.browser).length ? " QA found something broken in the browser." : "";
       if (!saved.worktree && !saved.changes) {
         await store.move(t.id, "shipped", "Done, right in your folder: it has no git history, so there was no branch to keep.", { summary });
         return;
@@ -3032,20 +3206,20 @@ export class AppEngine {
           await store.move(t.id, "shipped", "Done. No files needed to change.", { summary });
           return;
         }
-        await store.move(t.id, "needs-approval", `It's done.${pageProblems(saved.qa?.pages).length ? " A page it changed still has a problem." : ""}${unmet}${yours} Look it over, then keep it or throw it away.`, { summary, shipWhenFree: false });
+        await store.move(t.id, "needs-approval", `It's done.${pageProblems(saved.qa?.pages).length ? " A page it changed still has a problem." : ""}${unmet}${broken}${yours} Look it over, then keep it or throw it away.`, { summary, shipWhenFree: false });
         return;
       }
       const recipe = await loadRecipe(p.path).catch(() => defaultRecipe());
       // Autopilot doesn't ship a point that isn't met, a page that is still wrong, or a change the app didn't start with.
-      const pages = unmet + (pageProblems(saved.qa?.pages).length ? " A page it changed still has a problem." : saved.qa?.pages?.failed ? " The app didn't start with its changes." : "");
+      const pages = unmet + broken + (pageProblems(saved.qa?.pages).length ? " A page it changed still has a problem." : saved.qa?.pages?.failed ? " The app didn't start with its changes." : "");
       if (t.priority === "critical" || !recipe.tickets?.autoShip || yours || pages) {
         await store.move(
           t.id,
           "needs-approval",
           t.priority === "critical"
-            ? `QA and the project manager signed it off.${pages}${yours} It's critical, so it waits for your approval before it's kept, pushed and deployed.`
-            : yours || pages
-              ? `QA and the project manager signed it off.${pages}${yours} It waits for your approval.`
+            ? `QA and the project manager signed it off.${pages}${broken}${yours} It's critical, so it waits for your approval before it's kept, pushed and deployed.`
+            : yours || pages || broken
+              ? `QA and the project manager signed it off.${pages}${broken}${yours} It waits for your approval.`
               : AUTOPILOT_OFF,
           { shipWhenFree: false },
         );

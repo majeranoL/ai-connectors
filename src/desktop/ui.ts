@@ -361,12 +361,18 @@ export const APP_PAGE = String.raw`<!doctype html>
   .needs > .folded h3 { margin: 0; font-size: 13.5px; display: flex; gap: 10px; }
   .needs > .folded h3::after { content: "Show"; margin-left: auto; color: var(--accent); font-weight: 500; font-size: 12.5px; }
   .pages { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 12px; font-size: 13px; }
-  .pages .shots { display: flex; gap: 8px; align-items: flex-start; margin-top: 4px; }
-  .pages .shots button { display: block; padding: 0; background: none; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; height: 176px; cursor: zoom-in; }
-  .pages .shots button:hover, .pages .shots button:focus-visible { border-color: var(--muted); }
-  .pages .shots button[aria-expanded=true] { flex: 0 1 auto; height: auto; cursor: zoom-out; } .pages .shots:has([aria-expanded=true]) { flex-wrap: wrap; }
-  .pages .shots img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
-  .pages .phone { flex: 0 0 88px; } .pages .desk { flex: 0 1 280px; min-width: 0; } .pages .bad { color: var(--bad); } .pages .muted { color: var(--muted); }
+  :is(.pages, .tested) .shots { display: flex; gap: 8px; align-items: flex-start; margin-top: 4px; }
+  :is(.pages, .tested) .shots button { display: block; padding: 0; background: none; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; height: 176px; cursor: zoom-in; }
+  :is(.pages, .tested) .shots button:hover, :is(.pages, .tested) .shots button:focus-visible { border-color: var(--muted); }
+  :is(.pages, .tested) .shots button[aria-expanded=true] { flex: 0 1 auto; height: auto; cursor: zoom-out; } :is(.pages, .tested) .shots:has([aria-expanded=true]) { flex-wrap: wrap; }
+  :is(.pages, .tested) .shots img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+  .tested { list-style: none; margin: 4px 0 8px; padding: 0; font-size: 13px; }
+  .tested li { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 0 12px; padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+  .tested li > .went { color: var(--muted); } .tested li > .went.works { color: var(--ok); } .tested li > .went.broken { color: var(--bad); } .tested li > .went.unsure { color: var(--warn); }
+  .tested .saw { color: var(--muted); margin: 4px 0 0; } .tested .shots { margin-top: 8px; }
+  #browsercard h3 { font-size: 14px; margin: 16px 0 4px; } #browsercard #acctform h3 { margin-top: 12px; } #testdata ul { margin: 4px 0 8px; padding-left: 20px; }
+  .testhead { margin: 12px 0 0; font-size: 13px; } .testhead .muted { color: var(--muted); }
+  .pages .phone { flex: 0 0 88px; } :is(.pages, .tested) .desk { flex: 0 1 280px; min-width: 0; } .pages .bad { color: var(--bad); } .pages .muted { color: var(--muted); }
   .safety { border: 1px solid #6b5320; border-radius: 8px; padding: 8px 10px; margin: 8px 0; color: var(--warn); }
   .safety ul { margin: 4px 0 0; padding-left: 18px; color: var(--text, inherit); } .safety code { color: inherit; }
   .clash { border: 1px solid #6b5320; border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
@@ -667,9 +673,27 @@ export const APP_PAGE = String.raw`<!doctype html>
         <label for="qaStart">Start the app with</label><input id="qaStart" placeholder="Optional, like npm run dev">
         <label for="qaUrl">Then check this page answers</label><input id="qaUrl" placeholder="Optional, like http://localhost:3000">
         <label for="qaPictures">Take page pictures</label><span class="row" style="flex-wrap:nowrap"><input id="qaPictures" type="checkbox"><span class="help" style="margin:0">Starts a ticket's app with your .env files before you look at it, where you said yes to Try it.</span></span>
+        <label for="qaBrowser">Test in the browser</label><span class="row" style="flex-wrap:nowrap"><input id="qaBrowser" type="checkbox"><span class="help" style="margin:0">PM mode's normal and big tickets that change a page. Up to 60k new tokens on Haiku.</span></span>
         <label for="deploycmd">Deploy command</label><input id="deploycmd" placeholder="Optional, like npm run deploy">
         <label for="autoship">Ship finished tickets on their own</label><span class="row" style="flex-wrap:nowrap"><input id="autoship" type="checkbox"><span class="help" style="margin:0">Keeps, pushes (never forced) and deploys signed-off tickets. Critical ones wait.</span></span>
       </div>
+    </div>
+    <div class="card" id="browsercard">
+      <h2>Testing in the browser</h2>
+      <p class="help">QA opens a ticket's app and says what works. These two are saved right away, on this computer only.</p>
+      <form id="acctform" autocomplete="off">
+        <h3>Test account</h3>
+        <p class="help">Make one just for this, never a real one: no AI sees its password, but the ticket's own code does.</p>
+        <div class="grid">
+          <label for="acctname">Email or user name</label><input id="acctname" autocomplete="off" spellcheck="false">
+          <label for="acctpass">Password</label><input id="acctpass" type="password" autocomplete="new-password">
+          <label for="acctpage">Sign-in page</label><input id="acctpage" placeholder="/login" spellcheck="false">
+        </div>
+        <div class="row" style="margin-top:10px"><button type="submit">Save the account</button><button id="acctgone" type="button" hidden>Remove it</button></div>
+      </form>
+      <h3>Test data</h3>
+      <div id="testdata"></div>
+      <div id="browsermsg" class="msg" role="status"></div>
     </div>
     <div class="card">
       <h2>PM mode</h2>
@@ -1720,7 +1744,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     var held = a.held.length ? "<p>Not borrowed: " + names(a.held) + ". Git wouldn't ignore " + (a.held.length === 1 ? "it" : "them") + " in the ticket's copy, so Keep would commit " + (a.held.length === 1 ? "it" : "them") + ".</p>" : "";
     $("tryasks").innerHTML =
       (a.first ? '<div class="safety"><b>This runs code an AI wrote, with your keys and your database.</b><ul><li>The ticket\'s copy borrows your .env files while it runs, so its code can use every key in them.</li>' +
-        (((settings || {}).recipe || {}).qa && settings.recipe.qa.pictures === false ? "" : "<li>From then on the app also starts tickets that change a page by itself, to take pictures. Turn that off in Settings with Take page pictures.</li>") +
+        (((settings || {}).recipe || {}).qa && settings.recipe.qa.pictures === false && settings.recipe.qa.browser === false ? "" : "<li>From then on the app also starts tickets that change a page by itself, to take pictures and let QA test it. Turn that off in Settings, with Take page pictures and Test in the browser.</li>") +
         "<li>It uses the same database as your own copy. Data you add or delete there is real, and if your app updates its database when it starts, that happens too.</li></ul></div>" +
         '<p class="help">I ask this once in each project.</p>' : "") +
       (a.files.length ? "<p>Borrowed until you stop it: " + names(a.files) + ".</p>" : a.first && !held ? "<p>This project has no .env files to borrow.</p>" : "") + held +
@@ -1823,9 +1847,9 @@ export const APP_PAGE = String.raw`<!doctype html>
     var out = pg.note ? '<p class="qa ' + (pg.failed ? "bad" : "") + '">' + esc(plain(pg.note)) + "</p>" + (pg.output ? "<details><summary>What the app printed</summary><div class=\"diff\">" + esc(pg.output) + "</div></details>" : "") : "";
     if (!(pg.pages || []).length) return out;
     return out + '<ul class="pages">' + pg.pages.map(function (p, i) {
-      var said = p.login ? '<span class="muted">needs a login, so look at it yourself</span>' : p.problem ? '<span class="bad">' + esc(p.problem) + "</span>" : p.sideways ? '<span class="bad">scrolls sideways on a phone, ' + p.sideways + " pixels too wide</span>" : "";
+      var said = p.login ? '<span class="muted">' + esc(p.why ? "the test account couldn\'t get in: " + p.why : "needs a login, so look at it yourself") + "</span>" : p.problem ? '<span class="bad">' + esc(p.problem) + "</span>" : p.sideways ? '<span class="bad">scrolls sideways on a phone, ' + p.sideways + " pixels too wide</span>" : "";
       var errs = (p.errors || []).length;
-      return "<li><code>" + esc(p.page) + "</code> " + said + (p.pictures.length ? '<div class="shots">' + p.pictures.map(function (x) {
+      return "<li><code>" + esc(p.page) + "</code> " + said + (p.onlyYou ? ' <span class="muted">behind your login, shown to you only</span>' : "") + (p.pictures.length ? '<div class="shots">' + p.pictures.map(function (x) {
         var src = "/api/projects/" + current + "/picture?run=" + encodeURIComponent(run) + "&page=" + (i + 1) + "&width=" + x.width, phone = x.width < 600;
         return '<button type="button" aria-expanded="false" title="Show it bigger or smaller" class="' + (phone ? "phone" : "desk") + '" data-shot><img src="' + esc(src) + '" alt="' + esc(p.page + (phone ? " on a phone" : " on a desktop")) + '"></button>';
       }).join("") + "</div>" : "") + (errs ? "<details><summary>" + errs + (errs === 1 ? " error" : " errors") + ' in the page</summary><div class="diff">' + esc(p.errors.join("\n")) + "</div></details>" : "") + "</li>";
@@ -1850,8 +1874,24 @@ export const APP_PAGE = String.raw`<!doctype html>
       out += '<p class="qa">No tests ran: no test command was set or found. <button type="button" data-setting="testcmd">Set one</button></p>';
     }
     if (qa.page) out += '<p class="qa ' + (qa.page.ok ? "ok" : "bad") + '">App check: ' + esc(plain(qa.page.note)) + "</p>";
-    return out + pagesHtml(qa.pages, run);
+    return out + pagesHtml(qa.pages, run) + browserHtml(qa.browser, run);
   }
+  // What QA found using the ticket's app in the browser, point by point.
+  var WENT = { works: "Works", broken: "Broken", unsure: "Unsure", "no page": "Not on a page", "not reached": "Not reached" };
+  function browserHtml(b, run) {
+    if (!b) return "";
+    if (!b.points.length) return '<p class="qa">' + esc(plain(b.note)) + "</p>";
+    var why = [b.note, b.cut ? "It stopped at its limit before every point was done." : "", b.mode === "look" ? "QA only looked: this project isn't confirmed as test data." : "",
+      b.held && b.held.length ? "Not sent, because QA only looks here: " + b.held.join(", ") + "." : ""].filter(Boolean).join(" ");
+    if (b.mode !== "look" && b.held && b.held.length) why = why.replace("because QA only looks here", "because it goes to another site");
+    return '<p class="testhead"><b>Tested in the browser</b> <span class="muted">by ' + esc(b.by) + ", " + tokWord(b.tokens) + " new tokens</span></p>" + (why ? '<p class="qa">' + esc(plain(why)) + "</p>" : "") +
+      '<ul class="tested">' + b.points.map(function (p, i) {
+        var src = "/api/projects/" + current + "/testpicture?run=" + encodeURIComponent(run) + "&point=" + (i + 1) + "&at=" + encodeURIComponent(b.at);
+        return '<li><span class="went ' + esc(p.went) + '">' + esc(WENT[p.went] || p.went) + "</span><div>" + esc(p.text) + (p.saw ? '<p class="saw">' + esc(p.saw) + "</p>" : "") + (p.went === "broken" && p.steps ? '<p class="saw">Steps: ' + esc(p.steps) + "</p>" : "") +
+          (p.picture ? '<div class="shots"><button type="button" aria-expanded="false" title="Show it bigger or smaller" class="desk" data-shot><img src="' + esc(src) + '" alt="' + esc("What was broken: " + p.text) + '"></button></div>' : "") + "</div></li>";
+      }).join("") + "</ul>";
+  }
+  function brokenIn(c) { return ((c && c.qa && c.qa.browser && c.qa.browser.points) || []).filter(function (p) { return p.went === "broken"; }).length; }
   // Send a press on the review card. By the time it ends, another card or project may be on screen: only its own
   // card is closed or shows the error. Anywhere else the chat's line says it, with what it is about.
   // done(r, about, here) gets the words to put first, and whether its project is still the one on screen.
@@ -2172,6 +2212,13 @@ export const APP_PAGE = String.raw`<!doctype html>
       return "<li>" + esc(a) + '<span class="' + p[0] + '">' + esc(p[1]) + "</span>" + (box ? '<div class="sends">' + tkTickBox(t, x.note) + "</div>" : "") + "</li>";
     }).join("") + "</ol>";
   }
+  // Asks once more before it starts, with what it costs.
+  var tkTest = {};
+  function testButton(t) {
+    if (!desktop || (trial && trial.run === t.run && trial.state !== "failed")) return "";
+    return tkTest[t.id] ? '<button data-act="test" data-id="' + esc(t.id) + '">Start the test</button><button data-act="testno" data-id="' + esc(t.id) + '">Not now</button>' :
+      '<button data-act="testask" data-id="' + esc(t.id) + '" title="QA uses this version of your app like a person and says what works">Test it</button>';
+  }
   function tkApproveHtml(t) {
     var id = esc(t.id), msg = function (text, good) { return '<span class="msg ' + (good ? "good" : "bad") + '" data-msg="' + id + '">' + esc(text || "") + "</span>"; };
     if (t.kept) return '<div class="tkbox ship"><b>' + esc(tkKept(t)) + ".</b> Finishing the ticket pushes and deploys nothing." +
@@ -2184,7 +2231,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       (stuck ? '<div class="row" style="margin-top:8px"><button data-act="look" data-id="' + id + '">Look again</button>' + away + msg(stuck) + "</div>" :
       !st ? '<p class="tknote">Looking at what could go out...</p>' :
         " Keep merges it into <b>" + esc(st.branch) + "</b>, and sends out only what you tick." + sendsHtml(e, t.id) +
-        '<div class="row"><button class="primary" data-act="approve" data-id="' + id + '"' + (read && !e.busy ? "" : " disabled") + ">Keep the changes</button>" + tryButton(t.run) + away + (e.busy ? msg(sendsWord(e), true) : msg(e.note)) + "</div>" + '<div class="tryline" role="status">' + tryLine(t.run) + "</div>") + "</div>";
+        '<div class="row"><button class="primary" data-act="approve" data-id="' + id + '"' + (read && !e.busy ? "" : " disabled") + ">Keep the changes</button>" + tryButton(t.run) + testButton(t) + (brokenIn(c && c.c) ? '<button data-act="fixbroken" data-id="' + id + '" title="Sends what QA found broken to the team, and tests only that again">Fix these</button>' : "") + (tkTest[t.id] ? "" : away) + (e.busy ? msg(sendsWord(e), true) : msg(e.note)) + "</div>" + (tkTest[t.id] ? '<div class="tryline">QA uses this version of your app in a window you don\'t see. About 25k to 45k new tokens on Haiku, 60k at most.</div>' : "") + '<div class="tryline" role="status">' + tryLine(t.run) + "</div>") + "</div>";
   }
   // What a ticket asks of you now: its questions, its plan or its changes. The same on the Tickets page and in the chat.
   function tkAsksHtml(t, kept) {
@@ -2431,6 +2478,8 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (act === "done") return closeOfficeTicket();
     if (act === "shut") return closeTicket();
     if (tkRoot() === "#tklist") tkOpen = id;
+    if (act === "testask" || act === "testno") { tkTest[id] = act === "testask"; tkSeen = ""; return paintTickets(); }
+    if (act === "test") delete tkTest[id];
     if (act === "look") { delete ships[id]; tkSeen = ""; return paintTickets(); }
     if (act === "run") { show("office"); return; }
     var body = {}, tk = ((tkData && tkData.tickets) || []).filter(function (t) { return t.id === id; })[0], kept = !!(tk && tk.kept), to = "/tickets/" + id + "/" + act;
@@ -2731,6 +2780,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     // A plan's changes were worked out from the settings as they were.
     planFor = null; $("planbox").hidden = true;
     renderKeys();
+    loadBrowserTest();
     $("stepshelp").textContent = r.team ? "Who does each step comes from the roles on the Team page. Here you set the steps, the review rounds and the branch." : "One agent does each step and the other reviews it.";
     $("phasehead").innerHTML = r.team
       ? "<tr><th>Name</th><th>Kind</th><th>Reviewed by the team</th><th>Review rounds</th><th>Own branch</th><th></th></tr>"
@@ -2740,7 +2790,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     $("brakeOn").checked = settings.ticketBrake != null; $("brakeAt").value = settings.ticketBrake || 5;
     $("swapOnLimit").checked = r.swapOnLimit; $("testcmd").value = r.test || "";
     var qa = r.qa || { tests: true, start: null, url: null };
-    $("qaTests").checked = qa.tests !== false; $("qaPictures").checked = qa.pictures !== false; $("qaStart").value = qa.start || ""; $("qaUrl").value = qa.url || "";
+    $("qaTests").checked = qa.tests !== false; $("qaPictures").checked = qa.pictures !== false; $("qaBrowser").checked = qa.browser !== false; $("qaStart").value = qa.start || ""; $("qaUrl").value = qa.url || "";
     $("deploycmd").value = (r.deploy && r.deploy.command) || "";
     $("autoship").checked = !!(r.tickets && r.tickets.autoShip);
     $("approvePlan").checked = r.approvePlan === true;
@@ -2856,7 +2906,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     if ($("brakeOn").checked && !(brake >= 1 && brake <= 100)) return $("settings-advanced").open = true, say("settingsmsg", "Give the share a ticket may use as a number from 1 to 100.");
     r.usage.pauseTicketAt = $("brakeOn").checked ? brake : null;
     r.swapOnLimit = $("swapOnLimit").checked; r.test = blank($("testcmd").value);
-    r.qa = r.qa || {}; r.qa.tests = $("qaTests").checked; r.qa.pictures = $("qaPictures").checked; r.qa.start = blank($("qaStart").value); r.qa.url = blank($("qaUrl").value);
+    r.qa = r.qa || {}; r.qa.tests = $("qaTests").checked; r.qa.pictures = $("qaPictures").checked; r.qa.browser = $("qaBrowser").checked; r.qa.start = blank($("qaStart").value); r.qa.url = blank($("qaUrl").value);
     if (!!r.qa.start !== !!r.qa.url) return $("settings-advanced").open = true, say("settingsmsg","To check the app, give both the start command and the page address, or leave both empty.");
     r.deploy = r.deploy || {}; r.deploy.command = blank($("deploycmd").value);
     r.tickets = r.tickets || {}; r.tickets.autoShip = $("autoship").checked;
@@ -3447,6 +3497,41 @@ export const APP_PAGE = String.raw`<!doctype html>
       '<button type="submit">Save key</button>' + (k.saved ? '<button type="button" data-unkey>Remove</button>' : "") +
       (more.length ? '<span class="kmore">' + esc(more.join(" ")) + "</span>" : "") + "</form>";
   }
+  // ---- testing in the browser: the test account and your word on the data ----
+  var btest = null;
+  function loadBrowserTest() {
+    var id = current; if (!id) return;
+    say("browsermsg", "");
+    return api("GET", "/api/projects/" + id + "/browsertest").then(function (r) { if (id === current) paintBrowserTest(r, true); }).catch(function (e) { if (id === current) say("browsermsg", e.message); });
+  }
+  function paintBrowserTest(r, all) {
+    btest = r;
+    var a = r.account;
+    if (all) { $("acctname").value = a ? a.name : ""; $("acctpage").value = a ? a.page : ""; $("acctpass").value = ""; }
+    $("acctpass").placeholder = !a ? "At least 8 characters" : a.opens ? "Saved. Type a new one to replace it" : "Type it again: the saved one can't be opened here";
+    $("acctgone").hidden = !a;
+    var dbs = r.databases.map(function (d) { return "<li><code>" + esc(d.where) + "</code> " + (d.here ? "on this computer" : "<b>not on this computer</b>") + ", from <code>" + esc(d.file) + "</code></li>"; }).join("");
+    var found = dbs ? "<p>Your .env files name " + (r.databases.length === 1 ? "this database" : "these databases") + ":</p><ul>" + dbs + "</ul>" : "<p>I found no database in this project's .env files, so check yourself which one it uses.</p>";
+    $("testdata").innerHTML = r.testData ?
+      '<p class="help">You said this project uses test data, so QA adds, changes and deletes things in it. This ends by itself when a .env file changes.</p>' + found + '<div class="row"><button type="button" data-td="off">It isn\'t test data</button></div>' :
+      '<p class="help">QA only looks at pages that need no login, until you say this project\'s data is test data. Page pictures from behind the login go to you alone, never to an AI.</p>' + found +
+      '<div class="safety"><b>After you confirm, QA really adds, changes and deletes data there.</b> If your .env files hold real keys, its presses can send real emails, texts or payments. What it sees goes to the AI it runs on.</div>' +
+      '<label class="row" style="flex-wrap:nowrap"><input id="tdsure" type="checkbox"><span>This is test data. No real person\'s information is in it.</span></label><div class="row" style="margin-top:8px"><button type="button" data-td="on">Let QA click and type</button></div>';
+  }
+  function saveBrowserTest(body, good, all) {
+    var id = current;
+    return api("POST", "/api/projects/" + id + "/browsertest", body).then(function (r) { if (id === current) { paintBrowserTest(r, all); say("browsermsg", good, true); } }).catch(function (e) { if (id === current) say("browsermsg", e.message); });
+  }
+  $("acctform").addEventListener("submit", function (e) {
+    e.preventDefault();
+    saveBrowserTest({ account: { name: $("acctname").value, password: $("acctpass").value, page: $("acctpage").value } }, "Saved. The next ticket signs in with it.", true);
+  });
+  $("acctgone").addEventListener("click", function () { saveBrowserTest({ account: null }, "Removed.", true); });
+  $("testdata").addEventListener("click", function (e) {
+    var on = e.target.getAttribute && e.target.getAttribute("data-td"); if (!on) return;
+    if (on === "on" && !$("tdsure").checked) return say("browsermsg", "Tick the box first, once you've checked the database.");
+    saveBrowserTest(on === "on" ? { testData: true, mark: btest.mark } : { testData: false }, on === "on" ? "QA can now click and type in this project's tickets." : "QA only looks again.", false);
+  });
   function renderKeys() {
     var keys = (settings && settings.keys) || [];
     // Providers this project uses come first.

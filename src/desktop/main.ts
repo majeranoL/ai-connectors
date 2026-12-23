@@ -11,6 +11,7 @@ import { logProblem } from "../core/applog.js";
 process.on("uncaughtException", (err) => logProblem("crash", err));
 process.on("unhandledRejection", (err) => logProblem("crash", err));
 import { takePictures } from "./pictures.js";
+import { openHands } from "./testwindow.js";
 import { startApp, type AppServer } from "./server.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -65,7 +66,7 @@ async function main(): Promise<void> {
 
   let server: AppServer;
   try {
-    server = await startApp({ configDir: join(homedir(), ".ai-connectors", "app"), openUrl: (url) => void shell.openExternal(url), takePictures });
+    server = await startApp({ configDir: join(homedir(), ".ai-connectors", "app"), openUrl: (url) => void shell.openExternal(url), takePictures, openHands });
   } catch (err) {
     dialog.showErrorBox("ai-connectors couldn't start", (err as Error).message);
     app.quit();

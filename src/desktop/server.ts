@@ -229,6 +229,15 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
             res.writeHead(200, { "content-type": "image/png", "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" });
             return void res.end(png);
           }
+          case "GET testpicture": {
+            const png = await engine.testPicture(id, url.searchParams.get("run") ?? "", Number(url.searchParams.get("point")));
+            res.writeHead(200, { "content-type": "image/png", "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" });
+            return void res.end(png);
+          }
+          case "GET browsertest":
+            return send(200, await engine.browserTest(id));
+          case "POST browsertest":
+            return send(200, await engine.saveBrowserTest(id, await readJson(req)));
           case "GET attached": {
             const got = await engine.attached(id, url.searchParams.get("ref") ?? "");
             res.writeHead(200, { "content-type": got.ext === "png" ? "image/png" : "image/jpeg", "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" });
@@ -270,7 +279,7 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
             return send(200, await engine.createTicket(id, await readJson(req, MAX_ATTACHED_BODY)));
           case "POST tickets/*": {
             if (extra === "order") return send(200, await engine.orderTickets(id, (await readJson(req)).ids));
-            const t = /^(T-\d+)\/(answer|approve|close|retry|startover|go|stophere|install)$/.exec(extra ?? "");
+            const t = /^(T-\d+)\/(answer|approve|close|retry|startover|go|stophere|install|test|fixbroken)$/.exec(extra ?? "");
             if (!t) return send(404, { error: "not found" });
             const body = await readJson(req);
             if (t[2] === "answer") return send(200, await engine.answerTicket(id, t[1]!, body.answer));
@@ -278,6 +287,8 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
             if (t[2] === "close") return send(200, await engine.closeTicket(id, t[1]!));
             if (t[2] === "stophere") return send(200, await engine.stopHere(id, t[1]!));
             if (t[2] === "startover") return send(200, await engine.startOverTicket(id, t[1]!));
+            if (t[2] === "test") return send(200, await engine.testTicket(id, t[1]!));
+            if (t[2] === "fixbroken") return send(200, await engine.fixTicket(id, t[1]!));
             if (t[2] === "install") return send(200, await engine.installTicket(id, t[1]!, body));
             if (t[2] === "go") return send(200, await engine.goAheadTicket(id, t[1]!, body));
             return send(200, await engine.retryTicket(id, t[1]!));
@@ -306,6 +317,7 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
   });
   const address = server.address();
   const port = typeof address === "object" && address ? address.port : opts.port ?? 0;
+  engine.ownPort = port;
   host = `127.0.0.1:${port}`;
   origin = `http://${host}`;
   return {

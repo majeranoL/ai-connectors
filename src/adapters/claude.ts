@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { AgentSettings } from "../core/recipe.js";
 import type { AgentName } from "../core/schemas.js";
 import { keyHint, providerKey, type Provider } from "../core/providers.js";
@@ -93,7 +96,8 @@ export class ClaudeAdapter implements AgentAdapter {
     return resolveModel(this.name, req.model ?? this.settings.model) ?? this.provider?.models[0] ?? null;
   }
 
-  buildArgs(req: StepRequest): string[] {
+  /** pageConfig: the file that names the page tools' server. Its key stays out of the command line, which other programs can read. */
+  buildArgs(req: StepRequest, pageConfig?: string): string[] {
     // The full prompt goes on standard input (see run), so a long one fits on Windows too.
     // Claude Code reads piped input together with this short instruction.
     const args = ["-p", PIPED_INSTRUCTION, "--output-format", "stream-json", "--verbose", "--json-schema", JSON.stringify(req.schema)];
@@ -102,7 +106,9 @@ export class ClaudeAdapter implements AgentAdapter {
     const sub = this.settings.subagents;
     const allowSub = sub === true ? [SUBAGENT_TOOL] : [];
     const denySub = sub === false ? [SUBAGENT_TOOL] : [];
-    if (req.agents) {
+    if (req.page) {
+      args.push("--tools", "", "--strict-mcp-config", "--mcp-config", pageConfig ?? "", "--allowedTools", "mcp__page");
+    } else if (req.agents) {
       // PM mode: the crew's own subagents, each with its own model and tools, and none of Claude Code's built-in ones.
       const crew = Object.keys(req.agents);
       if (crew.length) args.push("--agents", JSON.stringify(req.agents));
@@ -139,13 +145,25 @@ export class ClaudeAdapter implements AgentAdapter {
   }
 
   async run(req: StepRequest): Promise<StepOutcome> {
+    if (!req.page) return this.call(req);
+    const dir = await mkdtemp(join(tmpdir(), "ai-connectors-page-"));
+    try {
+      const config = join(dir, "page.json");
+      await writeFile(config, JSON.stringify({ mcpServers: { page: { type: "http", url: req.page.url, headers: { Authorization: `Bearer ${req.page.key}` } } } }), { mode: 0o600 });
+      return await this.call(req, config);
+    } finally {
+      await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+
+  private async call(req: StepRequest, pageConfig?: string): Promise<StepOutcome> {
     const p = this.provider;
     const missing = this.keyProblem();
     if (missing) return { kind: "error", message: missing };
     const { onLine, onLimits } = req;
     // Plan limits are Claude's own, so a provider's session says nothing about them.
     const watch = onLimits && !p ? (line: string) => (onLine?.(line), limitsIn(line, onLimits)) : onLine;
-    const res = await this.exec(this.command, this.buildArgs(req), {
+    const res = await this.exec(this.command, this.buildArgs(req, pageConfig), {
       cwd: req.cwd,
       input: req.prompt,
       // Claude Code before 2.1.242 doesn't know this setting and keeps the hour.
