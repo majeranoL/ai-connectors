@@ -354,8 +354,9 @@ export const APP_PAGE = String.raw`<!doctype html>
   .needs > .folded h3::after { content: "Show"; margin-left: auto; color: var(--accent); font-weight: 500; font-size: 12.5px; }
   .pages { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 12px; font-size: 13px; }
   .pages .shots { display: flex; gap: 8px; align-items: flex-start; margin-top: 4px; }
-  .pages .shots a { display: block; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; height: 176px; }
-  .pages .shots a:hover, .pages .shots a:focus-visible { border-color: var(--muted); }
+  .pages .shots button { display: block; padding: 0; background: none; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; height: 176px; cursor: zoom-in; }
+  .pages .shots button:hover, .pages .shots button:focus-visible { border-color: var(--muted); }
+  .pages .shots button[aria-expanded=true] { flex: 0 1 auto; height: auto; cursor: zoom-out; } .pages .shots:has([aria-expanded=true]) { flex-wrap: wrap; }
   .pages .shots img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
   .pages .phone { flex: 0 0 88px; } .pages .desk { flex: 0 1 280px; min-width: 0; } .pages .bad { color: var(--bad); } .pages .muted { color: var(--muted); }
   .safety { border: 1px solid #6b5320; border-radius: 8px; padding: 8px 10px; margin: 8px 0; color: var(--warn); }
@@ -1745,10 +1746,14 @@ export const APP_PAGE = String.raw`<!doctype html>
       var errs = (p.errors || []).length;
       return "<li><code>" + esc(p.page) + "</code> " + said + (p.pictures.length ? '<div class="shots">' + p.pictures.map(function (x) {
         var src = "/api/projects/" + current + "/picture?run=" + encodeURIComponent(run) + "&page=" + (i + 1) + "&width=" + x.width, phone = x.width < 600;
-        return '<a class="' + (phone ? "phone" : "desk") + '" href="' + esc(src) + '" target="_blank" rel="noopener"><img src="' + esc(src) + '" alt="' + esc(p.page + (phone ? " on a phone" : " on a desktop")) + '"></a>';
+        return '<button type="button" aria-expanded="false" title="Show it bigger or smaller" class="' + (phone ? "phone" : "desk") + '" data-shot><img src="' + esc(src) + '" alt="' + esc(p.page + (phone ? " on a phone" : " on a desktop")) + '"></button>';
       }).join("") + "</div>" : "") + (errs ? "<details><summary>" + errs + (errs === 1 ? " error" : " errors") + ' in the page</summary><div class="diff">' + esc(p.errors.join("\n")) + "</div></details>" : "") + "</li>";
     }).join("") + "</ul>";
   }
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest("[data-shot]");
+    if (b) b.setAttribute("aria-expanded", String(b.getAttribute("aria-expanded") !== "true"));
+  });
   function qaHtml(qa, run) {
     if (!qa) return "";
     var out = "";

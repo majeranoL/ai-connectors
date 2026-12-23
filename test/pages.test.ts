@@ -44,6 +44,8 @@ describe("page files and addresses", () => {
   it("are told by name, tests left out", () => {
     for (const f of ["src/App.tsx", "web/style.css", "index.html", "pages/a.vue", "views/x.blade.php"]) expect([f, touchesPages([f])]).toEqual([f, true]);
     for (const f of ["src/api.ts", "README.md", "src/App.test.tsx", "e2e/login.html", "schema.sql"]) expect([f, touchesPages([f])]).toEqual([f, false]);
+    const js = (text: string, f = "src/App.js") => touchesPages([f], () => text);
+    expect([js("return <main>Hi</main>;"), js("return <Page title='x' />;"), js("if (a < b && c > d) x();"), js("return <main>Hi</main>;", "src/App.test.js")]).toEqual([true, true, false, false]);
   });
 
   it("stay inside your own app, three at most, or the start page", () => {

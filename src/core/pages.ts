@@ -40,9 +40,9 @@ export type PageTaker = (o: { base: string; pages: string[]; folder: string; sto
 const PAGE_FILE = /\.(html?|css|s[ac]ss|less|styl|[jt]sx|vue|svelte|astro|mdx|ejs|erb|hbs|handlebars|pug|liquid|twig|njk|jinja2?|cshtml|razor)$|\.blade\.php$/i;
 const TEST_FILE = /(^|\/)(__tests__|tests?|e2e|cypress|coverage|node_modules)\/|\.(test|spec|stories)\.[^/]+$/i;
 
-/** Whether a change touches files that a page is made of, going by their names. */
-export function touchesPages(files: readonly string[]): boolean {
-  return files.some((f) => PAGE_FILE.test(f) && !TEST_FILE.test(f));
+/** Whether a change touches files that a page is made of, going by their names. A script counts when it has markup in it, like a React page in a .js file. */
+export function touchesPages(files: readonly string[], read: (file: string) => string = () => ""): boolean {
+  return files.some((f) => !TEST_FILE.test(f) && (PAGE_FILE.test(f) || (/\.[cm]?[jt]s$/i.test(f) && /<\/[a-z][\w.]*>|<[A-Z][\w.]*[^<>]*\/>/.test(read(f)))));
 }
 
 /** The addresses to open: the ones the builder named, inside your app only, or the start page. */

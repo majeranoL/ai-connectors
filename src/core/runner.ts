@@ -1,3 +1,4 @@
+import { lstatSync, readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { isAbsolute, join, join as join_, relative } from "node:path";
 import type { Adapters, AgentAdapter, StepOutcome, StepRequest } from "../adapters/types.js";
@@ -1329,7 +1330,17 @@ export class Runner {
   private async pmPages(state: RunState, pm: PmState, crew: PmCrew): Promise<"done" | "again" | "stop"> {
     const qa = state.recipe.qa;
     if (!this.opts.pages || !qa.pictures || !state.worktree || this.stopped) return "done";
-    if (!touchesPages(await changedFiles(state.worktree.path, state.worktree.base).catch(() => []))) return "done";
+    const copy = state.worktree.path;
+    const read = (f: string) => {
+      try {
+        const at = lstatSync(join(copy, f));
+        // Never through a link an AI made, and nothing huge.
+        return at.isFile() && at.size < 1_000_000 ? readFileSync(join(copy, f), "utf8") : "";
+      } catch {
+        return "";
+      }
+    };
+    if (!touchesPages(await changedFiles(copy, state.worktree.base).catch(() => []), read)) return "done";
     await this.emit(state, { type: "qa.started", what: "page", command: "pictures" });
     let check: PageCheck;
     try {
