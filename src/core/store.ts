@@ -8,6 +8,7 @@ import { renderBatonMarkdown } from "./baton.js";
 import { readShared, writeAtomic } from "./files.js";
 import type { Recipe } from "./recipe.js";
 import type { AgentName, Baton, Finding, Part, PerAgent, Role, WorkReport } from "./schemas.js";
+import type { PointTick } from "./ticks.js";
 import type { TokenUse } from "./tokens.js";
 import type { LimitReading, UsageLevel } from "./usage.js";
 
@@ -88,7 +89,7 @@ export interface RunState {
   /** Set while the run waits for you to approve its plan before any file changes. */
   approval?: { plan: string; summary: string; planPhase: number; /** It has questions instead of a plan. */ questions?: boolean } | null;
   /** For a ticket made from a chat message: the title and "done when" list its first session writes, and how often it asked you something. */
-  writeUp?: { title: string; doneWhen: string[]; asked: number; /** Every plan waits for your yes, also for what you add later. */ planFirst: boolean } | null;
+  writeUp?: { title: string; doneWhen: string[]; /** You said something new, so the next session may write the list again. */ open?: boolean; asked: number; /** Every plan waits for your yes, also for what you add later. */ planFirst: boolean } | null;
   /** What you did with a finished run's changes. */
   changes?: { kept: boolean; target: string | null; commit: string | null; at: string } | null;
   /** What each desk spent, keyed like "claude#1" (the lead) or "codex#2" (a helper). */
@@ -101,6 +102,10 @@ export interface RunState {
   qa?: QaResult | null;
   /** What only you can check, from the reviews: a real sign-in, a payment, how it looks on your phone. */
   checklist?: string[];
+  /** The numbered points that say the work is done, for a ticket that came with them. A chat ticket's are in writeUp. */
+  points?: string[];
+  /** An answer for each of those points, from the newest check. Gone while the work goes on. */
+  ticks?: Array<PointTick | null> | null;
   /** How many times QA's checks failed in this build step, to stop a loop that isn't getting better. */
   qaTries?: number;
   /** Set for a ticket: how much of the 5-hour limit it used, and what the usage brake asks, if that is on. */

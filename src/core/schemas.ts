@@ -34,6 +34,10 @@ export const Finding = z.object({
 });
 export type Finding = z.infer<typeof Finding>;
 
+/** What a check, or the builder itself, says about one numbered point of the ticket's "done when" list. */
+export const Tick = z.object({ point: z.number().int(), result: z.enum(["passed", "failed", "person"]), note: z.string().default("") });
+export type Tick = z.infer<typeof Tick>;
+
 export const TestResult = z.object({
   command: z.string().nullable(),
   passed: z.boolean().nullable(),
@@ -79,6 +83,8 @@ export type ChatWorkReport = z.infer<typeof ChatWorkReport>;
 export const ReviewReport = z.object({
   summary: z.string(),
   findings: z.array(Finding),
+  /** For a review of a ticket's change: an answer for each point of its list. */
+  ticks: z.array(Tick).default([]),
   /** Things the team should remember in this project next time; saved to the shared brain. */
   lessons: z.array(z.string()).default([]),
 });

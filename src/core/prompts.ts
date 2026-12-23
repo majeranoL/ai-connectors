@@ -53,6 +53,8 @@ export interface PromptContext {
   office?: { name: string; purpose: string; folder: string } | null;
   /** What the project's other offices are working on right now, so two offices don't change the same files. */
   others?: OtherWork[];
+  /** For a review of a ticket's change: how many numbered points say it's done. */
+  points?: number;
   /** For a review: the pictures of the pages it changed, and what they printed. */
   pages?: string | null;
 }
@@ -268,6 +270,14 @@ const REVIEW_FORMAT =
   " Also give lessons." +
   LESSONS_NOTE;
 
+function ticksNote(points: number): string {
+  return (
+    `ticks: one for each of the ${points} numbered acceptance criteria of the task, by its number. passed: the change meets it. failed: it doesn't, with why in note; ` +
+    "it goes back to be fixed, so don't put it in findings too. person: only the person can check it, with what to try and what should happen in note, and not in findings too. " +
+    "Leave note empty for passed, and leave out one you couldn't check."
+  );
+}
+
 function splitNote(n: number | null | undefined, coders?: PromptContext["splitCoders"]): string {
   if (!n || n < 2) return " Set parts to null.";
   const who = (coders ?? []).filter((c) => c.title || c.focus.length);
@@ -427,6 +437,7 @@ export function buildPrompt(ctx: PromptContext): string {
       ctx.pages ?? "",
       ...focusNote(ctx),
       REVIEW_FORMAT,
+      ctx.points ? ticksNote(ctx.points) : "",
     );
   }
 

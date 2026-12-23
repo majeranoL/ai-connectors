@@ -104,6 +104,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   #tkform .grid input, #tkform .grid select { width: 100%; }
   #tkbox .sheet { padding: 0; border: 0; overflow: hidden; } #tkbox .tk { margin: 0; overflow: auto; } #tkbox .tk > .head { cursor: default; position: sticky; top: 0; background: var(--panel); z-index: 1; } #tkbox .ttl { white-space: normal; }
   .tk .installing { margin: 8px 0 0; color: var(--muted); } .mine { margin: 12px 0; } .mine .sends { margin-bottom: 0; }
+  .tk ol.points { margin-bottom: 12px; } .points li { margin: 4px 0; overflow-wrap: anywhere; } .points li > span { display: block; font-size: 12.5px; color: var(--muted); } .points li > .ok { color: var(--ok); } .points li > .bad { color: var(--bad); } .points .sends { margin: 0; }
   /* What goes with Keep, beside it on every ticket and in the chat: each a box to tick. */
   .sends, .tk .tkbox ul.sends { list-style: none; margin: 8px 0 12px; padding: 0; } .sends li { padding: 4px 0; }
   .sends label { display: flex; gap: 8px; align-items: baseline; cursor: pointer; } .sends code { overflow-wrap: anywhere; }
@@ -2064,12 +2065,32 @@ export const APP_PAGE = String.raw`<!doctype html>
   // The approval box, the same in the office and on the Tickets page.
   // What only you can check, from QA and the reviews. Your ticks are kept on this computer.
   function tkTicks(t) { try { return JSON.parse(localStorage.getItem("aic.ticks." + tkData.project + "." + t.id)) || []; } catch (e) { return []; } }
+  function tkTickBox(t, c) {
+    return '<label><input type="checkbox" data-tick="' + esc(t.id) + '" data-n="' + t.checklist.indexOf(c) + '"' + (tkTicks(t).indexOf(c) >= 0 ? " checked" : "") + "><span>" + esc(c) + "</span></label>";
+  }
   function tkCheckHtml(t) {
-    if (!t.checklist || !t.checklist.length) return "";
-    var done = tkTicks(t);
-    return '<div class="mine"><b>Only you can check this</b><ul class="sends">' + t.checklist.map(function (c, i) {
-      return '<li><label><input type="checkbox" data-tick="' + esc(t.id) + '" data-n="' + i + '"' + (done.indexOf(c) >= 0 ? " checked" : "") + "><span>" + esc(c) + "</span></label></li>";
-    }).join("") + "</ul></div>";
+    // A point of the list below has its box there.
+    var inList = tkDone(t) ? t.ticks.filter(Boolean).map(function (x) { return x.note; }) : [];
+    var mine = (t.checklist || []).filter(function (c) { return inList.indexOf(c) < 0; });
+    if (!mine.length) return "";
+    return '<div class="mine"><b>Only you can check this</b><ul class="sends">' + mine.map(function (c) { return "<li>" + tkTickBox(t, c) + "</li>"; }).join("") + "</ul></div>";
+  }
+  // The list that says it's done. Once the work was checked, each point shows whether it's met and whose word that is.
+  function tkDone(t) { return !!t.ticks && t.ticks.length === t.acceptance.length && ["todo", "building", "qa"].indexOf(t.shipsItself ? "you" : t.column) < 0; }
+  function tkPoint(t, x) {
+    if (!x) return ["", "Not checked"];
+    if (x.result === "failed") return ["bad", "Failed, " + x.by + " says" + (x.note ? ": " + x.note : "")];
+    if (x.result === "person") return ["", "Check this yourself"];
+    return x.who === "builder" ? ["", "The builder says so, nobody else checked"] : ["ok", x.who === "pm" ? "Passed, " + x.by + " says" : "Passed, checked by " + x.by];
+  }
+  function tkPointsHtml(t) {
+    if (!t.acceptance.length) return "";
+    var done = tkDone(t);
+    return "<h4>" + (t.chat ? "Done when" : "Acceptance criteria") + '</h4><ol class="points">' + t.acceptance.map(function (a, i) {
+      if (!done) return "<li>" + esc(a) + "</li>";
+      var x = t.ticks[i], p = tkPoint(t, x), box = x && x.result === "person" && (t.checklist || []).indexOf(x.note) >= 0;
+      return "<li>" + esc(a) + '<span class="' + p[0] + '">' + esc(p[1]) + "</span>" + (box ? '<div class="sends">' + tkTickBox(t, x.note) + "</div>" : "") + "</li>";
+    }).join("") + "</ol>";
   }
   function tkApproveHtml(t) {
     var id = esc(t.id), msg = function (text, good) { return '<span class="msg ' + (good ? "good" : "bad") + '" data-msg="' + id + '">' + esc(text || "") + "</span>"; };
@@ -2079,7 +2100,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     var chg = tkChangesHtml(t), c = tkChg[t.id], st = e.st, read = !t.run || !!(c && (c.c || c.err));
     var stuck = e.stuck = e.err || (st && !(st.branch && st.head) ? st.blocked + " Fix that, then look again." : "");
     var away = '<button data-act="close" data-id="' + id + '">Throw it away</button>';
-    return chg + tkCheckHtml(t) + '<div class="tkbox ship"><b>' + (t.chat ? "The changes are ready." : "QA and the project manager signed this off.") + "</b> " + (t.shipsItself ? "It ships on its own once the work in your project folder is done." : "Nothing has left the run yet.") +
+    return chg + (tkDone(t) ? tkPointsHtml(t) : "") + tkCheckHtml(t) + '<div class="tkbox ship"><b>' + (t.chat ? "The changes are ready." : "QA and the project manager signed this off.") + "</b> " + (t.shipsItself ? "It ships on its own once the work in your project folder is done." : "Nothing has left the run yet.") +
       (stuck ? '<div class="row" style="margin-top:8px"><button data-act="look" data-id="' + id + '">Look again</button>' + away + msg(stuck) + "</div>" :
       !st ? '<p class="tknote">Looking at what could go out...</p>' :
         " Keep merges it into <b>" + esc(st.branch) + "</b>, and sends out only what you tick." + sendsHtml(e, t.id) +
@@ -2163,7 +2184,8 @@ export const APP_PAGE = String.raw`<!doctype html>
       h += "<h4>Tokens by member</h4><ul>" + Object.keys(t.pm.workers).map(function (n) { return "<li>" + esc(n) + ": " + esc(tokWord(t.pm.workers[n])) + "</li>"; }).join("") + "</ul>";
     }
     h += "<h4>" + esc(t.type.charAt(0).toUpperCase() + t.type.slice(1)) + (t.area ? " · " + esc(t.area) : "") + '</h4><div class="desc">' + esc(t.description) + "</div>" +
-      (t.acceptance.length ? "<h4>" + (t.chat ? "Done when" : "Acceptance criteria") + "</h4><ol>" + t.acceptance.map(function (a) { return "<li>" + esc(a) + "</li>"; }).join("") + "</ol>" : "") +
+      // At approval the ticked list is up beside Keep.
+      (t.status === "needs-approval" && !t.kept && tkDone(t) ? "" : tkPointsHtml(t)) +
       (t.answers.length ? "<h4>Your answers</h4><ol>" + t.answers.map(function (a) { return "<li>" + esc(a) + "</li>"; }).join("") + "</ol>" : "") +
       '<h4>History</h4><ul class="hist">' + t.history.slice().reverse().map(function (e) {
         return "<li><time>" + esc(timeOf(e.at)) + "</time><span>" + esc(tkData.labels[e.status] || e.status) + "</span><span>" + esc(e.note) + "</span></li>";

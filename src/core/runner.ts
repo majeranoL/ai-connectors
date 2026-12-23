@@ -20,6 +20,7 @@ import {
   removePartWorktree,
 } from "./git.js";
 import { linkDependencies, unlinkDependencies } from "./packages.js";
+import { failedPoints, renumbered, settledTicks, ticksFor, worstTicks } from "./ticks.js";
 import { pageProblems, pagesForBuilder, pagesForQa, touchesPages, type PageCheck } from "./pages.js";
 import { checkPage, detectSuites, qaFinding, runSuites, suitesCommand, testNote, type CommandResult, type QaResult, type TestSuite } from "./qa.js";
 import { agentLabel, buildPrompt, followUpPrompt, withWriteUp, WRITE_UP, type OtherWork, type Profile, type PromptContext } from "./prompts.js";
@@ -245,7 +246,7 @@ export class Runner {
   async start(
     task: string,
     given: Recipe,
-    extra: { conversation?: string | null; office?: string; workDir?: string | null; pm?: { size: Size | null } | null; /** A ticket's run, which the usage brake covers. */ ticket?: boolean; session?: Turn["session"]; routed?: boolean; writeUp?: { planFirst: boolean } } = {},
+    extra: { conversation?: string | null; office?: string; workDir?: string | null; pm?: { size: Size | null } | null; /** What says the ticket is done, point by point. */ points?: string[]; /** A ticket's run, which the usage brake covers. */ ticket?: boolean; session?: Turn["session"]; routed?: boolean; writeUp?: { planFirst: boolean } } = {},
   ): Promise<RunState> {
     readyToRun(given);
     const recipe = solo(lean(given));
@@ -287,6 +288,7 @@ export class Runner {
       baton: emptyBaton(id, task, at.toISOString()),
       conversation: extra.conversation ?? null,
       ...(extra.writeUp ? { writeUp: { title: "", doneWhen: [], asked: 0, planFirst: extra.writeUp.planFirst } } : {}),
+      ...(extra.points?.length ? { points: extra.points } : {}),
       ...(extra.office ? { office: extra.office, workDir: extra.workDir ?? null } : {}),
       budgetStep: recipe.saving?.runTokens ?? null,
     };
@@ -312,6 +314,8 @@ export class Runner {
     this.hold = new AbortController();
     // At the usage brake, a note that comes with your yes is something you add to the ticket. In PM mode the PM hears it.
     const more = options.more?.trim() || (state.brake?.ask && !state.pm ? options.feedback?.trim() : undefined);
+    // Your words can change what "done" means, so the list may be written again. Without them it stays as it is.
+    if (state.writeUp && (more || options.feedback?.trim())) state.writeUp.open = true;
     if (state.status === "done") {
       if (!more || !state.worktree) return state;
       this.addMore(state, more);
@@ -398,8 +402,15 @@ export class Runner {
     if (!state.writeUp) return;
     const title = firstLine(w.title);
     const doneWhen = w.doneWhen.map((d) => d.trim()).filter(Boolean).slice(0, MAX_CRITERIA);
-    state.writeUp = { ...state.writeUp, title: (title || state.writeUp.title).slice(0, MAX_TITLE), doneWhen: doneWhen.length ? doneWhen : state.writeUp.doneWhen };
+    // Once written, only your words open the list again: in a fix round it could drop the very point it failed.
+    const takes = doneWhen.length > 0 && (!!state.writeUp.open || !state.writeUp.doneWhen.length);
+    state.writeUp = { ...state.writeUp, title: (title || state.writeUp.title).slice(0, MAX_TITLE), ...(takes ? { doneWhen, open: false } : {}) };
     state.task = writtenUp(state.task, state.writeUp);
+  }
+
+  /** What says the ticket is done, as it stands now. */
+  private pointsOf(state: RunState): string[] {
+    return state.writeUp?.doneWhen ?? state.points ?? [];
   }
 
   // ---- PM mode ---------------------------------------------------------------------------------
@@ -921,6 +932,8 @@ export class Runner {
         await this.pmAsk(state, pm, "stuck", `${boss.name} says it isn't right yet: ${fails.replace(/\.$/, "")}. Go ahead for another try, or close the ticket.`);
         return false;
       }
+      // Its own word, until QA gives theirs. On a small ticket nobody else checks.
+      state.ticks = ticksFor(state, this.pointsOf(state), settledTicks(renumbered(r.ticks, (r as Partial<WriteUp>).doneWhen ?? [], this.pointsOf(state))), "builder", boss.name);
       // Done: a size it turned out to have asks nothing any more.
       pm.planOk = true;
       pm.questionsDone = true;
@@ -1116,6 +1129,7 @@ export class Runner {
         await this.pmAsk(state, pm, "stuck", `${crew.pm.name} says it isn't right yet: ${fails.replace(/\.$/, "")}. Go ahead for another try, or close the ticket.`);
         return false;
       }
+      state.ticks = ticksFor(state, this.pointsOf(state), settledTicks(r.ticks), r.qa.called ? "pm" : "builder", crew.pm.name);
       pm.stage = "check";
       return true;
     }
@@ -1926,6 +1940,7 @@ export class Runner {
         splitInto: phase.kind === "plan" && !isReview ? this.splitInto(state) : null,
         ...(phase.kind === "plan" && !isReview && state.recipe.team ? { splitCoders: this.splitCoders(state) } : {}),
         profile: this.profileFor(state, agent, desk.name),
+        ...(isReview && phase.kind === "build" ? { points: this.pointsOf(state).length } : {}),
         ...(state.recipe.saving?.on ? { lean: true } : {}),
         ...(office ? { office } : {}),
         ...(others.length ? { others } : {}),
@@ -2003,7 +2018,12 @@ export class Runner {
         }
         return { kind: "format", message: unreadable(desk.name ?? agentLabel(agent, desk.worker)) };
       }
-      if (isReview) (parsed.data as ReviewReport).findings = settled((parsed.data as ReviewReport).findings);
+      if (isReview) {
+        const r = parsed.data as ReviewReport;
+        r.findings = settled(r.findings);
+        r.ticks = phase.kind === "build" ? settledTicks(r.ticks) : [];
+        r.findings.push(...failedPoints(this.pointsOf(state), r.ticks));
+      }
       if (writes) {
         const r = parsed.data as ChatWorkReport;
         this.takeWriteUp(state, r);
@@ -2344,6 +2364,7 @@ export class Runner {
     const seen = new Set(merged.map(findingKey));
     const joined: string[] = [];
     const lessons = [...(report.lessons ?? [])];
+    const ticks = [report.ticks];
     const team = !!state.recipe.team;
     for (const { seat, result: r } of results) {
       const name = this.label(state, seat);
@@ -2369,6 +2390,7 @@ export class Runner {
       });
       joined.push(name);
       lessons.push(...(hr.lessons ?? []));
+      ticks.push(hr.ticks);
       for (const f of hr.findings) {
         const key = findingKey(f);
         if (!seen.has(key)) {
@@ -2378,7 +2400,7 @@ export class Runner {
       }
     }
     if (!joined.length) return report;
-    return { ...report, summary: `${report.summary} (Also reviewed by ${joined.join(" and ")}.)`, findings: merged, lessons: [...new Set(lessons)] };
+    return { ...report, summary: `${report.summary} (Also reviewed by ${joined.join(" and ")}.)`, findings: merged, ticks: worstTicks(ticks), lessons: [...new Set(lessons)] };
   }
 
   /** Write a finished step into the baton, the run's files and the shared brain, and tell everyone. */
@@ -2410,9 +2432,15 @@ export class Runner {
     };
     if (isReview) {
       state.baton = applyReview(state.baton, info, report as ReviewReport);
-      if (phase.kind === "build") forPerson(state, (report as ReviewReport).findings.filter((f) => f.severity === "person").map((f) => f.note));
+      if (phase.kind === "build") {
+        const r = report as ReviewReport;
+        state.ticks = ticksFor(state, this.pointsOf(state), r.ticks, "qa", this.label(state, seat));
+        forPerson(state, r.findings.filter((f) => f.severity === "person").map((f) => f.note));
+      }
     } else {
       let work = report as WorkReport;
+      // The change moved on, so what was checked before no longer says anything.
+      if (phase.kind === "build") state.ticks = null;
       if (phase.kind === "build" && state.worktree) {
         // Trust git over the agent's own list of changed files.
         const actual = await changedFiles(state.worktree.path, state.worktree.base).catch(() => [] as string[]);

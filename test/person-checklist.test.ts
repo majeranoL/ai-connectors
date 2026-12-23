@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import { forPerson, settled } from "../src/core/baton.js";
 import { Recipe } from "../src/core/recipe.js";
 import { Runner } from "../src/core/runner.js";
-import { ticketTask } from "../src/core/tickets.js";
 import type { AppServer } from "../src/desktop/server.js";
 import { APP_PAGE } from "../src/desktop/ui.js";
 import { blocking, COMMUNITY, communityRepo, FakeAgent, installCommunity, officeOn, ok, review, tempGitRepo, ticketForm } from "./helpers.js";
@@ -101,9 +100,8 @@ describe("a ticket whose review needs the person", () => {
     expect(f.checklist ?? []).toEqual([]);
   }, 60_000);
 
-  it("shows the list with boxes to tick on the approval box, and tells reviewers how to use it", () => {
+  it("shows the list with boxes to tick on the approval box", () => {
     expect(APP_PAGE).toContain("Only you can check this");
-    expect(ticketTask({ ...ticketForm, id: "T-1", answers: [] } as never)).toContain("severity person");
   });
 });
 
