@@ -225,6 +225,15 @@ describe("in the app", () => {
     expect(await state()).toBe("in");
   });
 
+  it.skipIf(process.platform === "win32")("finds what the installers put in the home folder, and never looks in the folder it runs in", async () => {
+    const home = process.env.HOME = tempDir();
+    mkdirSync(join(home, ".local", "bin"), { recursive: true });
+    const engine = new AppEngine({ configDir: tempDir(), exec: async () => said({}), adapters: () => ({ claude: new FakeAgent("claude"), codex: new FakeAgent("codex") }) });
+    process.env.PATH = "";
+    await engine.tools();
+    expect(process.env.PATH).toBe(join(home, ".local", "bin"));
+  });
+
   it("takes only a known AI and a known act, and never a command", async () => {
     const engine = new AppEngine({ configDir: tempDir(), adapters: adapters() });
     for (const b of [{ ai: "gemini", do: "sign-in" }, { ai: "claude", do: "run" }, { ai: "claude", do: "sign-in", way: "--evil" }, { ai: ["claude"], do: "install" }, {}, { ai: "constructor", do: "sign-in" }, { ai: "claude", do: "sign-in", way: "toString" }]) {
