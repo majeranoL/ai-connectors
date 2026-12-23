@@ -30,6 +30,7 @@ describe("what an AI writes in the chat", () => {
     expect(md("See [the docs](https://example.com/a?b=1&c=2).")).toBe(`<p>See ${a("https://example.com/a?b=1&amp;c=2", "the docs")}.</p>`);
     expect(md("Open http://localhost:3000/login, then (https://a.dev/x).")).toBe(`<p>Open ${a("http://localhost:3000/login", "http://localhost:3000/login")}, then (${a("https://a.dev/x", "https://a.dev/x")}).</p>`);
     expect(md("**[Docs](https://a.dev/b**c)**")).toBe(`<p><b>${a("https://a.dev/b&#42;&#42;c", "Docs")}</b></p>`);
+    expect(md("**https://a.dev/x*y** *https://a.dev/z*")).toBe(`<p><b>${a("https://a.dev/x&#42;y", "https://a.dev/x&#42;y")}</b> *${a("https://a.dev/z", "https://a.dev/z")}*</p>`);
     expect(md("[src/ui.ts](src/ui.ts) and [the page](src/page.ts)")).toBe("<p>src/ui.ts and the page (src/page.ts)</p>");
     for (const to of ["javascript:alert`1`", "data:text/html,x", "file:///etc/passwd", "obsidian://open", "//evil.dev", "https://bank.com@evil.dev/"]) expect(md(`[x](${to})`), to).not.toContain("<a ");
   });
