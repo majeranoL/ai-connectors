@@ -1451,7 +1451,7 @@ export async function savingCommand(cwd: string, action: string | undefined, arg
   const repoDir = await repoDirFor(cwd);
   const show = async () => {
     const r = await loadRecipe(repoDir);
-    const perStep = tokensPerStep(await new RunStore(repoDir).list());
+    const perStep = tokensPerStep(await new RunStore(repoDir).list(), r);
     print(`Token saving: ${r.saving.on ? "on" : "off"}. Budget per run: ${r.saving.runTokens ? `${formatTokens(r.saving.runTokens)} tokens` : "none"}.`);
     if (r.saving.on) {
       print(

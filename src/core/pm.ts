@@ -686,6 +686,10 @@ export interface PmState {
   nextPrompt: string | null;
   /** The size was already shown for this plan. */
   announced: boolean;
+  /** The PM's own guess at the tokens. sizing.estimateTokens is that one corrected by the project's finished tickets. */
+  guess?: number;
+  /** One session's commit text for everything the ticket changed so far. */
+  commit?: string;
 }
 
 export function newPmState(forced: Size | null, planFirst = false): PmState {

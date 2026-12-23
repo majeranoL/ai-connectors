@@ -16,14 +16,14 @@ import { syncAgentFiles } from "../core/agentfiles.js";
 import { Brain, stripFrontmatter } from "../core/brain.js";
 import { CLAUDE_ALIASES, CODEX_SHORT_NAMES, EFFORTS, MODEL_CATALOG } from "../core/models.js";
 import { NO_AGENTS_APP_MESSAGE, readyToRun, teamFromAgents, teamNotes } from "../core/team.js";
-import { findSkills } from "../core/skills.js";
+import { findSkills, SKILL_BUDGET } from "../core/skills.js";
 import { applyProviderOffice, officeProviders, presetFor, providerOffice, SHORT_ID, softwareTeam, softwareTeamLean } from "../core/presets.js";
 import { agentsUsed, soloNote } from "../core/solo.js";
 import { setOnly } from "../core/useonly.js";
 import { brakeUsed, limitUsed, type LimitUsed, ticketBrake } from "../core/brake.js";
 import { PLANS } from "../core/plans.js";
 import { pressPlan } from "../core/planpress.js";
-import { formatTokens, lean, quickByDefault } from "../core/saving.js";
+import { formatTokens, lean, LEAN, quickByDefault } from "../core/saving.js";
 import { describeDisagreement } from "../core/memory.js";
 import { FolderError, folderPlaces, listFolder, searchFolders, type FolderEntry, type FolderListing, type FolderPlace } from "../core/folders.js";
 import { findTools, freshWindowsPath, type ToolStatus } from "../core/tools.js";
@@ -1041,6 +1041,8 @@ export class AppEngine {
       ticketBrake: ticketBrake(recipe),
       // Skills on this computer that the agents and members can be given.
       skills,
+      // Characters of a skill that go into a prompt. Subagents load theirs whole, so then there's no such limit.
+      skillCap: recipe.pm?.on && !recipe.saving?.oneSession ? null : recipe.saving?.on ? LEAN.skillEach : SKILL_BUDGET,
       // Ready-made teams, with the skills found here ticked. Nothing is saved until you press Save.
       presets: { software: presetFor(softwareTeam(skills), onlyAgent(recipe)), softwareLean: presetFor(softwareTeamLean(skills), onlyAgent(recipe)) },
       models: modelMenus(withNew),
@@ -1653,7 +1655,7 @@ export class AppEngine {
     let messageBy: string | null = null;
     const helper = gitHelperFor(saved.recipe);
     if (saved.recipe.saving?.oneSession) {
-      message = commitFromReport(fallback, saved.baton.history);
+      message = commitFromReport(fallback, saved.baton.history, saved.pm?.commit);
     } else if (helper) {
       try {
         const changes = await runChanges(saved.worktree, p.path);

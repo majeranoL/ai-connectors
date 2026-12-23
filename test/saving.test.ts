@@ -10,9 +10,10 @@ import { buildPrompt, LEAN_NOTE } from "../src/core/prompts.js";
 import { defaultRecipe, parseRecipe, Recipe, recipeToYaml } from "../src/core/recipe.js";
 import { Runner } from "../src/core/runner.js";
 import {
-  DEFAULT_STEP_TOKENS,
   describeEstimate,
+  estimateFix,
   estimateRun,
+  firstGuess,
   fitOrder,
   lean,
   overBudget,
@@ -156,11 +157,47 @@ describe("estimates and the budget", () => {
   });
 
   it("use a first guess until the project has finished steps", () => {
-    expect(tokensPerStep([])).toBeNull();
-    expect(tokensPerStep([{ cost: cost(90000, 3) }])).toBe(30000);
+    expect(tokensPerStep([], defaultRecipe())).toBeNull();
+    expect(tokensPerStep([{ cost: cost(90000, 3), recipe: defaultRecipe() }], defaultRecipe())).toBe(30000);
     const e = estimateRun(defaultRecipe(), null);
-    expect(e.perStep).toBe(DEFAULT_STEP_TOKENS);
+    expect(e.perStep).toBe(firstGuess(defaultRecipe()));
     expect(describeEstimate(e, null)).toContain("first guess");
+  });
+
+  it("guess a first step by its start, paid again on every call, and less with a light one", () => {
+    const light = Recipe.parse({ saving: { on: true, lightStart: true } });
+    // Measured Dec 24: 97k for a question with a light start, 101k to 492k without.
+    expect(firstGuess(light)).toBeGreaterThan(97_000 * 0.5);
+    expect(firstGuess(light)).toBeLessThan(97_000 * 1.5);
+    expect(firstGuess(defaultRecipe())).toBeGreaterThan(200_000);
+    expect(firstGuess(defaultRecipe())).toBeLessThan(400_000);
+  });
+
+  it("go only by earlier runs that started the same way", () => {
+    const light = Recipe.parse({ saving: { on: true, lightStart: true } });
+    const runs = [{ cost: cost(90_000, 1), recipe: light }, { cost: cost(500_000, 1), recipe: defaultRecipe() }];
+    expect(tokensPerStep(runs, light)).toBe(90_000);
+    expect(tokensPerStep(runs, defaultRecipe())).toBe(500_000);
+    expect(tokensPerStep(runs, Recipe.parse({ saving: { on: true, lightStart: true, oneSession: true } }))).toBeNull();
+  });
+
+  it("count a ticket in one session as that session and QA's check, with a fix round for each it may take", () => {
+    const e = estimateRun(Recipe.parse({ pm: { on: true, fixRounds: 1 } }), 90_000, true);
+    expect([e.steps, e.most, e.tokens, e.mostTokens]).toEqual([2, 4, 180_000, 360_000]);
+  });
+
+  it("correct the PM's guess by what finished tickets came to", () => {
+    const byPrice = Recipe.parse({ pm: { on: true, countBy: "cost" } });
+    const run = (tokens: number, guess: number, over: object = {}) => ({ status: "done", recipe: byPrice, pm: { tokens, guess, sizing: { estimateTokens: 1 } }, ...over }) as unknown as RunState;
+    // Nothing to go by: the two measured tickets came to about twice the PM's guess, by price.
+    expect(estimateFix([], byPrice)).toBe(2);
+    expect(estimateFix([], defaultRecipe())).toBe(1);
+    expect(estimateFix([run(90_000, 30_000), run(80_000, 20_000), run(900_000, 10_000)], byPrice)).toBe(4);
+    // Runs that didn't finish, count another way or gave no guess say nothing.
+    expect(estimateFix([run(90_000, 30_000), run(900_000, 10, { status: "paused" }), run(900_000, 10, { recipe: defaultRecipe() }), run(5, 0)], byPrice)).toBe(3);
+    // One odd ticket can't make the next estimate absurd. A ticket from before this has only the PM's own number.
+    expect(estimateFix([run(10_000_000, 10)], byPrice)).toBe(10);
+    expect(estimateFix([run(60_000, 0, { pm: { tokens: 60_000, sizing: { estimateTokens: 20_000 } } })], byPrice)).toBe(3);
   });
 
   it("stop before a step that would likely go over, or once the budget is used", () => {

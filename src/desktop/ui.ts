@@ -670,7 +670,7 @@ export const APP_PAGE = String.raw`<!doctype html>
         <label for="pmretries">Tries again after a failure</label><input id="pmretries" type="number" min="0" max="3">
         <label for="pmfixes">Fix rounds after QA finds a problem</label><input id="pmfixes" type="number" min="0" max="3">
         <label for="pmdiff">QA reads only the change, and the app runs the tests</label><input id="pmdiff" type="checkbox">
-        <label for="pmmodel">PM's model, when the Team page sets none</label><input id="pmmodel" placeholder="sonnet">
+        <label for="pmmodel">PM's model, when the Team page sets none. In one session it also builds tickets and answers chat questions with no @name</label><input id="pmmodel" placeholder="sonnet">
         <label for="pmworkermodel">Everyone else's model</label><input id="pmworkermodel" placeholder="sonnet">
         <label for="pmqamodel">QA's model, when it checks in a session apart</label><input id="pmqamodel" placeholder="everyone else's">
         <label for="pmlight">Light start: only the tools each job needs</label><input id="pmlight" type="checkbox">
@@ -2521,17 +2521,19 @@ export const APP_PAGE = String.raw`<!doctype html>
   function profileHtml(p, id) {
     var all = (settings && settings.skills) || [], picked = (p && p.skills) || [];
     var names = all.map(function (k) { return k.name; });
+    var anyCut = false;
     var chips = all.map(function (k) {
       // About four characters to a token: what the skill adds each time this member starts.
       var tok = k.size ? Math.max(1, Math.round(k.size / 4)) : 0, size = tok ? (tok >= 1000 ? (Math.round(tok / 100) / 10) + "k" : String(tok)) : "";
-      return '<label class="chip" title="' + esc((k.description || "No description") + " (from " + k.from + (size ? "; about " + size + " tokens each time it loads" : "") + ")") + '"><input type="checkbox" data-skill="' + esc(k.name) + '"' + (picked.indexOf(k.name) >= 0 ? " checked" : "") + "> " + esc(k.name) +
-        (size ? ' <small class="sz">~' + esc(size) + "</small>" : "") + "</label>";
+      var cut = !!settings.skillCap && k.size > settings.skillCap; if (cut) anyCut = true;
+      return '<label class="chip" title="' + esc((k.description || "No description") + " (from " + k.from + (size ? "; about " + size + " tokens " + (cut ? "in all, too long to include whole" : "each time it loads") : "") + ")") + '"><input type="checkbox" data-skill="' + esc(k.name) + '"' + (picked.indexOf(k.name) >= 0 ? " checked" : "") + "> " + esc(k.name) +
+        (size ? ' <small class="sz">~' + esc(size) + (cut ? ", too long" : "") + "</small>" : "") + "</label>";
     }).concat(picked.filter(function (n) { return names.indexOf(n) < 0; }).map(function (n) {
       return '<label class="chip gone" title="Not found on this computer"><input type="checkbox" data-skill="' + esc(n) + '" checked> ' + esc(n) + "</label>";
     }));
     return '<div class="profile" id="' + esc(id) + '"><label class="gitpick"><input type="checkbox" data-k="git"' + (p && p.git ? " checked" : "") + "> Handles git: writes the commit message when you keep changes. Pushing to GitHub always waits for your press.</label>" +
       '<label>What it does and may do<textarea data-k="about" maxlength="600" placeholder="For example: Plans the database changes and writes the migrations. Leaves the payment code alone.">' + esc((p && p.about) || "") + "</textarea></label>" +
-      '<div class="skillpick"><span class="lbl">Skills</span>' + (chips.length ? chips.join("") + '<span class="help">The number is about how many tokens a skill adds each time this member starts.</span>' :
+      '<div class="skillpick"><span class="lbl">Skills</span>' + (chips.length ? chips.join("") + '<span class="help">The number is about how many tokens a skill adds each time this member starts.' + (anyCut ? " One marked too long goes in with its first part only. The agent reads the whole file first when the work fits it, which uses the tokens shown." : "") + "</span>" :
         '<span class="help">No skills found yet. A skill is a folder with a SKILL.md file in ~/.claude/skills, ~/.codex/skills, ~/.agents/skills, this project\'s .claude/skills, or a Claude Code plugin you installed.</span>') + "</div></div>";
   }
   function readProfile(box) {
@@ -2768,13 +2770,20 @@ export const APP_PAGE = String.raw`<!doctype html>
       return '<option value="' + esc(a.id) + '"' + (cli === a.id ? " selected" : "") + ">" + esc(cliLabel(a) + (a.keyReady ? "" : ", add its key in Settings")) + "</option>";
     }).join("") + "</optgroup>";
   }
+  // In one session the first member who plans does the others' part too, so its model counts for more than planning.
+  function pmModelNote(m) {
+    var r = settings.recipe, first = teamOffices()[0], at = function (x) { return x.office || (first && first.id) || ""; };
+    var pm = draft.members.filter(function (x) { return at(x) === at(m) && x.roles.indexOf("plan") >= 0; })[0];
+    if (!r.pm || !r.pm.on || !r.saving.oneSession || pm !== m) return "";
+    return '<div class="help">Works for the whole team in one session: this model also builds tickets' + (r.pm.chatAlone ? " and answers chat questions with no @name" : "") + ".</div>";
+  }
   function memberRow(m, i) {
     var cli = memberAgentById(m.cli) ? m.cli : "claude";
     // The member's office rides along on the row, so saving the team keeps it.
     return '<tr data-i="' + i + '"' + (m.office ? ' data-office="' + esc(m.office) + '"' : "") + ">" +
       '<td><input data-k="name" value="' + esc(m.name) + '" placeholder="Give it a name, like Nova" aria-label="Agent name"></td>' +
       '<td><select data-k="cli" aria-label="AI that runs it">' + agentOptions(cli) + "</select></td>" +
-      '<td data-k="modelcell">' + pickerHtml(cli, m.model, "member-model-" + i, "Default model", "Model for " + (m.name || "this member")) + "</td>" +
+      '<td data-k="modelcell">' + pickerHtml(cli, m.model, "member-model-" + i, "Default model", "Model for " + (m.name || "this member")) + pmModelNote(m) + "</td>" +
       ROLES.map(function (r) { return '<td class="role" data-label="' + { plan: "Plans", code: "Codes", review: "Reviews", answer: "Answers" }[r] + '"><input type="checkbox" data-role="' + r + '"' + (m.roles.indexOf(r) >= 0 ? " checked" : "") + ' aria-label="' + r + '"></td>'; }).join("") +
       '<td><button type="button" data-drop>Remove</button></td></tr>' +
       '<tr class="memmore" data-more="' + i + '"><td colspan="8"><details class="more"' + (m.name ? "" : " open") + "><summary>Job, skills and what it may do<small>" + esc(memberSummary(m)) + "</small></summary>" +

@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 /**
  * Skills: folders with a SKILL.md (a name, a description, then instructions), as Claude Code and Codex
@@ -32,48 +32,75 @@ export function skillDirs(repoDir: string, home = homedir()): Array<{ dir: strin
     { dir: join(home, ".claude", "skills"), from: "your Claude Code skills", claude: true },
     { dir: join(home, ".codex", "skills"), from: "your Codex skills" },
     { dir: join(home, ".agents", "skills"), from: "your shared skills" },
+    // Skills you added to your Claude account, kept here by Claude: one folder for each account.
+    ...list(join(home, ".claude", "skills", "synced")).map((a) => ({ dir: join(home, ".claude", "skills", "synced", a), from: "the skills synced from your Claude account" })),
   ];
+}
+
+/** What is in a folder, without hidden files. Empty when it isn't there. */
+function list(dir: string): string[] {
+  try {
+    return readdirSync(dir).filter((n) => !n.startsWith(".")).sort();
+  } catch {
+    return [];
+  }
 }
 
 /**
  * Skills that come with Claude Code plugins you installed, like superpowers:
  * ~/.claude/plugins/cache/<marketplace>/<plugin>/<version>/skills. The newest version of each plugin counts.
+ * Plugins from your Claude account are in ~/.claude/plugins/synced/<account>/<id>/skills, with their name inside.
  */
-export function pluginSkillDirs(home = homedir()): Array<{ dir: string; from: string; plugin: string }> {
+export function pluginSkillDirs(home = homedir()): Array<{ dir: string; from: string; plugin: string | null }> {
   const cache = join(home, ".claude", "plugins", "cache");
-  const out: Array<{ dir: string; from: string; plugin: string }> = [];
-  const list = (dir: string) => {
-    try {
-      return readdirSync(dir).filter((n) => !n.startsWith("."));
-    } catch {
-      return [];
-    }
-  };
-  for (const market of list(cache).sort()) {
-    for (const plugin of list(join(cache, market)).sort()) {
+  const synced = join(home, ".claude", "plugins", "synced");
+  const out: Array<{ dir: string; from: string; plugin: string | null }> = [];
+  for (const market of list(cache)) {
+    for (const plugin of list(join(cache, market))) {
       const versions = list(join(cache, market, plugin)).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
       const newest = versions.find((v) => existsSync(join(cache, market, plugin, v, "skills")));
       if (newest) out.push({ dir: join(cache, market, plugin, newest, "skills"), from: `your Claude Code plugin ${plugin}`, plugin });
       if (out.length >= 40) return out;
     }
   }
+  for (const account of list(synced)) {
+    for (const id of list(join(synced, account))) {
+      const dir = join(synced, account, id, "skills");
+      if (!existsSync(dir)) continue;
+      const plugin = pluginName(join(synced, account, id));
+      out.push({ dir, from: plugin ? `your Claude Code plugin ${plugin}` : "a plugin synced from your Claude account", plugin });
+      if (out.length >= 40) return out;
+    }
+  }
   return out;
+}
+
+/** The name a plugin gives itself, or null when it can't be read. */
+function pluginName(dir: string): string | null {
+  try {
+    const { name } = JSON.parse(readFileSync(join(dir, ".claude-plugin", "plugin.json"), "utf8")) as { name?: unknown };
+    return typeof name === "string" && name ? name : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The folders with a SKILL.md in a folder. A plugin may sort its skills into folders of their own, so those are looked into too. */
+function skillFolders(dir: string, deeper: number): string[] {
+  return list(dir).flatMap((n) => {
+    const path = join(dir, n);
+    return existsSync(join(path, "SKILL.md")) ? [path] : deeper ? skillFolders(path, deeper - 1) : [];
+  });
 }
 
 /** Every skill on this computer that the project can use. A name found twice keeps the project's own. */
 export function findSkills(repoDir: string, home = homedir()): Skill[] {
   const seen = new Map<string, Skill>();
-  const dirs: Array<{ dir: string; from: string; claude?: boolean; plugin?: string }> = [...skillDirs(repoDir, home), ...pluginSkillDirs(home)];
+  const dirs: Array<{ dir: string; from: string; claude?: boolean; plugin?: string | null }> = [...skillDirs(repoDir, home), ...pluginSkillDirs(home)];
   for (const { dir, from, claude, plugin } of dirs) {
-    let names: string[];
-    try {
-      names = readdirSync(dir);
-    } catch {
-      continue;
-    }
-    for (const folder of names.sort()) {
+    for (const folder of skillFolders(dir, plugin === undefined ? 0 : 2)) {
       if (seen.size >= MAX_SKILLS) break;
-      const path = join(dir, folder, "SKILL.md");
+      const path = join(folder, "SKILL.md");
       try {
         if (!statSync(path).isFile()) continue;
       } catch {
@@ -81,7 +108,7 @@ export function findSkills(repoDir: string, home = homedir()): Skill[] {
       }
       const text = readFileSync(path, "utf8");
       const meta = readMeta(text);
-      const name = meta.name || folder;
+      const name = meta.name || basename(folder);
       const claudeName = plugin ? `${plugin}:${name}` : claude ? name : null;
       if (!seen.has(name)) seen.set(name, { name, description: meta.description, from, path, size: text.length, claudeName });
     }
@@ -115,8 +142,9 @@ export function skillsForPrompt(
     }
     let body = readFileSync(skill.path, "utf8").replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "").trim();
     const cap = Math.min(caps.each, left);
-    if (cap <= 200) body = `(Too long to include here. Read it at ${skill.path}.)`;
-    else if (body.length > cap) body = `${body.slice(0, cap)}\n…(the rest is in ${skill.path})`;
+    const whole = `When the work fits this skill, read all of ${skill.path} before you start.`;
+    if (cap <= 200) body = `(Too long to include here. ${whole})`;
+    else if (body.length > cap) body = `${body.slice(0, cap)}\n…(the rest is in the file. ${whole})`;
     left -= body.length;
     out.push({ name: skill.name, description: skill.description, body });
   }
