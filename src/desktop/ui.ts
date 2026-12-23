@@ -89,6 +89,11 @@ export const APP_PAGE = String.raw`<!doctype html>
   .tk .body h4 { margin: 10px 0 4px; font-size: 12.5px; color: var(--muted); font-weight: 600; }
   .tk .body ol { margin: 0; padding-left: 20px; }
   .tk .desc { white-space: pre-wrap; }
+  .tk.inchat { align-self: stretch; margin: 0; } .tk.inchat > .head { cursor: default; padding-bottom: 6px; flex-wrap: wrap; gap: 4px 10px; } .tk.inchat .head .id { flex: 1; }
+  .tk.inchat .tkbox { background: none; padding: 0; margin: 0; } .tk.inchat .chg .where { display: none; } .tk.inchat .chg { margin-bottom: 10px; } .tk.inchat .msg:empty { display: none; } .tk.inchat .tkbox + .row { margin-top: 10px; } .tk.inchat > .tknote { padding-bottom: 8px; }
+  .tk.inchat button.ttl { order: 1; flex: 1 0 100%; background: none; border: 0; padding: 0; color: inherit; text-align: left; white-space: normal; } .tk.inchat button.ttl:hover { text-decoration: underline; }
+  .tk.inchat .sum { padding: 0 14px 8px; overflow-wrap: anywhere; } .tk.inchat .sum p { margin: 0; }
+  .bubble .who button.link { margin-left: 10px; }
   .tk .hist { list-style: none; margin: 0; padding: 0; font-size: 12.5px; }
   .tk .hist li { display: grid; grid-template-columns: 112px 130px 1fr; gap: 8px; padding: 3px 0; border-bottom: 1px solid var(--line); }
   .tk .hist time { color: var(--muted); white-space: nowrap; }
@@ -1164,7 +1169,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (v === "settings" || v === "team") loadSettings();
     if (v === "memory") { say("vaultmsg", ""); loadMemory(); paintVault(); }
     if (v === "tickets") loadTickets();
-    if (v === "office") { refreshRuns(); loadChat(conv && conv.id); }
+    if (v === "office") { shownChat = ""; refreshRuns(); loadChat(conv && conv.id); }
   }
 
   // ---- chat ----
@@ -1181,6 +1186,20 @@ export const APP_PAGE = String.raw`<!doctype html>
     }).join("");
   }
   function tag(a, name) { return '<span class="' + (a === "codex" ? "x" : "c") + '">' + esc(name || AG[a]) + "</span>"; }
+  // The live card of a ticket made in this conversation, where it was last spoken of. It is the ticket on the board.
+  function chatCard(t, kept) {
+    var id = esc(t.id), last = t.history[t.history.length - 1] || { note: "" }, over = t.column === "done", ok = t.status === "needs-approval" || over;
+    var used = !t.pm && t.tokens ? '<div class="tknote">' + tokWord(t.tokens) + " tokens</div>" : tkPmLine(t);
+    var act = function (what, word) { return '<button type="button" data-act="' + what + '" data-id="' + id + '">' + word + "</button>"; };
+    var asks = over ? "" : tkAsksHtml(t, kept);
+    // The changes have their own Throw it away, and work under way has Stop above the chat.
+    if ((t.column === "todo" || t.column === "you") && t.status !== "needs-approval") asks += '<div class="row">' + (t.status === "failed" ? act("goon", "Pick it up again") : "") + act("close", "Close ticket") + (t.status === "needs-info" || t.status === "needs-go-ahead" ? "" : '<span class="msg" data-msg="' + id + '"></span>') + "</div>";
+    return '<div class="tk inchat' + (tkWaits(t) ? " wait" : "") + '" data-tk="' + id + '"><div class="head"><span class="id">' + id + '</span><button type="button" class="ttl" data-ticket="' + id + '" title="Open it on the Tickets page">' + esc(t.title) + "</button>" + tkState(t) + "</div>" +
+      (ok && t.summary ? '<div class="sum">' + md(t.summary) + "</div>" : "") +
+      (t.status === "needs-approval" || t.status === "needs-info" || t.status === "needs-go-ahead" ? "" : '<div class="tknote">' + esc(last.note) + "</div>") + used +
+      (asks ? '<div class="body">' + asks + "</div>" : "") + "</div>";
+  }
+  function chatTickets() { return !!conv && conv.turns.some(function (t) { return !!t.ticket; }); }
   var KIND = { question: "answered", change: "changed it", big: "planned, built and reviewed" };
   // What a reply says its writer did: a plan, or work that didn't finish, isn't "changed it".
   function didWord(t) {
@@ -1189,13 +1208,18 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (t.status && t.status !== "done") return "couldn't finish";
     return KIND[t.kind] || "answered";
   }
+  var shownChat = "", shownTurns = "";
   function renderChat() {
-    var turns = conv ? conv.turns : [];
-    var html = turns.map(function (t) {
-      if (t.from === "you") return '<div class="bubble you">' + esc(t.text) + "</div>";
+    var turns = conv ? conv.turns : [], kept = tkTyped("#messages"), at = {};
+    turns.forEach(function (t, i) { if (t.ticket) at[t.ticket] = i; });
+    var html = turns.map(function (t, i) {
+      if (t.from === "you") return '<div class="bubble you">' + esc(t.text.replace(/^\/do\s+/, "")) + "</div>";
       var who = t.kind === "memory" ? "Shared memory" : tag(t.agent, t.name) + " " + didWord(t) + (t.reviewer ? " · checked by " + tag(t.reviewer, t.reviewerName) : "");
-      if (t.ticket) return '<div class="bubble ai">' + md(t.text) + '<div class="row"><button type="button" data-ticket="' + esc(t.ticket) + '">Open ' + esc(t.ticket) + "</button></div></div>";
-      return '<div class="bubble ai">' + md(t.text) + '<div class="who" title="' + esc(t.reason || "") + '">' + who + "</div></div>";
+      var tk = t.ticket && at[t.ticket] === i && tkData && tkData.project === current ? tkById(t.ticket) : null;
+      if (tk) return chatCard(tk, kept);
+      if (t.ticket) return '<div class="bubble ai">' + md(t.text) + "</div>";
+      var asked = t.kind === "question" && turns[i - 1] && turns[i - 1].from === "you" ? '<button type="button" class="link" data-make="' + (i - 1) + '" title="The team makes the change you asked for">Make it a ticket</button>' : "";
+      return '<div class="bubble ai">' + md(t.text) + '<div class="who" title="' + esc(t.reason || "") + '">' + who + asked + "</div></div>";
     }).join("");
     if (pending && (conv ? pending.conversation === conv.id : !newChat)) {
       if (!turns.length || turns[turns.length - 1].from !== "you") html += '<div class="bubble you">' + esc(pending.message) + "</div>";
@@ -1205,15 +1229,35 @@ export const APP_PAGE = String.raw`<!doctype html>
         (steps ? '<ul class="steps">' + steps + "</ul>" : "") + '<div class="who">' + esc(pending.reason) + "</div></div>";
     }
     if (!html) html = '<div class="hello">Ask anything about ' + esc((proj() || {}).name || "this project") + ' or say what to change. <span id="helloplan">A change becomes a ticket: you see what changed, then keep it or throw it away. A big one shows you its plan first.</span> Plans, decisions and lessons all go into the shared memory. Say "remember that ..." to save something yourself.</div>';
-    var box = $("messages"); box.innerHTML = html; box.scrollTop = box.scrollHeight;
-    var list = box.querySelector(".steps"); if (list) list.scrollTop = list.scrollHeight;
     $("send").disabled = !!pending;
-    showStop();
+    showStop(); paintSteps();
+    if (html === shownChat) return;
+    // A card that changed doesn't pull you down from what you are reading; a new message does.
+    var box = $("messages"), said = (conv ? conv.id : "") + ":" + turns.length + ":" + !!pending, stay = said === shownTurns && box.scrollHeight - box.scrollTop - box.clientHeight > 40 ? box.scrollTop : null;
+    var on = document.activeElement, id = on && on.getAttribute && box.contains(on) ? on.getAttribute("data-answer") : null, from = id ? on.selectionStart : 0, to = id ? on.selectionEnd : 0;
+    shownChat = html; shownTurns = said;
+    box.innerHTML = html; box.scrollTop = stay === null ? box.scrollHeight : stay;
+    var again = id && document.querySelector('#messages textarea[data-answer="' + id + '"]');
+    if (again) { again.focus({ preventScroll: true }); again.setSelectionRange(from, to); }
+    var list = box.querySelector(".steps"); if (list) list.scrollTop = list.scrollHeight;
   }
   $("messages").addEventListener("click", function (e) {
     var b = e.target.closest("button[data-ticket]");
-    if (b) { tkOpen = b.getAttribute("data-ticket"); tkSeen = ""; show("tickets"); }
+    if (b) { tkOpen = b.getAttribute("data-ticket"); tkSeen = ""; return show("tickets"); }
+    b = e.target.closest("button[data-make]");
+    if (!b || pending || !conv) return;
+    // The guess was wrong: the same words again, now as a change.
+    b.disabled = true;
+    chatSay("/do " + conv.turns[Number(b.getAttribute("data-make"))].text.replace(/(^|\s)\/ask\b\s*/i, "$1").trim(), function () { b.disabled = false; });
   });
+  // Say something in this conversation from a button.
+  function chatSay(text, failed) {
+    var id = current, office = officesOf().length > 1 ? $("toOffice").value || officesOf()[0].id : null;
+    say("chatmsg", "");
+    api("POST", "/api/projects/" + id + "/chat", { message: text, conversation: conv.id, office: office }).then(function (d) {
+      return (id === current ? loadChat(d.conversation) : Promise.resolve()).then(loadProjects);
+    }).catch(function (err) { say("chatmsg", err.message); failed(); });
+  }
   var whoKey = "", lastMembers = null;
   function setWho(members) {
     lastMembers = members;
@@ -1252,6 +1296,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       convList = d.conversations; renderConvs();
       if (d.error && !pending) say("chatmsg", d.error);
       renderChat();
+      if (chatTickets()) loadTickets();
       clearTimeout(chatTimer);
       // The work just ended: show what it waits on now, not at the next look.
       if (worked && !pending) loadProjects().then(refreshRuns, function () {});
@@ -1333,7 +1378,13 @@ export const APP_PAGE = String.raw`<!doctype html>
   // The run the cards are about: the last one. With offices, it is one of the last runs of the offices that
   // aren't working: the one you asked for, the one already shown while it still waits on you, another that
   // waits on you (the main office first), or one to pick up. Changes to keep wait for the main office.
-  function runToShow(runs, p) {
+  function runToShow(all, p) {
+    // A ticket's run is answered on its ticket. A run from before it still shows while it waits on you.
+    var newer = {}, first = p && p.offices.length ? p.offices[0].id : "", runs = all.filter(function (r) {
+      var o = r.office || first;
+      if (r.ticket) newer[o] = true;
+      return !r.ticket && (!newer[o] || waitsHere(r));
+    });
     if (!p || !p.offices.length) return runs[0];
     var main = p.offices[0].id, mainBusy = officeBusy(p.offices[0]), seen = {}, last = [];
     runs.forEach(function (r) {
@@ -1357,20 +1408,20 @@ export const APP_PAGE = String.raw`<!doctype html>
       var p = proj(), last = runToShow(runs, p), listed = !!(p && p.offices.length), asked = wantOffice;
       wantOffice = null;
       resumeRun = last && listed ? last.id : null;
-      // A ticket's run is answered on the Tickets page, not with the chat's plan or Keep card.
       // With offices, runToShow only picks a run whose own office is free.
-      var idle = (listed || !(p && p.running)) && !(last && last.ticket);
+      var idle = listed || !(p && p.running);
       var waiting = last && last.status === "paused" && last.plans && last.plans.length && idle ? last : null;
       var approving = last && last.status === "paused" && last.approval && idle ? last : null;
       var ready = last && last.status === "done" && last.branch && !last.changes && idle && !(listed && officeBusy(p.offices[0])) ? last : null;
-      $("resume").hidden = !!waiting || !!approving || !last || last.status === "done" || last.status === "running" || !idle || !!last.ticket;
+      $("resume").hidden = !!waiting || !!approving || !last || last.status === "done" || last.status === "running" || !idle;
       renderPlans(waiting);
       cardOffice = last && listed ? p.offices.filter(function (o) { return o.id === (last.office || p.offices[0].id); }).map(function (o) { return o.name; })[0] || last.office : "";
       renderReview(approving, ready);
       if (asked) syncNeeds($(waiting ? "plans" : "review"));
       askingPlan = !!approving;
       paintVault();
-      ["fl-1", "fl-2", "fl-3", "fl-4"].forEach(function (k, i) { $(k).classList.toggle("on", i === (approving ? 1 : ready ? 2 : !$("pushcard").hidden ? 3 : 0)); });
+      stepsAt = approving ? 1 : ready ? 2 : 0;
+      paintSteps();
     }).catch(function () {});
   }
   // ---- the chat panel: hidden or shown, as you left it last time ----
@@ -1542,7 +1593,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     return body;
   }
   function sendsWord(e) { return "Keeping the changes" + (e && e.push ? ", then pushing" : "") + (e && e.deploy ? ", then deploying" : "") + "..."; }
-  ["review", "tklist", "shipbox"].forEach(function (at) {
+  ["review", "tklist", "shipbox", "messages"].forEach(function (at) {
     $(at).addEventListener("change", function (e) {
       var what = e.target.getAttribute("data-send"), ship = what && ships[e.target.getAttribute("data-for")];
       if (ship) ship[what] = e.target.checked;
@@ -1748,9 +1799,17 @@ export const APP_PAGE = String.raw`<!doctype html>
   // ---- where the shared memory lives, and pointing it at your own Obsidian vault ----
   var vaultLoading = false, askingPlan = false;
   // A project that starts small changes without a plan doesn't list that step, except while a bigger one waits for it.
-  function paintPlanStep() {
+  // Which step you are at: what the cards wait for, or the ticket this conversation is about.
+  var stepsAt = 0;
+  function paintSteps() {
+    var t = (chatTickets() && tkData && tkData.project === current && conv.turns.map(function (x) { return x.ticket && tkById(x.ticket); }).filter(Boolean).pop()) || {};
+    var at = stepsAt || (t.status === "needs-go-ahead" ? 1 : t.status === "needs-approval" ? 2 : $("pushcard").hidden ? 0 : 3);
+    ["fl-1", "fl-2", "fl-3", "fl-4"].forEach(function (k, i) { $(k).classList.toggle("on", i === at); });
+    if (settings && settings.recipe) paintPlanStep(t.status === "needs-go-ahead");
+  }
+  function paintPlanStep(asks) {
     var off = settings.recipe.approvePlan !== true;
-    $("fl-2").hidden = off && !askingPlan;
+    $("fl-2").hidden = off && !askingPlan && !asks;
     if (!off && $("helloplan")) $("helloplan").textContent = "A change becomes a ticket: you approve its plan first, then keep what changed or throw it away.";
   }
   function paintVault() {
@@ -1763,7 +1822,7 @@ export const APP_PAGE = String.raw`<!doctype html>
         .catch(function () { vaultLoading = false; });
       return;
     }
-    paintPlanStep();
+    paintSteps();
     var b = settings.brain; if (!b) return;
     $("vaultpick").textContent = settings.recipe.brain.vault ? "Change vault" : "Use my Obsidian vault";
     $("vaultopen").href = "obsidian://open?path=" + encodeURIComponent(b.vault);
@@ -1801,7 +1860,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       if (id !== current) return;
       tkData = d; tkData.project = id;
       $("tkauto").innerHTML = d.autoShip
-        ? "Autopilot shipping is on: once QA and the project manager sign a ticket off, it's kept, pushed and deployed on its own. <b>Critical</b> tickets still wait for you. <button type=\"button\" class=\"link\" data-setting=\"autoship\">Change this</button>"
+        ? "Autopilot shipping is on: once QA and the project manager sign a ticket off, it's kept, pushed and deployed on its own. <b>Critical</b> tickets and tickets from the chat still wait for you. <button type=\"button\" class=\"link\" data-setting=\"autoship\">Change this</button>"
         : "Autopilot shipping is off, so every finished ticket waits for your approval before it's kept, pushed or deployed. <button type=\"button\" class=\"link\" data-setting=\"autoship\">Change this</button>";
       var nu = tkNew && tkById(tkNew);
       if (nu && (nu.column === "you" || nu.column === "done")) { tkNew = null; say("tkdone", ""); }
@@ -1829,9 +1888,10 @@ export const APP_PAGE = String.raw`<!doctype html>
   var tkChg = {}, tkDiffOpen = {};
   function tkChangesHtml(t) {
     if (!t.run) return "";
+    // Read again when the ticket moved on: what you add to it goes on in the same run.
     var e = tkChg[t.id];
-    if (!e || e.run !== t.run) {
-      var pid = tkData.project, got = { run: t.run, c: null, err: null };
+    if (!e || e.run !== t.run || e.at !== t.updatedAt) {
+      var pid = tkData.project, got = { run: t.run, at: t.updatedAt, c: null, err: null };
       e = tkChg[t.id] = got;
       api("GET", "/api/projects/" + pid + "/changes?run=" + encodeURIComponent(t.run))
         .then(function (c) { got.c = c; }, function (x) { got.err = x.message; })
@@ -1840,7 +1900,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (e.err) return '<div class="chg"><p class="tknote">' + esc(e.err) + "</p></div>";
     if (!e.c) return '<div class="chg"><ul class="files"><li>Reading what changed…</li></ul></div>';
     var c = e.c, w = c.warnings || [];
-    return '<div class="chg"><b>What it changes</b>' + (c.branch ? " on <code>" + esc(c.branch) + "</code>" : "") +
+    return '<div class="chg"><b>What it changes</b>' + (c.branch ? '<span class="where"> on <code>' + esc(c.branch) + "</code></span>" : "") +
       '<ul class="files">' + filesHtml(c) + "</ul>" + qaHtml(c.qa) +
       (w.length ? '<div class="safety"><b>Look at ' + (w.length === 1 ? "this file" : "these files") + " before you keep it:</b><ul>" +
         w.map(function (x) { return "<li><code>" + esc(x.path) + "</code> " + esc(x.why) + "</li>"; }).join("") + "</ul></div>" : "") +
@@ -1869,23 +1929,9 @@ export const APP_PAGE = String.raw`<!doctype html>
         " Keep merges it into <b>" + esc(st.branch) + "</b>, and sends out only what you tick." + sendsHtml(e, t.id) +
         '<div class="row"><button class="primary" data-act="approve" data-id="' + id + '"' + (read && !e.busy ? "" : " disabled") + ">Keep the changes</button>" + away + (e.busy ? msg(sendsWord(e), true) : msg(e.note)) + "</div>") + "</div>";
   }
-  function tkKept(t) { return "Its changes are already kept on " + (t.kept.target || "your branch"); }
-  function paintTickets() {
-    var list = tkData ? tkData.tickets : [];
-    if (tkOffice) return paintOfficeTicket(list);
-    paintBoard(list);
-    var t = list.filter(function (x) { return x.id === tkOpen; })[0];
-    // Typing in an answer box survives a refresh.
-    var kept = {};
-    document.querySelectorAll("#tklist textarea[data-answer]").forEach(function (a) { kept[a.getAttribute("data-answer")] = a.value; });
-    $("tkbox").hidden = !t;
-    if (!t) { $("tklist").innerHTML = ""; return; }
-    var last = t.history[t.history.length - 1] || { note: "" };
-    var h = '<div class="tk' + (tkWaits(t) ? " wait" : "") + '" data-tk="' + esc(t.id) + '">' +
-      '<div class="head"><span class="id">' + esc(t.id) + '</span><span class="ttl">' + esc(t.title) + "</span>" + tkTags(t) + tkState(t) +
-      '<button id="tkclose" type="button" data-act="shut">Close</button></div>' +
-      '<div class="tknote">' + esc(last.note) + "</div>" + tkPmLine(t);
-    h += '<div class="body">';
+  // What a ticket asks of you now: its questions, its plan or its changes. The same on the Tickets page and in the chat.
+  function tkAsksHtml(t, kept) {
+    var h = "", last = t.history[t.history.length - 1] || { note: "" };
     var asker = t.chat ? "The team asks:" : "The project manager asks:";
     if (t.status === "needs-info") {
       h += '<div class="tkbox"><b>' + asker + '</b><ul>' + t.questions.map(function (q) { return "<li>" + esc(q) + "</li>"; }).join("") + "</ul>" +
@@ -1903,10 +1949,35 @@ export const APP_PAGE = String.raw`<!doctype html>
         (t.plan ? '<button data-act="replan" data-id="' + esc(t.id) + '">Change the plan</button>' : "") +
         '<span class="msg" data-msg="' + esc(t.id) + '"></span></div></div>';
     }
+    if (t.status === "needs-approval") h += tkApproveHtml(t);
+    return h;
+  }
+  function tkKept(t) { return "Its changes are already kept on " + (t.kept.target || "your branch"); }
+  // Typing in an answer box survives a refresh.
+  function tkTyped(root) {
+    var kept = {};
+    document.querySelectorAll(root + " textarea[data-answer]").forEach(function (a) { kept[a.getAttribute("data-answer")] = a.value; });
+    return kept;
+  }
+  function paintTickets() {
+    var list = tkData ? tkData.tickets : [];
+    renderChat();
+    if (tkOffice) return paintOfficeTicket(list);
+    paintBoard(list);
+    var t = list.filter(function (x) { return x.id === tkOpen; })[0];
+    var kept = tkTyped("#tklist");
+    $("tkbox").hidden = !t;
+    if (!t) { $("tklist").innerHTML = ""; return; }
+    var last = t.history[t.history.length - 1] || { note: "" };
+    var h = '<div class="tk' + (tkWaits(t) ? " wait" : "") + '" data-tk="' + esc(t.id) + '">' +
+      '<div class="head"><span class="id">' + esc(t.id) + '</span><span class="ttl">' + esc(t.title) + "</span>" + tkTags(t) + tkState(t) +
+      '<button id="tkclose" type="button" data-act="shut">Close</button></div>' +
+      '<div class="tknote">' + esc(last.note) + "</div>" + tkPmLine(t);
+    h += '<div class="body">';
+    h += tkAsksHtml(t, kept);
     if (t.pm && t.pm.workers && Object.keys(t.pm.workers).length) {
       h += "<h4>Tokens by member</h4><ul>" + Object.keys(t.pm.workers).map(function (n) { return "<li>" + esc(n) + ": " + esc(tokWord(t.pm.workers[n])) + "</li>"; }).join("") + "</ul>";
     }
-    if (t.status === "needs-approval") h += tkApproveHtml(t);
     h += "<h4>" + esc(t.type.charAt(0).toUpperCase() + t.type.slice(1)) + (t.area ? " · " + esc(t.area) : "") + '</h4><div class="desc">' + esc(t.description) + "</div>" +
       (t.acceptance.length ? "<h4>" + (t.chat ? "Done when" : "Acceptance criteria") + "</h4><ol>" + t.acceptance.map(function (a) { return "<li>" + esc(a) + "</li>"; }).join("") + "</ol>" : "") +
       (t.answers.length ? "<h4>Your answers</h4><ol>" + t.answers.map(function (a) { return "<li>" + esc(a) + "</li>"; }).join("") + "</ol>" : "") +
@@ -2043,7 +2114,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (e.data.ask === "approval" || e.data.ask === "finish") return openOfficeTicket(e.data.id);
     officeBig(false, true); tkOpen = e.data.id; tkSeen = ""; show("tickets");
   });
-  function tkRoot() { return tkOffice ? "#shipbox" : "#tklist"; }
+  function tkRoot() { return tkOffice ? "#shipbox" : view === "office" ? "#messages" : "#tklist"; }
   function tkSay(id, text, good) { var el = document.querySelector(tkRoot() + ' [data-msg="' + id + '"]'); if (el) { el.textContent = text || ""; el.className = "msg " + (good ? "good" : text ? "bad" : ""); } }
   // While PM mode is ticked, say what it can't do with this team, before any ticket runs.
   function showPmNote() {
@@ -2052,7 +2123,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     $("pmnote").innerHTML = on ? notes.map(function (n) { return esc(n); }).join("<br>") : "";
   }
   $("pmon").addEventListener("change", showPmNote);
-  ["tklist", "shipbox"].forEach(function (box) {
+  ["tklist", "shipbox", "messages"].forEach(function (box) {
     $(box).addEventListener("toggle", function (e) {
       var d = e.target;
       if (d && d.getAttribute && d.hasAttribute("data-tkdiff")) tkDiffOpen[d.getAttribute("data-tkdiff")] = d.open;
@@ -2066,23 +2137,24 @@ export const APP_PAGE = String.raw`<!doctype html>
     var id = b.getAttribute("data-id"), act = b.getAttribute("data-act");
     if (act === "done") return closeOfficeTicket();
     if (act === "shut") return closeTicket();
-    if (!tkOffice) tkOpen = id;
+    if (act === "goon") { b.disabled = true; return chatSay("go on", function () { b.disabled = false; }); }
+    if (tkRoot() === "#tklist") tkOpen = id;
     if (act === "look") { delete ships[id]; tkSeen = ""; return paintTickets(); }
     if (act === "run") { show("office"); return; }
     var body = {}, tk = ((tkData && tkData.tickets) || []).filter(function (t) { return t.id === id; })[0], kept = !!(tk && tk.kept), to = "/tickets/" + id + "/" + act;
     if (act === "catchup") { to = "/catchup"; body.run = tk.run; }
     if (act === "replan") {
-      var fix = document.querySelector('#tklist textarea[data-answer="' + id + '"]');
+      var fix = document.querySelector(tkRoot() + ' textarea[data-answer="' + id + '"]');
       if (!fix || !fix.value.trim()) return tkSay(id, "Type what should change in the plan first.");
       to = "/tickets/" + id + "/go"; body = { note: fix.value.trim(), change: true };
     }
     if (act === "answer") {
-      var a = document.querySelector('#tklist textarea[data-answer="' + id + '"]');
+      var a = document.querySelector(tkRoot() + ' textarea[data-answer="' + id + '"]');
       body.answer = a ? a.value : "";
       if (!body.answer.trim()) return tkSay(id, "Write your answer first.");
     }
     if (act === "go") {
-      var note = document.querySelector('#tklist textarea[data-answer="' + id + '"]'), size = document.querySelector('#tklist select[data-size="' + id + '"]');
+      var note = document.querySelector(tkRoot() + ' textarea[data-answer="' + id + '"]'), size = document.querySelector(tkRoot() + ' select[data-size="' + id + '"]');
       if (note && note.value.trim()) body.note = note.value.trim();
       if (size && size.value) body.size = size.value;
     }
@@ -2139,7 +2211,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   // Look every 4 seconds on any page, so the title and the sidebar say when something waits on you.
   setInterval(function () {
     if (!projects.length || firstrun) return;
-    loadProjects().then(function () { if (current && view === "office") refreshRuns(); if (current && (view === "tickets" || tkOffice)) loadTickets(); }).catch(function () {});
+    loadProjects().then(function () { if (current && view === "office") refreshRuns(); if (current && (view === "tickets" || tkOffice || (view === "office" && chatTickets()))) loadTickets(); }).catch(function () {});
   }, 4000);
 
   // ---- model picker: family, version and effort, or any model name under Other ----

@@ -211,7 +211,7 @@ describe("tickets in the app", () => {
     expect(OFFICE_PAGE).toContain("on the Tickets page");
     const runs = (await officeApi(new RunStore(dir), "api/runs")).body as Array<{ id: string; ticket: string | null }>;
     expect(runs.find((r) => r.id === now.run)!.ticket).toBe("T-1");
-    expect(APP_PAGE).toContain("!(last && last.ticket)");
+    expect(APP_PAGE).toContain("return !r.ticket &&");
     // Before you approve, the ticket card shows what it would keep: the files, the tests and the diff.
     const changes = await engine.changes(id, now.run!);
     expect(changes.files.map((f) => f.path)).toContain("notes.txt");

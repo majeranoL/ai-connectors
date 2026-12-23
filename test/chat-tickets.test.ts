@@ -155,6 +155,22 @@ describe("a change typed in the chat", () => {
   });
 });
 
+describe("a chat ticket you stopped", () => {
+  it("goes on where it was when you say go on", async () => {
+    let go!: () => void;
+    const agents = team([{ hold: new Promise<void>((r) => (go = r)) }, {}]);
+    const { id, engine, say, ticket } = await open(agents);
+    const { conversation } = await engine.chat(id, "make the login button blue");
+    await engine.stop(id);
+    go();
+    await engine.settle(id);
+    const stopped = await ticket();
+    expect(stopped.status).toBe("failed");
+    expect(await say("go on", conversation)).toMatchObject({ ticket: "T-1" });
+    expect(await ticket()).toMatchObject({ status: "needs-approval", run: stopped.run });
+  });
+});
+
 describe("which chat tickets show their plan first", () => {
   it.each([
     ["a small change", undefined, "make the login button blue", false],
@@ -228,8 +244,12 @@ describe("a chat ticket and the rest", () => {
     const chats = new ConversationStore(dir), c = chats.create("make the login button blue");
     c.turns.push({ at: c.createdAt, from: "you", text: "make the login button blue" }, { at: c.createdAt, from: "ai", text: "Here's the plan", kind: "change", run, status: "paused", waits: "plan" });
     await chats.save(c);
+    // A ticket made meanwhile doesn't hide it.
+    await say("make the menu blue");
+    expect((await engine.projects()).find((p) => p.id === id)!.waiting).toMatchObject({ kind: "plan" });
+    await engine.closeTicket(id, "T-1");
     expect(await say("yes", c.id)).toMatchObject({ run });
-    expect((await engine.tickets(id)).tickets).toEqual([]);
+    expect((await engine.tickets(id)).tickets).toHaveLength(1);
   });
 });
 

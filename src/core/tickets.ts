@@ -149,6 +149,8 @@ export interface Ticket extends TicketInput {
   plan?: string | null;
   /** What the team says it did, once it's done. */
   summary?: string;
+  /** The tokens its work used, as of the last time the team stopped. */
+  tokens?: number;
   /** Its place among the tickets still to do, once you put them in your own order. */
   rank?: number;
   createdAt: string;
