@@ -251,6 +251,8 @@ describe("Codex usage", () => {
 describe("helpers", () => {
   it("spots usage-limit messages and nothing else", () => {
     expect(looksLikeLimit("Claude AI usage limit reached|1734200000")).toBe(true);
+    expect(looksLikeLimit("You've hit your session limit · resets 3pm")).toBe(true);
+    expect(looksLikeLimit("You've hit your weekly limit")).toBe(true);
     expect(looksLikeLimit("429 Too Many Requests")).toBe(true);
     expect(looksLikeLimit("You've hit your limit · resets 5pm")).toBe(true);
     expect(looksLikeLimit("TypeError: cannot read properties of undefined")).toBe(false);

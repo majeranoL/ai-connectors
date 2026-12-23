@@ -8,7 +8,7 @@ import { Recipe } from "../src/core/recipe.js";
 import { Runner } from "../src/core/runner.js";
 import type { RunState } from "../src/core/store.js";
 import { noUse, sinceLast, type TokenUse } from "../src/core/tokens.js";
-import { blocking, FakeAgent, ok, review, tempGitRepo, work } from "./helpers.js";
+import { blocking, FakeAgent, limit, ok, review, tempGitRepo, work } from "./helpers.js";
 
 /** A PM on Codex, a dev and QA on Claude Code, and DevOps on Claude Code with DeepSeek. */
 const mixed = (pm: Record<string, unknown> = {}) =>
@@ -98,6 +98,84 @@ describe("a ticket worked by three AIs", () => {
       expect(o.codex.calls).toHaveLength(note ? 3 : 2);
       if (note) expect(o.codex.calls[2]!.prompt).toContain(`From the person: ${NOTE}`);
     }
+  });
+
+  it("names the AI that hit its limit, not every AI on the team", async () => {
+    const o = office();
+    o.codex.then(ok(sizing()), ok(handout));
+    o.claude.then(writes("login.js"));
+    o.ds.then(limit());
+    const s = await o.goOn(await o.start(mixed()));
+    expect(s.status).toBe("paused");
+    expect(s.reason).toMatch(/^DeepSeek \(ds-flash\) has hit a usage limit\./);
+  });
+
+  it("tells each worker its own name and who gave it the job", async () => {
+    const o = office();
+    o.codex.then(ok(sizing()), ok(handout), ok(report()));
+    o.claude.then(writes("login.js"), ok(review()));
+    o.ds.then(writes("deploy.yml"));
+    await o.goOn(await o.start(mixed()));
+    const [dev, qa] = o.claude.calls.map((c) => c.prompt);
+    expect(dev).toMatch(/^You are Dev,[\s\S]*Pia, the project manager, gave you this job/);
+    expect(o.ds.calls[0]!.prompt).toMatch(/^You are Ops,[\s\S]*Pia, the project manager, gave you this job/);
+    expect(qa).toMatch(/^You are Quinn,/);
+    for (const p of [dev, qa, o.ds.calls[0]!.prompt]) expect(p).not.toContain("working with C");
+  });
+
+  it("passes a worker's new lessons and decisions on to the next worker and to the PM", async () => {
+    const o = office();
+    o.codex.then(ok(sizing()), ok(handout), ok(report()));
+    o.claude.then(ok(work({ lessons: ["The login route needs a trailing slash"], decisions: ["Sessions last a day"] })), ok(review()));
+    o.ds.then(writes("deploy.yml"));
+    await o.goOn(await o.start(mixed()));
+    expect(o.ds.calls[0]!.prompt).toMatch(/<shared-memory>[\s\S]*The login route needs a trailing slash[\s\S]*<\/shared-memory>/);
+    expect(o.codex.calls[2]!.prompt).toMatch(/- Dev .*Decisions: Sessions last a day\. Lessons: The login route needs a trailing slash\./);
+  });
+
+  it("asks for a missing key before anyone builds, and only when that worker is needed", async () => {
+    const o = office();
+    let missing: string | null = "DeepSeek needs its key. Add the key in the app.";
+    Object.assign(o.ds, { keyProblem: () => missing });
+    o.codex.then(ok(sizing()), ok(handout), ok(report()));
+    o.claude.then(writes("login.js"), ok(review()));
+    o.ds.then(writes("deploy.yml"));
+    let s = await o.start(mixed());
+    expect(s.pm!.ask).toMatchObject({ kind: "stuck", text: expect.stringMatching(/^Ops can't start yet: DeepSeek needs its key\./) });
+    expect(o.codex.calls).toHaveLength(1);
+    missing = null;
+    s = await o.goOn(s);
+    expect(s.pm!.ask).toMatchObject({ kind: "plan" });
+    expect((await o.goOn(s)).status).toBe("done");
+
+    // A small ticket is the PM's alone, so nobody's key matters.
+    missing = "DeepSeek needs its key.";
+    const small = office();
+    Object.assign(small.ds, { keyProblem: () => missing });
+    small.codex.then(ok(sizing("small")), ok(report()));
+    expect((await small.start(mixed())).status).toBe("done");
+  });
+
+  it("stops a worker on Claude Code at the token limit while it works, and goes on in its session", async () => {
+    const o = office();
+    o.codex.then(ok(sizing()), ok(handout), ok(report()));
+    let read = 0;
+    o.claude.then((req) => {
+      // Each line is one more answer in the session: 1,500 tokens.
+      while (!req.signal!.aborted && read < 10) {
+        read += 1;
+        req.onLine?.(JSON.stringify({ type: "assistant", message: { id: `m${read}`, usage: { input_tokens: 1_500 } } }));
+      }
+      return { kind: "error", message: "Stopped.", sessionId: "dev-1", use: { ...noUse(), fresh: read * 1_500 } };
+    }, writes("login.js"), ok(review()));
+    o.ds.then(writes("deploy.yml"));
+    let s = await o.goOn(await o.start(mixed({ limits: { small: 4_000, normal: 4_000 } })));
+    expect(read).toBe(3);
+    expect(s.pm).toMatchObject({ tokens: 4_500, ask: { kind: "limit" } });
+    expect(o.ds.calls).toHaveLength(0);
+    s = await o.goOn(s);
+    expect(o.claude.calls[1]!.sessionId).toBe("dev-1");
+    expect(s.status).toBe("done");
   });
 
   it("counts a Codex session's tokens once when it goes on", async () => {
