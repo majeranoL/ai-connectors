@@ -352,6 +352,13 @@ export const APP_PAGE = String.raw`<!doctype html>
   .needs > .folded > :not(h3) { display: none !important; }
   .needs > .folded h3 { margin: 0; font-size: 13.5px; display: flex; gap: 10px; }
   .needs > .folded h3::after { content: "Show"; margin-left: auto; color: var(--accent); font-weight: 500; font-size: 12.5px; }
+  .pages { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 12px; font-size: 13px; }
+  .pages .shots { display: flex; gap: 8px; align-items: flex-start; margin-top: 4px; }
+  .pages .shots button { display: block; padding: 0; background: none; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; height: 176px; cursor: zoom-in; }
+  .pages .shots button:hover, .pages .shots button:focus-visible { border-color: var(--muted); }
+  .pages .shots button[aria-expanded=true] { flex: 0 1 auto; height: auto; cursor: zoom-out; } .pages .shots:has([aria-expanded=true]) { flex-wrap: wrap; }
+  .pages .shots img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+  .pages .phone { flex: 0 0 88px; } .pages .desk { flex: 0 1 280px; min-width: 0; } .pages .bad { color: var(--bad); } .pages .muted { color: var(--muted); }
   .safety { border: 1px solid #6b5320; border-radius: 8px; padding: 8px 10px; margin: 8px 0; color: var(--warn); }
   .safety ul { margin: 4px 0 0; padding-left: 18px; color: var(--text, inherit); } .safety code { color: inherit; }
   .clash { border: 1px solid #6b5320; border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
@@ -649,6 +656,7 @@ export const APP_PAGE = String.raw`<!doctype html>
         <label for="testcmd">Test command</label><input id="testcmd" placeholder="Found by itself, like npm test">
         <label for="qaStart">Start the app with</label><input id="qaStart" placeholder="Optional, like npm run dev">
         <label for="qaUrl">Then check this page answers</label><input id="qaUrl" placeholder="Optional, like http://localhost:3000">
+        <label for="qaPictures">Take page pictures</label><span class="row" style="flex-wrap:nowrap"><input id="qaPictures" type="checkbox"><span class="help" style="margin:0">Starts a ticket's app with your .env files before you look at it, where you said yes to Try it.</span></span>
         <label for="deploycmd">Deploy command</label><input id="deploycmd" placeholder="Optional, like npm run deploy">
         <label for="autoship">Ship finished tickets on their own</label><span class="row" style="flex-wrap:nowrap"><input id="autoship" type="checkbox"><span class="help" style="margin:0">Keeps, pushes (never forced) and deploys signed-off tickets. Critical ones wait.</span></span>
       </div>
@@ -1576,7 +1584,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       if (c.target) $("keepchanges").textContent = "Keep the changes (merge into " + c.target + ")";
       $("changefiles").innerHTML = filesHtml(c);
       $("changediff").textContent = c.diff + (c.truncated ? "\n… (cut short; the rest is in the ticket's copy)" : "");
-      $("qaline").innerHTML = qaHtml(c.qa);
+      $("qaline").innerHTML = qaHtml(c.qa, ready.id);
       reviewWarnings = c.warnings || [];
       $("safetywarn").hidden = !reviewWarnings.length;
       $("safetywarn").innerHTML = reviewWarnings.length ? "<b>Look at " + (reviewWarnings.length === 1 ? "this file" : "these files") + " before you keep the changes:</b><ul>" +
@@ -1631,6 +1639,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     var held = a.held.length ? "<p>Not borrowed: " + names(a.held) + ". Git wouldn't ignore " + (a.held.length === 1 ? "it" : "them") + " in the ticket's copy, so Keep would commit " + (a.held.length === 1 ? "it" : "them") + ".</p>" : "";
     $("tryasks").innerHTML =
       (a.first ? '<div class="safety"><b>This runs code an AI wrote, with your keys and your database.</b><ul><li>The ticket\'s copy borrows your .env files while it runs, so its code can use every key in them.</li>' +
+        (((settings || {}).recipe || {}).qa && settings.recipe.qa.pictures === false ? "" : "<li>From then on the app also starts tickets that change a page by itself, to take pictures. Turn that off in Settings with Take page pictures.</li>") +
         "<li>It uses the same database as your own copy. Data you add or delete there is real, and if your app updates its database when it starts, that happens too.</li></ul></div>" +
         '<p class="help">I ask this once in each project.</p>' : "") +
       (a.files.length ? "<p>Borrowed until you stop it: " + names(a.files) + ".</p>" : a.first && !held ? "<p>This project has no .env files to borrow.</p>" : "") + held +
@@ -1727,7 +1736,25 @@ export const APP_PAGE = String.raw`<!doctype html>
         (who ? ' <span class="by">by ' + esc(who.join(" and ")) + "</span>" : "") + "</li>";
     }).join("") : "<li>No files changed.</li>";
   }
-  function qaHtml(qa) {
+  // The pages a ticket changed, as the app saw them: a phone and a desktop picture of each, and what is still wrong.
+  function pagesHtml(pg, run) {
+    if (!pg) return "";
+    var out = pg.note ? '<p class="qa ' + (pg.failed ? "bad" : "") + '">' + esc(plain(pg.note)) + "</p>" + (pg.output ? "<details><summary>What the app printed</summary><div class=\"diff\">" + esc(pg.output) + "</div></details>" : "") : "";
+    if (!(pg.pages || []).length) return out;
+    return out + '<ul class="pages">' + pg.pages.map(function (p, i) {
+      var said = p.login ? '<span class="muted">needs a login, so look at it yourself</span>' : p.problem ? '<span class="bad">' + esc(p.problem) + "</span>" : p.sideways ? '<span class="bad">scrolls sideways on a phone, ' + p.sideways + " pixels too wide</span>" : "";
+      var errs = (p.errors || []).length;
+      return "<li><code>" + esc(p.page) + "</code> " + said + (p.pictures.length ? '<div class="shots">' + p.pictures.map(function (x) {
+        var src = "/api/projects/" + current + "/picture?run=" + encodeURIComponent(run) + "&page=" + (i + 1) + "&width=" + x.width, phone = x.width < 600;
+        return '<button type="button" aria-expanded="false" title="Show it bigger or smaller" class="' + (phone ? "phone" : "desk") + '" data-shot><img src="' + esc(src) + '" alt="' + esc(p.page + (phone ? " on a phone" : " on a desktop")) + '"></button>';
+      }).join("") + "</div>" : "") + (errs ? "<details><summary>" + errs + (errs === 1 ? " error" : " errors") + ' in the page</summary><div class="diff">' + esc(p.errors.join("\n")) + "</div></details>" : "") + "</li>";
+    }).join("") + "</ul>";
+  }
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest("[data-shot]");
+    if (b) b.setAttribute("aria-expanded", String(b.getAttribute("aria-expanded") !== "true"));
+  });
+  function qaHtml(qa, run) {
     if (!qa) return "";
     var out = "";
     if (qa.tests) {
@@ -1742,7 +1769,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       out += '<p class="qa">No tests ran: no test command was set or found. <button type="button" data-setting="testcmd">Set one</button></p>';
     }
     if (qa.page) out += '<p class="qa ' + (qa.page.ok ? "ok" : "bad") + '">App check: ' + esc(plain(qa.page.note)) + "</p>";
-    return out;
+    return out + pagesHtml(qa.pages, run);
   }
   // Send a press on the review card. By the time it ends, another card or project may be on screen: only its own
   // card is closed or shows the error. Anywhere else the chat's line says it, with what it is about.
@@ -2021,7 +2048,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (!e.c) return '<div class="chg"><ul class="files"><li>Reading what changed…</li></ul></div>';
     var c = e.c, w = c.warnings || [];
     return '<div class="chg"><b>What it changes</b>' + (c.branch ? '<span class="where"> on <code>' + esc(c.branch) + "</code></span>" : "") +
-      '<ul class="files">' + filesHtml(c) + "</ul>" + qaHtml(c.qa) +
+      '<ul class="files">' + filesHtml(c) + "</ul>" + qaHtml(c.qa, t.run) +
       (w.length ? '<div class="safety"><b>Look at ' + (w.length === 1 ? "this file" : "these files") + " before you keep it:</b><ul>" +
         w.map(function (x) { return "<li><code>" + esc(x.path) + "</code> " + esc(x.why) + "</li>"; }).join("") + "</ul></div>" : "") +
       (c.clash ? '<div class="clash"><b>These changes clash with what\'s on <code>' + esc(c.target) + "</code> now.</b> Bring them up to date first. Your own files aren't touched." +
@@ -2609,7 +2636,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     $("brakeOn").checked = settings.ticketBrake != null; $("brakeAt").value = settings.ticketBrake || 5;
     $("swapOnLimit").checked = r.swapOnLimit; $("testcmd").value = r.test || "";
     var qa = r.qa || { tests: true, start: null, url: null };
-    $("qaTests").checked = qa.tests !== false; $("qaStart").value = qa.start || ""; $("qaUrl").value = qa.url || "";
+    $("qaTests").checked = qa.tests !== false; $("qaPictures").checked = qa.pictures !== false; $("qaStart").value = qa.start || ""; $("qaUrl").value = qa.url || "";
     $("deploycmd").value = (r.deploy && r.deploy.command) || "";
     $("autoship").checked = !!(r.tickets && r.tickets.autoShip);
     $("approvePlan").checked = r.approvePlan === true;
@@ -2725,7 +2752,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     if ($("brakeOn").checked && !(brake >= 1 && brake <= 100)) return $("settings-advanced").open = true, say("settingsmsg", "Give the share a ticket may use as a number from 1 to 100.");
     r.usage.pauseTicketAt = $("brakeOn").checked ? brake : null;
     r.swapOnLimit = $("swapOnLimit").checked; r.test = blank($("testcmd").value);
-    r.qa = r.qa || {}; r.qa.tests = $("qaTests").checked; r.qa.start = blank($("qaStart").value); r.qa.url = blank($("qaUrl").value);
+    r.qa = r.qa || {}; r.qa.tests = $("qaTests").checked; r.qa.pictures = $("qaPictures").checked; r.qa.start = blank($("qaStart").value); r.qa.url = blank($("qaUrl").value);
     if (!!r.qa.start !== !!r.qa.url) return $("settings-advanced").open = true, say("settingsmsg","To check the app, give both the start command and the page address, or leave both empty.");
     r.deploy = r.deploy || {}; r.deploy.command = blank($("deploycmd").value);
     r.tickets = r.tickets || {}; r.tickets.autoShip = $("autoship").checked;
@@ -3105,7 +3132,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   // The software team preset: fills the rows, ticks the skills found on this computer, and shows what it
   // suggests for each member so you can untick anything before you save.
   var presetShown = null;
-  var presetIsLean = false;
+  var presetRecipe = null;
   /** A token count as people write it: 300000, 300k, 1.5m. null when empty; undefined when it can't be read. */
   function readTokens(text) {
     var t = String(text || "").trim().toLowerCase().replace(/[,_\s]/g, "");
@@ -3116,7 +3143,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     return n > 0 ? n : undefined;
   }
   var WHY = { named: "suggested", optional: "offered, not ticked", matched: "matched by its description" };
-  function presetHtml(p, isLean) {
+  function presetHtml(p, isLean, changes) {
     var rows = p.team.members.map(function (m) {
       var sg = (p.suggestions[m.name] || []).map(function (k) {
         var cls = !k.installed ? "no" : k.ticked ? "on" : "off";
@@ -3126,20 +3153,22 @@ export const APP_PAGE = String.raw`<!doctype html>
       return "<li><b>" + esc(m.name) + '</b><span class="job">' + esc(m.title || "") + "</span>" + (sg || '<span class="sg off">no skills suggested</span>') + "</li>";
     }).join("");
     var intro = isLean
-      ? "The same six jobs on cheaper models: Opus only plans, Sonnet and Codex build at medium effort, Haiku and Codex Luna review at low effort. One member works on each step, picked by job, and each has one skill plus caveman for short answers. Saving the team turns token saving on."
+      ? "The same six jobs, all on Claude: Sonnet plans and builds, Haiku checks. Each has one skill plus caveman for short answers. Saving the team also does what pressing Pro in Settings does."
       : "Six members with job titles, so frontend work goes to the frontend developer, backend work to the backend developer, and so on.";
     return "<h3>" + (isLean ? "Low-usage software team" : "Software team") + ", not saved yet</h3>" +
       '<div class="help">' + intro + ' Ticked skills were found on this computer. Look over each member below, untick any skill you don\'t want, then press Save team.</div>' +
       "<ul>" + rows + "</ul>" +
+      ((changes || []).length ? "<b>Saving it changes this too:</b><ul>" + changes.map(function (c) { return "<li>" + esc(c) + "</li>"; }).join("") + "</ul>" : "") +
       '<button type="button" id="presetundo">Put my team back</button>';
   }
-  function showPreset(p, isLean) {
+  // recipe: the whole recipe that goes with the team, for the low-usage one.
+  function showPreset(p, isLean, recipe, changes) {
     presetShown = p.team;
-    presetIsLean = isLean;
+    presetRecipe = recipe || null;
     renderTeam(p.team);
-    $("presetinfo").innerHTML = presetHtml(p, isLean);
+    $("presetinfo").innerHTML = presetHtml(p, isLean, changes);
     $("presetinfo").hidden = false;
-    say("teammsg", isLean ? "Filled in the low-usage team. Saving it also turns token saving on." : "Filled in the software team. Check the skills, then save.", true);
+    say("teammsg", isLean ? "Filled in the low-usage team. Look over what saving it changes, then save." : "Filled in the software team. Check the skills, then save.", true);
   }
   $("presetsoftware").addEventListener("click", function () {
     if (!settings || !settings.presets) return;
@@ -3147,7 +3176,11 @@ export const APP_PAGE = String.raw`<!doctype html>
   });
   $("presetlean").addEventListener("click", function () {
     if (!settings || !settings.presets || !settings.presets.softwareLean) return;
-    showPreset(settings.presets.softwareLean, true);
+    if (Object.keys(unsaved).length || unsavedSteps) return say("teammsg", "You changed something in Settings. Save or undo it there first.");
+    var from = current, was = settings;
+    api("POST", "/api/projects/" + from + "/plan", { plan: "pro", team: "low-usage" }).then(function (res) {
+      if (current === from && settings === was) showPreset({ team: res.recipe.team, suggestions: settings.presets.softwareLean.suggestions }, true, res.recipe, res.changes);
+    }).catch(function (err) { say("teammsg", err.message); });
   });
   $("presetinfo").addEventListener("click", function (e) {
     if (e.target.id !== "presetundo") return;
@@ -3165,8 +3198,8 @@ export const APP_PAGE = String.raw`<!doctype html>
     return { members: members, leadPlanner: opts.leadPlanner || null, mergePlans: opts.mergePlans, maxAtOnce: Number(opts.maxAtOnce) || 4, backups: opts.backups || {} };
   }
   // A copy of the saved recipe with that team in it.
-  function recipeWithTeam(members, opts) {
-    var r = clone(settings.recipe);
+  function recipeWithTeam(members, opts, base) {
+    var r = clone(base || settings.recipe);
     var had = !!r.team;
     // A member on a provider's model the project doesn't have yet adds that agent under agents.
     members.forEach(function (m) {
@@ -3184,9 +3217,8 @@ export const APP_PAGE = String.raw`<!doctype html>
     var unnamed = members.filter(function (m) { return !m.name; }).length;
     if (unnamed) return say("teammsg", unnamed === 1 ? "Give the new agent a name first." : "Give every agent a name first.");
     var offs = officesWithSets(settings.recipe, members), main = officeSets[""];
-    var r = recipeWithTeam(members, { leadPlanner: main.leadPlanner, mergePlans: $("mergeplans").value, maxAtOnce: main.maxAtOnce, backups: main.backups });
+    var r = recipeWithTeam(members, { leadPlanner: main.leadPlanner, mergePlans: $("mergeplans").value, maxAtOnce: main.maxAtOnce, backups: main.backups }, presetShown && presetRecipe);
     if (offs.length) r.offices = offs;
-    if (presetShown && presetIsLean) { r.saving = clone(r.saving || {}); r.saving.on = true; }
     save(r, "teammsg", forgetTeam);
   });
   // ---- quick add: the office's + Worker button ----

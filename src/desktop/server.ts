@@ -160,7 +160,10 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
           case "PUT settings":
             return send(200, await engine.saveSettings(id, (await readJson(req)).recipe));
           case "POST plan":
-            return send(200, await engine.planPress(id, (await readJson(req)).plan));
+          {
+            const b = await readJson(req);
+            return send(200, await engine.planPress(id, b.plan, b.team));
+          }
           case "POST only":
             return send(200, await engine.only(id, (await readJson(req)).only ?? null));
           case "GET keys":
@@ -217,6 +220,12 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
           case "POST approve": {
             const b = await readJson(req);
             return send(200, await engine.approve(id, String(b.run ?? ""), typeof b.feedback === "string" ? b.feedback : null));
+          }
+          case "GET picture": {
+            const n = (k: string) => Number(url.searchParams.get(k));
+            const png = await engine.pagePicture(id, url.searchParams.get("run") ?? "", n("page"), n("width"));
+            res.writeHead(200, { "content-type": "image/png", "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" });
+            return void res.end(png);
           }
           case "GET changes":
             return send(200, await engine.changes(id, url.searchParams.get("run") ?? ""));

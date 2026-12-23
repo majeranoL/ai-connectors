@@ -10,6 +10,7 @@ import { logProblem } from "../core/applog.js";
 // Anything that slips through is written to the problem log, so a crash leaves something to read or send.
 process.on("uncaughtException", (err) => logProblem("crash", err));
 process.on("unhandledRejection", (err) => logProblem("crash", err));
+import { takePictures } from "./pictures.js";
 import { startApp, type AppServer } from "./server.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -64,7 +65,7 @@ async function main(): Promise<void> {
 
   let server: AppServer;
   try {
-    server = await startApp({ configDir: join(homedir(), ".ai-connectors", "app"), openUrl: (url) => void shell.openExternal(url) });
+    server = await startApp({ configDir: join(homedir(), ".ai-connectors", "app"), openUrl: (url) => void shell.openExternal(url), takePictures });
   } catch (err) {
     dialog.showErrorBox("ai-connectors couldn't start", (err as Error).message);
     app.quit();
@@ -115,6 +116,8 @@ async function main(): Promise<void> {
   win.webContents.on("will-navigate", (event, url) => {
     if (!fromApp(url)) event.preventDefault();
   });
+  // A window that takes pictures of a page may still be open, so the app doesn't wait for the last one to close.
+  win.on("closed", () => app.quit());
   win.on("focus", () => win.flashFrame(false));
   win.webContents.on("render-process-gone", (_e, details) => logProblem("window", `The window's page stopped: ${details.reason} (exit code ${details.exitCode}).`));
   app.on("second-instance", () => {

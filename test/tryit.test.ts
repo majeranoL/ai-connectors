@@ -7,7 +7,9 @@ import { launchApp, probe, startParts } from "../src/core/qa.js";
 import { TicketStore } from "../src/core/tickets.js";
 import { envFiles, missingToStart, suggestStart } from "../src/core/tryit.js";
 import { startApp, type AppServer } from "../src/desktop/server.js";
-import { COMMUNITY, communityRepo, installCommunity, officeOn, tempDir, tempGitRepo, ticketForm } from "./helpers.js";
+import type { PageTaker } from "../src/core/pages.js";
+import { Recipe } from "../src/core/recipe.js";
+import { COMMUNITY, communityRepo, installCommunity, officeOn, ok, review, tempDir, tempGitRepo, ticketForm } from "./helpers.js";
 
 const { back, front } = COMMUNITY;
 const SECRET = "made-up-secret-42", MULTILINE = "made-up-second-line";
@@ -323,4 +325,94 @@ describe("Try it on a ticket", () => {
     expect(missingToStart(dir, copy)).toEqual({ where: "copy", steps, added: ["chart"] });
     expect(engine.trial(id)).toBeNull();
   }, 40_000);
+});
+
+describe("page pictures by the app", () => {
+  const answer = { outcome: "done", size: "normal", why: "x", touches: [], plan: "", questions: [], estimateTokens: 0, summary: "Done.", filesChanged: ["page.html"], decisions: [], lessons: [] };
+  /** A PM ticket that changes a page, in the project like CommunityOS, and what the app saw while its pages were open. */
+  async function pictured(take: PageTaker, agreed = true, opened?: (o: { dir: string; url: string }) => void, change: (r: Recipe) => void = () => {}) {
+    const p = await startable(), quiet: boolean[] = [];
+    const o = await officeOn(p.dir, (call, req) => {
+      quiet.push(existsSync(join(req.cwd, back, ".env")) || existsSync(join(req.cwd, back, "node_modules")));
+      if (call === "review") return ok(review(), { sessionId: "qa" });
+      for (const f of ["page.html", "work.txt"]) writeFileSync(join(req.cwd, f), "ticket\n");
+      return ok(answer, { sessionId: "one" });
+    }, (r) => {
+      r.team = Recipe.parse({ team: { members: [
+        { name: "Mia", agent: "claude", roles: ["plan"] }, { name: "Fay", agent: "claude", roles: ["code"] }, { name: "Quinn", title: "QA", agent: "claude", roles: ["review"] },
+      ] } }).team;
+      Object.assign(r.pm, { on: true });
+      Object.assign(r.saving, { on: true, oneSession: true, lightStart: true });
+      r.qa.tests = false;
+      change(r);
+    }, { takePictures: take });
+    apps.push(o.app);
+    if (agreed) writeFileSync(join(o.configDir, "tryit.json"), JSON.stringify({ agreed: [o.id], start: { [o.id]: { start: p.command, url: p.url } }, loans: [] }));
+    opened?.(p);
+    await o.engine.createTicket(o.id, ticketForm);
+    await o.engine.settle(o.id);
+    const state = (await o.runs())[0]!;
+    return { ...p, ...o, state, quiet, folder: join(p.dir, ".ai-connectors", "worktrees", `${state.id}-pages`) };
+  }
+  const png = Buffer.from("not really a picture");
+
+  it("start the ticket's version with your env files, and take them out before any AI goes on", async () => {
+    let page = "", env = false;
+    const t = await pictured(async (o) => {
+      page = await (await fetch(o.base)).text();
+      env = existsSync(join(o.folder, "..", o.folder.split(/[\\/]/).at(-1)!.replace(/-pages$/, ""), back, ".env"));
+      mkdirSync(o.folder, { recursive: true });
+      writeFileSync(join(o.folder, "1-375.png"), png);
+      return [{ page: o.pages[0]!, login: false, problem: null, sideways: 0, errors: [`connecting with ${SECRET}`, `${"x".repeat(290)} ${SECRET}`], pictures: [{ width: 375, file: join(o.folder, "1-375.png") }] }];
+    });
+    expect([page, env]).toEqual(["ticket", true]);
+    expect(t.quiet.length).toBeGreaterThan(1);
+    expect(t.quiet).not.toContain(true);
+    for (const port of t.ports) expect(await probe(at(port), 500)).toBeNull();
+    expect(t.state.qa!.pages!.pages[0]!.errors).toEqual(["connecting with •••", expect.stringMatching(/^x+ •••$/)]);
+    expect(t.prompts.join("\n")).not.toContain(SECRET);
+
+    expect(await t.engine.pagePicture(t.id, t.state.id, 1, 375)).toEqual(png);
+    for (const [n, w] of [[2, 375], [1, 9], [Number.NaN, 375]] as const) await expect(t.engine.pagePicture(t.id, t.state.id, n, w)).rejects.toThrow("no such picture");
+    expect(t.git("status", "--porcelain", "--untracked-files=all")).not.toContain("-pages");
+    await t.engine.approveTicket(t.id, "T-1", {});
+    expect((await t.ticket()).status).toBe("shipped");
+    expect(existsSync(t.folder)).toBe(false);
+    expect(t.git("show", "--name-only", "--format=", "HEAD^2").split("\n").sort()).toEqual(["page.html", "work.txt"]);
+  }, 90_000);
+
+  it("never start by themselves where you haven't said yes to Try it", async () => {
+    let opened = 0;
+    const t = await pictured(async () => (opened++, []), false);
+    expect(opened).toBe(0);
+    expect(t.state.qa!.pages!.note).toContain("press Try it once");
+    expect((await t.ticket()).status).toBe("needs-approval");
+  }, 60_000);
+
+  it("leave your own running copy alone, and take none", async () => {
+    let opened = 0;
+    const mine = createServer((s) => s.end("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
+    try {
+      const t = await pictured(async () => (opened++, []), true, ({ url }) => void mine.listen(Number(new URL(url).port), "127.0.0.1"));
+      expect(opened).toBe(0);
+      expect(t.state.qa!.pages!.note).toContain("something is running at");
+    } finally {
+      mine.close();
+    }
+  }, 60_000);
+
+  it("keep autopilot from shipping a page that is still wrong", async () => {
+    const wide = async (o: { pages: string[] }) => [{ page: o.pages[0]!, login: false, problem: null, sideways: 40, errors: [], pictures: [] }];
+    const t = await pictured(wide, true, undefined, (r) => void (r.tickets.autoShip = true));
+    const now = await t.ticket();
+    expect(now.status).toBe("needs-approval");
+    expect(now.history.at(-1)!.note).toContain("A page it changed still has a problem");
+  }, 60_000);
+
+  it("clean up when taking them fails, and say so on the ticket", async () => {
+    const t = await pictured(async () => { throw new Error("The window broke."); });
+    expect(t.state.qa!.pages).toMatchObject({ pages: [], failed: true, note: expect.stringContaining("The window broke.") });
+    expect(t.quiet).not.toContain(true);
+    for (const port of t.ports) expect(await probe(at(port), 500)).toBeNull();
+  }, 60_000);
 });

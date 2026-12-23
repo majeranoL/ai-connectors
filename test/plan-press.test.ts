@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 import { pressPlan } from "../src/core/planpress.js";
 import { usePlan } from "../src/core/plans.js";
 import { oneSessionFor } from "../src/core/onesession.js";
-import { defaultRecipe, Recipe } from "../src/core/recipe.js";
+import { join } from "node:path";
+import { readFileSync } from "node:fs";
+import { initCommand, teamCommand } from "../src/cli/commands.js";
+import { defaultRecipe, parseRecipe, Recipe } from "../src/core/recipe.js";
+import { tempGitRepo } from "./helpers.js";
 
 const members = [
   { name: "Mia", title: "Project manager", agent: "claude", model: "opus:high", roles: ["plan", "answer"] },
@@ -76,5 +80,19 @@ describe("pressing Pro", () => {
       "Limits count every token: 500k for a small ticket, 4M for a normal one.",
       "Tickets no longer pause at 5% of your 5-hour limit.",
     ]);
+  });
+});
+
+describe("the low-usage team from the command line", () => {
+  it("leaves the same settings as pressing Pro", async () => {
+    const dir = tempGitRepo(), said: string[] = [];
+    await initCommand(dir, { classic: true }, () => {});
+    const before = parseRecipe(readFileSync(join(dir, "ai-connectors.yaml"), "utf8"));
+    await teamCommand(dir, "preset", ["software-lean"], {}, (l) => said.push(l));
+    const after = parseRecipe(readFileSync(join(dir, "ai-connectors.yaml"), "utf8"));
+    const pro = pressPlan(before, "pro", []).recipe;
+    expect([after.only, after.saving, after.pm, after.usage, after.approvePlan]).toEqual([pro.only, pro.saving, pro.pm, pro.usage, pro.approvePlan]);
+    expect(oneSessionFor(after)).toBe(true);
+    expect(said.join("\n")).toContain("Only Claude works here.");
   });
 });

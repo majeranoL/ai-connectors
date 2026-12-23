@@ -171,6 +171,8 @@ export const QaSettings = z
     start: z.string().trim().min(1).nullable().default(null),
     /** Where the started app answers, like http://localhost:3000. */
     url: LocalUrl.nullable().default(null),
+    /** When a ticket changed page files, open those pages and take pictures. The app does it, and only in projects where you said yes to Try it. */
+    pictures: z.boolean().default(true),
   })
   .strict();
 export type QaSettings = z.infer<typeof QaSettings>;

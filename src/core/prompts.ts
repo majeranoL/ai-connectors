@@ -53,6 +53,8 @@ export interface PromptContext {
   office?: { name: string; purpose: string; folder: string } | null;
   /** What the project's other offices are working on right now, so two offices don't change the same files. */
   others?: OtherWork[];
+  /** For a review: the pictures of the pages it changed, and what they printed. */
+  pages?: string | null;
 }
 
 /** Another office's task that is running at the same time. */
@@ -422,6 +424,7 @@ export function buildPrompt(ctx: PromptContext): string {
         : ctx.checked?.missing
           ? `ai-connectors couldn't run \`${ctx.checked.command}\` on this computer. That is on the person's checklist already, so don't report it.`
           : "",
+      ctx.pages ?? "",
       ...focusNote(ctx),
       REVIEW_FORMAT,
     );

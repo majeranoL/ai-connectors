@@ -7,7 +7,7 @@ import { PROVIDER_PRESETS, resolveProvider } from "../core/providers.js";
 import { KeyError, KeyStore } from "../core/keys.js";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { execFileCapture, type Exec } from "../adapters/process.js";
 import type { Adapters, AgentAdapter } from "../adapters/types.js";
@@ -34,7 +34,7 @@ import { UsageStore } from "../core/usage.js";
 import { checkOfficeReady, findOffice, mainOffice, officeDir, recipeForOffice, requireOffice, startInOffice } from "../core/offices.js";
 import { addOffice, companyOf, officesFromRooms, putInOffice, removeOffice, updateOffice } from "../core/company.js";
 import { ConversationStore, type Conversation } from "../core/conversation.js";
-import { Runner } from "../core/runner.js";
+import { Runner, type RunnerOptions } from "../core/runner.js";
 import { AGENTS, type AgentName } from "../core/schemas.js";
 import { RunStore, STATE_DIR, type RunEvent, type RunState } from "../core/store.js";
 import { checkChanges, describeWarnings, type SafetyWarning } from "../core/safety.js";
@@ -49,8 +49,9 @@ import { commitFromReport, gitHelperFor, keptOnto, pushBranch, PushError, pushSt
 import { waitingOn, type Waiting } from "../office/server.js";
 import { oneSessionFor } from "../core/onesession.js";
 import { type InstallStep, missingPackages } from "../core/packages.js";
-import { runCommand, testsToRun } from "../core/qa.js";
-import { envFiles, missingToStart, type StartWith, suggestStart, type Trial, TryError, TryIt, type TryInstall } from "../core/tryit.js";
+import { MAX_PAGES, PAGE_WIDTHS, type PageCheck, pageProblems, pagesToOpen, type PageTaker, tidyErrors } from "../core/pages.js";
+import { probe, runCommand, testsToRun } from "../core/qa.js";
+import { envFiles, LeftBehind, missingToStart, type StartWith, suggestStart, type Trial, TryError, TryIt, type TryInstall } from "../core/tryit.js";
 import { pmBuildNotes, pmProblem, pmProblems, SIZES, type PmState, type Size } from "../core/pm.js";
 import { answersFor, chatTicket, chatTicketTask, checkTicket, type Column, columnOf, FINISHED, type TicketPm, inLine, leftBehind, mayGoOn, MAX_INFO_ROUNDS, nextUp, shipsItself, STATUS_LABEL, TicketError, ticketFor, ticketLabel, TicketStore, ticketTask, WAITS_ON_YOU, type Ticket, type TicketStatus } from "../core/tickets.js";
 
@@ -233,6 +234,8 @@ export interface EngineOptions {
   limitGraceMs?: number;
   /** Opens an address in the person's browser. */
   openUrl?: (url: string) => void;
+  /** Takes pictures of a ticket's pages in a window nobody sees. Only the desktop app has one. */
+  takePictures?: PageTaker;
 }
 
 /** Wait this long after a limit's reset time before picking a task back up, so the CLI sees the new window. */
@@ -1144,10 +1147,12 @@ export class AppEngine {
   }
 
   /** What pressing Pro or Max would change, to look over first. It saves nothing: Save sends the recipe back. */
-  async planPress(id: string, plan: unknown): Promise<{ recipe: Recipe; changes: string[] }> {
+  async planPress(id: string, plan: unknown, team?: unknown): Promise<{ recipe: Recipe; changes: string[] }> {
     const p = await this.project(id);
     if (plan !== "pro" && plan !== "max") throw new AppError("Pick pro or max.");
-    return pressPlan(await loadRecipe(p.path), plan, safeSkills(p.path, this.opts.home));
+    const recipe = await loadRecipe(p.path);
+    // The low-usage team is Pro with its own team in place of yours.
+    return pressPlan(plan === "pro" && team === "low-usage" ? { ...recipe, team: null } : recipe, plan, safeSkills(p.path, this.opts.home));
   }
 
   /** Use one AI only ("claude" or "codex"), or both again (null). Team members move with the closest model. */
@@ -1398,7 +1403,7 @@ export class AppEngine {
       throw new AppError((err as Error).message);
     }
     this.needTools(recipe);
-    return this.launch(id, where, (onEvent, signal) => this.begin(new Runner({ repoDir: p.path, home: this.opts.home, others: (r: string) => this.othersAt(p, r), adapters: this.adaptersFor(recipe), onEvent, signal }), p.path, task, recipe, opts.office));
+    return this.launch(id, where, (onEvent, signal) => this.begin(new Runner({ repoDir: p.path, home: this.opts.home, others: (r: string) => this.othersAt(p, r), ...this.pagesOf(p), adapters: this.adaptersFor(recipe), onEvent, signal }), p.path, task, recipe, opts.office));
   }
 
   /** Start a run: in the office's own copy of the recipe when the project has offices, as before when it has none. */
@@ -1423,7 +1428,7 @@ export class AppEngine {
     const where = await this.officeOfRun(p, saved);
     if (this.busyIn(id, where)) throw this.busyError(where, "A task is already running in this project.");
     return this.launch(id, where, (onEvent, signal) =>
-      new Runner({ repoDir: p.path, home: this.opts.home, others: (r: string) => this.othersAt(p, r), adapters: this.adaptersFor(saved.recipe), onEvent, signal }).resume(target, { extraRounds, pick }),
+      new Runner({ repoDir: p.path, home: this.opts.home, others: (r: string) => this.othersAt(p, r), ...this.pagesOf(p), adapters: this.adaptersFor(saved.recipe), onEvent, signal }).resume(target, { extraRounds, pick }),
     );
   }
 
@@ -1447,7 +1452,7 @@ export class AppEngine {
       return { run: res.run ?? run, conversation: res.conversation };
     }
     const res = await this.launch(id, where, (onEvent, signal) =>
-      new Runner({ repoDir: p.path, home: this.opts.home, others: (r: string) => this.othersAt(p, r), adapters: this.adaptersFor(saved.recipe), onEvent, signal }).resume(run, text ? { feedback: text } : { approve: true }),
+      new Runner({ repoDir: p.path, home: this.opts.home, others: (r: string) => this.othersAt(p, r), ...this.pagesOf(p), adapters: this.adaptersFor(saved.recipe), onEvent, signal }).resume(run, text ? { feedback: text } : { approve: true }),
     );
     return { run: res.run, conversation: null };
   }
@@ -1518,6 +1523,56 @@ export class AppEngine {
     const t = this.trials.current();
     if (t?.run === saved.id && t.state === "installing" && !wait) throw new AppError("Its packages are being installed. Wait for that to finish first.", 409);
     await this.trials.end({ run: saved.id, copy: saved.worktree.path }).catch(tryProblem);
+  }
+
+  /** What a run needs to have its pages pictured, where the app can. */
+  private pagesOf(p: Project): { pages?: RunnerOptions["pages"] } {
+    return this.opts.takePictures ? { pages: (state, asked, stopped) => this.takePages(p, state, asked, stopped) } : {};
+  }
+
+  /** The folder of a run's page pictures, beside its copy and so ignored by git. */
+  private picturesOf(p: Project, run: string): string {
+    return join(p.path, STATE_DIR, "worktrees", `${basename(run)}-pages`);
+  }
+
+  /**
+   * Start a ticket's version by itself, picture the pages it changed and stop it again. It runs an AI's code with your
+   * .env files before you looked at it, so only where you said yes to that in Try it, and only the way you start it there.
+   * Throws when something borrowed is still in the copy.
+   */
+  private async takePages(p: Project, state: RunState, asked: string[], stopped: () => boolean): Promise<PageCheck> {
+    const none = (note: string, failed = false): PageCheck => ({ pages: [], note, ...(failed ? { failed } : {}) });
+    const folder = this.picturesOf(p, state.id);
+    await rm(folder, { recursive: true, force: true });
+    const copy = state.worktree!.path;
+    if (resolve(dirname(copy)) !== resolve(p.path, STATE_DIR, "worktrees")) return none("No pictures: this ticket has no copy of its own.");
+    const { qa } = await loadRecipe(p.path).catch(() => defaultRecipe());
+    const notes = await this.trials.notes();
+    const use: StartWith | null = qa.start && qa.url ? { start: qa.start, url: qa.url } : (notes.start[p.id] ?? null);
+    if (!use || !notes.agreed.includes(p.id)) return none("No pictures of the changed pages yet: press Try it once in this project to turn them on.");
+    if (missingToStart(p.path, copy)) return none("No pictures: packages are missing. Try it can install them.");
+    if ((await probe(use.url, 1500)) !== null) return none(`No pictures: something is running at ${use.url} already, probably your own copy.`);
+    try {
+      return await this.trials.during({ ...use, project: p.id, run: state.id, repo: p.path, copy, stopped }, async (at) => {
+        const seen = await this.opts.takePictures!({ base: use.url, pages: pagesToOpen(use.url, asked), folder, stopped: at.over });
+        const pages = seen.map((s) => ({ ...s, errors: tidyErrors(s.errors.map(at.hide)) }));
+        return { pages, note: null, ...(pages.some((s) => s.problem) ? { output: at.output() } : {}) };
+      });
+    } catch (err) {
+      if (err instanceof LeftBehind) throw err;
+      const said = (err as { output?: string }).output;
+      return { ...none(`No pictures: the app didn't start. ${(err as Error).message}`, true), ...(said ? { output: said } : {}) };
+    }
+  }
+
+  /** One of a run's page pictures, as the ticket shows it. */
+  async pagePicture(id: string, run: string, page: number, width: number): Promise<Buffer> {
+    const p = await this.project(id);
+    const saved = await this.loadRun(p, run);
+    if (!Number.isInteger(page) || page < 1 || page > MAX_PAGES || !(PAGE_WIDTHS as readonly number[]).includes(width)) throw new AppError("There is no such picture.", 404);
+    return readFile(join(this.picturesOf(p, saved.id), `${page}-${width}.png`)).catch(() => {
+      throw new AppError("There is no such picture.", 404);
+    });
   }
 
   /** When the app opens: take back what a crash left in a ticket's copy. */
@@ -1832,6 +1887,8 @@ export class AppEngine {
   private async closeRun(p: Project, state: RunState, outcome: { kept: boolean; target: string | null; commit: string | null }, decision: string): Promise<void> {
     state.changes = { ...outcome, at: new Date().toISOString() };
     state.worktree = null;
+    if (state.qa?.pages) delete state.qa.pages;
+    await rm(this.picturesOf(p, state.id), { recursive: true, force: true }).catch(() => undefined);
     state.baton = { ...state.baton, next: outcome.kept ? `The changes are merged into ${outcome.target}.` : "The changes were thrown away." };
     state.updatedAt = new Date().toISOString();
     await new RunStore(p.path).save(state);
@@ -2547,7 +2604,7 @@ export class AppEngine {
     const saved = await this.loadRun(p, run);
     // No AI works in a copy that has your .env files in it.
     await this.endTrial(saved, true);
-    return { saved, runner: new Runner({ repoDir: p.path, home: this.opts.home, others: (r: string) => this.othersAt(p, r), adapters: this.adaptersFor(saved.recipe), onEvent, signal }) };
+    return { saved, runner: new Runner({ repoDir: p.path, home: this.opts.home, others: (r: string) => this.othersAt(p, r), ...this.pagesOf(p), adapters: this.adaptersFor(saved.recipe), onEvent, signal }) };
   }
 
   /** The pump going on in each project, and whether another was asked for since it last looked. */
@@ -2715,7 +2772,7 @@ export class AppEngine {
         where,
         async (onEvent, signal) => {
           if ((await store.move(t.id, "planning", note, { more: [] }))?.status === "closed") throw new Error("You closed it.");
-          const runner = new Runner({ repoDir: p.path, home: this.opts.home, others: (r: string) => this.othersAt(p, r), adapters: this.adaptersFor(recipe), onEvent, signal });
+          const runner = new Runner({ repoDir: p.path, home: this.opts.home, others: (r: string) => this.othersAt(p, r), ...this.pagesOf(p), adapters: this.adaptersFor(recipe), onEvent, signal });
           if (!chat) return this.begin(runner, p.path, ticketTask(t), recipe, t.office, { pm });
           const task = chatTicketTask(t) + (pm && chat.conversation ? `\n\nEarlier in the chat:\n${chat.conversation}` : "");
           return runner.start(task, recipe, {
@@ -2897,18 +2954,20 @@ export class AppEngine {
           await store.move(t.id, "shipped", "Done. No files needed to change.", { summary });
           return;
         }
-        await store.move(t.id, "needs-approval", `It's done.${yours} Look it over, then keep it or throw it away.`, { summary, shipWhenFree: false });
+        await store.move(t.id, "needs-approval", `It's done.${pageProblems(saved.qa?.pages).length ? " A page it changed still has a problem." : ""}${yours} Look it over, then keep it or throw it away.`, { summary, shipWhenFree: false });
         return;
       }
       const recipe = await loadRecipe(p.path).catch(() => defaultRecipe());
-      if (t.priority === "critical" || !recipe.tickets?.autoShip || yours) {
+      // Autopilot doesn't ship a page that is still wrong, or a change the app didn't start with.
+      const pages = pageProblems(saved.qa?.pages).length ? " A page it changed still has a problem." : saved.qa?.pages?.failed ? " The app didn't start with its changes." : "";
+      if (t.priority === "critical" || !recipe.tickets?.autoShip || yours || pages) {
         await store.move(
           t.id,
           "needs-approval",
           t.priority === "critical"
-            ? `QA and the project manager signed it off.${yours} It's critical, so it waits for your approval before it's kept, pushed and deployed.`
-            : yours
-              ? `QA and the project manager signed it off.${yours} It waits for your approval.`
+            ? `QA and the project manager signed it off.${pages}${yours} It's critical, so it waits for your approval before it's kept, pushed and deployed.`
+            : yours || pages
+              ? `QA and the project manager signed it off.${pages}${yours} It waits for your approval.`
               : AUTOPILOT_OFF,
           { shipWhenFree: false },
         );
