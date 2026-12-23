@@ -1169,7 +1169,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (v === "settings" || v === "team") loadSettings();
     if (v === "memory") { say("vaultmsg", ""); loadMemory(); paintVault(); }
     if (v === "tickets") loadTickets();
-    if (v === "office") { refreshRuns(); loadChat(conv && conv.id); }
+    if (v === "office") { shownChat = ""; refreshRuns(); loadChat(conv && conv.id); }
   }
 
   // ---- chat ----
@@ -1192,8 +1192,8 @@ export const APP_PAGE = String.raw`<!doctype html>
     var used = !t.pm && t.tokens ? '<div class="tknote">' + tokWord(t.tokens) + " tokens</div>" : tkPmLine(t);
     var act = function (what, word) { return '<button type="button" data-act="' + what + '" data-id="' + id + '">' + word + "</button>"; };
     var asks = over ? "" : tkAsksHtml(t, kept);
-    // The changes have their own Throw it away.
-    if (!over && t.status !== "needs-approval") asks += '<div class="row">' + (t.status === "failed" ? act("goon", "Pick it up again") : "") + act("close", "Close ticket") + (t.status === "needs-info" || t.status === "needs-go-ahead" ? "" : '<span class="msg" data-msg="' + id + '"></span>') + "</div>";
+    // The changes have their own Throw it away, and work under way has Stop above the chat.
+    if ((t.column === "todo" || t.column === "you") && t.status !== "needs-approval") asks += '<div class="row">' + (t.status === "failed" ? act("goon", "Pick it up again") : "") + act("close", "Close ticket") + (t.status === "needs-info" || t.status === "needs-go-ahead" ? "" : '<span class="msg" data-msg="' + id + '"></span>') + "</div>";
     return '<div class="tk inchat' + (tkWaits(t) ? " wait" : "") + '" data-tk="' + id + '"><div class="head"><span class="id">' + id + '</span><button type="button" class="ttl" data-ticket="' + id + '" title="Open it on the Tickets page">' + esc(t.title) + "</button>" + tkState(t) + "</div>" +
       (ok && t.summary ? '<div class="sum">' + md(t.summary) + "</div>" : "") +
       (t.status === "needs-approval" || t.status === "needs-info" || t.status === "needs-go-ahead" ? "" : '<div class="tknote">' + esc(last.note) + "</div>") + used +

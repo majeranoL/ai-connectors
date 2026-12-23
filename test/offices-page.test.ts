@@ -1023,7 +1023,7 @@ describe("a ticket in the chat", () => {
   it("follows the ticket while the team works, and folds up once it's kept", async () => {
     let now = ticket({ status: "in-progress", column: "building", history: [{ at, status: "in-progress", note: "The team is building it." }] });
     const p = await open(now, undefined, { tickets: () => ({ tickets: [now], line: [], labels: { "in-progress": "In progress", shipped: "Shipped" }, autoShip: false, checkoutBusy: false }) });
-    expect(words(p.$("messages").innerHTML)).toContain("T-1 Blue menu In progress The team is building it. 42k tokens Close ticket");
+    expect(words(p.$("messages").innerHTML)).toContain("T-1 Blue menu In progress The team is building it. 42k tokens");
     now = ticket({ status: "shipped", column: "done", history: [{ at, status: "shipped", note: "Kept on main." }] });
     await p.tick();
     expect(words(p.$("messages").innerHTML)).toMatch(/T-1 Blue menu Shipped The menu is blue\. Kept on main\. 42k tokens$/);
