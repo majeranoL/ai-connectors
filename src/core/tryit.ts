@@ -58,11 +58,16 @@ export interface TrialStart extends StartWith {
   copy: string;
   /** Installs what is missing first. Answers with what went wrong, or null. */
   install?: (() => Promise<string | null>) | undefined;
+  /** The run it belongs to was stopped, so it needn't go on. */
+  stopped?: () => boolean;
 }
 
 export class TryError extends Error {}
+/** Something borrowed couldn't be taken out of a copy, so no AI may work there. */
+export class LeftBehind extends Error {}
 
-type Live = Trial & { copy: string; repo: string; app: StartedApp | null; over: boolean; flow: Promise<void>; ending: Promise<void> | null };
+/** quiet: the app opens it for pictures, so nothing shows as being tried. */
+type Live = Trial & { quiet?: boolean; stopped?: () => boolean; copy: string; repo: string; app: StartedApp | null; over: boolean; flow: Promise<void>; ending: Promise<void> | null };
 
 /** Tries one ticket at a time. */
 export class TryIt {
@@ -77,7 +82,7 @@ export class TryIt {
   /** The ticket being tried, or the one that last failed to start. */
   current(): Trial | null {
     const t = this.now;
-    if (!t) return null;
+    if (!t || t.quiet) return null;
     const { project, run, ticket, state, url, start, files, note, output } = t;
     if (state !== "running") return { project, run, ticket, state, url, start, files, note, output };
     // One of its programs can end while the page still answers, like a backend whose address is taken.
@@ -98,11 +103,36 @@ export class TryIt {
 
   /** Start a ticket's version. It goes on in the background: `current` says how it stands. */
   begin(o: TrialStart): void {
+    if (this.now?.quiet) throw new TryError("A ticket's pages are being opened for pictures right now. Try it again in a minute.");
     if (this.now && this.now.state !== "failed") throw new TryError(`${this.now.ticket ?? "Another change"} is being tried right now. Stop it first: only one can be tried at a time.`);
     const { install, ...rest } = o;
     const t: Live = { ...rest, state: install ? "installing" : "starting", files: [], note: null, output: "", app: null, over: false, flow: Promise.resolve(), ending: null };
     this.now = t;
     t.flow = this.run(t, install).catch((err: Error) => this.fail(t, err));
+  }
+
+  /**
+   * Start a ticket's version, do something while it runs, and leave its copy as it was. Nothing shows as being tried.
+   * TryError: it couldn't be started, with the last lines it printed. LeftBehind: something borrowed is still in the copy.
+   */
+  async during<T>(o: Omit<TrialStart, "install" | "ticket">, go: (at: { over: () => boolean; hide: (text: string) => string; output: () => string }) => Promise<T>): Promise<T> {
+    if (this.now && this.now.state !== "failed") throw new TryError("Another ticket is being tried.");
+    const t: Live = { ...o, ticket: null, quiet: true, state: "starting", files: [], note: null, output: "", app: null, over: false, flow: Promise.resolve(), ending: null };
+    this.now = t;
+    const work = this.start(t).then(() => {
+      if (t.over) throw new TryError("It was stopped.");
+      return go({ over: () => t.over || !!t.stopped?.() || t.app!.parts.every((p) => p.code !== undefined), hide: (text) => hideValues(text, t.repo, t.files), output: () => this.lastLines(t) });
+    });
+    t.flow = work.then(() => undefined, (err: Error) => void Object.assign(t, { output: this.lastLines(t), note: err.message }));
+    try {
+      return await work;
+    } catch (err) {
+      throw Object.assign(err as Error, { output: t.output });
+    } finally {
+      await this.end({ run: o.run, copy: o.copy }).catch((err: Error) => {
+        throw new LeftBehind(err.message);
+      });
+    }
   }
 
   /** Stop trying this run (or whatever is tried) and leave its copy as it was. Throws when something borrowed couldn't be taken back. */
@@ -135,6 +165,17 @@ export class TryIt {
   }
 
   private async run(t: Live, install: TrialStart["install"]): Promise<void> {
+    await this.start(t, install);
+    if (t.over) return;
+    t.state = "running";
+    void t.app!.ended.then(() => {
+      if (!t.over) t.flow = this.fail(t, new TryError("It stopped by itself."));
+    });
+    this.open(t.url);
+  }
+
+  /** Borrow what it needs and start it, until its page answers. */
+  private async start(t: Live, install?: TrialStart["install"]): Promise<void> {
     await this.sweep();
     if (install) {
       const wrong = await install();
@@ -147,14 +188,9 @@ export class TryIt {
     await linkDependencies(t.copy, t.repo);
     if (t.over) return;
     t.app = launchApp(t.start, t.copy);
-    const seen = await waitForPage(t.app, t.url, this.waitMs, () => t.over);
+    const seen = await waitForPage(t.app, t.url, this.waitMs, () => t.over || !!t.stopped?.());
     if (t.over) return;
     if (seen.status === null) throw new TryError(seen.note);
-    t.state = "running";
-    void t.app.ended.then(() => {
-      if (!t.over) t.flow = this.fail(t, new TryError("It stopped by itself."));
-    });
-    this.open(t.url);
   }
 
   private async fail(t: Live, err: Error): Promise<void> {

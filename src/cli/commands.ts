@@ -18,6 +18,7 @@ import { findSkills, skillDirs } from "../core/skills.js";
 import { pushBranch, pushStatus } from "../core/gitops.js";
 import { applyProviderOffice, presetFor, softwareTeam, softwareTeamLean } from "../core/presets.js";
 import { PROVIDER_PRESETS } from "../core/providers.js";
+import { pressPlan } from "../core/planpress.js";
 import { describeEstimate, estimateRun, fitOrder, formatTokens, lean, LEAN, parseTokens, quickByDefault, tokensPerStep } from "../core/saving.js";
 import { AGENT_LABEL, agentsUsed, looksSoloDefault, moveMember, soloNote } from "../core/solo.js";
 import { parseOnly, setOnly } from "../core/useonly.js";
@@ -1084,23 +1085,19 @@ export async function teamCommand(
       const leanTeam = which === "software-lean";
       return done((r) => {
         const preset = presetFor(leanTeam ? softwareTeamLean(findSkills(repoDir)) : softwareTeam(findSkills(repoDir)), onlyAgent(r));
-        r.team = preset.team;
+        // The low-usage team is what pressing Pro in the app sets up, so there is one cheap setup and not two.
+        const pro = leanTeam ? pressPlan({ ...r, team: null }, "pro", findSkills(repoDir)) : null;
+        if (pro) Object.assign(r, pro.recipe);
+        else r.team = preset.team;
         r.phases = phasesForTeam(r.phases);
-        if (leanTeam) r.saving.on = true;
-        const lines = preset.team.members.map((m) => {
+        const lines = r.team!.members.map((m) => {
           const s = preset.suggestions[m.name] ?? [];
           const on = s.filter((x) => x.ticked).map((x) => x.name);
           const missing = s.filter((x) => !x.installed).map((x) => x.name);
           return `  ${m.name} (${m.title}): ${on.length ? on.join(", ") : "no skills found on this computer"}${missing.length ? `; not on this computer: ${missing.join(", ")}` : ""}`;
         });
-        const claudeOnly = r.only === "claude";
-        const head = leanTeam
-          ? [
-              "Saved the low-usage software team, and turned token saving on: one member works on each step, picked by job.",
-              claudeOnly
-                ? "Every member uses Claude: Opus only plans, Sonnet builds at medium effort, and Haiku reviews and tests at low effort."
-                : "Opus only plans; Sonnet and Codex build at medium effort; Haiku and Codex Luna review at low effort.",
-            ]
+        const head = pro
+          ? ["Saved the low-usage software team, with everything pressing Pro in the app sets:", ...pro.changes.map((c) => `  ${c}`)]
           : [`Saved the software team: a project manager, frontend and backend developers, a UI/UX designer, QA and DevOps${r.only ? `, all on ${onlyLabelOf(r)}` : ""}.`];
         return [...head, "Skills each one uses (change them with: ai-connectors team skills <member> <names>):", ...lines].join("\n");
       });

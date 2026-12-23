@@ -69,6 +69,7 @@ export const PmReport = z.object({
   handoffs: z.array(z.object({ to: z.string(), job: z.string(), files: z.array(z.string()) })).default([]),
   /** What only the person can check, for their checklist. */
   forPerson: z.array(z.string()).default([]),
+  pages: z.array(z.string()).default([]).describe("The pages this change shows on, when it touches page files: up to 3 addresses in the running app, like /pricing, with a real id where one is needed. Empty otherwise."),
 });
 export type PmReport = z.infer<typeof PmReport>;
 
@@ -668,6 +669,10 @@ export interface PmState {
   qaNudged: boolean;
   /** The app's test run failed this many times. */
   testFails: number;
+  /** The pages the builder says its change shows on. */
+  pages?: string[];
+  /** A page had a problem this many times. */
+  pageFails?: number;
   /** QA on another AI found problems this many times. Left out by tickets saved before QA could be on another AI. */
   qaRounds?: number;
   /** Jobs the PM handed to members on other AIs that haven't run yet. */

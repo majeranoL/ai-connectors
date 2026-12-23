@@ -32,6 +32,7 @@ export const OneReport = z.object({
   lessons: z.array(z.string()),
   /** What only the person can check, for their checklist. */
   forPerson: z.array(z.string()).default([]),
+  pages: z.array(z.string()).default([]).describe("The pages this change shows on, when it touches page files: up to 3 addresses in the running app, like /pricing, with a real id where one is needed. Empty otherwise."),
   commit: z.string().default("").describe("The commit message's body for the whole ticket so far, not only this answer: what changed and why, in a few lines. Leave out what was run and whether it's committed. Empty when no file changed."),
 });
 export type OneReport = z.infer<typeof OneReport>;

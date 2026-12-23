@@ -4,6 +4,7 @@ import { delimiter, join } from "node:path";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { packageManager, projectFolders, readPackage } from "./packages.js";
+import type { PageCheck } from "./pages.js";
 import type { Finding } from "./schemas.js";
 
 /** Keep this much of a command's output: the end is where test runners print what failed. */
@@ -40,6 +41,8 @@ export interface QaResult {
   /** No test command was set or found. */
   noTests?: boolean;
   page: { url: string; ok: boolean; status: number | null; note: string; at: string } | null;
+  /** The pages a ticket changed, opened and pictured. */
+  pages?: PageCheck;
 }
 
 function tail(text: string, max: number): string {

@@ -485,6 +485,10 @@ After every build and every fix, ai-connectors runs your tests itself on the run
 - **The test command:** the one you set in Settings (or `ai-connectors qa test "npm test"`), or the one it finds: your `package.json` test script (with npm, pnpm, yarn or bun), pytest, `cargo test`, `go test ./...` or `make test`. When the top folder has none, it runs every folder's own, like `backend` and `frontend` with a package.json each.
 - **When the tests fail:** the failure and the last lines of the output go straight back to the builder as a blocking finding, so no review is spent on broken code. The builder is told to fix the code, not loosen the tests. After as many tries as the step's review rounds, the run stops and says how to give it one more.
 - **When they pass:** the reviewer is told so and doesn't run them again, and the Keep card shows "Tests passed" with the command and how long it took.
+- **Page pictures:** when a ticket in PM mode changes a page, the app opens up to three of its pages after the tests pass, in a window you don't see, and puts a phone and a desktop picture of each on the ticket, above Keep. A page that scrolls sideways on a phone, or doesn't open, goes back to the builder first, for as many fix rounds as Settings allows; what is still wrong after that shows in red, and autopilot doesn't ship it. QA gets the pictures and the errors the pages printed. It costs no tokens until QA or the builder looks, and a ticket with no page changes never starts the app.
+  - It starts the ticket's version of your app by itself, with your `.env` files, before you have looked at the code. So it works only in projects where you said yes to Try it once, starts the app the way Try it does, and takes the `.env` files back out before any AI goes on. Turn it off with **Take page pictures** under Tests and deploy.
+  - It takes none, and says why, when your own copy is running at that address, when packages are missing, or when the app doesn't start. A page that asks for a login goes on your checklist instead.
+  - The pictures stay in a folder git ignores, and are deleted when you keep the changes or throw them away. Those QA looks at go to the AI it runs on, with whatever your page shows.
 - **Try it:** beside **Keep the changes**, on a ticket everywhere it waits for you. It starts the ticket's version of your app and opens its page in your browser, so you can look around before you decide. **Stop**, Keep, Throw it away, a new change to the ticket or closing the app ends it, with everything it started. One ticket can be tried at a time, and your own copy is never closed for you.
   - It uses the app check's start command below when that is set. Otherwise it suggests one from your project, and what you confirm is kept in the app's own folder, not in your project, and doesn't turn the app check on. Put `&` between two commands that run side by side, like `cd backend && npm run dev & cd frontend && npm run dev`. That works on Windows too.
   - The ticket's copy borrows your `.env` and `.env.*` files while it runs: only ones git ignores, never over a file that is there. They are taken out when it stops, before anything is kept, and after a crash the next time the app opens. The app shows their names only, and hides their values in what it shows of the output.
@@ -623,16 +627,16 @@ With token saving on, every run:
 
 **A budget per run.** `ai-connectors saving budget 300k` (or `--budget 300k` on one run) shows what the run will likely use when it starts, from the average step of your own earlier runs with the same light start and one session settings, and pauses it before a step that would likely pass the budget. Picking it up in the app gives it the same budget again; `resume <run> --budget 600k` sets a new one. Token counts are what the CLIs report, cache reads included, so check one real run before you pick a number.
 
-**The low-usage software team.** `ai-connectors team preset software-lean`, or **Use the low-usage team** on the Team page, sets up the same six jobs as the software team on cheaper models, and turns token saving on:
+**The low-usage software team.** `ai-connectors team preset software-lean`, or **Use the low-usage team** on the Team page, sets up the same six jobs as the software team on cheaper Claude models. It also sets everything pressing **Pro** sets, Claude as the only AI included, and the Team page lists that before you save:
 
 | Member | Model | Does |
 | --- | --- | --- |
-| PM | Claude Opus, medium effort | Plans only. Opus stays where it matters most. |
+| PM | Claude Sonnet, medium effort | Plans, and works for the whole team in one session |
 | Frontend | Claude Sonnet, medium | Codes the interface, answers questions |
-| Backend | Codex Astra, medium | Codes the server side, answers questions. Codex runs on your ChatGPT plan, not Claude's. |
+| Backend | Claude Sonnet, medium | Codes the server side, answers questions |
 | Designer | Claude Haiku, low | Reviews screens |
-| QA | Codex Luna, low | Reviews changes and tests |
-| DevOps | Codex Luna, low | Reviews CI and builds, writes commit messages |
+| QA | Claude Haiku, low | Reviews changes, in a session apart |
+| DevOps | Claude Haiku, low | Reviews CI and builds, writes commit messages |
 
 Each member gets one skill for its job plus caveman for short answers, when they're installed.
 

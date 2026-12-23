@@ -22,7 +22,7 @@ async function app(opts: { confirm?: (t: string) => boolean; projects?: string[]
     if (!id) return path.endsWith("/runs") ? [] : { tools: [], ok: true };
     if (rest === "settings" && method === "PUT") recipes[id] = body!.recipe;
     if (rest === "settings") return { recipe: recipes[id], plans: PLANS, ticketBrake: ticketBrake(recipes[id]), keys: [], roles: [], skills: [], brain: { dir: "", vault: "" }, ...opts.settings };
-    if (rest === "plan") return pressPlan(recipes[id], body!.plan, []);
+    if (rest === "plan") return pressPlan(body!.team ? { ...recipes[id], team: null } : recipes[id], body!.plan, []);
     if (rest!.startsWith("chat")) return method === "POST" ? { conversation: "c1" } : { conversations: [], current: null, pending: null, members: [] };
     if (rest === "tickets") return method === "POST" ? { id: "T-1", status: "new" } : { tickets: [], line: [], labels: {}, autoShip: false };
     return {};
@@ -103,6 +103,18 @@ describe("the Team page's notes on what a choice costs", () => {
     expect(html).not.toContain("~200, too long");
     expect(html).toContain("The agent reads the whole file first when the work fits it");
     expect(await members(false, null)).not.toContain("too long");
+  });
+
+  it("list what the low-usage team changes, all that pressing Pro does", async () => {
+    const w = await app({ settings: { skills, skillCap: null, presets: { software: { team: null, suggestions: {} }, softwareLean: { team: null, suggestions: {} } } } });
+    await w.go("team");
+    await w.click("presetlean");
+    expect(w.calls.find((c) => c.path === "/api/projects/shop/plan")!.body).toEqual({ plan: "pro", team: "low-usage" });
+    expect(w.$("presetinfo").innerHTML).toContain("Tickets run in PM mode, in one Claude session for the whole team.");
+    expect(w.$("members").innerHTML).toContain('value="Frontend"');
+    await w.click("saveteam");
+    const saved = w.calls.find((c) => c.method === "PUT")!.body.recipe;
+    expect(saved).toMatchObject({ only: "claude", pm: { on: true, countBy: "cost" }, saving: { on: true, oneSession: true, lightStart: true } });
   });
 
   it("say beside the PM's model, and only there, that it works for the whole team in one session", async () => {

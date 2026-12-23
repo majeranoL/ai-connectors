@@ -19,6 +19,7 @@ import {
   removePartWorktree,
 } from "./git.js";
 import { linkDependencies, unlinkDependencies } from "./packages.js";
+import { pageProblems, pagesForBuilder, pagesForQa, touchesPages, type PageCheck } from "./pages.js";
 import { checkPage, detectSuites, qaFinding, runSuites, suitesCommand, testNote, type CommandResult, type QaResult, type TestSuite } from "./qa.js";
 import { agentLabel, buildPrompt, followUpPrompt, withWriteUp, WRITE_UP, type OtherWork, type Profile, type PromptContext } from "./prompts.js";
 import { findOffice, needsGit, ownBranchOffice } from "./offices.js";
@@ -98,6 +99,8 @@ export interface RunnerOptions {
   home?: string;
   /** What the project's other offices are doing right now, for this run's prompts. The app passes it in. */
   others?: (run: string) => Promise<OtherWork[]>;
+  /** Opens the pages a ticket changed and takes pictures. The app passes it in; the command line has no window for it. */
+  pages?: (state: RunState, asked: string[], stopped: () => boolean) => Promise<PageCheck>;
   /** How long to wait before each new try after a passing problem (a dropped connection, a busy server). For tests. */
   retryWaitsMs?: number[];
 }
@@ -461,6 +464,7 @@ export class Runner {
       pm.tries = 0;
       pm.qaNudged = false;
       pm.testFails = 0;
+      pm.pageFails = 0;
       pm.qaRounds = 0;
       pm.handoffFails = 0;
       pm.note = "The person asked you to try again.";
@@ -493,7 +497,9 @@ export class Runner {
       } else if (pm.stage === "check") {
         const checked = await this.pmCheck(state, pm);
         if (checked === "stop") break;
-        if (checked === "done") {
+        const seen = checked === "done" ? await this.pmPages(state, pm, crew) : "again";
+        if (seen === "stop") break;
+        if (checked === "done" && seen === "done") {
           if (this.pmOutsideQa(state, pm, crew)) pm.stage = "qa";
           else await this.finish(state, "done", null);
         }
@@ -883,6 +889,7 @@ export class Runner {
       if (state.writeUp) this.takeWriteUp(state, r as typeof r & WriteUp);
       const waits = r.outcome === "ask" || r.outcome === "big";
       if (!waits && r.commit.trim()) pm.commit = r.commit.trim();
+      if (!waits && r.pages.length) pm.pages = r.pages;
       await this.record(state, waits ? PM_PLAN : PM_BUILD, "author", 0, Math.max(stepNo, state.step), boss, {
         summary: r.summary, plan: r.plan || null, parts: null, decisions: r.decisions, filesChanged: r.filesChanged,
         tests: { command: null, passed: null }, openQuestions: r.outcome === "ask" ? r.questions : [], next: waits ? "Decide how to go on." : "Keep it or throw it away.", lessons: r.lessons,
@@ -1102,6 +1109,7 @@ export class Runner {
           return false;
         }
       }
+      if (r.pages.length) pm.pages = r.pages;
       const fails = forPerson(state, r.forPerson);
       if (fails) {
         await this.pmAsk(state, pm, "stuck", `${crew.pm.name} says it isn't right yet: ${fails.replace(/\.$/, "")}. Go ahead for another try, or close the ticket.`);
@@ -1223,7 +1231,7 @@ export class Runner {
     // A look at the change alone needs no strong model, except on the topics that always get a check.
     const own = one ? qa.model ?? settings.qaModel : null;
     const model = !one ? null : sensitiveTopics(pm.sizing!, settings).length && (!own || /haiku/i.test(own)) ? settings.workerModel : (own ?? settings.workerModel);
-    const desk: Desk = { worker: qa.worker, cwd: this.workDir(state), extra: {}, lead: true, name: qa.name, ...(model ? { model } : {}) };
+    const desk: Desk = { worker: qa.worker, cwd: this.workDir(state), extra: { pages: pagesForQa(state.qa?.pages, capabilitiesOf(this.opts.adapters[qa.agent]).readRepo) }, lead: true, name: qa.name, ...(model ? { model } : {}) };
     const shared = { memory: await this.readMemory(state, brain), batonPath: join(this.store.dir(state.id), "baton.md") };
     const stepNo = state.step + 1;
     await this.handoff(state, qa.agent, PM_BUILD.name, `on to ${qa.name}`);
@@ -1312,6 +1320,43 @@ export class Runner {
     }
     await this.pmAsk(state, pm, "stuck", `${note} The team's fix didn't make it pass. Go ahead for another try, or close the ticket.`);
     return "stop";
+  }
+
+  /**
+   * The app opens the pages the ticket changed and takes pictures (no tokens). A page that scrolls sideways on a phone or
+   * doesn't open goes back to the builder, for the fix rounds the settings allow; after that it goes on, and you see it.
+   */
+  private async pmPages(state: RunState, pm: PmState, crew: PmCrew): Promise<"done" | "again" | "stop"> {
+    const qa = state.recipe.qa;
+    if (!this.opts.pages || !qa.pictures || !state.worktree || this.stopped) return "done";
+    if (!touchesPages(await changedFiles(state.worktree.path, state.worktree.base).catch(() => []))) return "done";
+    await this.emit(state, { type: "qa.started", what: "page", command: "pictures" });
+    let check: PageCheck;
+    try {
+      check = await this.opts.pages(state, pm.pages ?? [], () => this.stopped);
+    } catch (err) {
+      await this.pmAsk(state, pm, "stuck", `${firstLine((err as Error).message)} No AI works in the ticket's copy until that is done. Go ahead then, or close the ticket.`);
+      return "stop";
+    }
+    if (this.stopped) {
+      await this.finish(state, "paused", STOPPED_REASON);
+      return "stop";
+    }
+    state.qa = { ...(state.qa ?? { tests: null, page: null }), pages: check };
+    forPerson(state, check.pages.filter((p) => p.login).map((p) => `Look at ${p.page} yourself: it needs a login, so the app took no picture of it.`));
+    const wrong = pageProblems(check);
+    const note = wrong.length ? `${wrong.join(". ")}.` : check.note ?? "The changed pages open, and none scrolls sideways on a phone.";
+    await this.emit(state, { type: "qa.finished", what: "page", command: "pictures", passed: wrong.length ? false : check.note ? null : true, note });
+    if (!wrong.length) return "done";
+    const settings = pmSettings(state.recipe);
+    pm.pageFails = (pm.pageFails ?? 0) + 1;
+    if (pm.pageFails > settings.fixRounds) return "done";
+    const one = worksAsOne(state.recipe, crew);
+    const who = one || pmEdits(pm.size, settings) ? "Fix the page yourself" : "Have the dev fix the page";
+    pm.nextPrompt = `${pagesForBuilder(check)}\n\n${who}${one ? "" : ", call QA again"}, then answer.`;
+    pm.qaNudged = false;
+    pm.stage = "work";
+    return "again";
   }
 
   /** For a run in a simple office's own folder: the office's name and purpose, and that folder. */
