@@ -98,8 +98,10 @@ export const APP_PAGE = String.raw`<!doctype html>
   #tkform .grid { grid-template-columns: 110px minmax(0, 1fr); }
   #tkform .grid input, #tkform .grid select { width: 100%; }
   #tkbox .sheet { padding: 0; border: 0; overflow: hidden; } #tkbox .tk { margin: 0; overflow: auto; } #tkbox .tk > .head { cursor: default; position: sticky; top: 0; background: var(--panel); z-index: 1; } #tkbox .ttl { white-space: normal; }
-  .tk .ship pre { font-size: 12px; background: #0b151b; border-radius: 8px; padding: 6px 8px; margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .tk .ship .does { margin: 8px 0 0; }
+  /* What goes with Keep, beside it on every ticket and in the chat: each a box to tick. */
+  .sends, .tk .tkbox ul.sends { list-style: none; margin: 8px 0 12px; padding: 0; } .sends li { padding: 4px 0; }
+  .sends label { display: flex; gap: 8px; align-items: baseline; cursor: pointer; } .sends code { overflow-wrap: anywhere; }
+  .sends small { display: block; margin-left: 24px; color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; } .sends .none { color: var(--muted); }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 14px; }
   .card h2 { font-size: 15px; margin: 0 0 10px; }
   .card p.help { color: var(--muted); margin: -4px 0 12px; }
@@ -339,11 +341,9 @@ export const APP_PAGE = String.raw`<!doctype html>
   .needs > .folded > :not(h3) { display: none !important; }
   .needs > .folded h3 { margin: 0; font-size: 13.5px; display: flex; gap: 10px; }
   .needs > .folded h3::after { content: "Show"; margin-left: auto; color: var(--accent); font-weight: 500; font-size: 12.5px; }
-  .kp { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 8px; }
   .safety { border: 1px solid #6b5320; border-radius: 8px; padding: 8px 10px; margin: 8px 0; color: var(--warn); }
   .safety ul { margin: 4px 0 0; padding-left: 18px; color: var(--text, inherit); } .safety code { color: inherit; }
   .clash { border: 1px solid #6b5320; border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
-  .kp h4 { margin: 0 0 4px; font-size: 14px; }
   .keyhint { color: var(--muted); font-size: 12px; }
   details.more > summary { cursor: pointer; color: var(--muted); font-size: 12.5px; padding: 2px 0; }
   details.more > summary small { color: var(--ink); margin-left: 6px; }
@@ -430,7 +430,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       <ol class="flowsteps" aria-label="How it works">
         <li id="fl-1" title="Ask a question or say what to change">Ask</li>
         <li id="fl-2" title="Read the plan, then approve it or ask for changes">Approve the plan</li>
-        <li id="fl-3" title="Keep the changes or throw them away">Keep the changes</li>
+        <li id="fl-3" title="Keep the changes, and tick Push or Deploy if they should go out too">Keep the changes</li>
         <li id="fl-4" title="Push to GitHub when you choose">Push</li>
       </ol>
       <div class="shipbar">
@@ -932,7 +932,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     renderPlans(null); renderReview(null, null);
     resumeRun = null; $("resume").hidden = true;
     $("notes").innerHTML = "";
-    closeOfficeTicket(); tkData = null; tkSeen = ""; tkOpen = null; tkChg = {}; tkShip = {}; tkDiffOpen = {}; tkAll = false;
+    closeOfficeTicket(); tkData = null; tkSeen = ""; tkOpen = null; tkChg = {}; ships = {}; tkDiffOpen = {}; tkAll = false;
     ["tklist", "tkboard"].forEach(function (b) { $(b).innerHTML = ""; }); $("tkbox").hidden = true; say("tkdone", "");
     say("chatmsg", "");
   }
@@ -1406,7 +1406,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   document.addEventListener("keydown", function (e) {
     if (e.key !== "Enter" || !(e.ctrlKey || e.metaKey) || e.isComposing) return;
     if (!$("review").contains(document.activeElement) || $("review").hidden || $("review").classList.contains("folded")) return;
-    var b = $("planok") ? ($("planfix").value.trim() ? $("planchange") : $("planok")) : $("kpgo") || $("keepchanges");
+    var b = $("planok") ? ($("planfix").value.trim() ? $("planchange") : $("planok")) : $("keepchanges");
     if (b && !b.disabled) { e.preventDefault(); b.click(); }
   });
   var shownPlans = "";
@@ -1485,15 +1485,14 @@ export const APP_PAGE = String.raw`<!doctype html>
       '<div id="safetywarn" class="safety" hidden></div>' +
       '<div id="clashbox" class="clash" hidden></div>' +
       '<details><summary>See what changed</summary><div id="changediff" class="diff"></div></details>' +
-      '<div class="row" style="margin-top:8px"><button id="keepchanges" class="primary" type="button" data-run="' + esc(ready.id) + '" title="Ctrl+Enter in this card">Keep the changes</button>' +
-      '<button id="keeppush" type="button" data-run="' + esc(ready.id) + '" hidden>Keep and push</button>' +
+      '<div id="keepsends"></div>' +
+      '<div class="row"><button id="keepchanges" class="primary" type="button" data-run="' + esc(ready.id) + '" title="Ctrl+Enter in this card">Keep the changes</button>' +
       '<button id="dropchanges" class="stop" type="button" data-run="' + esc(ready.id) + '">Throw them away</button></div>' +
-      '<div id="kpbox" class="kp" hidden></div>' +
       '<div id="reviewmsg" class="msg"></div>';
-    kp = null; reviewWarnings = [];
+    reviewWarnings = [];
+    lookAtSends(ready.id);
     api("GET", "/api/projects/" + current + "/changes?run=" + encodeURIComponent(ready.id)).then(function (c) {
       if (shownReview !== key) return;
-      $("keepchanges").setAttribute("data-target", c.target || "");
       if (c.target) $("keepchanges").textContent = "Keep the changes (merge into " + c.target + ")";
       $("changefiles").innerHTML = filesHtml(c);
       $("changediff").textContent = c.diff + (c.truncated ? "\n… (cut short; the rest is on the branch)" : "");
@@ -1503,30 +1502,52 @@ export const APP_PAGE = String.raw`<!doctype html>
       $("safetywarn").innerHTML = reviewWarnings.length ? "<b>Look at " + (reviewWarnings.length === 1 ? "this file" : "these files") + " before you keep the changes:</b><ul>" +
         reviewWarnings.map(function (w) { return "<li><code>" + esc(w.path) + "</code> " + esc(w.why) + "</li>"; }).join("") + "</ul>" : "";
       showClash(c.clash ? c.target : null, ready.id);
-      kpFiles = c.files.length;
-      // Offer to push in the same press only when a push could go now, to the branch the changes land on.
-      return api("GET", "/api/projects/" + current + "/push").then(function (st) {
-        // Every block but "nothing to push yet" comes without a remote; that one is fine, as keeping adds the commits that go.
-        if (shownReview !== key || !st.remote || !st.head || (c.target && st.branch !== c.target)) return;
-        kp = st;
-        $("keeppush").hidden = false;
-        $("keeppush").textContent = "Keep and push to " + st.upstream;
-      }).catch(function () {});
     }).catch(function (e) { if (shownReview === key) say("reviewmsg", e.message); });
   }
-  // Keep and push: shows exactly where it goes and what goes with it, and pushes only on the second press.
-  var kp = null, kpFiles = 0;
-  function showKeepPush(run) {
-    var st = kp, extra = st.commits.length;
-    $("kpbox").hidden = false;
-    $("kpbox").innerHTML = "<h4>Keep and push to GitHub?</h4>" +
-      '<p class="help">Merges these changes into <code>' + esc(st.branch) + "</code>, then pushes to <code>" + esc(st.upstream) + "</code> on " + esc(st.remote.name) + " (" + esc(st.remote.url) + "). It goes out under your own git name. Nothing is forced.</p>" +
-      '<ul class="files"><li>' + (kpFiles ? "The changes to these " + kpFiles + (kpFiles === 1 ? " file" : " files") + ", merged in as you keep them (the commit message is written then)" : "No files changed in this run, so keeping adds nothing new") + "</li>" +
-      st.commits.map(function (c) { return "<li><code>" + esc(c.sha.slice(0, 7)) + "</code> " + esc(c.subject) + " <span class=\"by\">already waiting to go</span></li>"; }).join("") +
-      (st.ahead > extra ? "<li>and " + (st.ahead - extra) + " more already waiting</li>" : "") + "</ul>" +
-      '<div class="row"><button id="kpgo" class="primary" type="button" data-run="' + esc(run) + '" title="Ctrl+Enter in this card">Keep and push to ' + esc(st.upstream) + "</button>" +
-      '<button id="kpcancel" type="button" data-run="' + esc(run) + '">Not now</button></div>';
-    $("kpgo").focus();
+  // ---- what goes with Keep: a push and a deploy, each a box that starts unticked every time it is read ----
+  // By ticket id, or "run:" and the run for changes with no ticket. It never changes by itself under your press;
+  // the server turns down a press on something that has moved on since.
+  var ships = {};
+  function shipLook(key, run, pid, paint, note) {
+    var got = ships[key] = { run: run, st: null, dp: null, err: null, push: false, deploy: false, note: note || "" };
+    Promise.all([api("GET", "/api/projects/" + pid + "/push"), api("GET", "/api/projects/" + pid + "/deploy")])
+      .then(function (r) { got.st = r[0]; got.dp = r[1]; }, function (x) { got.err = x.message; })
+      .then(function () { if (ships[key] === got) paint(got); });
+    return got;
+  }
+  function sendsHtml(e, key) {
+    var st = e.st, dp = e.dp, n = (st.commits || []).length;
+    function box(what, label, more) {
+      return '<li><label><input type="checkbox" data-send="' + what + '" data-for="' + esc(key) + '"' + (e[what] ? " checked" : "") + "><span>" + label + "</span></label>" + (more ? "<small>" + more + "</small>" : "") + "</li>";
+    }
+    return '<ul class="sends">' +
+      (st.remote ? box("push", "Push to <b>" + esc(st.remote.name + "/" + (st.branch || "")) + "</b>", esc(st.remote.url) + ", never forced." +
+        (st.ahead ? " " + st.ahead + (st.ahead === 1 ? " commit" : " commits") + " already waiting " + (st.ahead === 1 ? "goes" : "go") + " too" +
+          (n ? ": " + esc(st.commits.slice(0, 5).map(function (c) { return c.subject; }).join("; ")) + (st.ahead > Math.min(n, 5) ? "; and " + (st.ahead - Math.min(n, 5)) + " more" : "") : "") + "." : "")) :
+        '<li class="none">No remote, so there is nowhere to push.</li>') +
+      (dp.command ? box("deploy", "Deploy with <code>" + esc(dp.command) + "</code>", dp.uncommitted ? dp.uncommitted + (dp.uncommitted === 1 ? " file" : " files") + " you haven't committed yet " + (dp.uncommitted === 1 ? "goes" : "go") + " out too." : "") :
+        '<li class="none">No deploy command is set.</li>') + "</ul>";
+  }
+  // Exactly what the boxes show goes with the press.
+  function sendsBody(e, body) {
+    if (!e || !e.st) return body;
+    body.branch = e.st.branch || ""; body.head = e.st.head || "";
+    if (e.push && e.st.remote) body.remote = e.st.remote.name;
+    if (e.deploy && e.dp.command) body.deploy = e.dp.command;
+    return body;
+  }
+  function sendsWord(e) { return "Keeping the changes" + (e && e.push ? ", then pushing" : "") + (e && e.deploy ? ", then deploying" : "") + "..."; }
+  ["review", "tklist", "shipbox"].forEach(function (at) {
+    $(at).addEventListener("change", function (e) {
+      var what = e.target.getAttribute("data-send"), ship = what && ships[e.target.getAttribute("data-for")];
+      if (ship) ship[what] = e.target.checked;
+    });
+  });
+  function lookAtSends(run) {
+    var key = "run:" + run;
+    shipLook(key, run, current, function (e) {
+      if (shownReview === "changes:" + run) $("keepsends").innerHTML = e.err ? '<p class="help">' + esc(e.err) + "</p>" : sendsHtml(e, key);
+    });
   }
   // Notes from the server mark commands with backticks; the cards show them plain.
   function plain(text) { return String(text || "").split(String.fromCharCode(96)).join(""); }
@@ -1568,16 +1589,11 @@ export const APP_PAGE = String.raw`<!doctype html>
     }, function (err) {
       b.disabled = false;
       if (err.code === "clash" && id === current && shownReview === key) showClash("", body.run);
+      // Turned down: look again at what would go out, with nothing ticked.
+      if (act === "/finish" && id === current && shownReview === key) lookAtSends(body.run);
       if (id === current && shownReview === key) say("reviewmsg", err.message);
       else say("chatmsg", about() + failed + ": " + err.message);
     }).catch(function (err) { say("chatmsg", err.message); });
-  }
-  // The push card opens by itself only when it doesn't fold another card you may be answering.
-  function offerPush(here) {
-    if (!here || !$("review").hidden || !$("plans").hidden) return;
-    var id = current;
-    // Nothing to offer in a project that isn't on GitHub.
-    api("GET", "/api/projects/" + id + "/push").then(function (st) { if (id === current && !st.blocked) openPush(); }, function () {});
   }
   $("review").addEventListener("click", function (e) {
     var b = e.target.closest("button[data-run]"); if (!b) return;
@@ -1593,32 +1609,17 @@ export const APP_PAGE = String.raw`<!doctype html>
       });
       return;
     }
-    if (b.id === "keeppush" && kp) { showKeepPush(run); return; }
-    if (b.id === "kpcancel") { $("kpbox").hidden = true; $("kpbox").innerHTML = ""; return; }
-    if (b.id === "kpgo" && kp) {
-      var st = kp;
-      say("reviewmsg", "Keeping the changes, then pushing…", true);
-      var anywayPush = keepAnyway(reviewWarnings);
-      if (anywayPush === false) return;
-      reviewPost(b, "/keeppush", { run: run, remote: st.remote.name, branch: st.branch, head: st.head, anyway: anywayPush === true }, "Couldn't keep and push the changes", function (r, about, here) {
-        var kept = about + "Kept. The changes are merged into " + r.target + (r.messageBy ? ", with a commit message by " + r.messageBy : "") + ". ";
-        if (r.pushed !== null) say("chatmsg", kept + "Pushed " + r.pushed + (r.pushed === 1 ? " commit" : " commits") + " to " + r.to + ".", true);
-        else { say("chatmsg", kept + r.pushError); offerPush(here); }
-        if (here) refreshRuns();
-        loadProjects();
-      });
-      return;
-    }
     if (b.id === "keepchanges") {
-      var target = b.getAttribute("data-target");
+      // The second half of a double click may land on a card that was only just drawn.
+      if (e.detail > 1) return;
       var anyway = keepAnyway(reviewWarnings);
       if (anyway === false) return;
-      if (anyway === null && !confirm("Merge these changes into " + (target || "your branch") + "?")) return;
-      reviewPost(b, "/keep", { run: run, anyway: anyway === true }, "Couldn't keep the changes", function (r, about, here) {
-        say("chatmsg", about + "Kept. The changes are committed and merged into " + r.target + (r.messageBy ? ", with a commit message by " + r.messageBy : "") + ". Nothing has gone to GitHub; push when you're ready.", true);
+      var ship = ships["run:" + run];
+      say("reviewmsg", sendsWord(ship), true);
+      reviewPost(b, "/finish", sendsBody(ship, { run: run, anyway: anyway === true }), "Couldn't keep the changes", function (r, about, here) {
+        say("chatmsg", about + plain(r.note), r.status !== "failed");
         if (here) refreshRuns();
         loadProjects();
-        offerPush(here);
       });
       return;
     }
@@ -1836,41 +1837,30 @@ export const APP_PAGE = String.raw`<!doctype html>
     var c = e.c, w = c.warnings || [];
     return '<div class="chg"><b>What it changes</b>' + (c.branch ? " on <code>" + esc(c.branch) + "</code>" : "") +
       '<ul class="files">' + filesHtml(c) + "</ul>" + qaHtml(c.qa) +
-      (w.length ? '<div class="safety"><b>Look at ' + (w.length === 1 ? "this file" : "these files") + " before you approve:</b><ul>" +
+      (w.length ? '<div class="safety"><b>Look at ' + (w.length === 1 ? "this file" : "these files") + " before you keep it:</b><ul>" +
         w.map(function (x) { return "<li><code>" + esc(x.path) + "</code> " + esc(x.why) + "</li>"; }).join("") + "</ul></div>" : "") +
       (c.diff ? '<details data-tkdiff="' + esc(t.id) + '"' + (tkDiffOpen[t.id] ? " open" : "") + "><summary>See what changed</summary>" +
         '<div class="diff">' + esc(c.diff + (c.truncated ? "\n… (cut short; the rest is on the branch)" : "")) + "</div></details>" : "") +
       "</div>";
   }
-  // What approving does: where it pushes and what it deploys. Read when the ticket opens, and again after an
-  // approval that was turned down. It never changes by itself under your press; the server turns down a press
-  // on something that has moved on since.
-  var tkShip = {}, TK_SHIPPING = "Keeping, pushing and deploying...";
   function tkLook(t, note) {
-    var pid = tkData.project, got = tkShip[t.id] = { run: t.run, st: null, dp: null, err: null, deploy: true, note: note || "" };
-    Promise.all([api("GET", "/api/projects/" + pid + "/push"), api("GET", "/api/projects/" + pid + "/deploy")])
-      .then(function (r) { got.st = r[0]; got.dp = r[1]; }, function (x) { got.err = x.message; })
-      .then(function () { if (tkShip[t.id] === got && tkData && tkData.project === pid) paintTickets(); });
-    return got;
+    var pid = tkData.project;
+    return shipLook(t.id, t.run, pid, function () { if (tkData && tkData.project === pid) paintTickets(); }, note);
   }
   // The approval box, the same in the office and on the Tickets page.
   function tkApproveHtml(t) {
     var id = esc(t.id), msg = function (text, good) { return '<span class="msg ' + (good ? "good" : "bad") + '" data-msg="' + id + '">' + esc(text || "") + "</span>"; };
     if (t.kept) return '<div class="tkbox ship"><b>' + esc(tkKept(t)) + ".</b> Finishing the ticket pushes and deploys nothing." +
       '<div class="row" style="margin-top:8px"><button class="primary" data-act="approve" data-id="' + id + '">Finish the ticket</button>' + msg() + "</div></div>";
-    var e = tkShip[t.id]; if (!e || e.run !== t.run) e = tkLook(t);
-    var chg = tkChangesHtml(t), c = tkChg[t.id], st = e.st, dp = e.dp, read = !t.run || !!(c && (c.c || c.err));
-    var stuck = e.stuck = e.err || (st && st.remote && !(st.head && (!st.blocked || st.ahead === 0)) ? st.blocked + " Fix that, then look again." : "");
+    var e = ships[t.id]; if (!e || e.run !== t.run) e = tkLook(t);
+    var chg = tkChangesHtml(t), c = tkChg[t.id], st = e.st, read = !t.run || !!(c && (c.c || c.err));
+    var stuck = e.stuck = e.err || (st && !(st.branch && st.head) ? st.blocked + " Fix that, then look again." : "");
     var away = '<button data-act="close" data-id="' + id + '">Throw it away</button>';
     return chg + '<div class="tkbox ship"><b>QA and the project manager signed this off.</b> ' + (t.shipsItself ? "It ships on its own once the work on your checkout is done." : "Nothing has left the run yet.") +
       (stuck ? '<div class="row" style="margin-top:8px"><button data-act="look" data-id="' + id + '">Look again</button>' + away + msg(stuck) + "</div>" :
-      !st ? '<p class="tknote">Looking at what would go out...</p>' :
-        '<p class="does"><b>Approving does this, in order:</b></p><ol>' +
-        "<li>Keeps the changes on <b>" + esc(st.branch || "your branch") + "</b>.</li>" +
-        (st.remote ? "<li>Pushes to <b>" + esc(st.remote.name + "/" + (st.branch || "")) + "</b> (" + esc(st.remote.url) + "), never forced" +
-          (st.ahead ? ", with the " + st.ahead + " commit" + (st.ahead === 1 ? "" : "s") + " already waiting" : "") + ".</li>" : "<li>There's no remote, so nothing is pushed.</li>") +
-        (dp.command ? '<li><label><input type="checkbox" data-tkdeploy="' + id + '"' + (e.deploy ? " checked" : "") + "> Then deploys with</label><pre>" + esc(dp.command) + "</pre></li>" : "<li>No deploy command is set, so nothing is deployed.</li>") +
-        '</ol><div class="row"><button class="primary" data-act="approve" data-id="' + id + '"' + (read && !e.busy ? "" : " disabled") + ">Approve and ship</button>" + away + (e.busy ? msg(TK_SHIPPING, true) : msg(e.note)) + "</div>") + "</div>";
+      !st ? '<p class="tknote">Looking at what could go out...</p>' :
+        " Keep merges it into <b>" + esc(st.branch) + "</b>, and sends out only what you tick." + sendsHtml(e, t.id) +
+        '<div class="row"><button class="primary" data-act="approve" data-id="' + id + '"' + (read && !e.busy ? "" : " disabled") + ">Keep the changes</button>" + away + (e.busy ? msg(sendsWord(e), true) : msg(e.note)) + "</div>") + "</div>";
   }
   function tkKept(t) { return "Its changes are already kept on " + (t.kept.target || "your branch"); }
   function paintTickets() {
@@ -1974,7 +1964,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   function closeTicket() {
     var id = tkOpen; tkOpen = null; tkSeen = "";
     if ($("tkbox").hidden) return;
-    delete tkShip[id]; $("tkbox").hidden = true; $("tklist").innerHTML = "";
+    delete ships[id]; $("tkbox").hidden = true; $("tklist").innerHTML = "";
     var card = document.querySelector('#tkboard [data-open="' + id + '"]'); if (card) card.focus();
   }
   $("tkbox").addEventListener("click", function (e) { if (e.target === $("tkbox")) closeTicket(); });
@@ -2019,7 +2009,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   // ---- approving in the office: one ticket's box over the office, with the Tickets page's list put away meanwhile ----
   var tkOffice = null;
   function openOfficeTicket(id) {
-    tkOffice = id; delete tkShip[id]; delete tkChg[id];
+    tkOffice = id; delete ships[id]; delete tkChg[id];
     tkSeen = "";
     $("shipbox").innerHTML = '<div class="tknote">Reading the ticket…</div>'; $("shipbox").hidden = false;
     return loadTickets();
@@ -2056,10 +2046,6 @@ export const APP_PAGE = String.raw`<!doctype html>
       var d = e.target;
       if (d && d.getAttribute && d.hasAttribute("data-tkdiff")) tkDiffOpen[d.getAttribute("data-tkdiff")] = d.open;
     }, true);
-    $(box).addEventListener("change", function (e) {
-      var k = e.target.getAttribute("data-tkdeploy");
-      if (k && tkShip[k]) tkShip[k].deploy = e.target.checked;
-    });
     $(box).addEventListener("click", tkPress);
   });
   function tkPress(e) {
@@ -2070,7 +2056,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (act === "done") return closeOfficeTicket();
     if (act === "shut") return closeTicket();
     if (!tkOffice) tkOpen = id;
-    if (act === "look") { delete tkShip[id]; tkSeen = ""; return paintTickets(); }
+    if (act === "look") { delete ships[id]; tkSeen = ""; return paintTickets(); }
     if (act === "run") { show("office"); return; }
     var body = {}, tk = ((tkData && tkData.tickets) || []).filter(function (t) { return t.id === id; })[0], kept = !!(tk && tk.kept);
     if (act === "answer") {
@@ -2086,11 +2072,9 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (act === "approve" && !kept) {
       // The second half of a double click may land on a box that was just drawn again with something new in it.
       if (e.detail > 1) return;
-      // Exactly what the box shows goes with the press.
-      var ship = tkShip[id], chg = tkChg[id];
+      var ship = ships[id], chg = tkChg[id];
       if (!tk || !ship || !ship.st || ship.stuck || ship.busy) return;
-      if (ship.st.remote) { body.remote = ship.st.remote.name; body.branch = ship.st.branch || ""; body.head = ship.st.head || ""; }
-      if (ship.dp.command && ship.deploy) body.deploy = ship.dp.command;
+      sendsBody(ship, body);
       var held = keepAnyway(chg && chg.run === tk.run && chg.c ? chg.c.warnings || [] : []);
       if (held === false) return;
       if (held) body.anyway = true;
@@ -2099,14 +2083,14 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (act === "close" && !confirm("Close " + id + "? " + (kept ? tkKept(tk) + " and stay there." :
       tk && tk.run && (tk.shipsItself || tkData.checkoutBusy) ? "Your checkout is in use, so its changes may stay on their branch." : "Any changes it made are thrown away."))) return;
     b.disabled = true;
-    tkSay(id, act !== "approve" ? "" : kept ? "Finishing the ticket..." : TK_SHIPPING, true);
+    tkSay(id, act !== "approve" ? "" : kept ? "Finishing the ticket..." : sendsWord(ships[id]), true);
     api("POST", "/api/projects/" + pid + "/tickets/" + id + "/" + act, body).then(function () {
       if (pid !== current) return loadProjects();
       tkSeen = "";
       return Promise.all([loadTickets(), loadProjects()]).then(function () {
         if (pid !== current) return;
         // Still waiting after the press: a file held it back, so what it holds is read again.
-        delete tkShip[id]; delete tkChg[id];
+        delete ships[id]; delete tkChg[id];
         tkSeen = ""; paintTickets();
       });
     }).catch(function (err) {

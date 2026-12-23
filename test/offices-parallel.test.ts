@@ -416,7 +416,7 @@ describe("one ticket queue per office", () => {
     expect((await run(id, "dev")).status).toBe(200);
     await gates.dev.waiting;
     const e = app!.engine;
-    for (const go of [() => e.keep(id, "x"), () => e.push(id, {}), () => e.keepAndPush(id, "x", {}), () => e.deploy(id, {}), () => e.discard(id, "x")]) {
+    for (const go of [() => e.keep(id, "x"), () => e.push(id, {}), () => e.finish(id, "x", {}), () => e.deploy(id, {}), () => e.discard(id, "x")]) {
       await expect(go()).rejects.toThrow("Wait for the running task to finish first.");
     }
     gates.dev.open();
@@ -1089,7 +1089,7 @@ describe("shipping a ticket while the checkout is busy", () => {
     await expectStatus(dir, t.id, "needs-approval");
     const before = await getTicket(dir, t.id);
     expect(before.shipWhenFree).toBe(false);
-    expect(before.history.at(-1)!.note).toBe(`QA and the project manager signed it off, but it couldn't be kept yet: ${reason} Approve it once that's sorted.`);
+    expect(before.history.at(-1)!.note).toBe(`QA and the project manager signed it off, but it couldn't be kept yet: ${reason} Press Keep once that's sorted.`);
     // By hand you get the same reason, and the ticket stays as it was.
     const refused = await call(`/api/projects/${id}/tickets/${t.id}/approve`, { method: "POST", body: {} });
     expect(refused.status).toBe(409);
@@ -1409,7 +1409,7 @@ describe("closing a ticket while it ships", () => {
       await e.settle(id);
       await expectStatus(dir, t.id, "needs-approval");
       holdShip();
-      approved = e.approveTicket(id, t.id, { deploy: deploy.command });
+      approved = e.approveTicket(id, t.id, { branch: "main", head: g("rev-parse", "HEAD"), deploy: deploy.command });
     }
     if (hold) await (hold as Gate).waiting;
     else await expect.poll(deploy.started, { timeout: 15_000 }).toBe(true);

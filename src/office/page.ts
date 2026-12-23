@@ -1471,7 +1471,7 @@ ${OFFICE_SCENE}
     pick: "Pick one in the ai-connectors app, or run ai-connectors resume --pick with its number.",
     keep: "Keep or throw them away in the ai-connectors app.", push: "Push from the ai-connectors app, or run ai-connectors push. Nothing is pushed until you say so." };
   // In the app, a ticket that waits on you is answered from here: the app opens it.
-  var askTicket = null, ASK_BUTTON = { approval: "Review and approve", finish: "Finish it", info: "Answer" };
+  var askTicket = null, ASK_BUTTON = { approval: "Review and keep", finish: "Finish it", info: "Answer" };
   function renderAsk(w, ticket) {
     var box = $("ask");
     askTicket = inApp && w && w.kind === "ticket" && ticket ? { id: ticket.id, ask: w.ticket } : null;
@@ -1482,7 +1482,7 @@ ${OFFICE_SCENE}
     if (!w) return;
     $("askText").textContent = w.text;
     $("askWhere").textContent = w.kind === "ticket"
-      ? (w.ticket === "info" ? "Answer the questions" : w.ticket === "finish" ? "Finish it" : "Approve it or throw it away") + (inApp ? " on the Tickets page, next to Office above." : " on the Tickets page in the ai-connectors app.")
+      ? (w.ticket === "info" ? "Answer the questions" : w.ticket === "finish" ? "Finish it" : "Keep it or throw it away") + (inApp ? " on the Tickets page, next to Office above." : " on the Tickets page in the ai-connectors app.")
       : (inApp ? WHERE_APP : WHERE_CLI)[w.kind] || "";
     $("askShow").hidden = !askId;
   }
