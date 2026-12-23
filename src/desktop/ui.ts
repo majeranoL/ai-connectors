@@ -1860,7 +1860,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       if (id !== current) return;
       tkData = d; tkData.project = id;
       $("tkauto").innerHTML = d.autoShip
-        ? "Autopilot shipping is on: once QA and the project manager sign a ticket off, it's kept, pushed and deployed on its own. <b>Critical</b> tickets still wait for you. <button type=\"button\" class=\"link\" data-setting=\"autoship\">Change this</button>"
+        ? "Autopilot shipping is on: once QA and the project manager sign a ticket off, it's kept, pushed and deployed on its own. <b>Critical</b> tickets and tickets from the chat still wait for you. <button type=\"button\" class=\"link\" data-setting=\"autoship\">Change this</button>"
         : "Autopilot shipping is off, so every finished ticket waits for your approval before it's kept, pushed or deployed. <button type=\"button\" class=\"link\" data-setting=\"autoship\">Change this</button>";
       var nu = tkNew && tkById(tkNew);
       if (nu && (nu.column === "you" || nu.column === "done")) { tkNew = null; say("tkdone", ""); }
