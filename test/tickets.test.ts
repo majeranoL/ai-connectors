@@ -271,6 +271,23 @@ describe("tickets in the app", () => {
     expect([onRemote(), deployed()]).toEqual([start, true]);
   });
 
+  it.each(["deploy", "push"])("keeps the changes but doesn't %s when a commit lands on your branch while it keeps them", async (what) => {
+    const { id, g, onRemote, engine, deployed, command } = await shipping();
+    const start = onRemote();
+    const t = await signedOff(engine, id);
+    const head = g("rev-parse", "HEAD");
+    // A commit from outside the app, right between the look at the branch and the merge.
+    const e = engine as unknown as { vaultInside(p: string): Promise<string[]> };
+    const real = e.vaultInside.bind(engine);
+    e.vaultInside = async (p) => {
+      if (g("rev-parse", "HEAD") === head) g("commit", "-q", "--allow-empty", "-m", "Not on show");
+      return real(p);
+    };
+    const done = await engine.approveTicket(id, t.id, { branch: "main", head, ...(what === "deploy" ? { deploy: command } : { remote: "origin" }) });
+    expect(done.history.at(-1)!.note).toMatch(what === "deploy" ? /Kept on main.*Your branch moved while I kept them, so I didn't deploy/ : /Kept on main, but not pushed: .*isn't where I expected/);
+    expect([onRemote(), deployed()]).toEqual([start, false]);
+  });
+
   it("finishes a change from the chat with the same boxes as a ticket", async () => {
     const { dir, id, g, onRemote, engine, deployed } = await shipping();
     const start = onRemote();

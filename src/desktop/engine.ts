@@ -41,7 +41,7 @@ import { WorkReport } from "../core/schemas.js";
 import type { OtherWork } from "../core/prompts.js";
 import { deskModelFor } from "../core/team.js";
 import { DeployError, deployInfo, deploySummary, runDeploy, type DeployInfo, type DeployRecord } from "../core/deploy.js";
-import { commitFromReport, gitHelperFor, isAncestor, pushBranch, PushError, pushStatus, recentSubjects, writeCommitMessage, type PushStatus } from "../core/gitops.js";
+import { commitFromReport, gitHelperFor, keptOnto, pushBranch, PushError, pushStatus, recentSubjects, writeCommitMessage, type PushStatus } from "../core/gitops.js";
 import { waitingOn, type Waiting } from "../office/server.js";
 import { oneSessionFor } from "../core/onesession.js";
 import { pmProblem, pmProblems, SIZES, type PmState, type Size } from "../core/pm.js";
@@ -1596,13 +1596,12 @@ export class AppEngine {
     const kept = await this.keepHeld(p, run, c.anyway);
     const after = await pushStatus(p.path);
     const movedByKeep =
-      kept.target === c.branch &&
       !after.blocked &&
       after.remote?.name === c.remote &&
       after.branch === c.branch &&
       !!after.head &&
       (kept.commit ? after.head === kept.commit : after.head === c.head) &&
-      (await isAncestor(p.path, c.head, after.head));
+      (await keptOnto(p.path, kept, c.branch, c.head));
     if (!kept.commit && !after.ahead) return { ...kept, pushed: null, to: null, pushError: "No files changed, so there was nothing new to push." };
     if (!movedByKeep) {
       return { ...kept, pushed: null, to: null, pushError: "The changes are kept, but your branch isn't where I expected, so I didn't push. Press Push to GitHub to see what would go." };
@@ -2618,8 +2617,9 @@ export class AppEngine {
     if (deploy !== recipe.deploy.command) {
       return { status: "shipped", note: `${keptNote} The deploy command changed since you looked, so it didn't run.` };
     }
+    // Only what you looked at plus this keep goes out: a commit that landed meanwhile wasn't on show.
+    if (!(await keptOnto(p.path, kept, branch!, head!))) return { status: "shipped", note: `${keptNote} Your branch moved while I kept them, so I didn't deploy: press Deploy to see what would go.` };
     try {
-      // Only what you looked at plus this keep: if your branch moved in any other way, the deploy doesn't run.
       const res = await this.deployHeld(p, { command: deploy, head: kept.commit ?? head });
       return res.ok ? { status: "deployed", note: `${keptNote} ${res.summary}` } : { status: "failed", note: `${keptNote} The deploy failed: ${res.summary}` };
     } catch (err) {

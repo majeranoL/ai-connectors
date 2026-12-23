@@ -147,12 +147,10 @@ export function safeUrl(url: string): string {
   return url.replace(/^(\w+:\/\/)[^@/]+@/, "$1");
 }
 
-/** Whether commit a is part of commit b's history. */
-export async function isAncestor(repoDir: string, a: string, b: string): Promise<boolean> {
-  return git(repoDir, ["merge-base", "--is-ancestor", a, b]).then(
-    () => true,
-    () => false,
-  );
+/** Whether a branch at head moved by exactly this keep: its merge sits right on head, with nobody's commit in between. */
+export async function keptOnto(repoDir: string, kept: { target: string; commit: string | null }, branch: string, head: string): Promise<boolean> {
+  if (kept.target !== branch) return false;
+  return !kept.commit || (await git(repoDir, ["rev-parse", `${kept.commit}^1`]).catch(() => null)) === head;
 }
 
 /** What a push would send, and where. */
