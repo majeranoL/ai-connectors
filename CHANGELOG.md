@@ -18,6 +18,7 @@ The whole office from the app, on any AI you bring.
 - The chat says what really happened (**wrote the plan**, **paused**, **couldn't finish**) instead of "changed it" every time, puts a missing Claude Code sign-in in plain words, and shows the plan or Keep card as soon as the work ends. The push card opens after Keep only when there's somewhere to push, and lines that named a setting now have a button that takes you there.
 
 ### Shorter and plainer
+- **Undo** on a kept ticket, in the chat and in the Done column. A box says what goes, what can't be taken back and which later tickets may need it. Then one new commit reverses that ticket alone. It never pushes or deploys, and changes nothing when newer work clashes or you have uncommitted changes.
 - **Settings save themselves**: a tick or a menu right away, a box when you leave it, with **Undo** beside it. A wrong value isn't saved. Keys, your plan, shipping without asking, a deploy command that would then run by itself, test data, which AI works and where the memory is kept still ask first.
 - A setting you saved no longer stops Keep in a project where git tracks ai-connectors.yaml, and neither does a change the shared memory made to AGENTS.md alone.
 - The approval card opens with one plain sentence on what changed, then the "done when" list, pictures and test results. File names, the branch and the code sit behind **See what changed**. Warnings, failed tests and clashes stay above Keep.

@@ -23,6 +23,7 @@ async function page(server: {
   push?: Json | ((path: string) => Json);
   deploy?: Json | ((path: string) => Json);
   changes?: Json;
+  undo?: Json;
   settings?: Json;
   /** The answer to a press that changes something; a promise holds the request open. */
   post?: (path: string) => Promise<{ status: number; body: Json }>;
@@ -118,6 +119,7 @@ async function page(server: {
       : path.endsWith("/push") ? given(server.push, path) ?? {}
       : path.endsWith("/deploy") ? given(server.deploy, path) ?? {}
       : path.endsWith("/settings") ? server.settings ?? {}
+      : /\/undo\?/.test(path) ? server.undo ?? {}
       : /\/changes/.test(path) ? server.changes ?? { files: [], diff: "", by: {}, target: "main" }
       : {};
     return { ok: true, status: 200, json: async () => structuredClone(answer) };
@@ -534,6 +536,28 @@ describe("the tickets page", () => {
     expect(more).toBeGreaterThan(keep);
     // With no report, the ticket's own title says it.
     expect((await painted(ticket())).html).toContain('<p class="did">Notes</p>');
+  });
+
+  it("undoes a kept ticket only after a box says what goes, what stays, and what may need it", async () => {
+    const info = { target: "main", head: "abc", files: ["a.js", "db/migrations/1.sql"], pushed: true, blocked: null, after: ["T-2 Fees"], deployed: false, database: ["db/migrations/1.sql"], packages: false };
+    const t = ticket({ status: "shipped", column: "done", undo: { done: false } });
+    const p = await board([t], {}, { undo: info });
+    await p.press("tkboard", { "data-undo": "T-1" });
+    await p.settle();
+    const said = words(p.$("tklist").innerHTML);
+    expect(p.sent).toEqual([]);
+    for (const x of ["Undo T-1? One new commit on main takes back its changes in 2 files .", "until you press Push to GitHub", "may need it: T-2 Fees .", "db/migrations/1.sql", "Undo it Not now"]) expect(said.replace(/ \./g, ".")).toContain(x.replace(/ \./g, "."));
+    await p.press("tklist", { "data-act": "undogo", "data-id": "T-1" });
+    expect(p.sent).toEqual([{ method: "POST", path: "/api/projects/p1/tickets/T-1/undo", body: { head: "abc" } }]);
+
+    const held = await board([t], {}, { undo: { ...info, blocked: "Newer work changed the same lines." } });
+    await held.press("tkboard", { "data-undo": "T-1" });
+    await held.settle();
+    expect(words(held.$("tklist").innerHTML)).toContain("It can't be undone right now. Newer work changed the same lines. Close");
+    expect(held.$("tklist").innerHTML).not.toContain("undogo");
+    // An undone one says so, stays on the board, and can't be undone again.
+    const done = (await board([{ ...t, status: "closed", undo: { done: true } }])).$("tkboard").innerHTML;
+    expect([done.includes(">Undone<"), done.includes("data-undo")]).toEqual([true, false]);
   });
 
   it("only finishes a ticket that is already kept", async () => {
