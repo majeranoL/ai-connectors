@@ -72,15 +72,12 @@ describe("the usage brake's setting", () => {
     Object.assign(w.recipes.shop.saving, { oneSession: true });
     await w.go("settings");
     expect([w.$("brakeOn").checked, w.$("brakeAt").value]).toEqual([true, 5]);
-    w.$("brakeAt").value = "8";
-    await w.click("savesettings");
+    await w.edit("brakeAt", "8", "view-settings");
     expect(w.recipes.shop.usage.pauseTicketAt).toBe(8);
-    w.$("brakeAt").value = "0";
-    await w.click("savesettings");
-    expect(w.$("settingsmsg").textContent).toContain("from 1 to 100");
+    await w.edit("brakeAt", "0", "view-settings");
+    expect(w.$("setsaid").textContent).toContain("from 1 to 100");
     expect(w.recipes.shop.usage.pauseTicketAt).toBe(8);
-    w.$("brakeOn").checked = false;
-    await w.click("savesettings");
+    await w.edit("brakeOn", false, "view-settings");
     expect(w.recipes.shop.usage.pauseTicketAt).toBeNull();
   });
 });
@@ -123,24 +120,110 @@ describe("the Team page's notes on what a choice costs", () => {
   });
 });
 
-describe("settings you haven't saved yet", () => {
-  it("are still there after a look at another tab, and say so", async () => {
+describe("settings that save themselves", () => {
+  const saves = (w: Json) => w.calls.filter((c: Json) => c.method === "PUT").length;
+
+  it("save a tick at once and a box when you leave it, each with Undo", async () => {
     const w = await app();
     await w.go("settings");
-    expect(w.$("setbar").classList.contains("on")).toBe(false);
-    await w.edit("deploycmd", "npm run ship", "settings-advanced");
-    await w.edit("autoship", true, "settings-advanced");
+    await w.fire("view-settings", "input", Object.assign(w.$("testcmd"), { value: "npm run te" }));
+    expect(saves(w)).toBe(0);
+    await w.edit("testcmd", "npm run test:all", "view-settings");
+    expect([w.recipes.shop.test, w.$("setsaid").textContent, w.$("setundo").hidden]).toEqual(["npm run test:all", "Saved.", false]);
+    await w.edit("pmdiff", !w.recipes.shop.pm.qaDiffOnly, "view-settings");
+    const changed = w.recipes.shop.pm.qaDiffOnly;
+    // Undo is for the last change only.
+    await w.click("setundo");
+    expect([w.recipes.shop.pm.qaDiffOnly, w.recipes.shop.test]).toEqual([!changed, "npm run test:all"]);
+    expect([w.$("pmdiff").checked, w.$("setsaid").textContent, w.$("setundo").hidden]).toEqual([!changed, "Undone.", true]);
+    await w.edit("testcmd", "npm test", "view-settings");
     await w.go("office");
-    await w.go("settings");
-    expect(w.$("deploycmd").value).toBe("npm run ship");
-    expect(w.$("autoship").checked).toBe(true);
-    expect(w.$("setbar").classList.contains("on")).toBe(true);
-    await w.click("savesettings");
-    expect(w.recipes.shop.deploy.command).toBe("npm run ship");
-    expect(w.$("setbar").classList.contains("on")).toBe(false);
+    expect(w.$("setnote").hidden).toBe(true);
+    await w.click("setundo");
+    expect(w.recipes.shop.test).toBe("npm test");
   });
 
-  it("wait to be saved or undone before a plan is picked, on the Team page too", async () => {
+  it("keep the old value while a box holds something wrong, and save the others", async () => {
+    const w = await app();
+    await w.go("settings");
+    const limit = w.recipes.shop.pm.limits.small;
+    await w.edit("pmsmall", "a lot", "view-settings");
+    expect(w.$("setsaid").textContent).toContain("Give a number");
+    await w.edit("warnAt", "70", "view-settings");
+    expect([w.recipes.shop.usage.warnAt, w.recipes.shop.pm.limits.small, w.$("pmsmall").value]).toEqual([70, limit, "a lot"]);
+    await w.go("office");
+    await w.go("settings");
+    expect(w.$("pmsmall").value).toBe("a lot");
+  });
+
+  it("save the start command and its page together", async () => {
+    const w = await app();
+    await w.go("settings");
+    await w.edit("qaStart", "npm run dev", "view-settings");
+    expect([saves(w), w.$("setsaid").textContent]).toEqual([0, expect.stringContaining("save together")]);
+    await w.edit("qaUrl", "http://localhost:3000", "view-settings");
+    expect(w.recipes.shop.qa).toMatchObject({ start: "npm run dev", url: "http://localhost:3000" });
+    await w.pick("blog");
+    expect(w.asked).toEqual([]);
+  });
+
+  it("ask before tickets ship by themselves, before a command that would then run, and before the memory moves", async () => {
+    let yes = false;
+    const w = await app({ confirm: () => yes });
+    await w.go("settings");
+    await w.edit("deploycmd", "npm run ship", "view-settings");
+    expect([w.recipes.shop.deploy.command, w.asked]).toEqual(["npm run ship", []]);
+    await w.edit("autoship", true, "view-settings");
+    expect(w.asked.at(-1)).toContain("npm run ship");
+    expect([!!w.recipes.shop.tickets?.autoShip, w.$("autoship").checked]).toEqual([false, false]);
+    yes = true;
+    await w.edit("autoship", true, "view-settings");
+    expect(w.recipes.shop.tickets.autoShip).toBe(true);
+    yes = false;
+    await w.edit("deploycmd", "rm -rf /", "view-settings");
+    expect([w.recipes.shop.deploy.command, w.$("deploycmd").value]).toEqual(["npm run ship", "npm run ship"]);
+    await w.edit("vault", "D:/Notes", "view-settings");
+    expect([w.recipes.shop.brain.vault, w.asked.at(-1)]).toEqual([null, expect.stringContaining("D:/Notes")]);
+    const n = w.asked.length;
+    await w.edit("autoship", false, "view-settings");
+    expect([w.recipes.shop.tickets.autoShip, w.asked.length]).toEqual([false, n]);
+    // Undo turns it back on, so that asks too.
+    await w.click("setundo");
+    expect([w.recipes.shop.tickets.autoShip, w.asked.length]).toEqual([false, n + 1]);
+  });
+
+  it("undo nothing when leaving another box for Undo saved that box first", async () => {
+    const w = await app();
+    await w.go("settings");
+    await w.edit("testcmd", "make test", "view-settings");
+    w.$("warnAt").value = "60";
+    await Promise.all([w.fire("view-settings", "change", w.$("warnAt")), w.click("setundo")]);
+    expect([w.recipes.shop.usage.warnAt, w.recipes.shop.test]).toEqual([60, "make test"]);
+    await w.click("setundo");
+    expect([w.recipes.shop.usage.warnAt === 60, w.recipes.shop.test]).toEqual([false, "make test"]);
+  });
+
+  it("never land in another project you went to while they waited", async () => {
+    const w = await app();
+    await w.go("team");
+    await w.go("settings");
+    const blog = structuredClone(w.recipes.blog);
+    w.$("testcmd").value = "make test";
+    await Promise.all([w.fire("view-settings", "change", w.$("testcmd")), w.click("saveteam"), w.pick("blog")]);
+    expect(w.recipes.blog).toEqual(blog);
+  });
+
+  it("don't lose a change when two are made in a row", async () => {
+    const w = await app();
+    await w.go("settings");
+    w.$("warnAt").value = "60"; w.$("testcmd").value = "make test";
+    await Promise.all([w.fire("view-settings", "change", w.$("warnAt")), w.fire("view-settings", "change", w.$("testcmd"))]);
+    expect([w.recipes.shop.usage.warnAt, w.recipes.shop.test]).toEqual([60, "make test"]);
+  });
+});
+
+describe("changes that wait for you", () => {
+  it("hold a plan back until a team change is saved or undone, or a setting is fixed", async () => {
     const w = await app();
     await w.go("team");
     await w.edit("mergeplans", "pick", "view-team");
@@ -149,21 +232,15 @@ describe("settings you haven't saved yet", () => {
     expect(w.$("planmsg").textContent).toContain("Team page");
     expect(w.$("planbox").hidden).toBe(true);
     await w.click("teamundo");
+    await w.edit("warnAt", "x", "view-settings");
+    await w.press("planpick", { "data-plan": "pro" });
+    expect(w.$("planmsg").textContent).toContain("isn't saved yet");
+    await w.edit("warnAt", "80", "view-settings");
     await w.press("planpick", { "data-plan": "pro" });
     expect(w.$("planbox").hidden).toBe(false);
-    await w.edit("deploycmd", "npm run ship", "settings-advanced");
+    // What Pro would change was worked out from the settings as they were.
+    await w.edit("deploycmd", "npm run ship", "view-settings");
     expect(w.$("planbox").hidden).toBe(true);
-    expect(w.$("deploycmd").value).toBe("npm run ship");
-    expect(w.calls.some((c) => c.method === "PUT")).toBe(false);
-  });
-
-  it("go back to what's saved with Undo my changes", async () => {
-    const w = await app();
-    await w.go("settings");
-    await w.edit("deploycmd", "npm run ship", "settings-advanced");
-    await w.click("setundo");
-    expect(w.$("deploycmd").value).toBe("");
-    expect(w.$("setbar").classList.contains("on")).toBe(false);
   });
 
   it("keep a team you're changing, until you save it or undo it", async () => {
@@ -194,15 +271,15 @@ describe("settings you haven't saved yet", () => {
     let yes = false;
     const w = await app({ confirm: () => yes });
     await w.go("settings");
-    await w.edit("deploycmd", "npm run ship", "settings-advanced");
+    await w.edit("warnAt", "x", "view-settings");
     await w.pick("blog");
     expect(w.asked).toHaveLength(1);
     expect(w.stored["aic.project"]).toBe("shop");
-    expect(w.$("deploycmd").value).toBe("npm run ship");
+    expect(w.$("warnAt").value).toBe("x");
     yes = true;
     await w.pick("blog");
     expect(w.stored["aic.project"]).toBe("blog");
-    expect(w.$("deploycmd").value).toBe("");
+    expect(w.$("warnAt").value).toBe(w.recipes.blog.usage.warnAt);
     // Nothing is left to ask about.
     await w.pick("shop");
     expect(w.asked).toHaveLength(2);
@@ -249,9 +326,8 @@ describe("one line per agent, and the reply style", () => {
     const w = await app();
     await w.go("settings");
     expect(w.$("replies").value).toBe("short");
-    w.$("replies").value = "caveman";
-    await w.fire("replies", "change");
+    await w.edit("replies", "caveman", "view-settings");
     expect(w.recipes.shop.chat.replies).toBe("caveman");
-    expect(w.$("repliesmsg").textContent).toBe("Saved.");
+    expect(w.$("setsaid").textContent).toBe("Saved.");
   });
 });
