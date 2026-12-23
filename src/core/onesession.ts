@@ -8,7 +8,8 @@ import { crewOf, inPmSession, LEAN_LINES, pmHasSubagents, usesPm, type Crew } fr
 import { SIZES, type PmSettings, type Size } from "./pmsettings.js";
 import type { Recipe } from "./recipe.js";
 import { formatTokens } from "./saving.js";
-import { jsonSchemaFor } from "./schemas.js";
+import { WRITE_UP } from "./prompts.js";
+import { jsonSchemaFor, WriteUp } from "./schemas.js";
 import type { TeamDesk } from "./team.js";
 
 /** What the session answers each time. One format for every call: another one would throw its cache away. */
@@ -32,6 +33,9 @@ export const OneReport = z.object({
 });
 export type OneReport = z.infer<typeof OneReport>;
 export const ONE_REPORT_SCHEMA = jsonSchemaFor(OneReport);
+/** The same for a ticket made from a chat message, on every call of its session. */
+export const OneChatReport = OneReport.extend(WriteUp.shape);
+export const ONE_CHAT_REPORT_SCHEMA = jsonSchemaFor(OneChatReport);
 
 /** The same tools on every call, for the same reason. */
 export const ONE_TOOLS = ["Read", "Grep", "Glob", "Edit", "Write", "MultiEdit", "Bash"];
@@ -78,6 +82,10 @@ export function onePrompt(o: {
   testCommand: string | null;
   appRunsTests: boolean;
   note: string | null;
+  /** Your yes on the plan comes first, whatever the size. */
+  planFirst?: boolean;
+  /** The ticket is a chat message this session writes up. */
+  writeUp?: boolean;
 }): string {
   const s = o.settings;
   const builders = [...o.crew.devs, ...o.crew.extras].map((m) => m.desk);
@@ -90,8 +98,11 @@ export function onePrompt(o: {
     ...(o.crew.qa ? [`${o.crew.qa.desk.name} (${o.crew.qa.desk.title || "QA"}) checks the finished change in a session of their own.`] : []),
     "",
     "Work the ticket to the end now, on this branch. Nothing reaches the person's main code until they keep it.",
+    ...(o.writeUp ? [`- ${WRITE_UP}`] : []),
     "- Read only the code the ticket needs, and don't read a file twice.",
-    "- Stop before you change any file only when the ticket leaves out something the work can't go on without (outcome ask, with your questions), or when it's big (outcome big, with your plan and a guess at the tokens): then it waits for the person.",
+    o.planFirst
+      ? "- Change no file yet, whatever the size: the person wants to see your plan first. Answer with outcome big, its real size, your plan and a guess at the tokens, or with outcome ask and your questions when the ticket leaves out something the work can't go on without."
+      : "- Stop before you change any file only when the ticket leaves out something the work can't go on without (outcome ask, with your questions), or when it's big (outcome big, with your plan and a guess at the tokens): then it waits for the person.",
     `- Sizes: small is a few lines in one or two files, normal is one feature or fix, big is several independent parts.${o.forced ? ` The person set this one to ${o.forced}.` : ""}`,
     `- touches: which of these it touches, if any: ${s.alwaysQa.join(", ") || "(none are listed)"}.`,
     o.testCommand
@@ -115,9 +126,9 @@ export function onePrompt(o: {
 }
 
 /** Any later call: the session has the ticket and the rules already. */
-export function goOnPrompt(o: { planOk: boolean; size: Size | null; note: string | null }): string {
+export function goOnPrompt(o: { planOk: boolean; size: Size | null; note: string | null; planFirst?: boolean }): string {
   return [
-    `Go on with the ticket by the same rules.${o.planOk ? " The person approved your plan, so build it now." : ""}${o.size ? ` The person set this ticket's size to ${o.size}: do what fits that, and say in your summary what you left out.` : ""}`,
+    `Go on with the ticket by the same rules.${o.planOk ? " The person approved your plan, so build it now." : o.planFirst ? " Change no file yet: answer with outcome big and your plan, which waits for the person." : ""}${o.size ? ` The person set this ticket's size to ${o.size}: do what fits that, and say in your summary what you left out.` : ""}`,
     ...(o.note ? [`From the person: ${o.note}`] : []),
   ].join("\n");
 }

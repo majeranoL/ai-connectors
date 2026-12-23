@@ -190,6 +190,7 @@ describe("offices work at the same time", () => {
 
   it("runs a plan approved from a social chat in the social office's slot", async () => {
     const { dir, id, gates } = await open(true);
+    beforeTickets(app!);
     // A planner in the social office, so its work stops at a plan for you to approve.
     await teamCommand(dir, "add", ["Pam"], { as: "pm", cli: "claude", office: "social" }, () => {});
     // The chat writes its plan with every gate open.
@@ -246,7 +247,7 @@ describe("offices work at the same time", () => {
     const { id, gates } = await open(true);
     const chat = (office: string, message: string, conversation?: string) =>
       call(`/api/projects/${id}/chat`, { method: "POST", body: { message, office, ...(conversation ? { conversation } : {}) } });
-    const dev = await chat("dev", "Fix the typo in the readme");
+    const dev = await chat("dev", "What is in the readme?");
     expect(dev.status).toBe(200);
     await gates.dev.waiting;
     // An idle conversation never shows another conversation's pending message.
@@ -254,23 +255,23 @@ describe("offices work at the same time", () => {
     const idleState = json(await call(`/api/projects/${id}/chat?conversation=${idle}`));
     expect(idleState.pending).toBeNull();
     expect(idleState.error).toBeNull();
-    expect(idleState.pendingByOffice.dev.message).toBe("Fix the typo in the readme");
-    const social = await chat("social", "Write the weekly post");
+    expect(idleState.pendingByOffice.dev.message).toBe("What is in the readme?");
+    const social = await chat("social", "What is in the weekly post?");
     expect(social.status).toBe(200);
     await gates.social.waiting;
-    const again = await chat("social", "And a second post");
+    const again = await chat("social", "And in the second post?");
     expect(again.status).toBe(409);
     expect(json(again).error).toBe("Social media is already working on a task. Wait for it to finish first.");
 
     const state = json(await call(`/api/projects/${id}/chat?conversation=${json(social).conversation}`));
     expect(Object.keys(state.pendingByOffice).sort()).toEqual(["dev", "social"]);
-    expect(state.pendingByOffice.dev.message).toBe("Fix the typo in the readme");
-    expect(state.pendingByOffice.social.message).toBe("Write the weekly post");
+    expect(state.pendingByOffice.dev.message).toBe("What is in the readme?");
+    expect(state.pendingByOffice.social.message).toBe("What is in the weekly post?");
     expect(state.pendingByOffice.social.stopping).toBe(false);
     // pending follows the conversation asked for
-    expect(state.pending.message).toBe("Write the weekly post");
+    expect(state.pending.message).toBe("What is in the weekly post?");
     const devState = json(await call(`/api/projects/${id}/chat?conversation=${json(dev).conversation}`));
-    expect(devState.pending.message).toBe("Fix the typo in the readme");
+    expect(devState.pending.message).toBe("What is in the readme?");
 
     gates.dev.open();
     gates.social.open();
@@ -282,11 +283,11 @@ describe("offices work at the same time", () => {
 
   it("keeps pending as it was without offices", async () => {
     const { id, gates } = await open(false);
-    const sent = await call(`/api/projects/${id}/chat`, { method: "POST", body: { message: "Fix the typo in the readme" } });
+    const sent = await call(`/api/projects/${id}/chat`, { method: "POST", body: { message: "What is in the readme?" } });
     expect(sent.status).toBe(200);
     await gates.dev.waiting;
     const state = json(await call(`/api/projects/${id}/chat`));
-    expect(state.pending.message).toBe("Fix the typo in the readme");
+    expect(state.pending.message).toBe("What is in the readme?");
     expect(state.pending.stopping).toBe(false);
     expect(Object.keys(state.pendingByOffice)).toEqual(["dev"]);
     gates.dev.open();
@@ -703,14 +704,15 @@ describe("a second development office", () => {
     expect(mobile.worktree).toBeTruthy();
   });
 
-  it("lets the main office's chat change the checkout in place, with plan approval off, as before", async () => {
+  it("puts the main office's chat change on its own branch too, with plan approval off", async () => {
     const { dir, id, gates, agents } = await openMobile();
     await plansOff(dir);
     gates.dev.open();
     expect((await call(`/api/projects/${id}/chat`, { method: "POST", body: { message: "Fix the typo in the readme" } })).status).toBe(200);
     await app!.engine.settle(id);
-    expect(new Set(writes(agents))).toEqual(new Set([dir]));
-    expect(existsSync(join(dir, "notes.txt"))).toBe(true);
+    for (const c of writes(agents)) expect(c.split("\\").join("/")).toContain("/.ai-connectors/worktrees/");
+    expect(existsSync(join(dir, "notes.txt"))).toBe(false);
+    await expectStatus(dir, "T-1", "needs-approval");
   });
 
   it("puts a run saved before this rule on its own branch when it is picked up", async () => {
@@ -1103,7 +1105,7 @@ describe("shipping a ticket while the checkout is busy", () => {
     expect((await app!.engine.approveTicket(id, t.id, {})).status).toBe("shipped");
   });
 
-  it("still fails a ticket whose merge clashes", async () => {
+  it("keeps a ticket whose merge clashes waiting, to be brought up to date", async () => {
     const { dir, id, gates, g } = await openMobile();
     gates.mobile.open();
     const t = await app!.engine.createTicket(id, ticket("Notes MOBILE-a", "mobile"));
@@ -1112,8 +1114,8 @@ describe("shipping a ticket while the checkout is busy", () => {
     g("add", "mobile-a.txt");
     g("commit", "-q", "-m", "Mine");
     const done = await app!.engine.approveTicket(id, t.id, {});
-    expect(done.status).toBe("failed");
-    expect(done.history.at(-1)!.note).toMatch(/^You approved it\. It couldn't be kept: The changes clash/);
+    expect(done.status).toBe("needs-approval");
+    expect(done.history.at(-1)!.note).toMatch(/^The changes clash/);
   });
 });
 
@@ -1603,6 +1605,13 @@ describe("tickets in line behind git work of yours", () => {
   });
 });
 
+/** The chat as it was before changes became tickets, for the runs it left waiting. Returns the switch back to now. */
+function beforeTickets(server: AppServer): () => void {
+  const e = server.engine as unknown as { chatToTicket?: unknown };
+  e.chatToTicket = async () => null;
+  return () => void delete e.chatToTicket;
+}
+
 describe("a message that goes on with another office's run", () => {
   const chat = (id: string, message: string, conversation?: string, office?: string) =>
     call(`/api/projects/${id}/chat`, { method: "POST", body: { message, ...(conversation ? { conversation } : {}), ...(office ? { office } : {}) } });
@@ -1610,6 +1619,7 @@ describe("a message that goes on with another office's run", () => {
 
   it.each(["go on", "yes"])("runs in that office's slot, once: %s", async (says) => {
     const { dir, id, gates, agents } = await open(true);
+    const now = beforeTickets(app!);
     await teamCommand(dir, "add", ["Pam"], { as: "pm", cli: "claude", office: "social" }, () => {});
     if (says === "go on") await plansOff(dir);
     if (says === "yes") gates.social.open();
@@ -1620,6 +1630,7 @@ describe("a message that goes on with another office's run", () => {
     }
     await app!.engine.settle(id);
     expect((await load(dir, sent.run)).status).toBe("paused");
+    now();
     gates.social = new Gate();
     for (const a of Object.values(agents)) a.calls = [];
     // The page names no office.
@@ -1630,7 +1641,7 @@ describe("a message that goes on with another office's run", () => {
     const p = await listed(id);
     expect(p.offices.map((o: any) => [o.id, o.running])).toEqual([["dev", null], ["social", sent.run]]);
     // A second message, or the same one again, is turned back wherever it would go.
-    for (const [message, office] of [[says, undefined], ["And a picture", undefined], [says, "dev"], ["And a picture", "dev"]] as const) {
+    for (const [message, office] of [[says, undefined], ["And why?", undefined], [says, "dev"], ["And why?", "dev"]] as const) {
       const again = await chat(id, message, sent.conversation, office);
       expect([again.status, json(again).error]).toEqual([409, BUSY]);
     }
@@ -1645,11 +1656,13 @@ describe("a message that goes on with another office's run", () => {
 
   it("is turned back while that office already goes on with the run", async () => {
     const { dir, id, gates, agents } = await open(true);
+    const now = beforeTickets(app!);
     await plansOff(dir);
     const sent = json(await chat(id, "Fix the typo in the post", undefined, "social"));
     await gates.social.waiting;
     app!.engine.stop(id, "social");
     await app!.engine.settle(id);
+    now();
     gates.social = new Gate();
     for (const a of Object.values(agents)) a.calls = [];
     expect((await call(`/api/projects/${id}/resume`, { method: "POST", body: { run: sent.run } })).status).toBe(200);
@@ -1662,10 +1675,10 @@ describe("a message that goes on with another office's run", () => {
     expect((await load(dir, sent.run)).status).toBe("done");
   });
 
-  it("turns back one of two messages sent to two offices at once in one conversation", async () => {
+  it("turns back one of two questions sent to two offices at once in one conversation", async () => {
     const { id, gates } = await open(true);
     const first = json(await chat(id, "remember that the brand is blue"));
-    const both = await Promise.all([chat(id, "Fix the typo in the post", first.conversation, "social"), chat(id, "Fix the typo in the readme", first.conversation, "dev")]);
+    const both = await Promise.all([chat(id, "What is in the post?", first.conversation, "social"), chat(id, "What is in the readme?", first.conversation, "dev")]);
     expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
     gates.social.open();
     gates.dev.open();

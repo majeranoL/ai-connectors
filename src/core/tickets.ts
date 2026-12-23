@@ -141,6 +141,14 @@ export interface Ticket extends TicketInput {
   shipWhenFree?: boolean;
   /** PM mode: how the ticket is going, from its run. */
   pm?: TicketPm;
+  /** Made from a chat message: the conversation it came from, the message as the router reads it, and whether you asked to see the plan first. */
+  chat?: { conversation: string; say: string; plan?: boolean };
+  /** What you added after the work started, for the team to do next. */
+  more?: string[];
+  /** The plan that waits for your yes. */
+  plan?: string | null;
+  /** What the team says it did, once it's done. */
+  summary?: string;
   /** Its place among the tickets still to do, once you put them in your own order. */
   rank?: number;
   createdAt: string;
@@ -185,6 +193,26 @@ export function checkTicket(raw: unknown): TicketInput {
   const size = SIZES.includes(r.size as Size) ? (r.size as Size) : null;
   if (r.size !== undefined && r.size !== null && r.size !== "" && r.size !== "auto" && !size) throw new TicketError("Pick a size: small, normal or big, or let the project manager pick.");
   return { title, type: type!, description, acceptance, area, priority: priority!, ...(office ? { office } : {}), ...(size ? { size } : {}) };
+}
+
+/** A ticket from one chat message. Its first session writes the real title and the "done when" list. */
+export function chatTicket(message: string, office?: string | null): TicketInput {
+  const line = message.split("\n").map((l) => l.trim()).find(Boolean) ?? message;
+  return { title: line.length > 80 ? `${line.slice(0, 79).trimEnd()}…` : line, type: "change", description: message, acceptance: [], area: "", priority: "normal", ...(office ? { office } : {}) };
+}
+
+/** A chat ticket's task text, before it is written up. */
+export function chatTicketTask(t: Pick<Ticket, "id" | "title" | "description">): string {
+  return `${t.id} · ${t.title}\n\n${t.description}`;
+}
+
+const DONE_WHEN = "\n\nAcceptance criteria:\n";
+
+/** The same task once it is written up, so reviewers check the list and the commit gets the title. */
+export function writtenUp(task: string, w: { title: string; doneWhen: string[] }): string {
+  const [head] = task.split(DONE_WHEN) as [string];
+  const titled = w.title ? head.replace(/^(T-\d+ · ).*/, (_, id: string) => id + w.title) : head;
+  return w.doneWhen.length ? `${titled}${DONE_WHEN}${w.doneWhen.map((a, i) => `${i + 1}. ${a}`).join("\n")}\nReviewers: report each of these that isn't met as a blocking finding.` : titled;
 }
 
 /** The task text a ticket's run works from. The PM plans from it and the reviewers check against it. */
@@ -273,7 +301,7 @@ export class TicketStore {
     }
   }
 
-  async create(input: TicketInput, now = new Date()): Promise<Ticket> {
+  async create(input: TicketInput & Pick<Ticket, "chat">, now = new Date()): Promise<Ticket> {
     await this.ready();
     const all = await this.list();
     const at = now.toISOString();
@@ -285,7 +313,7 @@ export class TicketStore {
       questions: [],
       asked: [],
       answers: [],
-      history: [{ at, status: "new", note: "Ticket submitted." }],
+      history: [{ at, status: "new", note: input.chat ? "From the chat." : "Ticket submitted." }],
       createdAt: at,
       updatedAt: at,
     };
@@ -323,6 +351,20 @@ export class TicketStore {
         if (t?.status === "new") await this.save({ ...t, rank: i + 1 });
       });
     }
+  }
+
+  /** Add what you typed to a ticket that isn't finished. Once its work has started, the team does it next. */
+  add(id: string, text: string): Promise<Ticket | null> {
+    return inTurn(join(this.dir, id), async () => {
+      const t = await this.get(id);
+      if (!t || FINISHED.includes(t.status)) return null;
+      t.description += `\n\nThen: ${text}`;
+      if (t.status !== "new" && t.status !== "failed") t.more = [...(t.more ?? []), text];
+      t.history.push({ at: new Date().toISOString(), status: t.status, note: "You added to it." });
+      t.updatedAt = new Date().toISOString();
+      await this.save(t);
+      return t;
+    });
   }
 
   private async moveNow(id: string, status: TicketStatus, note: string, change: Partial<Ticket>): Promise<Ticket | null> {

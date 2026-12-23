@@ -1,5 +1,6 @@
 import { agentInfo, labelOf, registerAgents, toolName } from "../core/agents.js";
 import { forApp } from "../core/appwords.js";
+import { inTurn } from "../core/files.js";
 import { checkForUpdate, type UpdateInfo } from "../core/update.js";
 import { roleChoices } from "../core/roles.js";
 import { PROVIDER_PRESETS, resolveProvider } from "../core/providers.js";
@@ -21,18 +22,20 @@ import { agentsUsed, soloNote } from "../core/solo.js";
 import { setOnly } from "../core/useonly.js";
 import { PLANS } from "../core/plans.js";
 import { pressPlan } from "../core/planpress.js";
-import { formatTokens, quickByDefault } from "../core/saving.js";
+import { formatTokens, lean, quickByDefault } from "../core/saving.js";
 import { describeDisagreement } from "../core/memory.js";
 import { FolderError, folderPlaces, listFolder, searchFolders, type FolderEntry, type FolderListing, type FolderPlace } from "../core/folders.js";
 import { findTools, freshWindowsPath, type ToolStatus } from "../core/tools.js";
 import { checkModels, defaultRecipe, hasNoAgents, loadRecipe, OFFICE_ID, onlyAgent, parseRecipe, Recipe, RECIPE_FILE, RecipeError, recipeToYaml } from "../core/recipe.js";
-import { chatTurn, rememberRequest, runToResume } from "../core/chat.js";
-import { checkOfficeReady, findOffice, mainOffice, recipeForOffice, requireOffice, startInOffice } from "../core/offices.js";
+import { approvesPlan, chatContext, chatTurn, CONTINUE, rememberRequest, runToResume, saveTicketTurn } from "../core/chat.js";
+import { recipeForRoute, route, type Route } from "../core/router.js";
+import { UsageStore } from "../core/usage.js";
+import { checkOfficeReady, findOffice, mainOffice, officeDir, recipeForOffice, requireOffice, startInOffice } from "../core/offices.js";
 import { addOffice, companyOf, officesFromRooms, putInOffice, removeOffice, updateOffice } from "../core/company.js";
-import { ConversationStore } from "../core/conversation.js";
+import { ConversationStore, type Conversation } from "../core/conversation.js";
 import { Runner } from "../core/runner.js";
 import { AGENTS, type AgentName } from "../core/schemas.js";
-import { RunStore, type RunEvent, type RunState } from "../core/store.js";
+import { RunStore, STATE_DIR, type RunEvent, type RunState } from "../core/store.js";
 import { checkChanges, describeWarnings, type SafetyWarning } from "../core/safety.js";
 import { logFile, logProblem, problemReport } from "../core/applog.js";
 import { abortCatchUp, catchUp, changedFiles, conflictsLeft, conflictsWithoutMarkers, discardChanges, finishCatchUp, hasCommits, KeepError, KeepRefused, keepChanges, runChanges, wouldClash, type RunChanges } from "../core/git.js";
@@ -45,7 +48,7 @@ import { commitFromReport, gitHelperFor, keptOnto, pushBranch, PushError, pushSt
 import { waitingOn, type Waiting } from "../office/server.js";
 import { oneSessionFor } from "../core/onesession.js";
 import { pmProblem, pmProblems, SIZES, type PmState, type Size } from "../core/pm.js";
-import { checkTicket, type Column, columnOf, FINISHED, type TicketPm, inLine, MAX_INFO_ROUNDS, nextUp, shipsItself, STATUS_LABEL, TicketError, ticketLabel, TicketStore, ticketTask, WAITS_ON_YOU, type Ticket, type TicketStatus } from "../core/tickets.js";
+import { chatTicket, chatTicketTask, checkTicket, type Column, columnOf, FINISHED, type TicketPm, inLine, MAX_INFO_ROUNDS, nextUp, shipsItself, STATUS_LABEL, TicketError, ticketLabel, TicketStore, ticketTask, WAITS_ON_YOU, type Ticket, type TicketStatus } from "../core/tickets.js";
 
 /** A plain commit subject from a task, for when no agent writes the message. */
 function commitSubject(task: string): string {
@@ -1747,13 +1750,116 @@ export class AppEngine {
     };
   }
 
+  /**
+   * A chat message that asks for a change becomes a ticket, or joins the conversation's own ticket until you keep
+   * that one. null: it's a question, something to remember, or an answer to a run that waits the old way.
+   */
+  private async chatToTicket(p: Project, text: string, conversation: string | null, office: string | null): Promise<{ conversation: string; run: null; ticket: string } | null> {
+    if (rememberRequest(text)) return null;
+    const chats = new ConversationStore(p.path);
+    const c = conversation ? await chats.load(conversation).catch(() => null) : null;
+    if (conversation && !c) return null;
+    if (c && (await runToResume(c, text, p.path))) return null;
+    const recipe = await loadRecipe(p.path).catch(() => null);
+    if (!recipe || hasNoAgents(recipe)) return null;
+    let where: OfficeRef;
+    let r;
+    try {
+      where = this.officeIn(recipe, office);
+      r = route(text, recipe.offices.length ? recipeForOffice(recipe, office) : recipe);
+    } catch {
+      return null;
+    }
+    const said = async (chat: Conversation, ticket: string, reply: string) => {
+      await saveTicketTurn(p.path, recipe, chat, text, ticket, reply);
+      return { conversation: chat.id, run: null, ticket };
+    };
+    const store = new TicketStore(p.path);
+    const mine = c ? ((await store.list()).find((t) => t.chat?.conversation === c.id && (t.office ?? mainOffice(recipe).id) === where.id) ?? null) : null;
+    const open = mine && !FINISHED.includes(mine.status) && !(await this.keptRun(p, mine)) ? mine : null;
+    if (c && open && !/^(?:@\S+\s+)?\/(?:ask|do|plan)\b/i.test(text)) {
+      // It waits on you, so this is your answer.
+      if (open.status === "needs-info") {
+        await this.answerTicket(p.id, open.id, text);
+        return said(c, open.id, `Sent your answer to ${open.id}.`);
+      }
+      if (open.status === "needs-go-ahead") {
+        const yes = approvesPlan(text);
+        await this.goAheadTicket(p.id, open.id, yes ? {} : { note: text, change: !!open.plan });
+        return said(c, open.id, yes ? `${open.id} goes ahead.` : `Told the team on ${open.id}.`);
+      }
+      if (open.status === "failed" && CONTINUE.test(text)) {
+        await this.pickUpTicket(p, store, open);
+        return said(c, open.id, `Picked ${open.id} back up.`);
+      }
+    }
+    if (r.kind === "question") return null;
+    if (!r.text) throw new AppError("Say what you'd like after the @name or /command.");
+    if (c && open) {
+      this.refuseTaken(p.id, open.id);
+      if (await store.add(open.id, r.text)) {
+        if (open.status === "failed") await store.move(open.id, "new", "Back in line with what you added.", { run: null, questions: [], more: [] });
+        await this.pumpTickets(p.id).catch(() => undefined);
+        return said(c, open.id, `Added to ${open.id}.`);
+      }
+    }
+    return this.makeChatTicket(p, recipe, c ?? chats.create(text), text, r, where, said);
+  }
+
+  /** Make a ticket of a chat message and put it in its office's line. */
+  private async makeChatTicket(
+    p: Project,
+    recipe: Recipe,
+    c: Conversation,
+    text: string,
+    r: Route,
+    where: OfficeRef,
+    said: (chat: Conversation, ticket: string, reply: string) => Promise<{ conversation: string; run: null; ticket: string }>,
+  ): Promise<{ conversation: string; run: null; ticket: string }> {
+    this.needTools(recipe);
+    const store = new TicketStore(p.path);
+    const plan = /^(?:@.+\s)?\/plan\b/i.test(text);
+    // The router reads it again when the work starts, by the usage at that time.
+    const say = `/${plan || r.kind === "big" ? "plan" : "do"} ${text.replace(/^\/(?:do|plan)\b\s*/i, "")}`;
+    const t = await store.create({ ...chatTicket(r.text, where.hasOffices ? where.id : null), chat: { conversation: c.id, say, ...(plan ? { plan } : {}) } });
+    const done = await said(c, t.id, `This is ticket ${t.id} now.`);
+    // It is in line, also when the line can't be looked at: the next look starts it.
+    await this.pumpTickets(p.id).catch(() => undefined);
+    return done;
+  }
+
+  /** Whether a ticket's changes are on your branch already, whatever its status says. */
+  private async keptRun(p: Project, t: Ticket): Promise<boolean> {
+    return !!t.run && !!(await new RunStore(p.path).load(t.run).catch(() => null))?.changes?.kept;
+  }
+
+  /** Pick a ticket's run up where it stopped, or start it again when there's nothing to pick up. */
+  private async pickUpTicket(p: Project, store: TicketStore, t: Ticket): Promise<void> {
+    const saved = t.run ? await new RunStore(p.path).load(t.run).catch(() => null) : null;
+    if (!saved || saved.status === "done") return void (await this.retryTicket(p.id, t.id));
+    const where = await this.officeOfRun(p, saved);
+    if (this.busyIn(p.id, where)) throw this.busyError(where, "Another task is running in this project. Say it again once that finishes.");
+    await this.launch(
+      p.id,
+      where,
+      async (onEvent, signal) => {
+        if ((await store.move(t.id, "in-progress", "Picked up where it stopped."))?.status === "closed") throw new Error("You closed it.");
+        return (await this.runnerFor(p, saved.id, onEvent, signal)).runner.resume(saved.id);
+      },
+      { ticket: t.id },
+    );
+  }
+
   /** Send one chat message. Answers once the router has picked who handles it; the reply lands in the conversation. */
-  async chat(id: string, message: string, conversation?: string | null, office?: string | null): Promise<{ conversation: string; run: string | null }> {
+  async chat(id: string, message: string, conversation?: string | null, office?: string | null): Promise<{ conversation: string; run: string | null; ticket?: string }> {
     const text = typeof message === "string" ? message.trim() : "";
     if (!text) throw new AppError("Type a message first.");
     if (text.length > MAX_TASK) throw new AppError(`Keep the message under ${MAX_TASK} characters.`);
     const p = await this.project(id);
     const plain = "I'm still working on the last message in this project.";
+    // One message at a time per conversation, so the second of two joins the ticket the first one made.
+    const asTicket = await inTurn(`${p.path}\u0000chat ${conversation ?? ""}`, () => this.chatToTicket(p, text, conversation ?? null, office ?? null));
+    if (asTicket) return asTicket;
     const offices = await this.listsOffices(p);
     if (!offices && this.anyBusy(id)) throw new AppError(plain, 409);
     // One conversation, and one run, goes on in one place at a time, whichever office the message is for.
@@ -2037,7 +2143,7 @@ export class AppEngine {
    * a size changes the ticket's size (while it waits on its plan).
    */
   async goAheadTicket(id: string, ticket: string, raw: unknown): Promise<Ticket> {
-    const body = (raw ?? {}) as { note?: unknown; size?: unknown };
+    const body = (raw ?? {}) as { note?: unknown; size?: unknown; change?: unknown };
     const note = typeof body.note === "string" ? body.note.trim() : "";
     if (note.length > MAX_TASK) throw new AppError(`Keep it under ${MAX_TASK} characters.`);
     const size = SIZES.includes(body.size as Size) ? (body.size as Size) : undefined;
@@ -2048,21 +2154,23 @@ export class AppEngine {
     const where = await this.loadRun(p, t.run).then((s) => this.officeOfRun(p, s)).catch(() => this.officeFor(p));
     if (this.busyIn(id, where)) throw this.busyError(where, "Another task is running in this project. Go ahead once it finishes.");
     this.refuseTaken(p.id, t.id);
-    const said = size ? `You said go ahead as a ${size} ticket.` : "You said go ahead.";
+    // A note that changes the plan has it written again; any other note goes along with your yes.
+    const change = body.change === true && !!note;
+    const said = change ? "You asked for changes to the plan." : size ? `You said go ahead as a ${size} ticket.` : "You said go ahead.";
     try {
       await this.launch(
         id,
         where,
         async (onEvent, signal) => {
-          const moved = await store.move(t.id, "in-progress", `${said} The project manager carries on.`, { ...(size ? { size } : {}) });
+          const moved = await store.move(t.id, change ? "planning" : "in-progress", `${said} The ${change ? "team plans it again" : "team carries on"}.`, { plan: null, ...(size ? { size } : {}) });
           if (moved?.status === "closed") throw new Error("You closed it.");
           const { runner } = await this.runnerFor(p, t.run!, onEvent, signal);
-          return runner.resume(t.run!, { approve: true, ...(note ? { feedback: note } : {}), ...(size ? { size } : {}) });
+          return runner.resume(t.run!, { ...(change ? {} : { approve: true }), ...(note ? { feedback: note } : {}), ...(size ? { size } : {}) });
         },
         { ticket: t.id },
       );
     } catch (err) {
-      await store.move(t.id, "needs-go-ahead", `I couldn't pass on your go-ahead: ${(err as Error).message}`);
+      await store.move(t.id, "needs-go-ahead", `I couldn't pass on your go-ahead: ${(err as Error).message}`, { plan: t.plan ?? null });
       throw err;
     }
     return (await store.get(t.id))!;
@@ -2181,7 +2289,7 @@ export class AppEngine {
     const p = await this.project(id).catch(() => null);
     if (!p || !existsSync(join(p.path, RECIPE_FILE))) return;
     const store = new TicketStore(p.path);
-    const waiting = (await store.list()).filter((t) => t.status === "new");
+    const waiting = (await store.list()).filter((t) => t.status === "new" || (t.status === "needs-approval" && t.more?.length));
     if (!waiting.length) return;
     // A recipe that can't be read fails its tickets when they start, below.
     const recipe = await loadRecipe(p.path).catch(() => defaultRecipe());
@@ -2210,6 +2318,9 @@ export class AppEngine {
     const holds: TicketStatus[] = recipe.offices.length ? WAITS_ON_YOU : ["needs-approval"];
     while (free()) {
       const all = await store.list();
+      // What you added to a finished ticket goes first: it is the ticket this office is on.
+      const added = all.find((t) => t.status === "needs-approval" && t.more?.length && t.run && (t.office ?? mainId) === office && !this.taken.has(this.takeKey(id, t.id)));
+      if (added) return void (await this.doMore(id, p, store, added));
       if (all.some((t) => holds.includes(t.status) && (t.office ?? mainId) === office)) return;
       // A signed-off ticket of another office that waits for the checkout ships before the main office goes on.
       if (office === mainId && all.some((t) => t.status === "needs-approval" && t.shipWhenFree)) return;
@@ -2228,6 +2339,7 @@ export class AppEngine {
     let where: OfficeRef;
     let pm: { size: Size | null } | null = null;
     let pmNote: string | null = null;
+    let chat: { route: Route; planFirst: boolean; conversation: string; office: string | null; workDir: string | null } | null = null;
     try {
       recipe = await loadRecipe(p.path);
       where = this.officeIn(recipe, t.office);
@@ -2238,7 +2350,20 @@ export class AppEngine {
         checkOfficeReady(recipe);
       }
       // The PM always plans first, and the run stops after the plan so questions can come back.
+      const everyPlan = recipe.approvePlan === true;
       recipe.approvePlan = true;
+      if (t.chat) {
+        const limits = await new UsageStore(join(p.path, STATE_DIR)).load();
+        const r = route(t.chat.say, recipe, { limits });
+        const c = await new ConversationStore(p.path).load(t.chat.conversation).catch(() => null);
+        // Its own message is the task, so the conversation is what came before it.
+        const at = c ? c.turns.findIndex((x) => x.ticket === t.id) - 1 : -1;
+        const conversation = c && at > 0 ? await chatContext(p.path, { ...c, turns: c.turns.slice(0, at) }, lean(recipe).chat.history) : "";
+        // With no history there's no branch to look over before you keep it, so the plan is what you look over.
+        const planFirst = everyPlan || !!t.chat.plan || (!simple && !(await this.hasHistory(p.path)));
+        chat = { route: r, planFirst, conversation, office: where.hasOffices ? where.id : null, workDir: simple ? await officeDir(p.path, where.id) : null };
+        recipe.approvePlan = planFirst || r.kind === "big";
+      }
       applyQuick(recipe, { quick: false }, ticketTask(t));
       this.needTools(recipe);
       // PM mode: one PM calls the team as subagents. A team it doesn't fit keeps the full team's way.
@@ -2247,13 +2372,22 @@ export class AppEngine {
         if (problem) pmNote = `PM mode is on, but ${problem}, so the full team works this ticket.`;
         else pm = { size: t.size ?? null };
       }
+      if (chat) {
+        // Naming a member sends it to them, also in PM mode.
+        if (t.chat!.say.replace(/^\/\w+\s+/, "") !== chat.route.text) pm = null;
+        if (!pm) {
+          pmNote = null;
+          recipe = recipeForRoute(recipe, chat.route);
+          recipe.phases = recipe.phases.map((x) => (x.kind === "build" ? { ...x, worktree: !simple } : x));
+        }
+      }
     } catch (err) {
       await store.move(t.id, "failed", `I couldn't start it: ${(err as Error).message}`);
       return "refused";
     }
     // A task of yours may have taken the office meanwhile. The ticket stays in line, and goes once that ends.
     if (!free() || this.busyIn(id, where) || this.taken.has(this.takeKey(id, t.id))) return "not now";
-    const note = pm && oneSessionFor(recipe) ? "The team picked it up in one session." : pm ? "The project manager picked it up and is sizing it." : (pmNote ?? "The project manager picked it up and is planning it.");
+    const note = chat && !pm ? `${chat.route.name ?? labelOf(chat.route.agent)} picked it up.` : pm && oneSessionFor(recipe) ? "The team picked it up in one session." : pm ? "The project manager picked it up and is sizing it." : (pmNote ?? "The project manager picked it up and is planning it.");
     try {
       // launch takes the office at once, before the ticket moves.
       const { run } = await this.launch(
@@ -2261,7 +2395,16 @@ export class AppEngine {
         where,
         async (onEvent, signal) => {
           if ((await store.move(t.id, "planning", note))?.status === "closed") throw new Error("You closed it.");
-          return this.begin(new Runner({ repoDir: p.path, home: this.opts.home, others: (r: string) => this.othersAt(p, r), adapters: this.adaptersFor(recipe), onEvent, signal }), p.path, ticketTask(t), recipe, t.office, pm);
+          const runner = new Runner({ repoDir: p.path, home: this.opts.home, others: (r: string) => this.othersAt(p, r), adapters: this.adaptersFor(recipe), onEvent, signal });
+          if (!chat) return this.begin(runner, p.path, ticketTask(t), recipe, t.office, pm);
+          const task = chatTicketTask(t) + (pm && chat.conversation ? `\n\nEarlier in the chat:\n${chat.conversation}` : "");
+          return runner.start(task, recipe, {
+            conversation: chat.conversation,
+            routed: !pm && chat.route.kind !== "big",
+            writeUp: { planFirst: chat.planFirst },
+            ...(chat.office ? { office: chat.office, workDir: chat.workDir } : {}),
+            ...(pm ? { pm } : {}),
+          });
         },
         { ticket: t.id },
       );
@@ -2365,20 +2508,29 @@ export class AppEngine {
       return;
     }
     // PM mode: the ticket shows its size, estimate and running token total, and waits when the PM asks you.
+    if (t.chat && saved.writeUp?.title) {
+      const { title, doneWhen } = saved.writeUp;
+      if (title !== t.title || doneWhen.join("\n") !== t.acceptance.join("\n")) t = (await store.move(t.id, t.status, t.history[t.history.length - 1]!.note, { title, acceptance: doneWhen })) ?? t;
+    }
     const pmNow = pmView(saved.pm);
     if (pmNow) t = (await store.move(t.id, t.status, t.history[t.history.length - 1]!.note, { pm: pmNow })) ?? t;
     if (saved.status === "paused" && saved.pm?.ask) {
-      await store.move(t.id, "needs-go-ahead", saved.pm.ask.text, { questions: [] });
+      await store.move(t.id, "needs-go-ahead", saved.pm.ask.text, { questions: [], plan: saved.pm.ask.kind === "plan" ? (saved.approval?.plan ?? null) : null });
       return;
     }
     if (saved.status === "paused" && saved.approval) {
-      const fresh = unique(saved.baton.openQuestions).filter((q) => !t.asked.includes(q));
+      const waits = !!t.chat && !saved.pm && !saved.approval.questions;
+      const fresh = waits ? [] : unique(saved.baton.openQuestions).filter((q) => !t.asked.includes(q));
       const rounds = t.history.filter((h) => h.status === "needs-info").length;
       if (fresh.length && rounds < MAX_INFO_ROUNDS) {
         await store.move(t.id, "needs-info", `The project manager needs ${fresh.length === 1 ? "one answer" : `${fresh.length} answers`} before the team starts.`, {
           questions: fresh,
           asked: [...t.asked, ...fresh],
         });
+        return;
+      }
+      if (waits) {
+        await store.move(t.id, "needs-go-ahead", "The plan is ready. Nothing in your files has changed yet: say go ahead, or what to change.", { questions: [], plan: saved.approval.plan });
         return;
       }
       await store.move(t.id, "planned", "The plan is ready; the team starts building.", { questions: [] });
@@ -2399,6 +2551,23 @@ export class AppEngine {
       return;
     }
     if (saved.status === "done") {
+      const summary = saved.baton.history.filter((h) => h.role !== "review").at(-1)?.summary ?? saved.baton.summary;
+      const more = (await store.get(t.id))?.more;
+      if (more?.length) return this.doMore(id, p, store, t, own);
+      if (!saved.worktree && !saved.changes) {
+        await store.move(t.id, "shipped", "Done, right in your folder: it has no git history, so there was no branch to keep.", { summary });
+        return;
+      }
+      if (t.chat) {
+        const files = saved.worktree ? await changedFiles(saved.worktree.path, saved.worktree.base).catch(() => null) : null;
+        if (files && !files.length) {
+          await discardChanges(p.path, saved.worktree!).then(() => this.closeRun(p, saved, { kept: false, target: null, commit: null }, "Finished with no files changed")).catch(() => undefined);
+          await store.move(t.id, "shipped", "Done. No files needed to change.", { summary });
+          return;
+        }
+        await store.move(t.id, "needs-approval", "It's done. Look it over, then keep it or throw it away.", { summary, shipWhenFree: false });
+        return;
+      }
       const recipe = await loadRecipe(p.path).catch(() => defaultRecipe());
       if (t.priority === "critical" || !recipe.tickets?.autoShip) {
         await store.move(
@@ -2430,6 +2599,22 @@ export class AppEngine {
     }
     const why = forApp(saved.reason || error);
     await store.move(t.id, "failed", saved.status === "paused" ? `It paused: ${why ?? "the team couldn't finish it"}. Try again, or pick the run up in Chat.` : `It stopped: ${why ?? "the run didn't finish"}.`);
+  }
+
+  /** Go on with what you added to a ticket, on the branch it already has. */
+  private async doMore(id: string, p: Project, store: TicketStore, t: Ticket, own?: Slot): Promise<void> {
+    const saved = await this.loadRun(p, t.run!);
+    const more = (await store.get(t.id))?.more ?? [];
+    await this.launch(
+      id,
+      await this.officeOfRun(p, saved),
+      async (onEvent, signal) => {
+        if ((await store.move(t.id, "in-progress", "Going on with what you added.", { more: [] }))?.status === "closed") throw new Error("You closed it.");
+        return (await this.runnerFor(p, saved.id, onEvent, signal)).runner.resume(saved.id, { more: more.join("\n\n") });
+      },
+      { ticket: t.id },
+      own,
+    );
   }
 
   /** The projects where waiting tickets are being shipped, one after the other. */
@@ -2582,6 +2767,10 @@ export class AppEngine {
           return;
         }
         if (err instanceof KeepRefusedError) throw err;
+        if (err instanceof AppError && err.code === "clash") {
+          await store.move(t.id, "needs-approval", `${err.message} Bring it up to date first, or throw it away.`, { shipWhenFree: false });
+          return;
+        }
         const e = err as Error;
         end = { status: "failed", note: err instanceof KeptNotSavedError ? `${why} ${e.message}` : `${why} It couldn't be kept: ${e.message}` };
       }

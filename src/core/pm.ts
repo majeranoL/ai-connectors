@@ -651,13 +651,15 @@ export interface PmState {
   questionsDone: boolean;
   /** You approved a big ticket's plan and estimate. */
   planOk: boolean;
+  /** Every size waits for your yes on its plan, not only a big one. */
+  planFirst?: boolean;
   /** What the PM is told next in place of the usual work prompt, like a nudge to call QA. */
   nextPrompt: string | null;
   /** The size was already shown for this plan. */
   announced: boolean;
 }
 
-export function newPmState(forced: Size | null): PmState {
+export function newPmState(forced: Size | null, planFirst = false): PmState {
   return {
     stage: "size",
     size: null,
@@ -676,6 +678,7 @@ export function newPmState(forced: Size | null): PmState {
     qaRounds: 0,
     questionsDone: false,
     planOk: false,
+    ...(planFirst ? { planFirst } : {}),
     nextPrompt: null,
     announced: false,
   };

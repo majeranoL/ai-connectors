@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Brain } from "./brain.js";
-import { readShared, writeAtomic } from "./files.js";
+import { inTurn, readShared, writeAtomic } from "./files.js";
 import type { MessageKind } from "./router.js";
 import type { AgentName } from "./schemas.js";
 import { STATE_DIR } from "./store.js";
@@ -28,6 +28,8 @@ export interface Turn {
   status?: string;
   /** The reply is a plan that waits for your yes. */
   waits?: "plan";
+  /** The ticket this message became, or was added to. */
+  ticket?: string;
   /** The CLI session that wrote it and what it had cost, so the next question can go on in it. */
   session?: { ids: Partial<Record<string, string>>; usd?: Record<string, number> };
 }
@@ -76,6 +78,17 @@ export class ConversationStore {
   async save(c: Conversation): Promise<void> {
     await mkdir(this.dir, { recursive: true });
     await writeAtomic(join(this.dir, `${c.id}.json`), JSON.stringify(c, null, 2) + "\n");
+  }
+
+  /** Add turns to a conversation as it is on disk now: a ticket's turn can land while an answer is being written. */
+  add(c: Conversation, turns: Turn[]): Promise<void> {
+    return inTurn(join(this.dir, c.id), async () => {
+      const now = await this.load(c.id).catch(() => c);
+      now.turns.push(...turns);
+      now.updatedAt = turns.at(-1)?.at ?? now.updatedAt;
+      await this.save(now);
+      Object.assign(c, now);
+    });
   }
 
   /** All conversations, newest activity first. */
