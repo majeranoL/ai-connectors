@@ -1348,7 +1348,7 @@ export class AppEngine {
       if (path) process.env.PATH = path;
     }
     // Where both makers' installers put it on macOS and Linux, which an app opened from the Dock may not have on its PATH.
-    const own = join(homedir(), ".local", "bin");
+    const own = join(this.opts.home ?? homedir(), ".local", "bin");
     if (process.platform !== "win32" && platform !== "win32" && !(process.env.PATH ?? "").split(":").includes(own) && existsSync(own)) process.env.PATH = [process.env.PATH, own].filter(Boolean).join(":");
     const tools = await findTools({ adapters: this.adaptersFor(defaultRecipe()), exec, platform });
     // The program can't see that its sign-in was ended from another place: only a refused step shows it.

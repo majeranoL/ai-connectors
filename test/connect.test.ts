@@ -226,9 +226,9 @@ describe("in the app", () => {
   });
 
   it.skipIf(process.platform === "win32")("finds what the installers put in the home folder, and never looks in the folder it runs in", async () => {
-    const home = process.env.HOME = tempDir();
+    const home = tempDir();
     mkdirSync(join(home, ".local", "bin"), { recursive: true });
-    const engine = new AppEngine({ configDir: tempDir(), exec: async () => said({}), adapters: () => ({ claude: new FakeAgent("claude"), codex: new FakeAgent("codex") }) });
+    const engine = new AppEngine({ configDir: tempDir(), home, exec: async () => said({}), adapters: () => ({ claude: new FakeAgent("claude"), codex: new FakeAgent("codex") }) });
     process.env.PATH = "";
     await engine.tools();
     expect(process.env.PATH).toBe(join(home, ".local", "bin"));
