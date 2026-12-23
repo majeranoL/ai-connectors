@@ -2001,7 +2001,8 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     var x = clamp(t.x, b.x0 + 4, b.x1 - 4), y = clamp(t.y, b.y0, b.y1);
     if (Math.hypot(x - t.x, y - t.y) < 6) return;
     ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(t.x, t.y);
-    ctx.strokeStyle = "rgba(231,238,242,0.75)"; ctx.lineWidth = 1.25; ctx.stroke();
+    // The page's own ink, light or dark.
+    ctx.globalAlpha = 0.75; ctx.strokeStyle = "currentColor"; ctx.lineWidth = 1.25; ctx.stroke(); ctx.globalAlpha = 1;
   }
 
   // ---------- the live view ----------

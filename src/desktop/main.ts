@@ -3,13 +3,14 @@ import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, safeStorage, shell } from "electron";
 import { KeyStore, useKeyCipher } from "../core/keys.js";
 import { logProblem } from "../core/applog.js";
 
 // Anything that slips through is written to the problem log, so a crash leaves something to read or send.
 process.on("uncaughtException", (err) => logProblem("crash", err));
 process.on("unhandledRejection", (err) => logProblem("crash", err));
+import { COLORS } from "../office/look.js";
 import { takePictures } from "./pictures.js";
 import { openHands } from "./testwindow.js";
 import { startApp, type AppServer } from "./server.js";
@@ -95,13 +96,14 @@ async function main(): Promise<void> {
     if (w && !w.isFocused()) w.flashFrame(true);
   });
 
+  const look = server.engine.look();
   const win = new BrowserWindow({
     width: 1360,
     height: 880,
     minWidth: 900,
     minHeight: 600,
     title: "ai-connectors",
-    backgroundColor: "#0d171d",
+    backgroundColor: COLORS.bg![look === "light" || (look === "system" && !nativeTheme.shouldUseDarkColors) ? 1 : 0],
     webPreferences: {
       preload: join(here, "..", "..", "desktop", "preload.cjs"),
       contextIsolation: true,

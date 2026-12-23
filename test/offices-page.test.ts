@@ -103,6 +103,7 @@ async function page(server: {
   const given = (x: Json | ((path: string) => Json) | undefined, path: string) => (typeof x === "function" ? x(path) : x);
   const document: Json = { getElementById: byId, querySelector: query, querySelectorAll: () => [], addEventListener: (type: string, f: (e: Json) => void) => void (type === "keydown" && keys.push(f)), createElement: () => make("new"), title: "", hidden: false, hasFocus: () => true, activeElement: null };
   document.body = make("body");
+  document.documentElement = make("html");
   const heard: Array<(e: Json) => void> = [];
   const window: Json = { addEventListener: (type: string, f: (e: Json) => void) => void (type === "message" && heard.push(f)), focus() {} };
   const fetch = async (path: string, init: { method: string; body?: string }) => {
