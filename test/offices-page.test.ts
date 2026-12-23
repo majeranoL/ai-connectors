@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { pressPlan } from "../src/core/planpress.js";
 import { PLANS, usePlan } from "../src/core/plans.js";
+import { ticketBrake } from "../src/core/brake.js";
 import { defaultRecipe, Recipe, starterRecipe } from "../src/core/recipe.js";
 import { APP_PAGE } from "../src/desktop/ui.js";
 
@@ -901,7 +902,7 @@ describe("the steps over the chat", () => {
 
 describe("the plan choice in Settings", () => {
   const open = async (recipe: Recipe, post?: Parameters<typeof page>[0]["post"]) => {
-    const p = await page({ projects: [project()], ...(post ? { post } : {}), settings: { recipe, plans: PLANS, agentList: [], newAgents: [], skills: [], keys: [], providers: [], offices: [], roles: [], desks: [], teamNotes: [], pmProblems: [], presets: {}, models: { catalog: {}, efforts: {} } } });
+    const p = await page({ projects: [project()], ...(post ? { post } : {}), settings: { recipe, plans: PLANS, ticketBrake: ticketBrake(recipe), agentList: [], newAgents: [], skills: [], keys: [], providers: [], offices: [], roles: [], desks: [], teamNotes: [], pmProblems: [], presets: {}, models: { catalog: {}, efforts: {} } } });
     p.$("nav").fire("click", { target: { closest: () => ({ getAttribute: () => "settings" }), getAttribute: () => "settings" } });
     await p.settle();
     return p;
@@ -938,7 +939,7 @@ describe("the plan choice in Settings", () => {
 
   it("won't save a plan over changes under Advanced you haven't saved", async () => {
     const press = pressPlan(defaultRecipe(), "pro", []);
-    const saved = { recipe: defaultRecipe(), plans: PLANS, agentList: [], newAgents: [], skills: [], keys: [], providers: [], offices: [], roles: [], desks: [], teamNotes: [], pmProblems: [], presets: {}, models: { catalog: {}, efforts: {} } };
+    const saved = { recipe: defaultRecipe(), plans: PLANS, ticketBrake: null, agentList: [], newAgents: [], skills: [], keys: [], providers: [], offices: [], roles: [], desks: [], teamNotes: [], pmProblems: [], presets: {}, models: { catalog: {}, efforts: {} } };
     const p = await open(defaultRecipe(), async (path) => ({ status: 200, body: structuredClone(path.endsWith("/plan") ? press : saved) }));
     const typed = (inKeys: boolean) => p.$("settings-advanced").fire("input", { target: { id: "pmsmall", value: "350k", closest: (q: string) => (inKeys && q === "#keyscard" ? {} : null) } });
     await p.press("planpick", { "data-plan": "pro" });
@@ -959,7 +960,7 @@ describe("the plan choice in Settings", () => {
 
   it("drops a plan's changes that arrive after you saved the settings", async () => {
     const press = pressPlan(defaultRecipe(), "pro", []);
-    const saved = { recipe: defaultRecipe(), plans: PLANS, agentList: [], newAgents: [], skills: [], keys: [], providers: [], offices: [], roles: [], desks: [], teamNotes: [], pmProblems: [], presets: {}, models: { catalog: {}, efforts: {} } };
+    const saved = { recipe: defaultRecipe(), plans: PLANS, ticketBrake: null, agentList: [], newAgents: [], skills: [], keys: [], providers: [], offices: [], roles: [], desks: [], teamNotes: [], pmProblems: [], presets: {}, models: { catalog: {}, efforts: {} } };
     let arrive = () => undefined as void;
     const late = new Promise<void>((r) => (arrive = r));
     const p = await open(defaultRecipe(), async (path) => {

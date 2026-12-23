@@ -182,6 +182,7 @@ agents:
 usage:
   warnAt: 80            # warn when an agent passes this % of its limit or budget
   swapAt: 95            # hand the next step to the other agent past this %; null turns it off
+  pauseTicketAt: 5      # a ticket asks you after it moved your 5-hour Claude limit this much; null turns it off. Left out: 5 on Pro, else off
 brain:
   vault: null           # e.g. ~/Documents/Obsidian/Work. Default: .ai-connectors/brain
   folder: AI Office
@@ -542,7 +543,7 @@ PM mode is a different way to work tickets, meant to use far fewer tokens. On a 
 
 The app watches the PM's session live and holds the rules, so the PM can't skip them:
 
-- **The token limit:** at the limit the session stops, the work so far stays on the ticket's branch, and the ticket waits for your go-ahead (**Waiting for your go-ahead**), which gives it as much again.
+- **The token limit:** at the limit the session stops, the work so far stays on the ticket's branch, and the ticket waits for your go-ahead (**Waiting for your go-ahead**), which gives it as much again. The usage brake below stops a ticket the same way, by your plan's own percentage.
 - **QA:** normal and big tickets can't finish without QA's check after the last change, the PM's own included, and nor can a small one that touches logins, payments, deleting data or database changes.
 - **No extra workers:** more devs at once than allowed stops the session, and a ticket that turns out bigger than its size stops and asks you instead.
 - **Failures:** a worker that fails gets one more try, then the PM asks you. QA's problems get one round of fixes, then the PM asks you.
@@ -591,10 +592,19 @@ More agents use more tokens, but only the members that work on a step spend any.
 | QA's model, checking apart | Haiku | as everyone else |
 | Token limit, small ticket | 200k, by price | 500k, every token |
 | Token limit, normal ticket | 600k, by price | 4 million, every token |
+| Usage brake | a ticket asks at 5% of your 5-hour limit | off |
 
 Pressing Pro also makes Claude the only AI, turns PM mode on, sets up the low-usage team if there's nobody yet, moves members on Opus or Fable to Sonnet and the ones who only check to Haiku, and drops the plan you approve before a small change in the chat (you still look over every change before it's kept). Max leaves those as they are. A model you set on the Team page afterwards wins, so Opus is one menu away.
 
-The same settings are under Advanced, one by one. Any other mix of them reads **My own**. A new project starts with Pro's settings in the table (`init --classic` keeps the older defaults), and a project from before keeps its own until you press a plan.
+The same settings are under Advanced, one by one. Any other mix of them reads **My own**. A new project starts with Pro's settings in the table (`init --classic` keeps the older defaults), and a project from before keeps its own until you press a plan. A project that already worked in one session, as Pro does, gets the usage brake without a new press.
+
+**The usage brake.** Once your 5-hour Claude limit has moved 5% since a ticket started, the ticket's session stops, its work stays on its branch, and the ticket waits for you, on its card in the chat and on the Tickets page. **Go on** gives it 5% more and picks the same session up where it stopped. **Stop here** ends the ticket and says where the work is saved. It never goes on by itself. Set the share, or turn it off, under Advanced, **Pause a ticket after it uses** (`usage.pauseTicketAt` in the recipe).
+
+- It reads the percentages Claude Code sends while it works, so it uses no tokens.
+- Your other Claude use at the same time moves the same percentage, so a ticket may pause early. What you use while the ticket waits doesn't count.
+- It can pass 5% a little: Claude Code decides when it sends a reading, usually in whole percents. With no reading there is no brake, and the token limit still stops the ticket.
+- When the 5-hour limit resets while a ticket works, it counts on in the new window, on top of what the ticket used before.
+- It covers tickets only, not chat questions, and the 5-hour limit only, not the weekly one.
 
 With token saving on, every run:
 
@@ -643,7 +653,7 @@ What it does with the number:
 - Past `swapAt`, gives the next step to the other agent if that one has room. This sits in front of the existing swap, which still kicks in when a CLI actually reports a limit.
 - Keeps the newest reading per agent in `.ai-connectors/usage.json`, because plan limits belong to your account, not to one run. A new run starts from it, and readings drop out once their window resets.
 
-The readings update after each step, since that's when the CLIs report them. `ai-connectors usage`, `status` and the office all show them.
+The readings shown update after each step. The usage brake follows Claude Code's own while it works. `ai-connectors usage`, `status` and the office all show them.
 
 ## The AI Office
 

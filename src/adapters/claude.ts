@@ -138,6 +138,9 @@ export class ClaudeAdapter implements AgentAdapter {
     if (p && p.apiKeyEnv && !providerKey(p, this.env)) {
       return { kind: "error", message: `${this.label} needs its key. ${keyHint(p)}.` };
     }
+    const { onLine, onLimits } = req;
+    // Plan limits are Claude's own, so a provider's session says nothing about them.
+    const watch = onLimits && !p ? (line: string) => (onLine?.(line), limitsIn(line, onLimits)) : onLine;
     const res = await this.exec(this.command, this.buildArgs(req), {
       cwd: req.cwd,
       input: req.prompt,
@@ -145,14 +148,15 @@ export class ClaudeAdapter implements AgentAdapter {
       ...(p ? { env: providerEnv(p, this.model(req), this.env, this.settings.contextWindow) } : req.short ? { env: { CLAUDE_CODE_PROMPT_CACHE_TTL: "5m", ...this.env } } : {}),
       timeoutMs: (this.settings.timeoutMinutes ?? 30) * 60_000,
       ...(req.signal ? { signal: req.signal } : {}),
-      ...(req.onLine ? { onLine: req.onLine } : {}),
+      ...(watch ? { onLine: watch } : {}),
     });
     if (res.spawnError) {
       return { kind: "error", message: `Could not start "${this.command}": ${res.spawnError}. Is Claude Code installed?` };
     }
-    if (res.aborted) return { kind: "error", message: "Stopped." };
     if (res.timedOut) return { kind: "error", message: "Claude Code took too long and was stopped." };
     const out = parseClaudeOutput(res.stdout, res.stderr, res.code, p ? { price: this.settings.price, local: p.local, label: this.label } : undefined);
+    // Stopped halfway, the session can still be picked up, so what it read and did isn't paid for again.
+    if (res.aborted && out.kind !== "ok") return { kind: "error", message: "Stopped.", sessionId: out.sessionId, limits: out.limits, use: out.use };
     return out;
   }
 
@@ -258,6 +262,19 @@ export function readClaudeLimits(messages: ClaudeMessage[], at = new Date()): Li
   if (seen) return { at: at.toISOString(), windows: [...windows.values()], billing: "plan", ...(warning ? { warning } : {}) };
   if (apiKey) return { at: at.toISOString(), windows: [], billing: "api" };
   return undefined;
+}
+
+/** Pass on the plan's limits when this line of the stream gives them. */
+function limitsIn(line: string, tell: (reading: LimitReading) => void): void {
+  if (!line.includes('"rate_limit_event"')) return;
+  let m: ClaudeMessage;
+  try {
+    m = JSON.parse(line) as ClaudeMessage;
+  } catch {
+    return; // not a whole JSON line
+  }
+  const reading = readClaudeLimits([m]);
+  if (reading) tell(reading);
 }
 
 /** What the call used, its subagents included, or undefined when the CLI didn't say. */

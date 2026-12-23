@@ -1,3 +1,4 @@
+import type { BrakeState } from "./brake.js";
 import type { QaResult } from "./qa.js";
 import type { PmState, Size } from "./pm.js";
 import { appendFile, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
@@ -100,6 +101,8 @@ export interface RunState {
   checklist?: string[];
   /** How many times QA's checks failed in this build step, to stop a loop that isn't getting better. */
   qaTries?: number;
+  /** Set for a ticket with the usage brake on: how much of the 5-hour limit it used, and what it asks. */
+  brake?: BrakeState | null;
   /** Set for a ticket in PM mode: where the PM's work stands. */
   pm?: PmState | null;
 }

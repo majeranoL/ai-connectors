@@ -127,6 +127,11 @@ export const UsageSettings = z
      * order, which with only Claude and Codex is the other one.
      */
     fallback: z.array(AgentName).max(12).optional(),
+    /**
+     * The usage brake: a ticket stops and asks you once your 5-hour Claude limit moved this many percent since it
+     * started. null turns it off. Left out, it is 5 on the Pro plan choice and off otherwise.
+     */
+    pauseTicketAt: z.number().min(1).max(100).nullable().optional(),
   })
   .strict();
 export type UsageSettings = z.infer<typeof UsageSettings>;

@@ -22,6 +22,7 @@ describe("pressing Pro", () => {
       "QA is the only one who checks apart. It uses Haiku when it has no model of its own.",
       "Token saving and light start are on.",
       "Limits count tokens by price: 200k for a small ticket, 600k for a normal one.",
+      "Each ticket pauses and asks you once it has used 5% of your 5-hour limit.",
     ]);
     expect(recipe).toMatchObject({ only: "claude", approvePlan: false, pm: { on: true, countBy: "cost", qaModel: "haiku" }, saving: { on: true, lightStart: true, oneSession: true } });
     expect(recipe.team!.members.map((m) => [m.name, m.cli, m.model])).toEqual([["Mia", "claude", "sonnet:medium"], ["Ben", "claude", "sonnet:medium"], ["Fay", "claude", "sonnet:medium"], ["Quinn", "claude", "haiku:low"]]);
@@ -73,6 +74,7 @@ describe("pressing Pro", () => {
       "Each member works in a session of its own again.",
       "Token saving and light start are off.",
       "Limits count every token: 500k for a small ticket, 4M for a normal one.",
+      "Tickets no longer pause at 5% of your 5-hour limit.",
     ]);
   });
 });

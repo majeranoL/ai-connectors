@@ -153,6 +153,8 @@ export interface Ticket extends TicketInput {
   chat?: { conversation: string; say: string; plan?: boolean };
   /** What you added after the work started, for the team to do next. */
   more?: string[];
+  /** What it asks you at the usage brake, or null when it waits for something else. */
+  brake?: string | null;
   /** The plan that waits for your yes. */
   plan?: string | null;
   /** What only you can check before you keep it, like a real sign-in. */
