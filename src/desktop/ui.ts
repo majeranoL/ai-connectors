@@ -366,6 +366,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   .tk .chg ul.files { max-height: 180px; overflow: auto; }
   .tk .chg ul.files { list-style: none; margin: 6px 0; padding: 0; font-size: 13px; } .tk .chg ul.files li { padding: 2px 0; }
   .ship .row { margin-top: 8px; } details.chg { margin-top: 12px; }
+  .stays { margin: 8px 0 0; } .stays + ul { margin: 4px 0 0; padding-left: 20px; } .tc .undo { padding: 3px 10px; font-size: 12.5px; margin-top: 8px; }
   .did { margin: 0 0 8px; font-size: 15px; font-weight: 600; } .chg .where { color: var(--muted); font-size: 13px; margin: 6px 0; }
   .tk .chg .qa { margin: 6px 0; font-size: 13px; } .tk .chg .qa.ok { color: var(--ok); } .tk .chg .qa.bad { color: var(--bad); }
   /* One place for what waits on you, just above where you type: one card open, the rest one line each. */
@@ -1109,7 +1110,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     renderPlans(null); renderReview(null, null);
     resumeRun = null; $("resume").hidden = true;
     $("notes").innerHTML = "";
-    closeOfficeTicket(); tkData = null; tkSeen = ""; tkOpen = null; tkChg = {}; ships = {}; tkDiffOpen = {}; tkAll = false;
+    closeOfficeTicket(); tkData = null; tkSeen = ""; tkOpen = null; tkUndo = {}; tkChg = {}; ships = {}; tkDiffOpen = {}; tkAll = false;
     ["tklist", "tkboard"].forEach(function (b) { $(b).innerHTML = ""; }); $("tkbox").hidden = true; say("tkdone", "");
     say("chatmsg", "");
     trial = null; tryErr = {}; closeTry(); if (id) loadTry();
@@ -1486,7 +1487,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     var used = !t.pm && t.tokens ? '<div class="tknote">' + tokWord(t.tokens) + " tokens</div>" : tkPmLine(t);
     used += tkLimit(t);
     var act = function (what, word) { return '<button type="button" data-act="' + what + '" data-id="' + id + '">' + word + "</button>"; };
-    var asks = (over ? "" : tkAsksHtml(t, kept)) + tkSavedHtml(t);
+    var asks = (over ? undoHtml(t) + (undoButton(t) && '<div class="row">' + undoButton(t) + "</div>") : tkAsksHtml(t, kept)) + tkSavedHtml(t);
     // The changes have their own Throw it away, and work under way has Stop above the chat.
     if ((t.column === "todo" || t.column === "you") && t.status !== "needs-approval") asks += '<div class="row">' + tkAgainHtml(t) + (t.brake && t.status === "needs-go-ahead" ? "" : act("close", "Close ticket")) + (t.status === "needs-install" || t.status === "needs-info" || t.status === "needs-go-ahead" ? "" : '<span class="msg" data-msg="' + id + '"></span>') + "</div>";
     return '<div class="tk inchat' + (tkWaits(t) ? " wait" : "") + '" data-tk="' + id + '"><div class="head"><span class="id">' + id + '</span><button type="button" class="ttl" data-ticket="' + id + '" title="Open it on the Tickets page">' + esc(t.title) + "</button>" + tkState(t) + "</div>" +
@@ -2513,6 +2514,29 @@ export const APP_PAGE = String.raw`<!doctype html>
     var b = function (act, word, tip) { return '<button type="button" data-act="' + act + '" data-id="' + esc(t.id) + '" title="' + tip + '">' + word + "</button>"; };
     return t.goesOn ? b("retry", "Try again", "Goes on with the work and the plan it has") + b("startover", "Start over", "Plans and builds it again from nothing, which uses tokens again") : b("retry", "Try again", "Starts from a new plan");
   }
+  // ---- Undo: a kept ticket's work comes off your branch with one new commit, after a box says what goes and what stays ----
+  var tkUndo = {};
+  function undoButton(t) { return t.undo && !t.undo.done && !tkUndo[t.id] ? '<button type="button" data-act="undo" data-id="' + esc(t.id) + '" title="Takes this ticket\'s changes off your branch. It asks first.">Undo</button>' : ""; }
+  function undoHtml(t) {
+    var e = tkUndo[t.id], id = esc(t.id); if (!e || !t.undo || t.undo.done) return "";
+    var row = function (go) { return '<div class="row">' + go + '<button type="button" data-act="undono" data-id="' + id + '">' + (go ? "Not now" : "Close") + "</button></div>"; };
+    var i = e.info;
+    if (!i && !e.err) return '<div class="tkbox ship"><p class="tknote">Looking at what Undo would take back...</p></div>';
+    if (e.err || i.blocked) return '<div class="tkbox ship"><b>It can\'t be undone right now.</b> ' + esc(e.err || i.blocked) + row("") + "</div>";
+    var stays = [i.deployed ? "What you deployed. The live site stays as it is until you deploy again." : "Anything you deployed.",
+      i.database.length ? "<b>Database changes.</b> This ticket has files for them: " + names(i.database.slice(0, 5)) + (i.database.length > 5 ? " and " + (i.database.length - 5) + " more" : "") + "." : "Database changes.",
+      i.packages ? "Installed packages. This ticket changed the list of packages, so install them again after." : "Installed packages.", "What the team learned from it."];
+    return '<div class="tkbox ship"><b>Undo ' + id + "?</b> One new commit on <b>" + esc(i.target) + "</b> takes back its changes in " + i.files.length + (i.files.length === 1 ? " file" : " files") + ". Your history stays, and the tests don't run." +
+      (i.pushed ? "<p>It's on the remote already. It stays there until you press Push to GitHub.</p>" : "") +
+      (i.after.length ? "<p><b>Kept after it, and may need it:</b> " + esc(i.after.slice(0, 5).join(", ")) + (i.after.length > 5 ? " and " + (i.after.length - 5) + " more" : "") + ".</p>" : "") +
+      '<p class="stays">Undo can\'t take back:</p><ul>' + stays.map(function (x) { return "<li>" + x + "</li>"; }).join("") + "</ul>" +
+      row('<button type="button" class="primary" data-act="undogo" data-id="' + id + '"' + (e.busy ? " disabled" : "") + ">" + (e.busy ? "Undoing..." : "Undo it") + "</button>") + "</div>";
+  }
+  function askUndo(id) {
+    var pid = tkData.project, e = tkUndo[id] = {}, again = function () { if (tkUndo[id] === e && tkData && tkData.project === pid) paintTickets(); };
+    paintTickets();
+    return api("GET", "/api/projects/" + pid + "/undo?ticket=" + id).then(function (i) { e.info = i; again(); }, function (err) { e.err = err.message; again(); });
+  }
   function tkKept(t) { return "Its changes are already kept on " + (t.kept.target || "your branch"); }
   // Typing in an answer box survives a refresh.
   function tkTyped(root) {
@@ -2535,7 +2559,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       '<button id="tkclose" type="button" data-act="shut">Close</button></div>' +
       '<div class="tknote">' + esc(last.note) + "</div>" + tkPmLine(t) + tkLimit(t);
     h += '<div class="body">';
-    h += tkAsksHtml(t, kept) + tkSavedHtml(t);
+    h += tkAsksHtml(t, kept) + undoHtml(t) + tkSavedHtml(t);
     if (t.pm && t.pm.workers && Object.keys(t.pm.workers).length) {
       h += "<h4>Tokens by member</h4><ul>" + Object.keys(t.pm.workers).map(function (n) { return "<li>" + esc(n) + ": " + esc(tokWord(t.pm.workers[n])) + "</li>"; }).join("") + "</ul>";
     }
@@ -2547,7 +2571,7 @@ export const APP_PAGE = String.raw`<!doctype html>
         return "<li><time>" + esc(timeOf(e.at)) + "</time><span>" + esc(tkData.labels[e.status] || e.status) + "</span><span>" + esc(e.note) + "</span></li>";
       }).join("") + "</ul>" +
       '<div class="row" style="margin-top:10px">' +
-      tkAgainHtml(t) +
+      tkAgainHtml(t) + undoButton(t) +
       (t.status !== "closed" && t.status !== "shipped" && t.status !== "deployed" && t.status !== "needs-approval" ? '<button data-act="close" data-id="' + esc(t.id) + '">Close ticket</button>' : "") +
       (t.run ? '<button data-act="run" data-id="' + esc(t.id) + '">See the work in the office</button>' : "") +
       // The boxes above have a line of their own for what went wrong.
@@ -2559,7 +2583,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     return (t.office && officesOf().length > 1 ? '<span class="tag">' + esc((officesOf().filter(function (o) { return o.id === t.office; })[0] || { name: t.office }).name) + "</span>" : "") +
       (t.priority !== "normal" ? '<span class="pr ' + esc(t.priority) + '">' + esc(t.priority === "critical" ? "Critical" : t.priority === "high" ? "High" : "Low") + "</span>" : "");
   }
-  function tkState(t) { return '<span class="st ' + (t.shipsItself ? "st-go" : TK_TONE[t.status] || "") + '">' + esc(t.shipsItself ? "Waiting to ship" : tkData.labels[t.status] || t.status) + "</span>"; }
+  function tkState(t) { return '<span class="st ' + (t.shipsItself ? "st-go" : TK_TONE[t.status] || "") + '">' + esc(t.undo && t.undo.done ? "Undone" : t.shipsItself ? "Waiting to ship" : tkData.labels[t.status] || t.status) + "</span>"; }
   // ---- the board: the server says which column each ticket is in, and the order of the ones to do ----
   var TK_COLS = [["todo", "To do"], ["building", "Building"], ["qa", "QA"], ["you", "Needs you"], ["done", "Done"]], TK_DONE = 10;
   function tkById(id) { return ((tkData && tkData.tickets) || []).filter(function (t) { return t.id === id; })[0]; }
@@ -2578,7 +2602,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     return '<li class="tc' + (t.column === "you" ? " wait" : "") + '" data-card="' + id + '"' + (line ? ' draggable="true"' : "") + ">" +
       '<button class="open" type="button" data-open="' + id + '">' + esc(t.title) + "</button>" +
       '<div class="by"><span class="id">' + id + "</span>" + tkTags(t) + (line ? '<span class="mv">' + move("-1", up, "up", "&uarr;") + move("1", down, "down", "&darr;") + "</span>" : tkState(t)) + "</div>" + tkLimit(t) +
-      (t.column === "you" || (t.column === "done" && (t.saved || []).length) ? '<p class="why">' + esc(tkWhy(t)) + "</p>" : "") + "</li>";
+      (t.column === "you" || (t.column === "done" && (t.saved || []).length) ? '<p class="why">' + esc(tkWhy(t)) + "</p>" : "") + (t.column === "done" && undoButton(t) ? '<button type="button" class="undo" data-undo="' + id + '" aria-label="Undo ' + id + '">Undo</button>' : "") + "</li>";
   }
   function paintBoard(list) {
     if (!list.length) { $("tkboard").innerHTML = '<div class="empty">No tickets yet. Press + Ticket to add one.</div>'; return; }
@@ -2586,7 +2610,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     var newest = list.slice().sort(function (a, b) { return String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")); });
     $("tkboard").innerHTML = TK_COLS.map(function (c) {
       var all = c[0] === "todo" ? tkData.line.map(tkById).filter(Boolean) : newest.filter(function (t) { return t.column === c[0]; });
-      var some = c[0] === "done" && !tkAll ? all.filter(function (t) { return t.status !== "closed" || (t.saved || []).length; }).slice(0, TK_DONE) : all, more = all.length - some.length;
+      var some = c[0] === "done" && !tkAll ? all.filter(function (t) { return t.status !== "closed" || (t.saved || []).length || (t.undo && t.undo.done); }).slice(0, TK_DONE) : all, more = all.length - some.length;
       return '<section class="tkcol" data-col="' + c[0] + '" aria-label="' + c[1] + '"><h3>' + c[1] + "<span>" + all.length + "</span></h3>" +
         (c[0] === "todo" && all.length > 1 ? '<p class="hint">The top one runs next. Drag to change the order.</p>' : "") +
         "<ul>" + some.map(function (t, i) { return tkCard(t, i, c[0] === "todo" ? all : null); }).join("") + "</ul>" +
@@ -2620,6 +2644,8 @@ export const APP_PAGE = String.raw`<!doctype html>
       var id = b.getAttribute("data-id"), i = tkData.line.indexOf(id);
       return tkPlace(id, tkData.line[b.getAttribute("data-move") === "1" ? i + 2 : i - 1]);
     }
+    b = e.target.closest("button[data-undo]");
+    if (b) { tkShow(b.getAttribute("data-undo")); return askUndo(b.getAttribute("data-undo")); }
     b = e.target.closest("button[data-open], [data-card]");
     if (b) tkShow(b.getAttribute("data-open") || b.getAttribute("data-card"));
   });
@@ -2710,9 +2736,17 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (tkRoot() === "#tklist") tkOpen = id;
     if (act === "testask" || act === "testno") { tkTest[id] = act === "testask"; tkSeen = ""; return paintTickets(); }
     if (act === "test") delete tkTest[id];
+    if (act === "undo") return askUndo(id);
+    if (act === "undono") { delete tkUndo[id]; return paintTickets(); }
     if (act === "look") { delete ships[id]; tkSeen = ""; return paintTickets(); }
     if (act === "run") { show("office"); return; }
     var body = {}, tk = ((tkData && tkData.tickets) || []).filter(function (t) { return t.id === id; })[0], kept = !!(tk && tk.kept), to = "/tickets/" + id + "/" + act;
+    if (act === "undogo") {
+      // The second half of a double click may land on a box that was only just drawn.
+      var un = tkUndo[id]; if (e.detail > 1 || !un || !un.info || un.busy) return;
+      un.busy = true; to = "/tickets/" + id + "/undo"; body.head = un.info.head;
+      paintTickets();
+    }
     if (act === "catchup") { to = "/catchup"; body.run = tk.run; }
     if (act === "install") body.steps = tk.install;
     if (act === "skipinstall") { to = "/tickets/" + id + "/install"; body.skip = true; }
@@ -2753,12 +2787,14 @@ export const APP_PAGE = String.raw`<!doctype html>
       if (trial) loadTry();
       return Promise.all([loadTickets(), loadProjects()]).then(function () {
         if (pid !== current) return;
+        if (act === "undogo") delete tkUndo[id];
         // Still waiting after the press: a file held it back, so what it holds is read again.
         delete ships[id]; delete tkChg[id];
         tkSeen = ""; paintTickets();
       });
     }).catch(function (err) {
       if (pid !== current) return say("chatmsg", name + ", " + id + ": " + err.message);
+      if (act === "undogo") { tkUndo[id] = { err: err.message }; return paintTickets(); }
       if (act === "approve" && !kept) { tkLook(tk, err.message); tkSeen = ""; paintTickets(); return; }
       b.disabled = false; tkSay(id, err.message);
     });

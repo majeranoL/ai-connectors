@@ -91,7 +91,7 @@ export interface RunState {
   /** For a ticket made from a chat message: the title and "done when" list its first session writes, and how often it asked you something. */
   writeUp?: { title: string; doneWhen: string[]; /** You said something new, so the next session may write the list again. */ open?: boolean; asked: number; /** Every plan waits for your yes, also for what you add later. */ planFirst: boolean } | null;
   /** What you did with a finished run's changes. */
-  changes?: { kept: boolean; target: string | null; commit: string | null; at: string } | null;
+  changes?: { kept: boolean; target: string | null; commit: string | null; at: string; /** You took the kept work back, with this commit. */ undone?: { commit: string; at: string } } | null;
   /** What each desk spent, keyed like "claude#1" (the lead) or "codex#2" (a helper). */
   workerCost?: Record<string, { usd: number; tokens: number; steps: number }>;
   /** Set while the run is paused on its token budget, so picking it up gives it more. */

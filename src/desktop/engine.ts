@@ -43,7 +43,7 @@ import { AGENTS, type AgentName } from "../core/schemas.js";
 import { RunStore, STATE_DIR, type RunEvent, type RunState } from "../core/store.js";
 import { checkChanges, describeWarnings, type SafetyWarning } from "../core/safety.js";
 import { logFile, logProblem, problemReport } from "../core/applog.js";
-import { abortCatchUp, catchUp, changedFiles, conflictsLeft, conflictsWithoutMarkers, discardChanges, finishCatchUp, hasCommits, KeepError, KeepRefused, keepChanges, runChanges, wouldClash, type RunChanges } from "../core/git.js";
+import { abortCatchUp, catchUp, changedFiles, conflictsLeft, conflictsWithoutMarkers, discardChanges, finishCatchUp, hasCommits, KeepError, KeepRefused, keepChanges, undoInfo, undoKeep, type UndoInfo, runChanges, wouldClash, type RunChanges } from "../core/git.js";
 import { jsonSchemaFor } from "../core/schemas.js";
 import { WorkReport } from "../core/schemas.js";
 import type { OtherWork } from "../core/prompts.js";
@@ -162,6 +162,8 @@ export type ShownTicket = Ticket & {
   limit: LimitUsed | null;
   /** Changes from its runs that it no longer points you to, since it was closed or started over. */
   saved: SavedWork[];
+  /** Its work was kept on your branch: Undo can take it back, or did already. */
+  undo: { done: boolean } | null;
   /** Where its changes were kept already, if they were: approving then only finishes the ticket. Not set while it ships. */
   kept: { target: string | null; commit: string | null } | null;
 };
@@ -2516,14 +2518,17 @@ export class AppEngine {
     const runs = new RunStore(p.path);
     const all = await new TicketStore(p.path).list();
     const soon = this.shipsSoon(id);
-    const saved = await this.savedWork(p, all);
+    const past = await runs.list().catch(() => [] as RunState[]);
+    const saved = await this.savedWork(p, all, past);
     const tickets = await Promise.all(
       all.map(async (t): Promise<ShownTicket> => {
         const run = t.run && !FINISHED.includes(t.status) ? await runs.load(t.run).catch(() => null) : null;
         const changes = this.taken.get(this.takeKey(p.id, t.id)) !== "ship" ? run?.changes : null;
         const slot = this.keysOf(id).filter((k) => this.busy.has(k)).map((k) => this.running.get(k)!).find((s) => s.ticket === t.id);
         const limit = WORKS.includes(t.status) ? (slot?.limit ?? (run?.brake && brakeUsed(run.brake) ? limitUsed(run.brake) : null)) : null;
-        return { ...t, limit, saved: saved.get(t.id) ?? [], column: columnOf(t, soon), shipsItself: shipsItself(t, soon), installing: t.status === "needs-install" && this.installing.has(id), goesOn: t.status === "failed" && !!((await this.unfinished(p, t)) ?? (await this.finishedWork(p, t))), kept: changes?.kept ? { target: changes.target, commit: changes.commit } : null, ...(run ? { tokens: tokensOf(run) } : {}), pictures: FINISHED.includes(t.status) ? [] : (await attachedTo(p.path, t.id)).map((f) => `${t.id}/${basename(f)}`) };
+        const was = past.find((r) => r.id === t.run)?.changes;
+        const undo = was?.kept && was.commit && !this.taken.has(this.takeKey(p.id, t.id)) ? { done: !!was.undone } : null;
+        return { ...t, limit, undo, saved: saved.get(t.id) ?? [], column: columnOf(t, soon), shipsItself: shipsItself(t, soon), installing: t.status === "needs-install" && this.installing.has(id), goesOn: t.status === "failed" && !!((await this.unfinished(p, t)) ?? (await this.finishedWork(p, t))), kept: changes?.kept ? { target: changes.target, commit: changes.commit } : null, ...(run ? { tokens: tokensOf(run) } : {}), pictures: FINISHED.includes(t.status) ? [] : (await attachedTo(p.path, t.id)).map((f) => `${t.id}/${basename(f)}`) };
       }),
     );
     return { tickets, line: inLine(all).map((t) => t.id), autoShip: !!recipe.tickets?.autoShip, labels: STATUS_LABEL, checkoutBusy: this.mainBusy(id) };
@@ -2533,9 +2538,9 @@ export class AppEngine {
   private leftFiles = new Map<string, number>();
 
   /** The work that closed and started-over tickets left behind, by ticket. */
-  private async savedWork(p: Project, tickets: Ticket[]): Promise<Map<string, SavedWork[]>> {
+  private async savedWork(p: Project, tickets: Ticket[], runs?: RunState[]): Promise<Map<string, SavedWork[]>> {
     const out = new Map<string, SavedWork[]>();
-    for (const r of await new RunStore(p.path).list().catch(() => [] as RunState[])) {
+    for (const r of runs ?? (await new RunStore(p.path).list().catch(() => []))) {
       const t = ticketFor(r, tickets);
       if (!t || !r.worktree || !leftBehind(r, t) || !existsSync(r.worktree.path)) continue;
       const key = [p.id, r.id, r.updatedAt].join("\u0000");
@@ -2810,6 +2815,54 @@ export class AppEngine {
   async closeTicket(id: string, ticket: string): Promise<Ticket> {
     const p = await this.project(id);
     return this.pressed(p, ticket, "close", () => this.closeTaken(p, ticket));
+  }
+
+  /** What Undo would take back from a kept ticket, what it can't, and why it can't right now. It changes nothing. */
+  async undoInfo(id: string, ticket: string): Promise<TicketUndo> {
+    const p = await this.project(id);
+    const { t } = await this.ticketOf(p, ticket);
+    const { saved, kept } = await this.keptWork(p, t);
+    const info = await undoInfo(p.path, kept, await this.vaultInside(p.path));
+    const tickets = await new TicketStore(p.path).list();
+    const after = (await new RunStore(p.path).list())
+      .filter((r) => r.id !== saved.id && r.changes?.kept && r.changes.commit && !r.changes.undone && r.changes.target === kept.target && r.changes.at > saved.changes!.at)
+      .map((r) => { const x = ticketFor(r, tickets); return x ? `${x.id} ${x.title}` : commitSubject(r.task); });
+    return { ...info, after, deployed: t.status === "deployed", database: info.files.filter((f) => DATABASE_FILE.test(f)), packages: info.files.some((f) => PACKAGE_FILE.test(f)) };
+  }
+
+  /**
+   * Undo a kept ticket: one new commit on your branch takes its work back. Only ever called from your press on the
+   * box that showed what goes, with the commit your branch was at; if that changed, nothing is undone. Never pushes or deploys.
+   */
+  async undoTicket(id: string, ticket: string, confirmed: unknown): Promise<Ticket> {
+    const p = await this.project(id);
+    const { store, t } = await this.ticketOf(p, ticket);
+    return this.pressed(p, ticket, "close", () => this.withCheckout(id, async () => {
+      const { saved, kept } = await this.keptWork(p, t);
+      const shared = await this.vaultInside(p.path);
+      const { pushed } = await undoInfo(p.path, kept, shared);
+      let done: { commit: string };
+      try {
+        done = await undoKeep(p.path, kept, (confirmed as { head?: unknown } | null)?.head, shared);
+      } catch (err) {
+        throw new AppError((err as Error).message, err instanceof KeepError ? 409 : 500);
+      }
+      saved.changes = { ...saved.changes!, undone: { commit: done.commit, at: new Date().toISOString() } };
+      await new RunStore(p.path).save(saved);
+      await new Brain(p.path, saved.recipe.brain).logDecision(saved, `Undid ${t.id}, ${t.title}: its changes are no longer on ${kept.target}`).catch(() => undefined);
+      const note = `Undone: a new commit on ${kept.target} (${done.commit.slice(0, 7)}) takes its changes back.${pushed ? " The remote still has them until you push." : ""}${t.status === "deployed" ? " What you deployed stays as it is until you deploy again." : ""}`;
+      return (await store.move(t.id, "closed", note, { questions: [] }))!;
+    }));
+  }
+
+  /** The run whose work was kept for this ticket and is still there to take back. */
+  private async keptWork(p: Project, t: Ticket): Promise<{ saved: RunState; kept: { target: string; commit: string } }> {
+    const saved = t.run ? await new RunStore(p.path).load(t.run).catch(() => null) : null;
+    const c = saved?.changes;
+    // The record sits in the project folder, so what goes to git from it is a commit's name and nothing else.
+    if (!saved || !c?.kept || !c.commit || !/^[0-9a-f]{40,64}$/.test(c.commit) || !c.target) throw new AppError("That ticket has no kept changes to undo.", 409);
+    if (c.undone) throw new AppError("That ticket is undone already.", 409);
+    return { saved, kept: { target: c.target, commit: c.commit } };
   }
 
   /** Stop at the usage brake: the ticket ends, and the work so far stays on its branch. */
@@ -3538,6 +3591,18 @@ export class AppEngine {
     }
   }
 }
+
+export type TicketUndo = UndoInfo & {
+  /** Work kept later, which may build on this. */
+  after: string[];
+  deployed: boolean;
+  /** Files that change a database: what they did there stays. */
+  database: string[];
+  /** It changed which packages the project uses. */
+  packages: boolean;
+};
+const DATABASE_FILE = /(^|\/)migrat(e|ions?)\/|\.sql$|\.prisma$/i;
+const PACKAGE_FILE = /(^|\/)(package\.json|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|requirements\.txt|pyproject\.toml|go\.mod|Gemfile|composer\.json)$/;
 
 /** What the team said it did, in its last report that isn't a review. */
 function reportOf(run: RunState): string {

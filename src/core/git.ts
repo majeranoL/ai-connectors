@@ -227,6 +227,77 @@ export async function keepChanges(
   return { target, commit, files };
 }
 
+export interface UndoInfo {
+  target: string;
+  /** The commit your branch is at: Undo goes ahead only while it is still there. */
+  head: string | null;
+  /** The files the kept work changed. */
+  files: string[];
+  /** Whether a remote has the kept work already. */
+  pushed: boolean;
+  /** Why it can't be undone right now, in plain words. */
+  blocked: string | null;
+}
+
+/** What undoing kept work would touch, and whether it can be done. It changes nothing. */
+export async function undoInfo(repoDir: string, kept: { target: string; commit: string }, sharedDirs: string[] = []): Promise<UndoInfo> {
+  const { target, commit } = kept;
+  const head = await git(repoDir, ["rev-parse", "HEAD"]).catch(() => null);
+  const info: UndoInfo = { target, head, files: [], pushed: false, blocked: null };
+  const no = (blocked: string): UndoInfo => ({ ...info, blocked });
+  const branch = await currentBranch(repoDir);
+  if (branch !== target) return no(`This was kept on ${target}, and your project is ${branch ? `on ${branch}` : "on no branch"} now. Switch to ${target} first.`);
+  if (!(await git(repoDir, ["merge-base", "--is-ancestor", commit, "HEAD"]).then(() => true, () => false))) return no(`This work isn't in ${target} any more, so there's nothing to undo.`);
+  info.files = (await git(repoDir, ["-c", "core.quotepath=off", "diff", "--name-only", "--no-renames", `${commit}^1`, commit])).split("\n").filter(Boolean);
+  info.pushed = !!(await git(repoDir, ["branch", "-r", "--contains", commit]).catch(() => ""));
+  // Never touch a merge or an undo of yours that is still open: giving up on ours would throw yours away.
+  for (const open of ["MERGE_HEAD", "REVERT_HEAD", "CHERRY_PICK_HEAD"]) {
+    if (existsSync(resolve(repoDir, await git(repoDir, ["rev-parse", "--git-path", open])))) return no("Your project is in the middle of a merge. Finish that first.");
+  }
+  // Whatever is staged would go into the same commit, so even the shared memory's files may not be.
+  const staged = await git(repoDir, ["diff", "--cached", "--name-only"]);
+  if (staged || (await hasOwnWork(repoDir, sharedDirs, info.files))) return no("Your project has changes that aren't committed yet. Commit or stash them first, so nothing of yours gets mixed in.");
+  try {
+    // Your branch without this work, worked out without touching a file.
+    const tree = await git(repoDir, ["merge-tree", "--write-tree", "--name-only", `--merge-base=${commit}`, "HEAD", `${commit}^1`]);
+    if (tree.split("\n")[0] === (await git(repoDir, ["rev-parse", "HEAD^{tree}"]))) return no("This work is already taken back.");
+  } catch (err) {
+    // 1 means a clash; anything else is a git older than 2.40, and then undoKeep finds out.
+    const { code, stdout } = err as { code?: unknown; stdout?: string };
+    if (code === 1) return no(await clashWith(repoDir, commit, String(stdout).split("\n\n")[0]!.split("\n").slice(1).filter(Boolean)));
+  }
+  return info;
+}
+
+async function clashWith(repoDir: string, commit: string, files: string[]): Promise<string> {
+  const newer = files.length ? (await git(repoDir, ["log", "--first-parent", "-m", "--format=%s", `${commit}..HEAD`, "--", ...files]).catch(() => "")).split("\n").filter(Boolean) : [];
+  const names = [...new Set(newer)].slice(0, 3).map((n) => `"${n}"`).join(", ");
+  return `Newer work changed the same lines${names ? `: ${names}` : ""}. Nothing was changed. Undo the newer work first, then this.`;
+}
+
+/**
+ * Undo kept work: one new commit on your branch that takes back exactly what the keep's merge brought in. History
+ * stays, nothing is pushed, and when it can't be done your checkout is left as it was.
+ */
+export async function undoKeep(repoDir: string, kept: { target: string; commit: string }, head: unknown, sharedDirs: string[] = []): Promise<{ commit: string; files: number }> {
+  const info = await undoInfo(repoDir, kept, sharedDirs);
+  if (info.blocked) throw new KeepRefused(info.blocked);
+  if (!info.head || info.head !== head) throw new KeepRefused("Your branch changed since you looked, so nothing was undone. Look again.");
+  const subject = await git(repoDir, ["log", "-1", "--format=%s", kept.commit]);
+  const who = await identity(repoDir);
+  try {
+    // Against the merge's first parent, your branch before the keep, so only the ticket's own work goes.
+    await git(repoDir, ["revert", "--no-commit", "-m", "1", kept.commit]);
+    await git(repoDir, ["-c", `user.name=${who.name}`, "-c", `user.email=${who.email}`, "commit", "--no-verify", "-q", "-m", `Undo: ${subject}`, "-m", `Takes back ${kept.commit}.`]);
+  } catch (err) {
+    await git(repoDir, ["reset", "-q", "--merge", info.head]).catch(() => undefined);
+    await git(repoDir, ["revert", "--quit"]).catch(() => undefined);
+    const why = String((err as { stderr?: string }).stderr ?? (err as Error).message).trim().split("\n")[0];
+    throw new KeepError(`Git couldn't undo this, so your files are as they were. ${why}`);
+  }
+  return { commit: await git(repoDir, ["rev-parse", "HEAD"]), files: info.files.length };
+}
+
 /** The files of a folder as they are now, for putBack. Files git ignores aren't in it. */
 export async function snapshot(cwd: string): Promise<string> {
   await unlocked(() => git(cwd, ["add", "-A"]));

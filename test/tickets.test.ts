@@ -227,6 +227,30 @@ describe("tickets in the app", () => {
     expect(((await officeApi(new RunStore(dir), `api/runs/${now.run}`)).body as { waiting: unknown }).waiting).toBeNull();
   });
 
+  it("undoes a kept ticket on your branch only, and tells the team", async () => {
+    const { dir, id, g, command, engine, deployed, onRemote } = await shipping();
+    const t = await signedOff(engine, id);
+    await expect(engine.undoInfo(id, t.id)).rejects.toThrow("no kept changes");
+    const { branch, head, remote } = await engine.pushInfo(id);
+    expect((await engine.approveTicket(id, t.id, { branch, head, remote: remote!.name, deploy: command })).status).toBe("deployed");
+    expect(deployed()).toBe(true);
+    const shown = async () => (await engine.tickets(id)).tickets.find((x) => x.id === t.id)!;
+    expect((await shown()).undo).toEqual({ done: false });
+
+    const info = await engine.undoInfo(id, t.id), sent = onRemote();
+    expect(info).toMatchObject({ blocked: null, target: "main", files: ["notes.txt"], pushed: true, deployed: true, after: [], database: [], packages: false });
+    await expect(engine.undoTicket(id, t.id, {})).rejects.toThrow("changed since you looked");
+    expect(existsSync(join(dir, "notes.txt"))).toBe(true);
+    const done = await engine.undoTicket(id, t.id, { head: info.head });
+    expect([done.status, done.history.at(-1)!.note]).toEqual(["closed", expect.stringMatching(/^Undone: a new commit on main .* until you push\. .* until you deploy again\.$/)]);
+    expect([existsSync(join(dir, "notes.txt")), onRemote(), g("log", "-1", "--format=%s")]).toEqual([false, sent, expect.stringMatching(/^Undo: /)]);
+    expect((await shown()).undo).toEqual({ done: true });
+    await expect(engine.undoTicket(id, t.id, { head: g("rev-parse", "HEAD") })).rejects.toThrow("undone already");
+    expect((await engine.memory(id)).folder).toBeTruthy();
+    const decisions = g("ls-files", "-o", "-c", "--", "*Decisions.md").split("\n").filter(Boolean)[0] ?? ".ai-connectors/brain/AI Office/Decisions.md";
+    expect(readFileSync(join(dir, decisions), "utf8")).toContain("Undid T-1, Add a notes file");
+  });
+
   it("stops an approval at a file that may hold a password or a key, until you say to keep it anyway", async () => {
     const { dir, id } = await project(team({ secret: true }));
     const engine = app!.engine;
