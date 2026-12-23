@@ -42,7 +42,7 @@ async function page(server: {
   const make = (id: string, parent: El | null = null, tag = ""): El => {
     let html = "";
     const on: Record<string, Array<(e: Json) => void>> = {};
-    const attrs: Record<string, string> = {};
+    const attrs: Record<string, string> = {}, classes = new Set<string>();
     const el: El = {
       id, parent,
       get innerHTML() { return html; },
@@ -57,9 +57,9 @@ async function page(server: {
       contains: (c: El | null) => { for (; c; c = c.parent) if (c === el) return true; return false; },
       click: () => { for (let up: El | null = el; up; up = up.parent) up.fire("click", { target: el }); },
       blur: () => { if (document.activeElement === el) document.activeElement = document.body; },
-      textContent: "", value: "", className: "", title: "", placeholder: "", disabled: false, style: {}, dataset: {},
+      textContent: "", value: "", className: "", title: "", placeholder: "", disabled: false, style: { setProperty() {}, removeProperty() {} }, dataset: {},
       hidden: new RegExp(`id="${id}"[^>]*\\shidden`).test(tag || MARKUP),
-      classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+      classList: { add: (c: string) => void classes.add(c), remove: (c: string) => void classes.delete(c), toggle: (c: string, to = !classes.has(c)) => void (to ? classes.add(c) : classes.delete(c)), contains: (c: string) => classes.has(c) },
       addEventListener: (type: string, f: (e: Json) => void) => void (on[type] ??= []).push(f),
       fire: (type: string, e: Json) => (on[type] ?? []).forEach((f) => f(e)),
       getAttribute: (k: string) => attrs[k] ?? null,
@@ -207,7 +207,7 @@ describe("the app page with offices", () => {
       const p = await page({ projects: [project({ waiting, offices: [office("dev", "Development", { waiting }), office("social", "Social media", { running })] })], runs: [s, dev] });
       expect(p.$("review").hidden).toBe(false);
       expect(p.$("review").innerHTML).toContain('id="keepchanges" class="primary" type="button" data-run="r1"');
-      expect(words(p.$("projects").innerHTML)).toContain("Development needs you: keep the changes");
+      expect([p.$("ofcount").hidden, p.$("ofcount").textContent]).toEqual([false, 1]);
     }
   });
 
@@ -244,7 +244,7 @@ describe("several offices waiting on you", () => {
   it("shows a social plan, and lets you approve it, while the main office works", async () => {
     const p = await page({ projects: [project({ running: "d2", offices: offices({ running: "d2" }, { waiting: planWaits }) })], runs: [{ ...ready, id: "d2", status: "running" }, plan] });
     expect(words(p.$("offices").innerHTML)).toBe("Development is building Stop Social media needs you: approve the plan Show");
-    expect(words(p.$("projects").innerHTML)).toContain("Development is building Social media needs you: approve the plan");
+    expect(words(p.$("projects").innerHTML)).toBe("Shop C:/shop Development is building");
     expect(p.document.title).toBe("(1) ai-connectors");
     expect(p.$("planok").getAttribute("data-run")).toBe("s1");
     p.$("planok").click();
@@ -522,6 +522,20 @@ describe("the tickets page", () => {
     expect(html).toContain('data-act="approve"');
   });
 
+  it("opens the approval card with one plain sentence, and keeps what needs a look above Keep", async () => {
+    const changes = { files: [{ path: "a.js", status: "added", added: 1, removed: 0 }], diff: "+x", by: {}, branch: "ai/T-1", target: "main", clash: false, warnings: [{ path: ".env", why: "may hold a key." }], qa: { tests: { command: "npm test", passed: false, ms: 1000, output: "" } } };
+    const p = await board([ticket({ summary: "**The dues page** shows v1.2 now. It uses `a.js`.\n\nMore." })], {}, { push: { branch: "main", head: "abc", remote: null, ahead: 0, commits: [] }, deploy: { command: null }, changes });
+    await p.press("tkboard", { "data-open": "T-1" });
+    const html = p.$("tklist").innerHTML, at = (x: string) => { expect(html).toContain(x); return html.indexOf(x); };
+    expect(html).toContain('<p class="did">The dues page shows v1.2 now.</p>');
+    const keep = at('data-act="approve"'), more = at("See what changed (1 file)");
+    for (const x of ["may hold a key.", "failed: <code>npm test"]) expect(at(x)).toBeLessThan(keep);
+    for (const x of ["ai/T-1", "<code>a.js</code> new"]) expect(at(x)).toBeGreaterThan(more);
+    expect(more).toBeGreaterThan(keep);
+    // With no report, the ticket's own title says it.
+    expect((await painted(ticket())).html).toContain('<p class="did">Notes</p>');
+  });
+
   it("only finishes a ticket that is already kept", async () => {
     const { p, html } = await painted(ticket({ kept: { target: "main", commit: "abcdef1234" } }));
     expect(words(html)).toContain("Its changes are already kept on main.");
@@ -535,7 +549,7 @@ describe("the tickets page", () => {
   it("keeps the approval card as it was otherwise", async () => {
     const { html } = await painted(ticket());
     expect(html).toContain('class="tk wait"');
-    expect(words(html)).toContain("Nothing has left the run yet. Keep merges it into main , and sends out only what you tick. No remote, so there is nowhere to push. No deploy command is set. Keep the changes Try it Throw it away");
+    expect(words(html)).toContain("Keep merges it into main . Keep Try it Throw it away");
   });
 
   it("shows a chat ticket's plan with a yes and a change, and its list only once it has one", async () => {
@@ -546,7 +560,7 @@ describe("the tickets page", () => {
     expect(said).not.toMatch(/project manager|Acceptance criteria|Done when/i);
     await p.press("tklist", { "data-act": "replan", "data-id": "T-1" });
     expect([p.sent, p.said["T-1"]]).toEqual([[], "Type what should change in the plan first."]);
-    expect(words((await painted(ticket({ chat: { conversation: "c1" } }))).html)).toMatch(/The changes are ready\. .*Done when a/);
+    expect(words((await painted(ticket({ chat: { conversation: "c1" } }))).html)).toMatch(/Keep Try it Throw it away .*Done when a/);
   });
 
   it("offers to bring a ticket up to date when it clashes with your branch", async () => {
@@ -687,7 +701,7 @@ describe("changing to another project", () => {
     const p = await page({ projects: two(), push, deploy, tickets: waits, hold: (path) => (path === "/api/projects/p2/tickets" ? slow.opened : undefined) });
     await toTickets(p);
     await p.press("tkboard", { "data-open": "T-1" });
-    expect(p.$("tklist").innerHTML).toContain("Keep the changes");
+    expect(p.$("tklist").innerHTML).toContain(">Keep</button>");
     await p.choose("p2");
     // Nothing of the shop is left while the blog's tickets load.
     expect([p.$("tklist").innerHTML, p.$("tkboard").innerHTML, p.$("tkbox").hidden]).toEqual(["", "", true]);
@@ -768,6 +782,37 @@ describe("the chat beside the office", () => {
     next.$("chatshow").click();
     expect([next.$("chattoggle").textContent, next.$("chatcount").hidden]).toEqual(["Hide chat", true]);
     expect(next.store["aic.chat"]).not.toBe("hidden");
+  });
+
+  it("opens wider while something waits on you, until you set your own width", async () => {
+    const p = await page({ projects: [project()], runs: [ready] });
+    const wide = () => p.document.body.classList.contains("asking");
+    expect(wide()).toBe(true);
+    p.$("chatdrag").fire("dblclick", {});
+    expect(wide()).toBe(false);
+    await p.tick();
+    expect(wide()).toBe(false);
+    expect((await page({ projects: [project()] })).document.body.classList.contains("asking")).toBe(false);
+  });
+
+  it("has a line for a ticket from the board that waits on you, which opens it", async () => {
+    const t = (id: string, status: string): Json => ({ id, title: `Do ${id}`, type: "feature", description: "d", acceptance: ["a"], area: "", priority: "normal", status, column: "you", run: "r1", questions: ["Which?"], asked: [], answers: [], history: [{ at: "2026-12-20T00:00:00Z", status, note: "" }], shipsItself: false, kept: null });
+    const waits = { tickets: { waiting: 2, open: 2, latest: null } };
+    const p = await page({ projects: [project(waits)], tickets: { tickets: [t("T-1", "needs-approval"), t("T-2", "needs-info"), t("T-3", "failed")], line: [], labels: {}, autoShip: false, checkoutBusy: false }, push: { branch: "main", head: "abc", remote: null, ahead: 0, commits: [] }, deploy: { command: null } });
+    await p.settle();
+    expect(words(p.$("tkasks").innerHTML)).toBe("T-1 Do T-1 Review T-2 Do T-2 Answer");
+    expect([p.$("needs").hidden, p.$("tkcount").textContent, p.$("ofcount").hidden]).toEqual([false, 2, true]);
+    p.$("chatshow").click();
+    expect(p.$("chatcount").textContent).toBe(2);
+    await p.press("tkasks", { "data-ask": "T-1" });
+    expect(p.$("shipbox").hidden).toBe(false);
+    expect(p.$("shipbox").innerHTML).toContain('data-act="approve" data-id="T-1"');
+  });
+
+  it("puts only a number on another project that waits, and nothing on the open one", async () => {
+    const waits = { tickets: { waiting: 2, open: 2, latest: null } };
+    const p = await page({ projects: [project(waits), project({ id: "p2", name: "Blog", path: "C:/blog", ...waits, waiting: { kind: "plan", text: "The plan is ready." } })] });
+    expect(words(p.$("projects").innerHTML)).toBe("Shop C:/shop Blog 3 C:/blog");
   });
 
   it("comes back when you press something that answers in it", async () => {
@@ -1018,7 +1063,7 @@ describe("a ticket in the chat", () => {
     const p = await open(ticket(), [you("make the menu blue"), about("This is ticket T-1 now."), you("and the footer"), about("Added to T-1.")]);
     const html = p.$("messages").innerHTML, said = words(html);
     expect(html.match(/data-tk="T-1"/g)).toHaveLength(1);
-    expect(said).toMatch(/This is ticket T-1 now\. and the footer T-1 Blue menu Needs your approval The menu is blue\. 42k tokens What it changes menu\.css new/);
+    expect(said).toMatch(/This is ticket T-1 now\. and the footer T-1 Blue menu Needs your approval 42k tokens The menu is blue\. Keep merges it into main ?\. Nothing else goes out unless you tick it\. Send to origin \(main\) .* Keep Try it Throw it away See what changed \(1 file\) menu\.css new/);
     expect(html).not.toContain(" checked");
     p.$("messages").fire("change", { target: { getAttribute: (k: string) => ({ "data-send": "push", "data-for": "T-1" })[k] ?? null, checked: true } });
     await p.press("messages", { "data-act": "approve", "data-id": "T-1" });

@@ -1732,17 +1732,18 @@ export class AppEngine {
   async changes(
     id: string,
     run: string,
-  ): Promise<RunChanges & { branch: string | null; kept: RunState["changes"]; by: Record<string, string[]>; qa: RunState["qa"]; warnings: SafetyWarning[]; clash: boolean | null }> {
+  ): Promise<RunChanges & { branch: string | null; kept: RunState["changes"]; by: Record<string, string[]>; qa: RunState["qa"]; warnings: SafetyWarning[]; clash: boolean | null; summary: string }> {
     const p = await this.project(id);
     const saved = await this.loadRun(p, run);
     const qa = saved.qa ?? null;
-    if (!saved.worktree) return { files: [], diff: "", truncated: false, target: null, branch: null, kept: saved.changes ?? null, by: {}, qa, warnings: [], clash: null };
+    const summary = reportOf(saved);
+    if (!saved.worktree) return { files: [], diff: "", truncated: false, target: null, branch: null, kept: saved.changes ?? null, by: {}, qa, warnings: [], clash: null, summary };
     try {
       const changes = await runChanges(saved.worktree, p.path);
       const warnings = await checkChanges(saved.worktree.path, changes).catch(() => []);
       // Would Keep clash with what's on your branch now? Then the card offers to bring the changes up to date first.
       const clash = saved.changes ? null : await wouldClash(p.path, saved.worktree).catch(() => null);
-      return { ...changes, branch: saved.worktree.branch, kept: saved.changes ?? null, by: await whoChanged(new RunStore(p.path), run, saved), qa, warnings, clash };
+      return { ...changes, branch: saved.worktree.branch, kept: saved.changes ?? null, by: await whoChanged(new RunStore(p.path), run, saved), qa, warnings, clash, summary };
     } catch (err) {
       throw new AppError(`I couldn't read the changes: ${(err as Error).message}`, 500);
     }
@@ -3186,7 +3187,7 @@ export class AppEngine {
       return;
     }
     if (saved.status === "done") {
-      const summary = saved.baton.history.filter((h) => h.role !== "review").at(-1)?.summary ?? saved.baton.summary;
+      const summary = reportOf(saved);
       const more = (await store.get(t.id))?.more;
       if (more?.length) return this.doMore(id, p, store, t, own);
       const checklist = [...testsToRun(saved.qa), ...(saved.checklist ?? [])];
@@ -3462,6 +3463,11 @@ export class AppEngine {
       return { status: "failed", note: `${keptNote} The deploy didn't run: ${(err as Error).message}` };
     }
   }
+}
+
+/** What the team said it did, in its last report that isn't a review. */
+function reportOf(run: RunState): string {
+  return run.baton.history.filter((h) => h.role !== "review").at(-1)?.summary ?? run.baton.summary;
 }
 
 function countLines(text: string): number {

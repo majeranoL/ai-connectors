@@ -40,7 +40,6 @@ export const APP_PAGE = String.raw`<!doctype html>
   #projects .path { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #projects .tag { font-size: 11px; color: var(--ok); }
   #projects .tag.warn { color: var(--warn); } #projects .tag.bad { color: var(--bad); }
-  #projects .tag.ask { color: #1d1405; background: var(--warn); border-radius: 6px; padding: 1px 7px; align-self: flex-start; margin-top: 3px; font-weight: 600; }
   .add { padding: 10px 12px 14px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
 
   main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
@@ -48,12 +47,12 @@ export const APP_PAGE = String.raw`<!doctype html>
   .ptitle { margin: 0 18px 8px 0; min-width: 0; max-width: 320px; }
   .ptitle h1 { font-size: 16px; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #ppath { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  nav button { border: 0; border-radius: 8px 8px 0 0; background: transparent; color: var(--muted); padding: 7px 13px; }
+  nav button { white-space: nowrap; border: 0; border-radius: 8px 8px 0 0; background: transparent; color: var(--muted); padding: 7px 13px; }
   nav button.on { background: var(--panel); color: var(--ink); }
   .view { flex: 1; overflow: auto; padding: 18px; display: none; }
   .view.on { display: block; }
   #view-office.on { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px 0; }
-  nav .count { background: var(--warn); color: #1d1405; border-radius: 9px; padding: 0 6px; font-size: 11px; font-weight: 700; margin-left: 2px; }
+  nav .count, #projects .count { background: var(--warn); color: #1d1405; border-radius: 9px; padding: 0 6px; font-size: 11px; font-weight: 700; margin-left: 2px; }
   .tkbar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
   .tkbar .tkauto { flex: 1 1 320px; }
   .tkboard { display: grid; grid-template-columns: repeat(5, minmax(184px, 1fr)); gap: 12px; align-items: stretch; overflow-x: auto; min-height: calc(100% - 96px); }
@@ -90,7 +89,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   .tk .body ol { margin: 0; padding-left: 20px; }
   .tk .desc { white-space: pre-wrap; }
   .tk.inchat { align-self: stretch; margin: 0; } .tk.inchat > .head { cursor: default; padding-bottom: 6px; flex-wrap: wrap; gap: 4px 10px; } .tk.inchat .head .id { flex: 1; }
-  .tk.inchat .tkbox { background: none; padding: 0; margin: 0; } .tk.inchat .chg .where { display: none; } .tk.inchat .chg { margin-bottom: 10px; } .tk.inchat .msg:empty { display: none; } .tk.inchat .tkbox + .row { margin-top: 10px; } .tk.inchat > .tknote { padding-bottom: 8px; }
+  .tk.inchat .tkbox { background: none; padding: 0; margin: 0; } .tk.inchat .chg { margin-bottom: 10px; } .tk.inchat .msg:empty { display: none; } .tk.inchat .tkbox + .row { margin-top: 10px; } .tk.inchat > .tknote { padding-bottom: 8px; }
   .tk.inchat button.ttl { order: 1; flex: 1 0 100%; background: none; border: 0; padding: 0; color: inherit; text-align: left; white-space: normal; } .tk.inchat button.ttl:hover { text-decoration: underline; }
   .tk.inchat .sum { padding: 0 14px 8px; overflow-wrap: anywhere; } .tk.inchat .sum p { margin: 0; }
   .bubble .who button.link { margin-left: 10px; }
@@ -231,11 +230,17 @@ export const APP_PAGE = String.raw`<!doctype html>
   .start li.done .num { background: var(--ok); border-color: var(--ok); color: #06210f; }
   .start .help { color: var(--muted); font-size: 13px; margin-top: 2px; }
   /* The office is the main view; the chat is a panel beside it that you can hide. */
-  .work { flex: 1; display: grid; grid-template-columns: minmax(280px, 25vw) minmax(0, 1fr); gap: 12px; min-height: 0; }
+  .work { --w: var(--chatw, 25vw); flex: 1; display: grid; grid-template-columns: clamp(280px, var(--w), max(280px, 100% - 320px)) 12px minmax(0, 1fr); min-height: 0; }
+  /* Something waits on you: more room to read it, unless your own width is bigger already. */
+  body.asking .work { --w: max(var(--chatw, 25vw), 40vw); }
   body.nochat .work { grid-template-columns: minmax(0, 1fr); }
-  body.nochat #chat { display: none; }
+  body.nochat #chat, body.nochat #chatdrag { display: none; }
+  #chatdrag { grid-row: 1; cursor: col-resize; touch-action: none; display: grid; place-items: center; border-radius: 6px; }
+  #chatdrag::before { content: ""; width: 2px; height: 32px; border-radius: 1px; background: var(--line); transition: background-color .12s; }
+  #chatdrag:hover::before, #chatdrag:focus-visible::before, body.dragging #chatdrag::before { background: var(--muted); }
+  body.dragging { user-select: none; cursor: col-resize; } body.dragging #office { pointer-events: none; }
   /* The office at full size: everything else steps aside until you press Shrink or Escape. */
-  body.officebig aside, body.officebig nav, body.officebig #view-office > .banner, body.officebig .flow, body.officebig #chat { display: none !important; }
+  body.officebig aside, body.officebig nav, body.officebig #view-office > .banner, body.officebig .flow, body.officebig #chat, body.officebig #chatdrag { display: none !important; }
   body.officebig #view-office.on { padding: 8px; }
   body.officebig .work { grid-template-columns: minmax(0, 1fr) !important; }
   body.officebig #office { min-height: 0; }
@@ -272,6 +277,10 @@ export const APP_PAGE = String.raw`<!doctype html>
   #composer { border-top: 1px solid var(--line); padding: 10px 12px; }
   #composer textarea { min-height: 58px; max-height: 220px; }
   #composer select { flex: 1 1 90px; min-width: 0; }
+  .opts { position: relative; min-width: 0; } .opts > summary { list-style: none; cursor: pointer; border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; color: var(--ink); background: var(--panel2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .opts > summary::-webkit-details-marker { display: none; }
+  .opts > .menu { position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 6; width: 248px; display: grid; gap: 4px; padding: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, .4); }
+  .opts > .menu label { font-size: 13px; } .opts > .menu select + label { margin-top: 8px; }
   #composer .row { margin-top: 8px; color: var(--muted); }
   #office { width: 100%; height: 100%; min-height: 360px; border: 1px solid var(--line); border-radius: 12px; background: #0d171d; }
   .note { border: 1px solid var(--line); border-radius: 10px; margin-bottom: 12px; }
@@ -351,10 +360,14 @@ export const APP_PAGE = String.raw`<!doctype html>
   #shipbox .head { cursor: default; } #shipbox .head button { padding: 2px 10px; }
   .tk .chg ul.files { max-height: 180px; overflow: auto; }
   .tk .chg ul.files { list-style: none; margin: 6px 0; padding: 0; font-size: 13px; } .tk .chg ul.files li { padding: 2px 0; }
+  .ship .row { margin-top: 8px; } details.chg { margin-top: 12px; }
+  .did { margin: 0 0 8px; font-size: 15px; font-weight: 600; } .chg .where { color: var(--muted); font-size: 13px; margin: 6px 0; }
   .tk .chg .qa { margin: 6px 0; font-size: 13px; } .tk .chg .qa.ok { color: var(--ok); } .tk .chg .qa.bad { color: var(--bad); }
   /* One place for what waits on you, just above where you type: one card open, the rest one line each. */
   .needs { flex: none; max-height: 52%; overflow: auto; border-top: 1px solid var(--line); padding: 10px 12px 0; background: #0f1b22; }
   .needs > div { margin-bottom: 10px; max-height: none; overflow: visible; }
+  .askrow { display: flex; gap: 8px; align-items: center; padding: 4px 0; font-size: 13.5px; } .askrow .id { color: var(--muted); } .askrow .ttl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .askrow button { padding: 3px 10px; }
   .needs > .folded { padding: 7px 12px; cursor: pointer; border-color: var(--line); }
   .needs > .folded > :not(h3) { display: none !important; }
   .needs > .folded h3 { margin: 0; font-size: 13.5px; display: flex; gap: 10px; }
@@ -396,7 +409,7 @@ export const APP_PAGE = String.raw`<!doctype html>
 <main>
   <nav id="nav" hidden>
     <div class="ptitle"><h1 id="pname"></h1><div id="ppath"></div></div>
-    <button data-view="office" class="on">Office</button>
+    <button data-view="office" class="on">Office <span id="ofcount" class="count" hidden></span></button>
     <button data-view="tickets" id="tickets">Tickets <span id="tkcount" class="count" hidden></span></button>
     <button data-view="team">Team</button>
     <button data-view="memory">Memory</button>
@@ -480,6 +493,7 @@ export const APP_PAGE = String.raw`<!doctype html>
         <div id="offices" hidden></div>
         <div id="messages" aria-live="polite"></div>
         <div id="needs" class="needs" hidden aria-label="Waiting on you">
+          <div id="tkasks" hidden></div>
           <div id="plans" class="plans" hidden></div>
           <div id="review" class="review" tabindex="-1" hidden></div>
           <div id="pushcard" class="review" hidden></div>
@@ -490,14 +504,16 @@ export const APP_PAGE = String.raw`<!doctype html>
           <textarea id="message" placeholder="Ask a question or say what to change. Enter sends, Shift+Enter adds a line." aria-label="Message"></textarea>
           <div class="row">
             <select id="toOffice" aria-label="Which office it goes to" hidden></select>
-            <select id="who" aria-label="Who handles it" title="Who handles it"><option value="">Anyone</option><option value="claude">Claude</option><option value="codex">Codex</option></select>
-            <select id="kind" aria-label="What kind of message" title="Auto works out whether you want an answer, a change or a big task"><option value="">Auto</option><option value="ask">Just answer, no changes</option><option value="do">Make the change</option><option value="plan">Big task: plan, build and review</option></select>
+            <details id="opts" class="opts"><summary id="optsword">Options</summary><div class="menu">
+            <label for="who">Who handles it</label><select id="who"><option value="">Anyone</option><option value="claude">Claude</option><option value="codex">Codex</option></select>
+            <label for="kind">What should happen</label><select id="kind" title="Auto works out whether you want an answer, a change or a big task"><option value="">Auto</option><option value="ask">Just answer, no changes</option><option value="do">Make the change</option><option value="plan">Big task: plan, build and review</option></select></div></details>
             <button type="button" data-addpic="message" title="Up to 3. You can also paste or drag them in">Add a picture</button>
             <button id="send" class="primary" type="submit">Send</button>
           </div>
           <div id="chatmsg" class="msg"></div>
         </form>
       </div>
+      <div id="chatdrag" role="separator" aria-orientation="vertical" aria-label="Chat width" aria-controls="chat" tabindex="0" title="Drag to change the chat's width. Double click for the usual width"></div>
       <iframe id="office" title="AI Office"></iframe>
       <div id="shipbox" class="tk wait" role="dialog" aria-label="Approve this ticket" hidden></div>
     </div>
@@ -910,6 +926,9 @@ export const APP_PAGE = String.raw`<!doctype html>
     var mine = proj();
     var count = mine && mine.tickets ? mine.tickets.waiting : 0;
     $("tkcount").hidden = !count; $("tkcount").textContent = count || "";
+    var here = mine ? waitsOf(mine).length : 0;
+    $("ofcount").hidden = !here; $("ofcount").textContent = here || "";
+    paintAsks();
     if (!fresh.length || (!document.hidden && document.hasFocus())) return;
     if (window.aic && window.aic.attention) window.aic.attention().catch(function () {});
     if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
@@ -955,9 +974,11 @@ export const APP_PAGE = String.raw`<!doctype html>
       var broke = listed.filter(function (o) { return !o.running && o.error; }).map(function (o) { return '<span class="tag bad" title="' + esc(o.error) + '">' + esc(o.name) + " failed</span>"; }).join("");
       var tag = p.running && !listed.length ? '<span class="tag">Working on a task</span>' : !p.exists ? '<span class="tag bad">Folder is missing</span>' :
         p.isApp ? '<span class="tag warn">ai-connectors\' own code</span>' : !p.setUp ? '<span class="tag warn">Not set up yet</span>' :
-        asks.length ? asks.map(function (w) { return '<span class="tag ask" title="' + esc(w.text) + '">' + esc(needsYou(w)) + "</span>"; }).join("") :
-        p.tickets && p.tickets.waiting ? '<span class="tag ask">Needs you: ' + p.tickets.waiting + " ticket" + (p.tickets.waiting === 1 ? "" : "s") + "</span>" : "";
-      return '<li data-id="' + esc(p.id) + '" class="' + (p.id === current ? "on" : "") + '" title="' + esc(p.path) + '" tabindex="0" role="button"' + (p.id === current ? ' aria-current="true"' : "") + "><span>" + esc(p.name) + '</span><span class="path">' + esc(p.path) + "</span>" + work + tag + broke + "</li>";
+"";
+      // The open project says it in the chat and on its tabs; another one has only this number.
+      var n = p.id === current ? 0 : asks.length + ((p.tickets && p.tickets.waiting) || 0);
+      var count = n ? ' <span class="count" title="' + n + (n === 1 ? " thing needs you" : " things need you") + '">' + n + "</span>" : "";
+      return '<li data-id="' + esc(p.id) + '" class="' + (p.id === current ? "on" : "") + '" title="' + esc(p.path) + '" tabindex="0" role="button"' + (p.id === current ? ' aria-current="true"' : "") + "><span>" + esc(p.name) + count + '</span><span class="path">' + esc(p.path) + "</span>" + work + tag + broke + "</li>";
     }).join("");
     // Drawn again only when something changed, and the keyboard stays on the project it was on.
     if (html !== shownProjects) {
@@ -1341,7 +1362,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   function tag(a, name) { return '<span class="' + (a === "codex" ? "x" : "c") + '">' + esc(name || AG[a]) + "</span>"; }
   // The live card of a ticket made in this conversation, where it was last spoken of. It is the ticket on the board.
   function chatCard(t, kept) {
-    var id = esc(t.id), last = t.history[t.history.length - 1] || { note: "" }, over = t.column === "done", ok = t.status === "needs-approval" || over;
+    var id = esc(t.id), last = t.history[t.history.length - 1] || { note: "" }, over = t.column === "done";
     var used = !t.pm && t.tokens ? '<div class="tknote">' + tokWord(t.tokens) + " tokens</div>" : tkPmLine(t);
     used += tkLimit(t);
     var act = function (what, word) { return '<button type="button" data-act="' + what + '" data-id="' + id + '">' + word + "</button>"; };
@@ -1349,10 +1370,11 @@ export const APP_PAGE = String.raw`<!doctype html>
     // The changes have their own Throw it away, and work under way has Stop above the chat.
     if ((t.column === "todo" || t.column === "you") && t.status !== "needs-approval") asks += '<div class="row">' + tkAgainHtml(t) + (t.brake && t.status === "needs-go-ahead" ? "" : act("close", "Close ticket")) + (t.status === "needs-install" || t.status === "needs-info" || t.status === "needs-go-ahead" ? "" : '<span class="msg" data-msg="' + id + '"></span>') + "</div>";
     return '<div class="tk inchat' + (tkWaits(t) ? " wait" : "") + '" data-tk="' + id + '"><div class="head"><span class="id">' + id + '</span><button type="button" class="ttl" data-ticket="' + id + '" title="Open it on the Tickets page">' + esc(t.title) + "</button>" + tkState(t) + "</div>" +
-      (ok && t.summary ? '<div class="sum">' + md(t.summary) + "</div>" : "") +
+      (over && t.summary ? '<div class="sum">' + md(t.summary) + "</div>" : "") +
       (t.status === "needs-install" || t.status === "needs-approval" || t.status === "needs-info" || t.status === "needs-go-ahead" ? "" : '<div class="tknote">' + esc(last.note) + "</div>") + used +
       (asks ? '<div class="body">' + asks + "</div>" : "") + "</div>";
   }
+  function asksHere() { var p = proj(); return !!(p && p.tickets && p.tickets.waiting); }
   function chatTickets() { return !!conv && conv.turns.some(function (t) { return !!t.ticket; }); }
   var KIND = { question: "answered", change: "changed it", big: "planned, built and reviewed" };
   // What a reply says its writer did: a plan, or work that didn't finish, isn't "changed it".
@@ -1427,7 +1449,16 @@ export const APP_PAGE = String.raw`<!doctype html>
       : '<option value="">Anyone</option><option value="claude">Claude</option><option value="codex">Codex</option>';
     $("who").value = keep;
     if ($("who").value !== keep) $("who").value = "";
+    optsWord();
   }
+  // What you picked shows on the closed button, so a pick you forgot about isn't a surprise.
+  function optsWord() {
+    var picked = ["who", "kind"].filter(function (id) { return $(id).value; }).map(function (id) { var o = $(id).selectedOptions; return (o && o[0] && o[0].textContent) || $(id).value; });
+    $("optsword").textContent = "Options" + (picked.length ? ": " + picked.join(", ") : "");
+  }
+  ["who", "kind"].forEach(function (id) { $(id).addEventListener("change", optsWord); });
+  document.addEventListener("click", function (e) { if ($("opts").open && !$("opts").contains(e.target)) $("opts").open = false; });
+  $("opts").addEventListener("keydown", function (e) { if (e.key === "Escape") { e.stopPropagation(); $("opts").open = false; $("optsword").focus(); } });
   // newChat: you pressed New chat and haven't sent anything yet, so it stays empty until you do or pick another one.
   var newChat = false, convList = [];
   function renderConvs() {
@@ -1450,7 +1481,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       convList = d.conversations; renderConvs();
       if (d.error && !pending) say("chatmsg", d.error);
       renderChat();
-      if (chatTickets()) loadTickets();
+      if (chatTickets() || asksHere()) loadTickets(); else paintAsks();
       clearTimeout(chatTimer);
       // The work just ended: show what it waits on now, not at the next look.
       if (worked && !pending) loadProjects().then(refreshRuns, function () {});
@@ -1595,19 +1626,65 @@ export const APP_PAGE = String.raw`<!doctype html>
   var NEEDS = ["review", "plans", "pushcard", "deploycard"], needOpen = null;
   function syncNeeds(opened) {
     var shown = NEEDS.map($).filter(function (c) { return !c.hidden; });
-    $("needs").hidden = !shown.length;
-    $("chatcount").textContent = shown.length; $("chatcount").hidden = chatOpen || !shown.length;
+    var p = proj(), asks = (p && p.tickets && p.tickets.waiting) || 0, n = shown.length + asks;
+    $("needs").hidden = !shown.length && $("tkasks").hidden;
+    $("chatcount").textContent = n; $("chatcount").hidden = chatOpen || !n;
+    var waits = asks || !$("review").hidden || !$("plans").hidden;
+    if (!waits) draggedWide = false;
+    document.body.classList.toggle("asking", !!waits && !draggedWide);
     if (opened && !opened.hidden) needOpen = opened;
     if (!needOpen || needOpen.hidden) needOpen = shown[0] || null;
     NEEDS.map($).forEach(function (c) { c.classList.toggle("folded", !c.hidden && c !== needOpen); });
     if (opened && needOpen === opened && opened.scrollIntoView) opened.scrollIntoView({ block: "nearest" });
   }
+  // Tickets that wait on you and have no card in this conversation: one line each, with the button that opens it.
+  var ASK_WORD = { "needs-install": "Install", "needs-info": "Answer", "needs-go-ahead": "Answer", "needs-approval": "Review" }, shownAsks = "";
+  function paintAsks() {
+    var p = proj(), any = p && p.tickets && p.tickets.waiting && tkData && tkData.project === current;
+    var list = any ? tkData.tickets.filter(function (t) { return tkWaits(t) && !(conv && conv.turns.some(function (x) { return x.ticket === t.id; })); }) : [];
+    var html = list.map(function (t) {
+      return '<div class="askrow"><span class="id">' + esc(t.id) + '</span><span class="ttl" title="' + esc(t.title) + '">' + esc(t.title) + '</span><button type="button" data-ask="' + esc(t.id) + '" aria-label="' + esc(ASK_WORD[t.status] + " " + t.id) + '">' + ASK_WORD[t.status] + "</button></div>";
+    }).join("");
+    if (html !== shownAsks) { shownAsks = html; $("tkasks").innerHTML = html; $("tkasks").hidden = !html; }
+    syncNeeds();
+  }
+  $("tkasks").addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-ask]"), t = b && tkById(b.getAttribute("data-ask")); if (!t) return;
+    if (t.status === "needs-approval") return openOfficeTicket(t.id);
+    tkOpen = t.id; tkSeen = ""; show("tickets");
+  });
   var needsWatch = new MutationObserver(function (list) {
     var opened = null;
     list.forEach(function (m) { if (!m.target.hidden && m.oldValue !== null) opened = m.target; });
     syncNeeds(opened);
   });
   setChat(localStorage.getItem("aic.chat") !== "hidden");
+  // ---- how wide the chat is: yours, kept on this computer. It is wider while something waits on you, until you drag it ----
+  var draggedWide = false;
+  function setChatWidth(px) {
+    if (document.body.classList.contains("asking")) { draggedWide = true; document.body.classList.remove("asking"); }
+    if (px) { px = Math.max(280, Math.round(px)); localStorage.setItem("aic.chatw", px); } else localStorage.removeItem("aic.chatw");
+    chatWidth();
+  }
+  function chatWidth() {
+    var px = Number(localStorage.getItem("aic.chatw"));
+    if (px >= 280) document.body.style.setProperty("--chatw", px + "px"); else document.body.style.removeProperty("--chatw");
+  }
+  chatWidth();
+  $("chatdrag").addEventListener("pointerdown", function (e) {
+    if (e.button) return;
+    var bar = $("chatdrag"), left = $("chat").getBoundingClientRect().left, from = e.clientX;
+    bar.setPointerCapture(e.pointerId); document.body.classList.add("dragging");
+    var move = function (m) { if (Math.abs(m.clientX - from) > 2) setChatWidth(m.clientX - left - 6); };
+    var end = function () { bar.removeEventListener("pointermove", move); document.body.classList.remove("dragging"); };
+    bar.addEventListener("pointermove", move);
+    bar.addEventListener("lostpointercapture", end, { once: true });
+  });
+  $("chatdrag").addEventListener("dblclick", function () { setChatWidth(0); });
+  $("chatdrag").addEventListener("keydown", function (e) {
+    var by = { ArrowLeft: -24, ArrowRight: 24 }[e.key]; if (!by) return;
+    e.preventDefault(); setChatWidth($("chat").getBoundingClientRect().width + by);
+  });
   NEEDS.forEach(function (id) { needsWatch.observe($(id), { attributes: true, attributeFilter: ["hidden"], attributeOldValue: true }); });
   $("needs").addEventListener("click", function (e) {
     var card = e.target.closest(".folded");
@@ -1690,24 +1767,21 @@ export const APP_PAGE = String.raw`<!doctype html>
       $("planfix").value = drafts[key] || "";
       return;
     }
-    box.innerHTML = "<h3>The changes are ready</h3>" +
-      '<p class="help">They are in their own copy, on <code>' + esc(ready.branch) + "</code>. Your own files haven't changed yet.</p>" +
-      '<ul id="changefiles" class="files"><li>Reading what changed…</li></ul>' +
-      '<div id="qaline"></div>' +
+    box.innerHTML = '<h3 id="reviewdid">' + esc(headline(String(ready.task || "").split("\n")[0], "The changes are ready")) + "</h3>" +
       '<div id="safetywarn" class="safety" hidden></div>' +
       '<div id="clashbox" class="clash" hidden></div>' +
-      '<details><summary>See what changed</summary><div id="changediff" class="diff"></div></details>' +
+      '<div id="qaline"></div>' +
       '<div id="keepsends"></div>' +
-      '<div class="row"><button id="keepchanges" class="primary" type="button" data-run="' + esc(ready.id) + '" title="Ctrl+Enter in this card">Keep the changes</button><span id="trybtn">' + tryButton(ready.id) + "</span>" +
-      '<button id="dropchanges" class="stop" type="button" data-run="' + esc(ready.id) + '">Throw them away</button></div>' +
-      '<div id="tryline" class="tryline" role="status">' + tryLine(ready.id) + '</div><div id="reviewmsg" class="msg"></div>';
+      '<div class="row"><button id="keepchanges" class="primary" type="button" data-run="' + esc(ready.id) + '" title="Ctrl+Enter in this card">Keep</button><span id="trybtn">' + tryButton(ready.id) + "</span>" +
+      '<button id="dropchanges" class="stop" type="button" data-run="' + esc(ready.id) + '">Throw it away</button></div>' +
+      '<div id="tryline" class="tryline" role="status">' + tryLine(ready.id) + '</div><div id="reviewmsg" class="msg"></div>' +
+      '<details><summary id="changeword">See what changed</summary><div id="changed">Reading what changed…</div></details>';
     reviewWarnings = [];
     lookAtSends(ready.id);
     api("GET", "/api/projects/" + current + "/changes?run=" + encodeURIComponent(ready.id)).then(function (c) {
       if (shownReview !== key) return;
-      if (c.target) $("keepchanges").textContent = "Keep the changes (merge into " + c.target + ")";
-      $("changefiles").innerHTML = filesHtml(c);
-      $("changediff").textContent = c.diff + (c.truncated ? "\n… (cut short; the rest is in the ticket's copy)" : "");
+      if (c.summary) $("reviewdid").textContent = headline(c.summary, "The changes are ready");
+      $("changeword").textContent = changedWord(c); $("changed").innerHTML = changedHtml(c, c.summary);
       $("qaline").innerHTML = qaHtml(c.qa, ready.id);
       reviewWarnings = c.warnings || [];
       $("safetywarn").hidden = !reviewWarnings.length;
@@ -1816,6 +1890,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   }
   function sendsHtml(e, key) {
     var st = e.st, dp = e.dp, n = (st.commits || []).length;
+    if (!st.remote && !dp.command) return "";
     function box(what, label, more) {
       return '<li><label><input type="checkbox" data-send="' + what + '" data-for="' + esc(key) + '"' + (e[what] ? " checked" : "") + "><span>" + label + "</span></label>" + (more ? "<small>" + more + "</small>" : "") + "</li>";
     }
@@ -1823,10 +1898,11 @@ export const APP_PAGE = String.raw`<!doctype html>
       (st.remote ? box("push", "Send to <b>" + (st.remote.url.indexOf("github.com") >= 0 ? "GitHub" : esc(st.remote.name)) + " (" + esc(st.branch || "") + ")</b>", "<code>" + esc(st.remote.name + "/" + (st.branch || "")) + "</code> at " + esc(st.remote.url) + ", never forced." +
         (st.ahead ? " " + st.ahead + (st.ahead === 1 ? " commit" : " commits") + " already waiting " + (st.ahead === 1 ? "goes" : "go") + " too" +
           (n ? ": " + esc(st.commits.slice(0, 5).map(function (c) { return c.subject; }).join("; ")) + (st.ahead > Math.min(n, 5) ? "; and " + (st.ahead - Math.min(n, 5)) + " more" : "") : "") + "." : "")) :
-        '<li class="none">No remote, so there is nowhere to push.</li>') +
+        "") +
       (dp.command ? box("deploy", "Deploy with <code>" + esc(dp.command) + "</code>", dp.uncommitted ? dp.uncommitted + (dp.uncommitted === 1 ? " file" : " files") + " you haven't committed yet " + (dp.uncommitted === 1 ? "goes" : "go") + " out too." : "") :
-        '<li class="none">No deploy command is set.</li>') + "</ul>";
+        "") + "</ul>";
   }
+  function keepsWord(branch, e) { return "Keep merges it into <b>" + esc(branch) + "</b>." + (e.st.remote || e.dp.command ? " Nothing else goes out unless you tick it." : ""); }
   // Exactly what the boxes show goes with the press.
   function sendsBody(e, body) {
     if (!e || !e.st) return body;
@@ -1845,11 +1921,23 @@ export const APP_PAGE = String.raw`<!doctype html>
   function lookAtSends(run) {
     var key = "run:" + run;
     shipLook(key, run, current, function (e) {
-      if (shownReview === "changes:" + run) $("keepsends").innerHTML = e.err ? '<p class="help">' + esc(e.err) + "</p>" : sendsHtml(e, key);
+      if (shownReview === "changes:" + run) $("keepsends").innerHTML = e.err ? '<p class="help">' + esc(e.err) + "</p>" : (e.st.branch ? '<p class="help">' + keepsWord(e.st.branch, e) + "</p>" : "") + sendsHtml(e, key);
     });
   }
   // Notes from the server mark commands with backticks; the cards show them plain.
   function plain(text) { return String(text || "").split(String.fromCharCode(96)).join(""); }
+  // The first sentence of a report, without its Markdown: what the approval card opens with.
+  function headline(report, fallback) {
+    var line = String(report || "").split("\n").map(function (l) { return plain(l).replace(/^\s*(#+|[-*]|\d+[.)])\s+/, "").replace(/\*\*|__/g, "").trim(); }).filter(Boolean)[0] || "";
+    return (/^.*?[.!?](?=\s+[^a-z\s]|\s*$)/.exec(line) || [line])[0] || fallback;
+  }
+  // What sits behind "See what changed": the rest of the report, the files, the branch and the code.
+  function changedHtml(c, report) {
+    return (report && headline(report, "") !== report.trim() ? '<div class="md">' + md(report) + "</div>" : "") + '<ul class="files">' + filesHtml(c) + "</ul>" +
+      (c.branch ? '<p class="where">On <code>' + esc(c.branch) + "</code></p>" : "") +
+      (c.diff ? '<div class="diff">' + esc(c.diff + (c.truncated ? "\n… (cut short; the rest is in the ticket's copy)" : "")) + "</div>" : "");
+  }
+  function changedWord(c) { return "See what changed (" + c.files.length + (c.files.length === 1 ? " file)" : " files)"); }
   // What QA ran on the branch by itself: the tests and the app check.
   // The changed files of a run, one line each, with who changed them.
   function filesHtml(c) {
@@ -2186,15 +2274,16 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (e.err) return '<div class="chg"><p class="tknote">' + esc(e.err) + "</p></div>";
     if (!e.c) return '<div class="chg"><ul class="files"><li>Reading what changed…</li></ul></div>';
     var c = e.c, w = c.warnings || [];
-    return '<div class="chg"><b>What it changes</b>' + (c.branch ? '<span class="where"> on <code>' + esc(c.branch) + "</code></span>" : "") +
-      '<ul class="files">' + filesHtml(c) + "</ul>" + qaHtml(c.qa, t.run) +
+    return '<div class="chg">' +
       (w.length ? '<div class="safety"><b>Look at ' + (w.length === 1 ? "this file" : "these files") + " before you keep it:</b><ul>" +
         w.map(function (x) { return "<li><code>" + esc(x.path) + "</code> " + esc(x.why) + "</li>"; }).join("") + "</ul></div>" : "") +
       (c.clash ? '<div class="clash"><b>These changes clash with what\'s on <code>' + esc(c.target) + "</code> now.</b> Bring them up to date first. Your own files aren't touched." +
         '<div class="row" style="margin-top:6px"><button data-act="catchup" data-id="' + esc(t.id) + '">Bring them up to date</button></div></div>' : "") +
-      (c.diff ? '<details data-tkdiff="' + esc(t.id) + '"' + (tkDiffOpen[t.id] ? " open" : "") + "><summary>See what changed</summary>" +
-        '<div class="diff">' + esc(c.diff + (c.truncated ? "\n… (cut short; the rest is in the ticket's copy)" : "")) + "</div></details>" : "") +
-      "</div>";
+      qaHtml(c.qa, t.run) + "</div>";
+  }
+  function tkDiffHtml(t) {
+    var c = (tkChg[t.id] || {}).c;
+    return c ? '<details class="chg" data-tkdiff="' + esc(t.id) + '"' + (tkDiffOpen[t.id] ? " open" : "") + "><summary>" + changedWord(c) + "</summary>" + changedHtml(c, t.summary || c.summary) + "</details>" : "";
   }
   function tkLook(t, note) {
     var pid = tkData.project;
@@ -2245,11 +2334,12 @@ export const APP_PAGE = String.raw`<!doctype html>
     var chg = tkChangesHtml(t), c = tkChg[t.id], st = e.st, read = !t.run || !!(c && (c.c || c.err));
     var stuck = e.stuck = e.err || (st && !(st.branch && st.head) ? st.blocked + " Fix that, then look again." : "");
     var away = '<button data-act="close" data-id="' + id + '">Throw it away</button>';
-    return chg + (tkDone(t) ? tkPointsHtml(t) : "") + tkCheckHtml(t) + '<div class="tkbox ship"><b>' + (t.chat ? "The changes are ready." : "QA and the project manager signed this off.") + "</b> " + (t.shipsItself ? "It ships on its own once the work in your project folder is done." : "Nothing has left the run yet.") +
-      (stuck ? '<div class="row" style="margin-top:8px"><button data-act="look" data-id="' + id + '">Look again</button>' + away + msg(stuck) + "</div>" :
+    var none = tkTest[t.id] ? '<div class="tryline">QA uses this version of your app in a window you don\'t see. About 25k to 45k new tokens on Haiku, 60k at most.</div>' : "";
+    return '<p class="did">' + esc(headline(t.summary || (c && c.c || {}).summary, t.title)) + "</p>" + (tkDone(t) ? tkPointsHtml(t) : "") + tkCheckHtml(t) + chg + '<div class="tkbox ship">' + (t.shipsItself ? "<b>It ships on its own once the work in your project folder is done.</b> " : "") +
+      (stuck ? '<div class="row"><button data-act="look" data-id="' + id + '">Look again</button>' + away + msg(stuck) + "</div>" :
       !st ? '<p class="tknote">Looking at what could go out...</p>' :
-        " Keep merges it into <b>" + esc(st.branch) + "</b>, and sends out only what you tick." + sendsHtml(e, t.id) +
-        '<div class="row"><button class="primary" data-act="approve" data-id="' + id + '"' + (read && !e.busy ? "" : " disabled") + ">Keep the changes</button>" + tryButton(t.run) + testButton(t) + (brokenIn(c && c.c) ? '<button data-act="fixbroken" data-id="' + id + '" title="Sends what QA found broken to the team, and tests only that again">Fix these</button>' : "") + (tkTest[t.id] ? "" : away) + (e.busy ? msg(sendsWord(e), true) : msg(e.note)) + "</div>" + (tkTest[t.id] ? '<div class="tryline">QA uses this version of your app in a window you don\'t see. About 25k to 45k new tokens on Haiku, 60k at most.</div>' : "") + '<div class="tryline" role="status">' + tryLine(t.run) + "</div>") + "</div>";
+        keepsWord(st.branch, e) + sendsHtml(e, t.id) +
+        '<div class="row"><button class="primary" data-act="approve" data-id="' + id + '"' + (read && !e.busy ? "" : " disabled") + ">Keep</button>" + tryButton(t.run) + (tkTest[t.id] ? "" : away) + testButton(t) + (brokenIn(c && c.c) ? '<button data-act="fixbroken" data-id="' + id + '" title="Sends what QA found broken to the team, and tests only that again">Fix these</button>' : "") + (e.busy ? msg(sendsWord(e), true) : msg(e.note)) + "</div>" + none + '<div class="tryline" role="status">' + tryLine(t.run) + "</div>") + "</div>" + tkDiffHtml(t);
   }
   // What a ticket asks of you now: its questions, its plan or its changes. The same on the Tickets page and in the chat.
   function tkAsksHtml(t, kept) {
@@ -2311,7 +2401,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   }
   function paintTickets() {
     var list = tkData ? tkData.tickets : [];
-    renderChat();
+    renderChat(); paintAsks();
     if (tkOffice) return paintOfficeTicket(list);
     paintBoard(list);
     var t = list.filter(function (x) { return x.id === tkOpen; })[0];
@@ -2578,7 +2668,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   setInterval(function () {
     if (!projects.length || firstrun) return;
     if (trial) loadTry();
-    loadProjects().then(function () { if (current && view === "office") refreshRuns(); if (current && (view === "tickets" || tkOffice || (view === "office" && chatTickets()))) loadTickets(); }).catch(function () {});
+    loadProjects().then(function () { if (current && view === "office") refreshRuns(); if (current && (view === "tickets" || tkOffice || (view === "office" && (chatTickets() || asksHere())))) loadTickets(); }).catch(function () {});
   }, 4000);
 
   // ---- model picker: family, version and effort, or any model name under Other ----
