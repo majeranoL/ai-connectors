@@ -2146,7 +2146,7 @@ export class Runner {
       // A step that may change files hears what the other offices are changing right now.
       const others = this.opts.others && !isReview && phase.kind !== "answer" ? await this.opts.others(state.id).catch(() => [] as OtherWork[]) : [];
       const resumes = lead ? state.sessions[key] : undefined;
-      const prompt = resumes && state.routed && phase.kind === "answer" ? followUpPrompt(state.task, schemaError) : buildPrompt({
+      const prompt = resumes && state.routed && phase.kind === "answer" ? followUpPrompt(state.task, schemaError, state.recipe.chat.replies) : buildPrompt({
         task: state.task,
         conversation: state.conversation ?? null,
         phase,
@@ -2170,6 +2170,7 @@ export class Runner {
         ...(isReview && phase.kind === "build" ? { points: this.pointsOf(state).length } : {}),
         ...(desk.name ? { name: desk.name } : {}),
         ...(state.recipe.saving?.on ? { lean: true } : {}),
+        replies: state.recipe.chat.replies,
         ...(office ? { office } : {}),
         ...(others.length ? { others } : {}),
         ...desk.extra,

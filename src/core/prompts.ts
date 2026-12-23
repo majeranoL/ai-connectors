@@ -1,7 +1,10 @@
 import { blockingFindings, renderBatonMarkdown, renderFinding } from "./baton.js";
 import type { Phase } from "./recipe.js";
+import type { ChatSettings } from "./recipe.js";
 import type { AgentName, Baton, Part, Role } from "./schemas.js";
 import { labelOf, toolName } from "./agents.js";
+
+type Replies = ChatSettings["replies"];
 
 export interface PromptContext {
   task: string;
@@ -51,6 +54,8 @@ export interface PromptContext {
   profile?: Profile | null;
   /** Token saving: a shorter baton (newest history and decisions only) and a request for short reports. */
   lean?: boolean;
+  /** How chat answers read. Left out: short. */
+  replies?: Replies;
   /** For a simple office: its name, what it is for, and the folder its work goes in. Its work isn't code. */
   office?: { name: string; purpose: string; folder: string } | null;
   /** What the project's other offices are working on right now, so two offices don't change the same files. */
@@ -255,6 +260,15 @@ const ANSWER_FORMAT =
   "Set plan and parts to null, filesChanged to [], tests to {command: null, passed: null}, and decisions and openQuestions to [] unless something is worth keeping. Set next to what you'd suggest doing next, or \"\". Also give lessons." +
   LESSONS_NOTE;
 
+/** How long a chat answer may be, and in what voice. Ticket reports don't get this: commit messages are made from them. */
+function replyStyle(replies: Replies = "short"): string {
+  return (
+    "Reply style, over any skill's: answer first, at most 3 short sentences" +
+    (replies === "caveman" ? ", in caveman voice (drop articles and filler, keep every fact, number and not)." : ", in plain words.") +
+    " A list, steps or code they ask for comes whole on top. Give warnings and errors in full, and explain in detail when asked."
+  );
+}
+
 const WORK_FORMAT =
   "When you finish, answer only with JSON matching the given schema: summary (what you did, two or three sentences), " +
   "plan (the full plan in Markdown, or null if you did not write one), parts (null unless you were asked to split the plan), decisions (short statements), filesChanged (paths), " +
@@ -301,11 +315,12 @@ function focusNote(ctx: PromptContext): string[] {
 }
 
 /** The next question in a session that has the conversation, the memory and the answer's format already. */
-export function followUpPrompt(message: string, schemaError?: string): string {
+export function followUpPrompt(message: string, schemaError?: string, replies?: Replies): string {
   return [
     `The person's new message: ${message}`,
     "",
     "Answer it as you did the last one, in the same format. Read more of the repository only as far as you need, and don't edit any files.",
+    replyStyle(replies),
     ...(schemaError ? ["", `Your previous answer could not be read (${schemaError}). Answer again with JSON only, matching the schema exactly.`] : []),
   ].join("\n");
 }
@@ -321,6 +336,7 @@ export function buildPrompt(ctx: PromptContext): string {
       "Your job: reply to the person's new message. Look around the repository as much as you need to answer well, but do not edit any files or run commands that change anything.",
       "If they asked for a change, explain what you would do; they can ask for it to be done.",
       ANSWER_FORMAT,
+      replyStyle(ctx.replies),
     );
   } else if (phase.kind === "plan" && role === "author" && ctx.mergePlans) {
     const plans = ctx.mergePlans;
@@ -444,7 +460,8 @@ export function buildPrompt(ctx: PromptContext): string {
     );
   }
 
-  if (ctx.lean) parts.push("", LEAN_NOTE);
+  // An answer has its own length rule, which lets an explanation run long.
+  if (ctx.lean) parts.push("", phase.kind === "answer" ? LEAN_READS : LEAN_NOTE);
   if (ctx.schemaError) {
     parts.push("", `Your previous answer could not be read (${ctx.schemaError}). Answer again with JSON only, matching the schema exactly.`);
   }
@@ -513,7 +530,9 @@ function officeJob(ctx: PromptContext): string[] {
   ];
 }
 
+const LEAN_READS = "The person is saving tokens. Open only the files this step needs, and don't explore the repository beyond them.";
+
 /** Token saving: read only what the step needs and keep the report short. */
 export const LEAN_NOTE =
-  "The person is saving tokens. Open only the files this step needs, don't explore the repository beyond them, " +
-  "and keep your report short: a summary of one or two sentences, and a plan with no more detail than the build needs.";
+  LEAN_READS +
+  " Keep your report short: a summary of one or two sentences, and a plan with no more detail than the build needs.";

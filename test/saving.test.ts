@@ -133,13 +133,13 @@ describe("the low-usage software team", () => {
     expect(opus.map((m) => m.name)).toEqual(["PM"]);
   });
 
-  it("works one member at a time, with one skill each plus caveman when it's installed", () => {
+  it("works one member at a time, with one skill each and no caveman, since short replies are built in", () => {
     const p = softwareTeamLean([{ name: "caveman", description: "terse" }, { name: "writing-plans", description: "" }, { name: "frontend-design", description: "design ui" }]);
     expect(p.team.maxAtOnce).toBe(1);
     const pm = p.team.members.find((m) => m.name === "PM")!;
-    expect(pm.skills).toEqual(["writing-plans", "caveman"]);
+    expect(pm.skills).toEqual(["writing-plans"]);
     // Skills it doesn't name aren't added, even when they fit.
-    expect(p.team.members.find((m) => m.name === "Frontend")!.skills).toEqual(["caveman"]);
+    expect(p.team.members.find((m) => m.name === "Frontend")!.skills).toEqual([]);
     expect(() => withTeam(p.team)).not.toThrow();
   });
 });

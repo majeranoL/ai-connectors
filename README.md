@@ -648,7 +648,7 @@ With token saving on, every run:
 | QA | Claude Haiku, low | Reviews changes, in a session apart |
 | DevOps | Claude Haiku, low | Reviews CI and builds, writes commit messages |
 
-Each member gets one skill for its job plus caveman for short answers, when they're installed.
+Each member gets one skill for its job, when it's installed. Short replies are built in, so nobody needs the caveman skill for them.
 
 ## Usage tracker
 

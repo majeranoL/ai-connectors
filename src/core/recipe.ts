@@ -216,6 +216,8 @@ export const ChatSettings = z
     bigTasks: z.enum(["plan", "change"]).default("plan"),
     /** How many earlier messages of the conversation each agent sees. */
     history: z.number().int().min(0).max(50).default(12),
+    /** How answers read: short and plain, or caveman. Both keep warnings, errors and asked-for explanations whole. */
+    replies: z.enum(["short", "caveman"]).default("short"),
   })
   .strict();
 export type ChatSettings = z.infer<typeof ChatSettings>;
