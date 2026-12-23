@@ -511,7 +511,7 @@ The Tickets page is a board, and every ticket is in one of its five columns:
 | **Building** | Planning, Planned and In progress. |
 | **QA** | In QA, PM review, and signed-off tickets that are about to ship on their own. |
 | **Needs you** | Packages to install, questions, approvals and failed tickets, each with its reason. |
-| **Done** | The last 10 shipped. A button shows the older and closed ones. |
+| **Done** | The last 10 shipped. A button shows the older and closed ones. A closed one with work still saved from an earlier run stays in sight, and says where that work is. |
 
 Drag a card within **To do**, or use its arrows, to change what runs next. Critical tickets always stay on top, and a ticket that comes in later joins at the end of your order. The other columns change on their own as the work goes on. Press a card to open the ticket.
 

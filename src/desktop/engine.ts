@@ -50,7 +50,7 @@ import { oneSessionFor } from "../core/onesession.js";
 import { type InstallStep, missingPackages } from "../core/packages.js";
 import { runCommand, testsToRun } from "../core/qa.js";
 import { pmProblem, pmProblems, SIZES, type PmState, type Size } from "../core/pm.js";
-import { chatTicket, chatTicketTask, checkTicket, type Column, columnOf, FINISHED, type TicketPm, inLine, mayGoOn, MAX_INFO_ROUNDS, nextUp, shipsItself, STATUS_LABEL, TicketError, ticketLabel, TicketStore, ticketTask, WAITS_ON_YOU, type Ticket, type TicketStatus } from "../core/tickets.js";
+import { answersFor, chatTicket, chatTicketTask, checkTicket, type Column, columnOf, FINISHED, type TicketPm, inLine, leftBehind, mayGoOn, MAX_INFO_ROUNDS, nextUp, shipsItself, STATUS_LABEL, TicketError, ticketFor, ticketLabel, TicketStore, ticketTask, WAITS_ON_YOU, type Ticket, type TicketStatus } from "../core/tickets.js";
 
 /** What a run used so far, over everyone who worked on it. */
 function tokensOf(run: RunState): number {
@@ -143,9 +143,20 @@ export type ShownTicket = Ticket & {
   goesOn: boolean;
   /** Its project's packages are being installed right now. */
   installing: boolean;
+  /** Changes from its runs that it no longer points you to, since it was closed or started over. */
+  saved: SavedWork[];
   /** Where its changes were kept already, if they were: approving then only finishes the ticket. Not set while it ships. */
   kept: { target: string | null; commit: string | null } | null;
 };
+
+/** Work a ticket left behind: how many files, on which branch and in which folder, and whether the team had finished it. */
+export interface SavedWork {
+  run: string;
+  branch: string;
+  path: string;
+  files: number;
+  finished: boolean;
+}
 
 /** What one office is doing, for the project list. */
 export interface OfficeGlance {
@@ -753,7 +764,7 @@ export class AppEngine {
         const recipe = setUp ? await loadRecipe(p.path).catch(() => defaultRecipe()) : null;
         // Set up with no AI agents yet: the office has only the brain, so the app says to add one.
         const noAgents = !!recipe && hasNoAgents(recipe);
-        const waits = recipe?.offices.length ? await this.officesWaiting(p, recipe, tickets?.runs) : null;
+        const waits = recipe?.offices.length ? await this.officesWaiting(p, recipe, tickets?.all) : null;
         const offices = (recipe?.offices ?? []).map((o): OfficeGlance => {
           const key = this.slotKey(p.id, o.id);
           const s = this.running.get(key);
@@ -775,7 +786,7 @@ export class AppEngine {
           running: main.running,
           stopping: main.stopping,
           error: main.error,
-          waiting: !setUp || !idle ? null : waits ? ([...waits.values()].find((w) => w) ?? null) : await this.waitingFor(p.path, tickets?.runs),
+          waiting: !setUp || !idle ? null : waits ? ([...waits.values()].find((w) => w) ?? null) : await this.waitingFor(p.path, tickets?.all),
           offices,
           unlisted: gone ? { id: gone.slice(this.slotKey(p.id, "").length), stopping: this.running.get(gone)!.stopping } : null,
           tickets: tickets ? { waiting: tickets.waiting, open: tickets.open, latest: tickets.latest } : null,
@@ -792,10 +803,10 @@ export class AppEngine {
   }
 
   /** What the newest run that isn't a ticket's (of one office, when given) waits on you for: a plan to approve, plans to pick from or changes to keep. A push you can make any time isn't counted. */
-  private async waitingFor(dir: string, ticketRuns?: Set<string>, office?: { id: string; mainId: string }): Promise<Waiting | null> {
+  private async waitingFor(dir: string, tickets: readonly Ticket[] = [], office?: { id: string; mainId: string }, own = false): Promise<Waiting | null> {
     try {
       const store = new RunStore(dir);
-      const last = (await store.list()).find((r) => !ticketRuns?.has(r.id) && (!office || (r.office ?? office.mainId) === office.id));
+      const last = (await store.list()).find((r) => !(own ? ticketFor : answersFor)(r, tickets) && (!office || (r.office ?? office.mainId) === office.id));
       return last ? await this.runWaiting(last, dir) : null;
     } catch {
       return null;
@@ -811,13 +822,13 @@ export class AppEngine {
    * With offices: what the newest run of each office waits on you for, the main office's first. Nothing
    * while that office works, and no changes to keep while the main office or git work uses the checkout.
    */
-  private async officesWaiting(p: Project, recipe: Recipe, ticketRuns?: Set<string>): Promise<Map<string, Waiting | null>> {
+  private async officesWaiting(p: Project, recipe: Recipe, tickets: readonly Ticket[] = []): Promise<Map<string, Waiting | null>> {
     const mainId = mainOffice(recipe).id;
     const newest = new Map<string, RunState | null>([[mainId, null]]);
     for (const r of await new RunStore(p.path).list().catch(() => [] as RunState[])) {
       const office = r.office ?? mainId;
       // A ticket's run is the ticket's business: it says itself when it waits on you.
-      if (!ticketRuns?.has(r.id) && !newest.get(office)) newest.set(office, r);
+      if (!answersFor(r, tickets) && !newest.get(office)) newest.set(office, r);
     }
     const out = new Map<string, Waiting | null>();
     for (const [office, run] of newest) {
@@ -2052,7 +2063,7 @@ export class AppEngine {
     return next;
   }
 
-  private async ticketGlance(id: string, dir: string): Promise<TicketGlance & { runs: Set<string> }> {
+  private async ticketGlance(id: string, dir: string): Promise<TicketGlance & { all: Ticket[] }> {
     const all = await new TicketStore(dir).list().catch(() => [] as Ticket[]);
     const latest = [...all].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
     const last = latest?.history[latest.history.length - 1];
@@ -2061,7 +2072,7 @@ export class AppEngine {
       waiting: all.filter((t) => WAITS_ON_YOU.includes(t.status) && !shipsItself(t, soon)).length,
       open: all.filter((t) => !FINISHED.includes(t.status)).length,
       latest: latest ? { id: latest.id, title: latest.title, status: latest.status, label: ticketLabel(latest, soon), note: last?.note ?? "", at: latest.updatedAt, shipsItself: shipsItself(latest, soon) } : null,
-      runs: new Set(all.map((t) => t.run).filter((r): r is string => !!r)),
+      all,
     };
   }
 
@@ -2072,14 +2083,32 @@ export class AppEngine {
     const runs = new RunStore(p.path);
     const all = await new TicketStore(p.path).list();
     const soon = this.shipsSoon(id);
+    const saved = await this.savedWork(p, all);
     const tickets = await Promise.all(
       all.map(async (t): Promise<ShownTicket> => {
         const run = t.run && !FINISHED.includes(t.status) ? await runs.load(t.run).catch(() => null) : null;
         const changes = this.taken.get(this.takeKey(p.id, t.id)) !== "ship" ? run?.changes : null;
-        return { ...t, column: columnOf(t, soon), shipsItself: shipsItself(t, soon), installing: t.status === "needs-install" && this.installing.has(id), goesOn: t.status === "failed" && !!((await this.unfinished(p, t)) ?? (await this.finishedWork(p, t))), kept: changes?.kept ? { target: changes.target, commit: changes.commit } : null, ...(run ? { tokens: tokensOf(run) } : {}) };
+        return { ...t, saved: saved.get(t.id) ?? [], column: columnOf(t, soon), shipsItself: shipsItself(t, soon), installing: t.status === "needs-install" && this.installing.has(id), goesOn: t.status === "failed" && !!((await this.unfinished(p, t)) ?? (await this.finishedWork(p, t))), kept: changes?.kept ? { target: changes.target, commit: changes.commit } : null, ...(run ? { tokens: tokensOf(run) } : {}) };
       }),
     );
     return { tickets, line: inLine(all).map((t) => t.id), autoShip: !!recipe.tickets?.autoShip, labels: STATUS_LABEL, checkoutBusy: this.mainBusy(id) };
+  }
+
+  /** How many files each left-behind run changes, by run and when it was last saved: asking git every few seconds would be slow. */
+  private leftFiles = new Map<string, number>();
+
+  /** The work that closed and started-over tickets left behind, by ticket. */
+  private async savedWork(p: Project, tickets: Ticket[]): Promise<Map<string, SavedWork[]>> {
+    const out = new Map<string, SavedWork[]>();
+    for (const r of await new RunStore(p.path).list().catch(() => [] as RunState[])) {
+      const t = ticketFor(r, tickets);
+      if (!t || !r.worktree || !leftBehind(r, t) || !existsSync(r.worktree.path)) continue;
+      const key = [p.id, r.id, r.updatedAt].join("\u0000");
+      const files = this.leftFiles.get(key) ?? (await changedFiles(r.worktree.path, r.worktree.base).then((f) => f.length, () => 0));
+      this.leftFiles.set(key, files);
+      if (files) out.set(t.id, [...(out.get(t.id) ?? []), { run: r.id, branch: r.worktree.branch, path: r.worktree.path, files, finished: r.status === "done" }]);
+    }
+    return out;
   }
 
   /** Put the tickets still to do in your order. Critical ones stay on top whatever it says. */
@@ -2292,7 +2321,12 @@ export class AppEngine {
       if (saved.status === "running") what = left("");
       else await this.discard(id, saved.id).catch((err: Error) => (what = left(err instanceof BusyError ? ", because your checkout was in use" : `: ${err.message.replace(/\.$/, "")}`)));
     }
-    return (await store.move(t.id, "closed", `Closed. ${what}`, { questions: [] }))!;
+    const closed = (await store.move(t.id, "closed", `Closed. ${what}`, { questions: [] }))!;
+    const earlier = ((await this.savedWork(p, [closed])).get(t.id) ?? []).filter((s) => s.run !== t.run);
+    if (!earlier.length) return closed;
+    closed.history.at(-1)!.note += ` Work from an earlier run is still saved on ${earlier.map((s) => s.branch).join(" and ")}.`;
+    await store.save(closed);
+    return closed;
   }
 
   /** A ticket's run that didn't finish, when its work and plan are still there to go on with. */
@@ -2458,8 +2492,8 @@ export class AppEngine {
       // A signed-off ticket of another office that waits for the checkout ships before the main office goes on.
       if (office === mainId && all.some((t) => t.status === "needs-approval" && t.shipWhenFree)) return;
       // A run of yours waiting on you in this office (a plan, or changes to keep) goes first too.
-      const ticketRuns = new Set(all.map((t) => t.run).filter((r): r is string => !!r));
-      if (await this.waitingFor(p.path, ticketRuns, recipe.offices.length ? { id: office, mainId } : undefined)) return;
+      // What a closed or started-over ticket left behind doesn't hold the line.
+      if (await this.waitingFor(p.path, all, recipe.offices.length ? { id: office, mainId } : undefined, true)) return;
       const t = nextUp(all, office, mainId);
       // A ticket that couldn't start is out of line now, so the next one can go.
       if (!t || (await this.startTicket(id, p, store, t, free)) !== "refused") return;

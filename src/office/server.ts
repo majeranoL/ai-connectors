@@ -6,7 +6,7 @@ import { RunStore, STATE_DIR, type RunState } from "../core/store.js";
 import { newestLimits, usageForRun, UsageStore, type UsageView } from "../core/usage.js";
 import { pushStatus } from "../core/gitops.js";
 import { OFFICE_PAGE } from "./page.js";
-import { shipsItself, ticketLabel, TicketStore, type Ticket } from "../core/tickets.js";
+import { answersFor, shipsItself, ticketLabel, TicketStore, type Ticket } from "../core/tickets.js";
 
 const RUN_ID = /^[A-Za-z0-9._-]+$/;
 
@@ -35,8 +35,8 @@ function summary(r: RunState) {
 }
 
 /** The ticket a run works on, if it has one, with where it stands now. */
-async function ticketFor(repoDir: string, run: string): Promise<Ticket | null> {
-  return (await new TicketStore(repoDir).list().catch(() => [])).find((x) => x.run === run) ?? null;
+async function ticketAt(repoDir: string, run: RunState): Promise<Ticket | null> {
+  return answersFor(run, await new TicketStore(repoDir).list().catch(() => []));
 }
 
 function ticketView(t: Ticket, soon?: boolean): { id: string; title: string; status: string; label: string; note: string } {
@@ -142,8 +142,7 @@ export async function officeApi(store: RunStore, path: string, shipsSoon?: boole
   if (path === "api/runs") {
     // A ticket's run is answered on the Tickets page, so the app's chat doesn't offer its plan or Keep card.
     const tickets = await new TicketStore(store.repoDir).list().catch(() => []);
-    const owner = new Map(tickets.filter((t) => t.run).map((t) => [t.run!, t.id]));
-    return { code: 200, body: (await store.list()).map((r) => ({ ...(app ? inAppWords(summary(r)) : summary(r)), ticket: owner.get(r.id) ?? null })) };
+    return { code: 200, body: (await store.list()).map((r) => ({ ...(app ? inAppWords(summary(r)) : summary(r)), ticket: answersFor(r, tickets)?.id ?? null })) };
   }
   if (path === "api/usage") return { code: 200, body: await accountUsage(store.repoDir) };
   // Who sits in the office before any run: the team (or none), the agents and only, so an empty office shows just the brain.
@@ -159,7 +158,7 @@ export async function officeApi(store: RunStore, path: string, shipsSoon?: boole
     const loaded = await store.load(id);
     const state = app ? { ...loaded, reason: appWords(loaded.reason), baton: { ...loaded.baton, next: appWords(loaded.baton.next) } } : loaded;
     const events = await store.events(id);
-    const ticket = await ticketFor(store.repoDir, id);
+    const ticket = await ticketAt(store.repoDir, loaded);
     return { code: 200, body: { state, events: events.slice(-400), usage: await runUsage(store.repoDir, state), waiting: ticket ? ticketWaiting(ticket, !!state.changes?.kept, shipsSoon) : await waitingOn(state, store.repoDir), ticket: ticket ? ticketView(ticket, shipsSoon) : null } };
   }
   return { code: 404, body: { error: "not found" } };

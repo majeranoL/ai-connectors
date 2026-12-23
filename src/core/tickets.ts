@@ -5,7 +5,7 @@ import { inTurn, readShared, writeAtomic } from "./files.js";
 import { MAIN_OFFICE_ID } from "./offices.js";
 import type { InstallStep } from "./packages.js";
 import { SIZES, type Size } from "./pmsettings.js";
-import { STATE_DIR } from "./store.js";
+import { STATE_DIR, type RunState } from "./store.js";
 
 /**
  * Tickets: a proper write-up of what you want done, which the project manager (the planner) works
@@ -236,6 +236,25 @@ export function ticketOfRun(r: { task: string }): string | null {
 export function mayGoOn(r: { id: string; task: string }, tickets: readonly Ticket[]): boolean {
   const t = tickets.find((x) => x.run === r.id);
   return t ? !FINISHED.includes(t.status) : !ticketOfRun(r);
+}
+
+type Worked = Pick<RunState, "id" | "task" | "status" | "worktree" | "changes">;
+
+/** The ticket a run belongs to: its newest run, or an earlier one. */
+export function ticketFor(r: Worked, tickets: readonly Ticket[]): Ticket | null {
+  const id = ticketOfRun(r);
+  return tickets.find((t) => t.run === r.id) ?? tickets.find((t) => t.id === id) ?? null;
+}
+
+/** Whether a run still holds changes that its ticket no longer points you to: it was closed, or started over. */
+export function leftBehind(r: Worked, t: Ticket): boolean {
+  return !!r.worktree && !r.changes && r.status !== "running" && (FINISHED.includes(t.status) || t.run !== r.id);
+}
+
+/** The ticket that answers for a run, so the chat needn't. null for finished work its ticket left behind: you keep or throw that away in the chat. */
+export function answersFor(r: Worked, tickets: readonly Ticket[]): Ticket | null {
+  const t = ticketFor(r, tickets);
+  return t && r.status === "done" && leftBehind(r, t) ? null : t;
 }
 
 /** The task text a ticket's run works from. The PM plans from it and the reviewers check against it. */

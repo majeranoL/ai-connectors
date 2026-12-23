@@ -1191,7 +1191,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     var id = esc(t.id), last = t.history[t.history.length - 1] || { note: "" }, over = t.column === "done", ok = t.status === "needs-approval" || over;
     var used = !t.pm && t.tokens ? '<div class="tknote">' + tokWord(t.tokens) + " tokens</div>" : tkPmLine(t);
     var act = function (what, word) { return '<button type="button" data-act="' + what + '" data-id="' + id + '">' + word + "</button>"; };
-    var asks = over ? "" : tkAsksHtml(t, kept);
+    var asks = (over ? "" : tkAsksHtml(t, kept)) + tkSavedHtml(t);
     // The changes have their own Throw it away, and work under way has Stop above the chat.
     if ((t.column === "todo" || t.column === "you") && t.status !== "needs-approval") asks += '<div class="row">' + tkAgainHtml(t) + act("close", "Close ticket") + (t.status === "needs-install" || t.status === "needs-info" || t.status === "needs-go-ahead" ? "" : '<span class="msg" data-msg="' + id + '"></span>') + "</div>";
     return '<div class="tk inchat' + (tkWaits(t) ? " wait" : "") + '" data-tk="' + id + '"><div class="head"><span class="id">' + id + '</span><button type="button" class="ttl" data-ticket="' + id + '" title="Open it on the Tickets page">' + esc(t.title) + "</button>" + tkState(t) + "</div>" +
@@ -1972,6 +1972,14 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (t.status === "needs-approval") h += tkApproveHtml(t);
     return h;
   }
+  // Work a closed or started-over ticket left on its branches.
+  function tkSavedHtml(t) {
+    return (t.saved || []).map(function (s) {
+      return '<div class="tkbox"><b>' + (s.finished ? "Finished work" : "Unfinished work") + " from " + (s.run === t.run ? "this ticket" : "an earlier run") + " is still saved.</b> " +
+        s.files + " file" + (s.files === 1 ? "" : "s") + " on <code>" + esc(s.branch) + "</code>, in the folder <code>" + esc(s.path) + "</code>." +
+        (s.finished ? " Keep it or throw it away in the chat." : "") + "</div>";
+    }).join("");
+  }
   // A failed ticket goes on with what it has. Starting over is a press of its own, since it is paid for again.
   function tkAgainHtml(t) {
     if (t.status !== "failed") return "";
@@ -2000,7 +2008,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       '<button id="tkclose" type="button" data-act="shut">Close</button></div>' +
       '<div class="tknote">' + esc(last.note) + "</div>" + tkPmLine(t);
     h += '<div class="body">';
-    h += tkAsksHtml(t, kept);
+    h += tkAsksHtml(t, kept) + tkSavedHtml(t);
     if (t.pm && t.pm.workers && Object.keys(t.pm.workers).length) {
       h += "<h4>Tokens by member</h4><ul>" + Object.keys(t.pm.workers).map(function (n) { return "<li>" + esc(n) + ": " + esc(tokWord(t.pm.workers[n])) + "</li>"; }).join("") + "</ul>";
     }
@@ -2028,6 +2036,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   var TK_COLS = [["todo", "To do"], ["building", "Building"], ["qa", "QA"], ["you", "Needs you"], ["done", "Done"]], TK_DONE = 10;
   function tkById(id) { return ((tkData && tkData.tickets) || []).filter(function (t) { return t.id === id; })[0]; }
   function tkWhy(t) {
+    if (t.column === "done" && (t.saved || []).length) return "Work is still saved on " + t.saved[0].branch + ".";
     if (t.status === "needs-info" && t.questions.length) return t.questions[0];
     if (t.pm && t.pm.ask && t.status === "needs-go-ahead") return t.pm.ask.text;
     return (t.history[t.history.length - 1] || { note: "" }).note;
@@ -2049,7 +2058,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     var newest = list.slice().sort(function (a, b) { return String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")); });
     $("tkboard").innerHTML = TK_COLS.map(function (c) {
       var all = c[0] === "todo" ? tkData.line.map(tkById).filter(Boolean) : newest.filter(function (t) { return t.column === c[0]; });
-      var some = c[0] === "done" && !tkAll ? all.filter(function (t) { return t.status !== "closed"; }).slice(0, TK_DONE) : all, more = all.length - some.length;
+      var some = c[0] === "done" && !tkAll ? all.filter(function (t) { return t.status !== "closed" || (t.saved || []).length; }).slice(0, TK_DONE) : all, more = all.length - some.length;
       return '<section class="tkcol" data-col="' + c[0] + '" aria-label="' + c[1] + '"><h3>' + c[1] + "<span>" + all.length + "</span></h3>" +
         (c[0] === "todo" && all.length > 1 ? '<p class="hint">The top one runs next. Drag to change the order.</p>' : "") +
         "<ul>" + some.map(function (t, i) { return tkCard(t, i, c[0] === "todo" ? all : null); }).join("") + "</ul>" +
