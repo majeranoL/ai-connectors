@@ -15,11 +15,14 @@ export interface StartWith {
   url: string;
 }
 
-/** Env files a copy borrowed. Written down before any is copied, so they are found again after a crash. */
+/** What a copy borrowed while it is tried. Written down before anything changes there, so it is all undone after a crash too. */
 interface Loan {
   repo: string;
   copy: string;
+  /** Env files. */
   files: string[];
+  /** The copy's own files as they were. */
+  tree: string;
 }
 
 /** What Try it remembers, in the app's own folder. */
@@ -59,7 +62,7 @@ export interface TrialStart extends StartWith {
 
 export class TryError extends Error {}
 
-type Live = Trial & { copy: string; repo: string; tree: string | null; app: StartedApp | null; over: boolean; flow: Promise<void>; ending: Promise<void> | null };
+type Live = Trial & { copy: string; repo: string; app: StartedApp | null; over: boolean; flow: Promise<void>; ending: Promise<void> | null };
 
 /** Tries one ticket at a time. */
 export class TryIt {
@@ -97,7 +100,7 @@ export class TryIt {
   begin(o: TrialStart): void {
     if (this.now && this.now.state !== "failed") throw new TryError(`${this.now.ticket ?? "Another change"} is being tried right now. Stop it first: only one can be tried at a time.`);
     const { install, ...rest } = o;
-    const t: Live = { ...rest, state: install ? "installing" : "starting", files: [], note: null, output: "", tree: null, app: null, over: false, flow: Promise.resolve(), ending: null };
+    const t: Live = { ...rest, state: install ? "installing" : "starting", files: [], note: null, output: "", app: null, over: false, flow: Promise.resolve(), ending: null };
     this.now = t;
     t.flow = this.run(t, install).catch((err: Error) => this.fail(t, err));
   }
@@ -126,7 +129,6 @@ export class TryIt {
     const wrong: string[] = [];
     for (const loan of (await this.notes()).loans) {
       if (!existsSync(loan.repo)) continue;
-      await unlinkDependencies(loan.copy).catch(() => undefined);
       await this.takeBack(loan.copy).catch((err: Error) => wrong.push(err.message));
     }
     return wrong;
@@ -141,7 +143,6 @@ export class TryIt {
     }
     if (t.over) return;
     if ((await probe(t.url, 1500)) !== null) throw new TryError(`Something is already running at ${t.url}, probably your own copy. Stop it first, then press Try it again. I never close it for you.`);
-    t.tree = await snapshot(t.copy);
     t.files = await this.lend(t.repo, t.copy);
     await linkDependencies(t.copy, t.repo);
     if (t.over) return;
@@ -163,28 +164,27 @@ export class TryIt {
     if (!t.over) t.state = "failed";
   }
 
-  /** End what it started, then take back what it borrowed, then drop what the app wrote in the copy meanwhile. */
+  /** End what it started, then leave its copy as it was. */
   private async clean(t: Live): Promise<void> {
     await t.app?.stop();
-    await unlinkDependencies(t.copy);
     await this.takeBack(t.copy);
     t.files = [];
-    if (t.tree && existsSync(t.copy)) await putBack(t.copy, t.tree);
-    t.tree = null;
   }
 
   private async lend(repo: string, copy: string): Promise<string[]> {
     const { files } = await envFiles(repo, copy);
-    if (!files.length) return [];
-    await this.change((n) => void n.loans.push({ repo, copy, files }));
+    const tree = await snapshot(copy);
+    await this.change((n) => void n.loans.push({ repo, copy, files, tree }));
     // Never over a file that is there.
     for (const f of files) await copyFile(join(repo, f), join(copy, f), constants.COPYFILE_EXCL);
     return files;
   }
 
+  /** Take the packages' links and the env files out of a copy, and drop what the app wrote there meanwhile. */
   private async takeBack(copy: string): Promise<void> {
     const mine = (await this.notes()).loans.filter((l) => l.copy === copy);
     if (!mine.length) return;
+    await unlinkDependencies(copy);
     for (const f of existsSync(copy) ? new Set(mine.flatMap((l) => l.files)) : []) {
       try {
         // A folder that became a link could lead to your own file.
@@ -194,6 +194,7 @@ export class TryIt {
         throw new TryError(`I couldn't take ${f} back out of the ticket's copy (${copy}): ${(err as Error).message}. Delete it there, or close what uses it, then try again.`);
       }
     }
+    if (existsSync(copy)) await putBack(copy, mine[0]!.tree);
     await this.change((n) => void (n.loans = n.loans.filter((l) => l.copy !== copy)));
   }
 

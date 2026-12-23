@@ -218,34 +218,43 @@ describe("Try it on a ticket", () => {
     await nothingLeft();
   }, 60_000);
 
-  it("takes your env files back the next time the app opens after a crash", async () => {
-    const { copy, running, configDir, dir } = await waiting();
-    await running();
+  it.each([["with", true], ["without", false]])("leaves the copy as it was the next time the app opens after a crash, %s env files", async (_word, env) => {
+    const { copy, running, begin, configDir, dir, engine, id, run } = await waiting();
+    if (env) await running();
+    else {
+      for (const f of [back, front]) rmSync(join(dir, f, ".env"));
+      await begin({ start: `cd ${front} && npm run dev` });
+      await until(() => engine.trial(id)?.state === "running");
+      writeFileSync(join(copy, "written-by-the-app.txt"), "x");
+    }
     // The app is gone without a word: another one opens on the same folder.
-    expect(existsSync(join(copy, back, ".env"))).toBe(true);
+    expect([existsSync(join(copy, back, ".env")), existsSync(join(copy, back, "node_modules"))]).toEqual([env, true]);
     const again = await startApp({ configDir, key: "k" });
     apps.push(again);
     for (const f of [`${back}/.env`, `${front}/.env`, `${back}/node_modules`]) expect(existsSync(join(copy, f))).toBe(false);
-    expect(readFileSync(join(dir, back, ".env"), "utf8")).toContain(SECRET);
+    expect((await again.engine.changes(id, run)).files.map((f) => f.path)).toEqual(["work.txt"]);
+    expect(existsSync(join(dir, back, ".env"))).toBe(env);
     expect(existsSync(join(dir, back, "node_modules", "jest"))).toBe(true);
     expect(JSON.parse(readFileSync(join(configDir, "tryit.json"), "utf8")).loans).toEqual([]);
   }, 60_000);
 
   it("never deletes your own .env through a link the app left, and holds Keep back until the copy is clean", async () => {
-    const { engine, id, dir, copy, running, run, ticket } = await waiting();
-    await running();
-    const lent = join(copy, front, ".env");
-    renameSync(join(copy, front), join(copy, "moved"));
-    symlinkSync(join(dir, front), join(copy, front), "junction");
+    const { engine, id, dir, copy, begin, run, ticket } = await waiting();
+    // Only the frontend runs, as Windows doesn't let go of a folder a program works in.
+    await begin({ start: `cd ${front} && npm run dev` });
+    await until(() => engine.trial(id)?.state === "running");
+    const lent = join(copy, back, ".env");
+    renameSync(join(copy, back), join(copy, "moved"));
+    symlinkSync(join(dir, back), join(copy, back), "junction");
     expect(existsSync(lent)).toBe(true);
-    await expect(engine.approveTicket(id, "T-1", {})).rejects.toThrow(`I couldn't take ${front}/.env back`);
-    expect(readFileSync(join(dir, front, ".env"), "utf8")).toContain(SECRET);
+    await expect(engine.approveTicket(id, "T-1", {})).rejects.toThrow(`I couldn't take ${back}/.env back`);
+    expect(readFileSync(join(dir, back, ".env"), "utf8")).toContain(SECRET);
     expect(engine.trial(id)).toMatchObject({ run, state: "failed", note: expect.stringContaining("couldn't take") });
     expect((await ticket()).status).toBe("needs-approval");
     // Throwing it away still works: the whole copy goes.
     await engine.closeTicket(id, "T-1");
     expect(existsSync(copy)).toBe(false);
-    expect(readFileSync(join(dir, front, ".env"), "utf8")).toContain(SECRET);
+    expect(readFileSync(join(dir, back, ".env"), "utf8")).toContain(SECRET);
   }, 60_000);
 
   it("says why it didn't start, without your keys, and leaves the ticket as it was", async () => {
