@@ -33,11 +33,10 @@ describe("simpler app tabs", () => {
   it("keeps the agents and checks controls, folded", () => {
     expect(markup).not.toContain('id="view-agents"');
     expect(markup).not.toContain('id="view-checks"');
-    for (const id of ["sides", "saveagents", "agentsmsg", "teamon", "runchecks", "livechecks", "checklines"]) expect(count(markup, `id="${id}"`)).toBe(1);
+    for (const id of ["sides", "teamon", "runchecks", "livechecks", "checklines"]) expect(count(markup, `id="${id}"`)).toBe(1);
     expect(openTag("team-advanced")).not.toMatch(/\bopen\b/);
     expect(openTag("settings-advanced")).not.toMatch(/\bopen\b/);
     expect(block("team-advanced")).toContain('id="sides"');
-    expect(block("team-advanced")).toContain('id="saveagents"');
     expect(block("settings-advanced")).toContain('id="runchecks"');
     expect(block("view-team")).toContain('id="team-advanced"');
     expect(block("view-settings")).toContain('id="settings-advanced"');
@@ -65,12 +64,12 @@ describe("simpler app tabs", () => {
     expect(presets).not.toContain('id="addmember"');
     expect(view).toContain('id="addmember"');
     for (const id of ["leadplanner", "mergeplans", "maxatonce", "backups"]) expect(adv).toContain(`id="${id}"`);
-    expect(adv).not.toContain('id="saveteam"');
+    // How the last save went stays in sight below all of it.
+    for (const id of ["teammsg", "teamundo", "teamoff"]) { expect(adv).not.toContain(`id="${id}"`); expect(view).toContain(`id="${id}"`); }
     // Warnings like "nobody writes code yet" stay in sight.
     expect(count(markup, 'id="teamnotes"')).toBe(1);
     expect(adv).not.toContain('id="teamnotes"');
     expect(presets).not.toContain('id="teamnotes"');
-    expect(view).toContain('id="saveteam"');
   });
 
   describe("memory notes as plain lines", () => {

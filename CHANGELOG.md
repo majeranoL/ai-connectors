@@ -20,6 +20,7 @@ The whole office from the app, on any AI you bring.
 - The chat says what really happened (**wrote the plan**, **paused**, **couldn't finish**) instead of "changed it" every time, puts a missing Claude Code sign-in in plain words, and shows the plan or Keep card as soon as the work ends. The push card opens after Keep only when there's somewhere to push, and lines that named a setting now have a button that takes you there.
 
 ### Shorter and plainer
+- **The Team page saves itself** too: a tick or a menu right away, a box when you leave it, with **Undo** for the last change. Removing an agent or turning the team off asks first, and a ready-made team is shown before **Use this team** puts it in place. A ticket that is running keeps the team it started with.
 - The top of every tab shows how much of your 5-hour limit is used, when it resets and how old the number is. It is the newest one any of your projects saw. A member on a paid key shows none.
 - The office bar shows only what applies: **Push to GitHub** while there are commits to push, **Deploy** once you set a deploy command, and the whole name of the work on screen, with the rest under **Earlier work**.
 - Replies, plans and ticket summaries draw lists, headings and links instead of showing their marks. Only web addresses become links, they open in your own browser, and one whose words look like another address shows where it really goes.

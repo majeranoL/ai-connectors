@@ -134,7 +134,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
   /* Save stays in sight while something isn't saved. */
   .setnote { margin-top: 6px; display: flex; gap: 10px; align-items: baseline; font-size: 13px; } .grid > .setnote { grid-column: 2; margin: 0; } .setnote .msg { margin: 0; }
-  .savebar .help, #agentsunsaved { color: var(--warn); }
+  .savebar .msg { margin: 0; } .savebar .msg:empty { display: none; } #teamoff { margin-left: auto; }
   .savebar.on { position: sticky; bottom: -18px; z-index: 5; margin: 0 -18px; padding: 12px 18px; background: var(--bg); border-top: 1px solid var(--line); }
   .grid { display: grid; grid-template-columns: 190px 1fr; gap: 8px 14px; align-items: center; }
   .mpick { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; min-width: 0; }
@@ -144,6 +144,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   td .mpick { min-width: 300px; }
   .grid label { color: var(--muted); }
   .grid > input[type=checkbox] { justify-self: start; }
+  fieldset.sides { border: 0; margin: 0; padding: 0; min-width: 0; } .sides:disabled { opacity: .6; }
   .sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 14px; }
   .profile { grid-column: 1 / -1; display: grid; gap: 8px; margin-top: 6px; }
   .profile > label { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
@@ -559,18 +560,10 @@ export const APP_PAGE = String.raw`<!doctype html>
       </details>
       <ul id="teamnotes" class="help"></ul>
     </div>
-    <div id="teambar" class="row savebar">
-      <button id="saveteam" class="primary">Save team</button>
-      <button id="teamundo" type="button" hidden>Undo my changes</button>
-      <button id="teamoff" type="button">Turn the team off</button>
-      <span id="teamunsaved" class="help" role="status" hidden>Not saved yet</span>
-    </div>
-    <div id="teammsg" class="msg"></div>
     <details id="team-advanced" class="advanced">
       <summary>Advanced</summary>
     <div class="card">
       <h2>How they work together</h2>
-      <p class="help">Saved with Save team, above.</p>
       <div class="grid">
         <label for="teamoffice" id="teamofficelbl" hidden>Settings for</label><select id="teamoffice" hidden></select>
         <label for="leadplanner">Main planner</label><select id="leadplanner"></select>
@@ -589,11 +582,14 @@ export const APP_PAGE = String.raw`<!doctype html>
       <div class="card">
         <h2>Claude and Codex defaults</h2>
         <div id="teamon" class="banner" hidden><div style="flex:1">With a team, each member's model above wins. These defaults return if the team is off.</div></div>
-        <div class="sides" id="sides"></div>
-        <div id="agentsbar" class="row"><button id="saveagents" class="primary">Save defaults</button><button id="agentsundo" type="button" hidden>Undo my changes</button><span id="agentsunsaved" class="help" role="status" hidden>Not saved yet</span></div>
-        <div id="agentsmsg" class="msg"></div>
+        <fieldset class="sides" id="sides"></fieldset>
       </div>
     </details>
+    <div id="teambar" class="row savebar">
+      <span id="teammsg" class="msg" role="status"></span>
+      <button id="teamundo" class="link" type="button" hidden>Undo</button>
+      <button id="teamoff" type="button">Turn the team off</button>
+    </div>
   </section>
 
   <section id="view-memory" class="view">
@@ -1521,9 +1517,9 @@ export const APP_PAGE = String.raw`<!doctype html>
     // The old agents tab now lives in Team, and the checks in Settings.
     v = ({ agents: "team", checks: "settings" })[v] || v;
     if (v !== "office") { officeBig(false, true); closeOfficeTicket(); }
+    if (v !== view) noUndo();
     view = v;
     if (v !== "tickets") closeTicket();
-    if (v !== "settings") { undoTo = null; $("setnote").hidden = true; }
     document.querySelectorAll("nav button[data-view]").forEach(function (b) { b.classList.toggle("on", b.getAttribute("data-view") === v); });
     renderProjects();
     if (!current) return;
@@ -3015,15 +3011,12 @@ export const APP_PAGE = String.raw`<!doctype html>
     return w.join(" and ");
   }
   function showUnsaved() {
-    [["team", unsavedTeam], ["agents", unsavedAgents]].forEach(function (b) {
-      $(b[0] + "bar").classList.toggle("on", b[1]);
-      $(b[0] + "undo").hidden = $(b[0] + "unsaved").hidden = !b[1];
-    });
     if (planFor && planWaits()) { planFor = null; $("planbox").hidden = true; say("planmsg", planWaits()); }
   }
   function forgetSettings() { unsaved = {}; unsavedSteps = null; showUnsaved(); }
   function forgetTeam() { unsavedTeam = false; showUnsaved(); }
-  function forgetUnsaved() { unsavedAgents = false; undoTo = null; $("setnote").hidden = true; forgetSettings(); forgetTeam(); }
+  function noUndo() { undoTo = null; $("setnote").hidden = true; if (!unsavedTeam && !unsavedAgents) teamSay(""); }
+  function forgetUnsaved() { unsavedAgents = false; forgetSettings(); forgetTeam(); noUndo(); }
   function teamTouched() { unsavedTeam = true; showUnsaved(); }
   function stepsTouched() { unsavedSteps = settings && settings.recipe.team ? "team" : "classic"; showUnsaved(); }
   function putUnsavedBack() {
@@ -3038,13 +3031,26 @@ export const APP_PAGE = String.raw`<!doctype html>
       if (type === "change") saveSetting(steps ? "phases" : t.id);
     });
     $("view-team").addEventListener(type, function (e) {
-      if (e.target.closest("#sides")) { unsavedAgents = true; showUnsaved(); }
-      else if (e.target.id !== "teamoffice") teamTouched();
+      if (e.target.closest("#sides")) { unsavedAgents = true; showUnsaved(); if (type === "change") saveAgents(); }
+      else if (e.target.id !== "teamoffice") { teamTouched(); if (type === "change") saveTeam(); }
     });
   });
-  $("setundo").addEventListener("click", function () {
+  $("setundo").addEventListener("click", undoLast);
+  // Undo on the Team page: what couldn't be saved goes back to how it was, or else the last change that was.
+  $("teamundo").addEventListener("click", function () {
+    if (!unsavedTeam && !unsavedAgents) return undoLast();
+    // Leaving a box to press Undo may still be saving it: wait for that, then take back whichever it became.
+    var from = current;
+    inTurn(function () {}).then(function () {
+      if (current !== from) return;
+      if (!unsavedTeam && !unsavedAgents) return undoLast();
+      unsavedAgents = false; forgetTeam(); renderAgents(); renderTeam(); teamSay("");
+    });
+  });
+  function undoLast() {
     var u = undoTo; if (!u) return;
-    inTurn(function () {
+    var note = u.id === "team" ? function (id, text, good) { teamSay(text, good); } : setNote;
+    return inTurn(function () {
       // Leaving a box to press Undo saved that box first: this Undo was for the change before it.
       if (undoTo !== u) return;
       var ask = settingAsks(u.id, u.recipe, settings.recipe);
@@ -3053,12 +3059,11 @@ export const APP_PAGE = String.raw`<!doctype html>
       return putSettings(u.recipe).then(function () {
         if (current !== from) return;
         if (u.id === "phases") unsavedSteps = null; else delete unsaved[u.id];
-        renderSettings(); setNote(u.id, "Undone.", true);
-      }, function (err) { if (current === from) setNote(u.id, err.message); });
+        if (u.id === "team") { unsavedAgents = false; forgetTeam(); renderAgents(); renderTeam(); }
+        renderSettings(); note(u.id, "Undone.", true);
+      }, function (err) { if (current === from) note(u.id, err.message); });
     });
-  });
-  $("agentsundo").addEventListener("click", function () { unsavedAgents = false; showUnsaved(); renderAgents(); say("agentsmsg", ""); });
-  $("teamundo").addEventListener("click", function () { forgetTeam(); renderTeam(); say("teammsg", ""); });
+  }
 
   // ---- agents and models ----
   function loadSettings() {
@@ -3082,7 +3087,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   function cliLabel(a) { return a.id === "claude" || a.id === "codex" ? a.tool : a.label + " (" + a.tool + ")"; }
   function renderAgents() {
     $("teamon").hidden = !settings.recipe.team;
-    $("saveagents").disabled = !!settings.recipe.team;
+    $("sides").disabled = !!settings.recipe.team;
     if (!unsavedAgents) $("sides").innerHTML = ["claude", "codex"].map(function (a) {
       var s = settings.recipe.agents[a], hm = s.helperModels || [];
       var sub = s.subagents === true ? "on" : s.subagents === false ? "off" : "";
@@ -3127,8 +3132,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   function blank(v) { v = String(v || "").trim(); return v ? v : null; }
   // saved: what to forget once it's saved, before the page draws it.
   function save(recipe, msgId, saved) {
-    say(msgId, "");
-    undoTo = null; $("setnote").hidden = true;
+    noUndo(); say(msgId, "");
     var from = current;
     return inTurn(function () { if (current === from) return api("PUT", "/api/projects/" + from + "/settings", { recipe: recipe }); }).then(function (s) {
       if (!s || current !== from) return false;
@@ -3136,8 +3140,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       settings = s; renderAgents(); renderSettings(); renderTeam(); say(msgId, "Saved.", true); return loadProjects().then(function () { return true; }, function () { return true; });
     }).catch(function (err) { say(msgId, err.message); return false; });
   }
-  $("saveagents").addEventListener("click", function () {
-    if (!settings) return;
+  function readAgents() {
     var r = clone(settings.recipe);
     ["claude", "codex"].forEach(function (a) {
       var s = r.agents[a], sub = $(a + "-sub").value;
@@ -3150,8 +3153,15 @@ export const APP_PAGE = String.raw`<!doctype html>
       var pr = readProfile($(a + "-profile"));
       s.about = pr.about; s.skills = pr.skills; s.git = pr.git;
     });
-    save(r, "agentsmsg", function () { unsavedAgents = false; showUnsaved(); });
-  });
+    return r;
+  }
+  function saveAgents() {
+    var from = current;
+    return inTurn(function () {
+      if (current !== from || !settings || settings.recipe.team) return;
+      return putTeam(readAgents(), "Saved.", function () { unsavedAgents = false; showUnsaved(); });
+    });
+  }
 
   // ---- settings ----
   function agentSelect(v, nullable) {
@@ -3224,7 +3234,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   // A plan saves the settings and team as they were, so it waits until what you changed is saved or undone.
   function planWaits() {
     if (Object.keys(unsaved).length || unsavedSteps) return "A setting isn't saved yet. Fix it first, then pick the plan again.";
-    return unsavedTeam || unsavedAgents ? "You changed something on the Team page. Save or undo it there first, then pick the plan again." : "";
+    return unsavedTeam || unsavedAgents ? "Something on the Team page isn't saved yet. Finish or undo it there first, then pick the plan again." : "";
   }
   $("planpick").addEventListener("click", function (e) {
     var b = e.target.closest("button[data-plan]"); if (!b || !settings) return;
@@ -3273,7 +3283,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (!settings) return;
     var pick = $("onlyPick").value;
     say("onlymsg", "");
-    undoTo = null; $("setnote").hidden = true;
+    noUndo();
     var from = current;
     inTurn(function () { if (current === from) return api("POST", "/api/projects/" + from + "/only", { only: pick === "both" ? null : pick }); }).then(function (s) {
       if (!s || current !== from) return;
@@ -3554,12 +3564,61 @@ export const APP_PAGE = String.raw`<!doctype html>
     $("emptyteam").hidden = !t || draft.members.length > 0;
     $("teamoff").hidden = !settings.recipe.team;
     if (!fresh) closeRolePick();
-    $("members").innerHTML = draft.members.map(function (m, i) { return memberRow(m, i); }).join("");
+    // Drawing the team again leaves the agents you had open as they were.
+    var open = Array.prototype.map.call($("members").querySelectorAll('[data-line][aria-expanded="true"] b'), function (b) { return b.textContent; });
+    $("members").innerHTML = draft.members.map(function (m, i) { return memberRow(m, i, open.indexOf(m.name) >= 0); }).join("");
     startSets();
     showSets();
     $("mergeplans").value = draft.mergePlans;
-    $("teamnotes").innerHTML = (fresh ? [] : settings.teamNotes || []).map(function (n) { return "<li>" + esc(n) + "</li>"; }).join("");
+    showTeamNotes(fresh);
     renderOffices();
+    if (!fresh) teamSeen = teamShown();
+  }
+  function showTeamNotes(fresh) { $("teamnotes").innerHTML = (fresh ? [] : settings.teamNotes || []).map(function (n) { return "<li>" + esc(n) + "</li>"; }).join(""); }
+  // ---- the team saves itself: a tick or a menu right away, a box when you leave it ----
+  // teamSeen: the team on the page when it was last the saved one.
+  var teamSeen = "";
+  function teamShown() { stashSets(); return JSON.stringify([readMembers(), officeSets, $("mergeplans").value]); }
+  function teamSay(text, good) {
+    say("teammsg", text, good);
+    $("teamundo").hidden = !text || !((undoTo && undoTo.id === "team") || ((unsavedTeam || unsavedAgents) && !presetShown));
+    $("teambar").classList.toggle("on", !!text);
+  }
+  function teamRecipe(members, base) {
+    var offs = officesWithSets(settings.recipe, members), main = officeSets[""];
+    var r = recipeWithTeam(members, { leadPlanner: main.leadPlanner, mergePlans: $("mergeplans").value, maxAtOnce: main.maxAtOnce, backups: main.backups }, base);
+    if (offs.length) r.offices = offs;
+    return r;
+  }
+  function unnamed(members) { return members.some(function (m) { return !m.name; }) ? "Give every agent a name, and the team is saved." : ""; }
+  // Call it in turn, like every save. done: what to forget once it's saved.
+  function putTeam(recipe, said, done) {
+    var from = current, was = settings.recipe, p = proj();
+    var busy = p && (p.running || p.offices.some(function (o) { return o.running; }));
+    return putSettings(recipe).then(function () {
+      if (current !== from) return;
+      done(); undoTo = { id: "team", recipe: was };
+      // The office seats a changed team right away.
+      try { $("office").contentWindow.postMessage({ type: "ai-connectors:team" }, location.origin); } catch (e) {}
+      teamChanged(); showTeamNotes();
+      $("noteam").hidden = !!settings.recipe.team; $("teamoff").hidden = !settings.recipe.team;
+      teamSay(said + (busy ? " The ticket that's running keeps the team it started with. This counts from the next one." : ""), true);
+      return true;
+    }, function (err) { if (current === from) teamSay(err.message); });
+  }
+  // A ready-made team you're looking at waits for its button, and an agent without a name for its name.
+  function saveTeam(said) {
+    var from = current;
+    return inTurn(function () {
+      if (current !== from || !settings || presetShown) return;
+      var members = readMembers(), now = teamShown(), first = !settings.recipe.team;
+      if (now === teamSeen) { forgetTeam(); return teamSay(""); }
+      if (unnamed(members)) return teamSay(unnamed(members));
+      return putTeam(teamRecipe(members), said || "Saved.", function () {
+        teamSeen = now; if (teamShown() === now) forgetTeam();
+        if (first) { renderAgents(); $("emptyteam").hidden = members.length > 0; }
+      });
+    });
   }
   $("members").addEventListener("change", function (e) {
     // Another CLI has other models: start its menu over, keeping the effort.
@@ -3570,7 +3629,14 @@ export const APP_PAGE = String.raw`<!doctype html>
     renderLead(here(readMembers()), $("leadplanner").value);
     renderBackups(here(readMembers()), readBackups());
   });
-  $("members").addEventListener("click", function (e) { if (e.target.hasAttribute("data-drop")) { dropMember(e.target.closest("tr")); teamTouched(); renderLead(here(readMembers()), $("leadplanner").value); renderBackups(here(readMembers()), readBackups()); } });
+  $("members").addEventListener("click", function (e) {
+    if (!e.target.hasAttribute("data-drop")) return;
+    var tr = e.target.closest("tr"), name = tr.querySelector("[data-k=name]").value.trim();
+    if (name && !presetShown && !confirm("Remove " + name + " from the team? Its job, skills and description go too.")) return;
+    dropMember(tr); teamTouched();
+    renderLead(here(readMembers()), $("leadplanner").value); renderBackups(here(readMembers()), readBackups());
+    saveTeam(name && "Removed " + name + ".");
+  });
   // Press an agent's line to open or close it. What you change shows on the line right away.
   $("members").addEventListener("click", function (e) {
     var b = e.target.closest("[data-line]"); if (!b) return;
@@ -3618,7 +3684,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     var members = readMembers(), next = nextRoleId(members), list = roles();
     var sugg = roleById(next);
     $("rolepick").innerHTML = "<h3>What should the new agent do?</h3>" +
-      '<div class="help">Pick a job; its roles and skills are filled in. Nothing is saved until you press Save team.</div>' +
+      '<div class="help">Pick a job; its roles and skills are filled in.</div>' +
       '<div class="rolegrid">' + (sugg ? roleCard(sugg, true) : "") + list.filter(function (r) { return r.id !== next; }).map(function (r) { return roleCard(r, false); }).join("") + "</div>" +
       '<div class="row"><button type="button" data-role-id="">Start blank</button><button type="button" id="rolecancel">Cancel</button></div>';
     $("rolepick").hidden = false;
@@ -3643,7 +3709,8 @@ export const APP_PAGE = String.raw`<!doctype html>
     renderLead(here(readMembers()), $("leadplanner").value);
     renderBackups(here(readMembers()), readBackups());
     if (row) { var box = row.querySelector("[data-k=name]"); box.focus(); box.select(); }
-    say("teammsg", r ? "Added " + m.name + ", the " + r.title + ". Rename it, pick the AI that runs it, then press Save team." : "Name the new agent, pick its roles, then press Save team.", true);
+    if (!r) return teamSay("Name the new agent and pick its roles. It's saved once it has a name.", true);
+    if (!presetShown) saveTeam("Added " + m.name + ", the " + r.title + ". Rename it or change what runs it here.");
   }
   $("addmember").addEventListener("click", function () { if ($("rolepick").hidden) openRolePick(); else closeRolePick(); });
   // ---- the first-run guide: pick the AI, paste its key if it needs one, take a starter team, then a first task ----
@@ -3768,7 +3835,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     holder.innerHTML = memberRow(m, i, true);
     while (holder.lastChild) more.parentNode.insertBefore(holder.lastChild, more.nextSibling);
     dropMember(tr); teamTouched();
-    say("teammsg", "Filled in " + m.name + " as the " + r.title + ". Look it over, then press Save team.", true);
+    saveTeam("Filled in " + m.name + " as the " + r.title + ".");
   });
   // The software team preset: fills the rows, ticks the skills found on this computer, and shows what it
   // suggests for each member so you can untick anything before you save.
@@ -3794,22 +3861,25 @@ export const APP_PAGE = String.raw`<!doctype html>
       return "<li><b>" + esc(m.name) + '</b><span class="job">' + esc(m.title || "") + "</span>" + (sg || '<span class="sg off">no skills suggested</span>') + "</li>";
     }).join("");
     var intro = isLean
-      ? "Six agents on Claude: Sonnet plans and builds, Haiku checks. Saving it also does what pressing Pro in Settings does."
+      ? "Six agents on Claude: Sonnet plans and builds, Haiku checks. Using it also does what pressing Pro in Settings does."
       : "Six agents, each with a job. Work goes to the one whose job fits.";
     return "<h3>" + (isLean ? "Low-usage software team" : "Software team") + ", not saved yet</h3>" +
-      '<div class="help">' + intro + ' Ticked skills are on this computer. Untick any you don\'t want, then press Save team.</div>' +
+      '<div class="help">' + intro + ' Ticked skills are on this computer. Untick any you don\'t want first.</div>' +
       "<ul>" + rows + "</ul>" +
-      ((changes || []).length ? "<b>Saving it changes this too:</b><ul>" + changes.map(function (c) { return "<li>" + esc(c) + "</li>"; }).join("") + "</ul>" : "") +
-      '<button type="button" id="presetundo">Put my team back</button>';
+      ((changes || []).length ? "<b>Using it changes this too:</b><ul>" + changes.map(function (c) { return "<li>" + esc(c) + "</li>"; }).join("") + "</ul>" : "") +
+      PRESET_ROW;
   }
+  var PRESET_ROW = '<div class="row"><button type="button" class="primary" id="presetuse">Use this team</button><button type="button" id="presetundo">Put my team back</button></div>';
   // recipe: the whole recipe that goes with the team, for the low-usage one.
   function showPreset(p, isLean, recipe, changes) {
-    presetShown = p.team;
-    presetRecipe = recipe || null;
-    renderTeam(p.team);
-    $("presetinfo").innerHTML = presetHtml(p, isLean, changes);
-    $("presetinfo").hidden = false;
-    say("teammsg", isLean ? "Filled in the low-usage team. Look over what saving it changes, then save." : "Filled in the software team. Check the skills, then save.", true);
+    lookAt(p.team, presetHtml(p, isLean, changes), recipe);
+  }
+  // A whole team to look over first: nothing is saved until you press Use this team.
+  function lookAt(team, html, recipe) {
+    noUndo(); presetShown = team; presetRecipe = recipe || null;
+    renderTeam(team);
+    $("presetinfo").innerHTML = html; $("presetinfo").hidden = false;
+    teamSay(""); $("presetinfo").scrollIntoView({ block: "nearest" });
   }
   $("presetsoftware").addEventListener("click", function () {
     if (!settings || !settings.presets) return;
@@ -3817,22 +3887,29 @@ export const APP_PAGE = String.raw`<!doctype html>
   });
   $("presetlean").addEventListener("click", function () {
     if (!settings || !settings.presets || !settings.presets.softwareLean) return;
-    if (Object.keys(unsaved).length || unsavedSteps) return say("teammsg", "A setting isn't saved yet. Fix it in Settings first.");
+    if (Object.keys(unsaved).length || unsavedSteps) return teamSay("A setting isn't saved yet. Fix it in Settings first.");
     var from = current, was = settings;
     api("POST", "/api/projects/" + from + "/plan", { plan: "pro", team: "low-usage" }).then(function (res) {
       if (current === from && settings === was) showPreset({ team: res.recipe.team, suggestions: settings.presets.softwareLean.suggestions }, true, res.recipe, res.changes);
-    }).catch(function (err) { say("teammsg", err.message); });
+    }).catch(function (err) { teamSay(err.message); });
   });
   $("presetinfo").addEventListener("click", function (e) {
+    if (e.target.id === "presetuse") {
+      var from = current;
+      return inTurn(function () {
+        if (current !== from || !settings || !presetShown) return;
+        var members = readMembers(); if (unnamed(members)) return teamSay(unnamed(members));
+        return putTeam(teamRecipe(members, presetRecipe), "Your team is saved.", function () { presetShown = null; forgetTeam(); renderAgents(); renderSettings(); renderTeam(); });
+      });
+    }
     if (e.target.id !== "presetundo") return;
     presetShown = null; forgetTeam();
     renderTeam();
-    say("teammsg", "");
+    teamSay("");
   });
   $("fromagents").addEventListener("click", function () {
     if (!settings) return;
-    renderTeam(settings.fromAgents);
-    say("teammsg", "Filled in from your current agents. Change anything, then save.", true);
+    lookAt(settings.fromAgents, '<h3>Your current agents as a team, not saved yet</h3><div class="help" style="margin-bottom:8px">Claude and Codex as they work now, each with a line of its own. Change anything first.</div>' + PRESET_ROW);
   });
   // The recipe's team object, from members and how they work together.
   function buildTeam(members, opts) {
@@ -3852,16 +3929,6 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (!had) r.phases = r.phases.map(function (p) { var q = clone(p); if (q.reviewer === null && q.review === undefined) q.review = false; return q; });
     return r;
   }
-  $("saveteam").addEventListener("click", function () {
-    if (!settings) return;
-    var members = readMembers();
-    var unnamed = members.filter(function (m) { return !m.name; }).length;
-    if (unnamed) return say("teammsg", unnamed === 1 ? "Give the new agent a name first." : "Give every agent a name first.");
-    var offs = officesWithSets(settings.recipe, members), main = officeSets[""];
-    var r = recipeWithTeam(members, { leadPlanner: main.leadPlanner, mergePlans: $("mergeplans").value, maxAtOnce: main.maxAtOnce, backups: main.backups }, presetShown && presetRecipe);
-    if (offs.length) r.offices = offs;
-    save(r, "teammsg", forgetTeam);
-  });
   // ---- quick add: the office's + Worker button ----
   // Members as saved, or, with no team yet, the ones "Start from my current agents" would make.
   var qa = { members: [], role: null, guess: "" };
@@ -3959,7 +4026,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     });
   });
   $("teamoff").addEventListener("click", function () {
-    if (!settings || !settings.recipe.team) return;
+    if (!settings || !settings.recipe.team || !confirm("Turn the team off? Its " + settings.recipe.team.members.length + " agents go from this project, and Claude and Codex share the work again.")) return;
     var r = clone(settings.recipe);
     r.team = null;
     r.phases = r.phases.map(function (p) {
@@ -3967,7 +4034,8 @@ export const APP_PAGE = String.raw`<!doctype html>
       var reviewer = p.review === false ? null : p.reviewer || (author === "claude" ? "codex" : "claude");
       return { name: p.name, kind: p.kind, author: author, reviewer: reviewer, maxRounds: p.maxRounds, worktree: p.worktree };
     });
-    save(r, "teammsg", forgetTeam);
+    presetShown = null;
+    inTurn(function () { return putTeam(r, "The team is off.", function () { forgetTeam(); renderAgents(); renderSettings(); renderTeam(); }); });
   });
 
   // ---- provider keys ----
@@ -4086,7 +4154,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     renderTeam();
     $("presetinfo").innerHTML = officeHtml(o);
     $("presetinfo").hidden = false;
-    say("teammsg", "Look it over, then press Save the " + o.label + " office.", true);
+    teamSay("");
   });
   $("presetinfo").addEventListener("click", function (e) {
     var add = e.target.getAttribute("data-addkey");
@@ -4099,9 +4167,9 @@ export const APP_PAGE = String.raw`<!doctype html>
     e.target.disabled = true;
     api("POST", "/api/projects/" + current + "/office", { provider: id }).then(function (s) {
       forgetTeam(); settings = s; renderAgents(); renderSettings(); renderTeam();
-      say("teammsg", s.lines.join("\n"), true);
+      teamSay(s.lines.join("\n"), true);
       return loadProjects();
-    }).catch(function (err) { say("teammsg", err.message); e.target.disabled = false; });
+    }).catch(function (err) { teamSay(err.message); e.target.disabled = false; });
   });
 
   // ---- memory ----
