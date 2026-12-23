@@ -29,6 +29,8 @@ export interface Turn {
   status?: string;
   /** The reply is a plan that waits for your yes. */
   waits?: "plan";
+  /** The pictures you sent with it, like "T-12/1.png". They are gone once the ticket closes. */
+  pictures?: string[];
   /** The ticket this message became, or was added to. */
   ticket?: string;
   /** The CLI session that wrote it and what it had cost and used, so the next question can go on in it. */

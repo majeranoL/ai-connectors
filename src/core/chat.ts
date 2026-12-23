@@ -3,12 +3,14 @@ import type { OtherWork } from "./prompts.js";
 import { forApp } from "./appwords.js";
 import { join } from "node:path";
 import type { Adapters, AgentAdapter } from "../adapters/types.js";
+import { attachedFile, type Attached, AttachedError, saveAttached } from "./attached.js";
 import { syncAgentFiles } from "./agentfiles.js";
 import { Brain } from "./brain.js";
 import { stripSource } from "./memory.js";
 import { ConversationStore, renderContext, writeConversationNote, type Conversation, type Turn } from "./conversation.js";
 import { checkOfficeReady, findOffice, mainOffice, officeDir, recipeForOffice } from "./offices.js";
 import type { Recipe } from "./recipe.js";
+import { routeSeen } from "./seers.js";
 import { recipeForRoute, route, type Route } from "./router.js";
 import { needAgents } from "./team.js";
 import { Runner, STOPPED_REASON, type ResumeOptions } from "./runner.js";
@@ -36,6 +38,8 @@ export interface ChatOptions {
   now?: () => Date;
   /** Where to look for the person's own skills. Defaults to the home folder. */
   home?: string;
+  /** Pictures that came with the message, checked. */
+  pictures?: Attached[];
   /** What the project's other offices are doing right now, for the run's prompts. */
   others?: (run: string) => Promise<OtherWork[]>;
 }
@@ -157,18 +161,21 @@ export async function runToResume(conversation: Conversation, text: string, repo
 }
 
 /** Keep a message that became a ticket, or was added to one, in its conversation. The ticket itself says how it goes. */
-export async function saveTicketTurn(repoDir: string, recipe: Recipe, conversation: Conversation, text: string, ticket: string, reply: string, now = new Date()): Promise<void> {
+export async function saveTicketTurn(repoDir: string, recipe: Recipe, conversation: Conversation, text: string, ticket: string, reply: string, pictures: string[] = [], now = new Date()): Promise<void> {
   const at = now.toISOString();
-  await new ConversationStore(repoDir).add(conversation, [{ at, from: "you", text }, { at, from: "ai", text: reply, kind: "change", ticket }]);
+  await new ConversationStore(repoDir).add(conversation, [{ at, from: "you", text, ...(pictures.length ? { pictures } : {}) }, { at, from: "ai", text: reply, kind: "change", ticket }]);
   await writeConversationNote(new Brain(repoDir, recipe.brain), conversation).catch(() => undefined);
 }
 
 /** The conversation as an agent reads it: a turn about a ticket says how that ticket stands now. */
-export async function chatContext(repoDir: string, c: Conversation, maxTurns: number): Promise<string> {
+export async function chatContext(repoDir: string, c: Conversation, maxTurns: number, pictures = false): Promise<string> {
   const store = new TicketStore(repoDir);
   const turns = await Promise.all(
     c.turns.slice(maxTurns > 0 ? -maxTurns : c.turns.length).map(async (t) => {
       const k = t.ticket ? await store.get(t.ticket) : null;
+      // A follow-up may be about a picture from before, so whoever answers knows where it is.
+      const shown = pictures && !k ? (await Promise.all((t.pictures ?? []).map((x) => attachedFile(repoDir, x)))).filter(Boolean) : [];
+      if (shown.length) return { ...t, text: `${t.text}\n(Pictures with this message, to open only if you need them: ${shown.join(", ")})` };
       return k ? { ...t, text: `Ticket ${k.id}, ${k.title}: ${ticketLabel(k)}.${k.summary ? ` ${k.summary}` : ""}` } : t;
     }),
   );
@@ -187,6 +194,7 @@ export async function chatTurn(message: string, opts: ChatOptions): Promise<Chat
   const conversation = opts.conversation ? await store.load(opts.conversation) : store.create(text, now());
 
   const remember = rememberRequest(text);
+  if (remember && opts.pictures?.length) throw new AttachedError("The shared memory keeps words only. Take the pictures off, or say what to remember in words.");
   if (remember && (remember.text || remember.kind === "forget")) {
     const brain = new Brain(opts.repoDir, opts.recipe.brain);
     let answer: string;
@@ -251,14 +259,15 @@ export async function chatTurn(message: string, opts: ChatOptions): Promise<Chat
         text,
         reason: resuming.answer ? (resuming.answer.approve ? "you approved the plan" : "redoing the plan with your changes") : "picking up where it stopped",
       }
-    : route(text, teamRecipe, { limits, now: now() });
+    : (opts.pictures?.length ? routeSeen : route)(text, teamRecipe, { limits, now: now() });
   // A question needs only someone who answers; a change or a bigger task needs someone in the office who does the work.
   if (!resuming && r.kind !== "question") checkOfficeReady(teamRecipe);
   if (!r.text) throw new Error("Say what you'd like after the @name or /command.");
 
   // The agent sees the conversation before this message; the message itself is the task.
-  const context = await chatContext(opts.repoDir, conversation, lean(opts.recipe).chat.history);
-  await store.add(conversation, [{ at: now().toISOString(), from: "you", text }]);
+  const context = await chatContext(opts.repoDir, conversation, lean(opts.recipe).chat.history, true);
+  const pictures = await saveAttached(opts.repoDir, conversation.id, opts.pictures ?? []);
+  await store.add(conversation, [{ at: now().toISOString(), from: "you", text, ...(pictures.length ? { pictures } : {}) }]);
   opts.onRoute?.({ conversation, route: r });
 
   // A follow-up question goes on in the session that answered the last one: that costs a twentieth of reading it all again.
@@ -291,9 +300,11 @@ export async function chatTurn(message: string, opts: ChatOptions): Promise<Chat
     return copy;
   };
   const where = async () => (office ? { office: office.id, workDir: simple ? await officeDir(opts.repoDir, office.id) : null } : {});
-  const state = resuming ? await runner.resume(resuming.run, resuming.answer ?? {}) : await runner.start(r.text, await routed(), {
+  const files = (await Promise.all(pictures.map((x) => attachedFile(opts.repoDir, x)))).filter((f): f is string => !!f);
+  const state = resuming ? await runner.resume(resuming.run, { ...resuming.answer, ...(files.length ? { pictures: files } : {}) }) : await runner.start(r.text, await routed(), {
     conversation: context,
     routed: r.kind !== "big",
+    ...(files.length ? { pictures: files } : {}),
     ...(goesOn ? { session: goesOn } : {}),
     // Bigger work is one ticket for the one session, not a plan, a build and their reviews in sessions of their own.
     ...(r.kind === "big" && !simple && oneSessionFor(teamRecipe) ? { pm: { size: null } } : {}),

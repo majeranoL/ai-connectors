@@ -5,6 +5,7 @@ import { RunStore } from "../core/store.js";
 import { logProblem } from "../core/applog.js";
 import { officeApi } from "../office/server.js";
 import { OFFICE_PAGE } from "../office/page.js";
+import { MAX_ATTACHED_BODY } from "../core/attached.js";
 import { AppEngine, AppError, type EngineOptions } from "./engine.js";
 import { APP_PAGE } from "./ui.js";
 
@@ -44,13 +45,13 @@ function cookieKey(req: IncomingMessage): string | undefined {
   return undefined;
 }
 
-async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+async function readJson(req: IncomingMessage, max = MAX_BODY): Promise<Record<string, unknown>> {
   if (!(req.headers["content-type"] ?? "").startsWith("application/json")) throw new AppError("Send JSON.", 415);
   let size = 0;
   const chunks: Buffer[] = [];
   for await (const chunk of req) {
     size += (chunk as Buffer).length;
-    if (size > MAX_BODY) throw new AppError("That's too much to send at once.", 413);
+    if (size > max) throw new AppError("That's too much to send at once.", 413);
     chunks.push(chunk as Buffer);
   }
   if (!size) return {};
@@ -74,6 +75,7 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
 export async function startApp(opts: AppServerOptions): Promise<AppServer> {
   const engine = new AppEngine(opts);
   await engine.tidyTrials();
+  await engine.tidyPictures();
   const key = opts.key ?? randomBytes(24).toString("base64url");
   let origin = "";
   let host = "";
@@ -197,8 +199,8 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
             return send(200, await engine.chats(id, c || undefined));
           }
           case "POST chat": {
-            const b = await readJson(req);
-            return send(200, await engine.chat(id, String(b.message ?? ""), typeof b.conversation === "string" && b.conversation ? b.conversation : null, typeof b.office === "string" && b.office ? b.office : null));
+            const b = await readJson(req, MAX_ATTACHED_BODY);
+            return send(200, await engine.chat(id, String(b.message ?? ""), typeof b.conversation === "string" && b.conversation ? b.conversation : null, typeof b.office === "string" && b.office ? b.office : null, b.pictures));
           }
           case "GET checks":
             return send(200, await engine.checks(id));
@@ -226,6 +228,11 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
             const png = await engine.pagePicture(id, url.searchParams.get("run") ?? "", n("page"), n("width"));
             res.writeHead(200, { "content-type": "image/png", "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" });
             return void res.end(png);
+          }
+          case "GET attached": {
+            const got = await engine.attached(id, url.searchParams.get("ref") ?? "");
+            res.writeHead(200, { "content-type": got.ext === "png" ? "image/png" : "image/jpeg", "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" });
+            return void res.end(got.data);
           }
           case "GET changes":
             return send(200, await engine.changes(id, url.searchParams.get("run") ?? ""));
@@ -260,7 +267,7 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
           case "GET tickets":
             return send(200, await engine.tickets(id));
           case "POST tickets":
-            return send(200, await engine.createTicket(id, await readJson(req)));
+            return send(200, await engine.createTicket(id, await readJson(req, MAX_ATTACHED_BODY)));
           case "POST tickets/*": {
             if (extra === "order") return send(200, await engine.orderTickets(id, (await readJson(req)).ids));
             const t = /^(T-\d+)\/(answer|approve|close|retry|startover|go|stophere|install)$/.exec(extra ?? "");

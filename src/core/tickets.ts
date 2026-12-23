@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { dropAttached } from "./attached.js";
 import { inTurn, readShared, writeAtomic } from "./files.js";
 import { MAIN_OFFICE_ID } from "./offices.js";
 import type { InstallStep } from "./packages.js";
@@ -429,6 +430,8 @@ export class TicketStore {
     t.status = status;
     t.updatedAt = new Date().toISOString();
     await this.save(t);
+    // Finished with, so are the pictures that came with it, and the question's it took them from.
+    if (FINISHED.includes(status)) for (const owner of [t.id, ...(t.chat ? [t.chat.conversation] : [])]) await dropAttached(this.repoDir, owner).catch(() => undefined);
     return t;
   }
 }

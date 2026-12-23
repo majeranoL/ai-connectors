@@ -37,7 +37,7 @@ describe("offices in the app's menus", () => {
     for (const id of ["toOffice", "tkoffice", "teamoffice", "qaoffice"]) expect(APP_PAGE).toContain(`id="${id}"`);
     const s = lastScript(APP_PAGE);
     // The chat sends the office; the ticket form adds it; Save team writes each office's own settings.
-    expect(s).toMatch(/\/chat", \{ message: prefix \+ text, conversation: conv \? conv\.id : null, office: office \}/);
+    expect(s).toMatch(/\/chat", \{ message: prefix \+ text, conversation: conv \? conv\.id : null, office: office, pictures: /);
     expect(s).toContain('if ($("tkoffice").value) body.office = $("tkoffice").value;');
     expect(s).toContain("officesWithSets(settings.recipe, members)");
     expect(s).toContain('data-k="office"');

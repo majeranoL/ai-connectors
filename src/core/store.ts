@@ -104,6 +104,10 @@ export interface RunState {
   checklist?: string[];
   /** The numbered points that say the work is done, for a ticket that came with them. A chat ticket's are in writeUp. */
   points?: string[];
+  /** The pictures that came with a question. A ticket's are found by its number (attached.ts). */
+  pictures?: string[];
+  /** The pictures each session has been given, so it doesn't pay for one twice. */
+  shownPictures?: Record<string, string[]>;
   /** An answer for each of those points, from the newest check. Gone while the work goes on. */
   ticks?: Array<PointTick | null> | null;
   /** How many times QA's checks failed in this build step, to stop a loop that isn't getting better. */
