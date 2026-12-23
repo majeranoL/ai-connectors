@@ -48,6 +48,10 @@ export const APP_PAGE = String.raw`<!doctype html>
   .ptitle h1 { font-size: 16px; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #ppath { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   nav button { white-space: nowrap; border: 0; border-radius: 8px 8px 0 0; background: transparent; color: var(--muted); padding: 7px 13px; }
+  .planuse { margin-left: auto; display: flex; gap: 20px; padding: 0 0 6px 12px; font-size: 12.5px; line-height: 1.4; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .planuse b { font-weight: 600; } .planuse .warn { color: var(--warn); } .planuse .high { color: var(--bad); } .planuse small { display: block; font-size: 11.5px; color: var(--muted); }
+  /* Too narrow to share the line with the tabs: a line of its own above them. */
+  @media (max-width: 1180px) { nav { flex-wrap: wrap; } .ptitle { flex: 1 1 120px; } .planuse { order: -1; flex-basis: 100%; margin: 0; padding: 0 0 4px; } .planuse small { display: inline; margin-left: 6px; } }
   nav button.on { background: var(--panel); color: var(--ink); }
   .view { flex: 1; overflow: auto; padding: 18px; display: none; }
   .view.on { display: block; }
@@ -425,6 +429,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     <button data-view="team">Team</button>
     <button data-view="memory">Memory</button>
     <button data-view="settings">Settings</button>
+    <div id="planuse" class="planuse"></div>
   </nav>
   <section id="firstrun" hidden>
     <h2>Before you start</h2>
@@ -489,8 +494,8 @@ export const APP_PAGE = String.raw`<!doctype html>
         <li id="fl-4" title="Push to GitHub when you choose">Push</li>
       </ol>
       <div class="shipbar">
-        <button id="pushopen" type="button" title="See what would be pushed. Nothing is pushed until you press Push.">Push to GitHub</button>
-        <button id="deployopen" type="button" title="See what Deploy would run. Nothing runs until you press Deploy.">Deploy</button>
+        <button id="pushopen" type="button" hidden title="See what would be pushed. Nothing is pushed until you press Push.">Push to GitHub</button>
+        <button id="deployopen" type="button" hidden title="See what Deploy would run. Nothing runs until you press Deploy.">Deploy</button>
       </div>
     </div>
     <div class="work">
@@ -901,6 +906,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       if (!known(current)) wantOffice = null;
       if (!known(current)) setCurrent(known(localStorage.getItem("aic.project")) ? localStorage.getItem("aic.project") : list.length ? list[0].id : null);
       renderProjects();
+      lookPush(); loadUsage();
       noticeWaits(list);
       syncOfficeMenus();
     });
@@ -950,6 +956,38 @@ export const APP_PAGE = String.raw`<!doctype html>
         note.onclick = function () { window.focus(); if (current !== f.p.id && !select(f.p.id)) return; wantOffice = f.office || null; show(f.view); if (f.view === "office") setChat(true); note.close(); };
       } catch (e) {}
     });
+  }
+  // ---- how much of the 5-hour limit is used, on every tab ----
+  function ago(iso) {
+    var m = Math.floor((Date.now() - Date.parse(iso)) / 60000);
+    return m < 1 ? "just now" : m < 60 ? m + " min ago" : m < 1440 ? Math.floor(m / 60) + " h ago" : timeOf(iso);
+  }
+  // The number comes in only while an AI works, so it says how old it is. A member on a paid key has no plan, so no number.
+  function usageHtml(views) {
+    return views.filter(function (v) { return v.billing === "plan" && (v.agent === "claude" || v.agent === "codex"); }).map(function (v) {
+      var five = v.windows.filter(function (w) { return w.name === "five_hour" || w.windowMinutes === 300; })[0], top = v.windows[0];
+      if (!five && !(top && v.level !== "ok")) return '<div title="' + esc(v.note || "") + '">' + esc(v.name) + ": no 5-hour number yet<small>It comes in while " + esc(v.name) + " works</small></div>";
+      var show = five || top, own = show === top ? v.level : "ok", at = show.resetsAt && new Date(show.resetsAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+      return "<div>" + esc(v.name) + ' <b class="' + esc(own) + '">' + Math.round(show.usedPercent) + "%</b> of the " + (five ? "5-hour limit" : esc(v.label)) +
+        (show !== top && v.level !== "ok" ? ', <b class="' + esc(v.level) + '">' + Math.round(top.usedPercent) + "%</b> of the " + esc(v.label) : "") +
+        "<small>" + (at ? "Resets " + (five ? "" : esc(new Date(show.resetsAt).toLocaleDateString([], { weekday: "short" })) + " ") + esc(at) + " · " : "") + "read " + esc(ago(v.checkedAt)) + "</small></div>";
+    }).join("");
+  }
+  function loadUsage() {
+    var id = current; if (!id) return;
+    return api("GET", "/p/" + id + "/office/api/usage").then(function (views) {
+      var html = Array.isArray(views) ? usageHtml(views) : "";
+      if (id === current && html !== $("planuse").innerHTML) $("planuse").innerHTML = html;
+    }).catch(function () {});
+  }
+  // Push shows only while there are commits to push. Looked up again when work moved on, and otherwise every 15 seconds.
+  var pushSeen = "", pushAt = 0;
+  function lookPush() {
+    var p = proj(), id = current; if (!p || !p.setUp || view !== "office" || firstrun) return;
+    var now = JSON.stringify([id, p.running, p.waiting, p.tickets]);
+    if (now === pushSeen && Date.now() - pushAt < 15000) return;
+    pushSeen = now; pushAt = Date.now();
+    return api("GET", "/api/projects/" + id + "/push").then(function (st) { if (id === current) $("pushopen").hidden = !(st.remote && st.ahead && !st.blocked); }).catch(function () {});
   }
   function askToNotify() {
     if (typeof Notification !== "undefined" && Notification.permission === "default" && Notification.requestPermission) {
@@ -1004,7 +1042,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     document.querySelectorAll(".view").forEach(function (v) { v.classList.toggle("on", !!p && !firstrun && v.id === "view-" + view); });
     if (p) {
       $("pname").textContent = p.name; $("ppath").textContent = p.path; $("ppath").title = p.path; $("setpath").textContent = p.path;
-      $("setup").hidden = p.setUp; $("isapp").hidden = !p.isApp; $("noagents").hidden = !p.noAgents || p.isApp || !p.setUp; renderGuide();
+      $("deployopen").hidden = !p.deploys; $("setup").hidden = p.setUp; $("isapp").hidden = !p.isApp; $("noagents").hidden = !p.noAgents || p.isApp || !p.setUp; renderGuide();
       $("nohistory").hidden = !p.noHistory || p.noAgents || p.isApp || !!localStorage.getItem("aic.nohistory." + p.id);
       // Right after the first-run guide, the box suggests a first task until you send one.
       $("message").placeholder = firstTask === p.id ? "Try: Add a contact page" : "Ask about " + p.name + " or say what to change. Enter sends, Shift+Enter adds a line.";
@@ -1112,7 +1150,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     forgetUnsaved();
     current = id;
     ["pushcard", "deploycard"].forEach(function (c) { $(c).hidden = true; $(c).innerHTML = ""; });
-    pushShown = null; deployShown = null;
+    pushShown = null; deployShown = null; $("pushopen").hidden = true; pushSeen = ""; $("planuse").innerHTML = "";
     renderPlans(null); renderReview(null, null);
     resumeRun = null; $("resume").hidden = true;
     $("notes").innerHTML = "";
@@ -1493,6 +1531,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (v === "memory") { say("vaultmsg", ""); loadMemory(); paintVault(); }
     if (v === "tickets") loadTickets();
     if (v === "settings") loadTools(false).catch(function () {});
+    lookPush(); loadUsage();
     if (v === "office") { shownChat = ""; refreshRuns(); loadChat(conv && conv.id); }
   }
 
@@ -2297,6 +2336,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       var c = pushShown, st = c.st;
       api("POST", "/api/projects/" + c.id + "/push", { remote: st.remote.name, branch: st.branch, head: st.head }).then(function (r) {
         if (pushShown === c) { $("pushcard").hidden = true; pushShown = null; }
+        pushSeen = ""; lookPush();
         say("chatmsg", elsewhere(c.id, c.name) + "Pushed " + r.pushed + (r.pushed === 1 ? " commit" : " commits") + " to " + r.to + ".", true);
       }).catch(function (err) {
         if (pushShown !== c) return say("chatmsg", elsewhere(c.id, c.name) + "Couldn't push: " + err.message);

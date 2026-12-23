@@ -93,14 +93,18 @@ export async function waitingOn(r: RunState, repoDir: string): Promise<Waiting |
   return null;
 }
 
+/** What the CLIs last said about the plans, by agent. */
+type Limits = Parameters<typeof newestLimits>[1];
+
 /**
  * Plan usage for the project's members before any run: what each CLI last reported about its plan,
  * kept in .ai-connectors/usage.json, since plan limits belong to the account, not to one run.
  * Members on a paid API key show here too, with nothing spent yet.
+ * `elsewhere`: readings from your other projects, which are on the same account.
  */
-export async function accountUsage(repoDir: string, now = new Date()): Promise<UsageView[]> {
+export async function accountUsage(repoDir: string, now = new Date(), elsewhere: Limits = {}): Promise<UsageView[]> {
   const recipe = await loadRecipe(repoDir).catch(() => defaultRecipe());
-  const limits = await new UsageStore(join(repoDir, STATE_DIR)).load();
+  const limits = newestLimits(elsewhere, await new UsageStore(join(repoDir, STATE_DIR)).load());
   return usageForRun({ recipe, cost: {} as RunState["cost"], limits }, now);
 }
 
@@ -108,9 +112,9 @@ export async function accountUsage(repoDir: string, now = new Date()): Promise<U
  * Usage for the run you look at. Plan limits belong to the account, so they show as last reported by any run,
  * and members on a plan who had no part in this run show too.
  */
-async function runUsage(repoDir: string, state: RunState): Promise<UsageView[]> {
-  const team = await accountUsage(repoDir);
-  const limits = newestLimits(state.limits, await new UsageStore(join(repoDir, STATE_DIR)).load());
+async function runUsage(repoDir: string, state: RunState, elsewhere: Limits = {}): Promise<UsageView[]> {
+  const team = await accountUsage(repoDir, undefined, elsewhere);
+  const limits = newestLimits(newestLimits(state.limits, elsewhere), await new UsageStore(join(repoDir, STATE_DIR)).load());
   const inRun = usageForRun({ ...state, limits });
   return [...inRun, ...team.filter((v) => v.billing === "plan" && !inRun.some((r) => r.agent === v.agent))];
 }
@@ -143,13 +147,13 @@ function inAppWords<T extends { reason?: string | null }>(r: T): T {
   return { ...r, reason: appWords(r.reason ?? null) };
 }
 
-export async function officeApi(store: RunStore, path: string, shipsSoon?: boolean, app = false): Promise<{ code: number; body: unknown }> {
+export async function officeApi(store: RunStore, path: string, shipsSoon?: boolean, app = false, elsewhere?: Limits): Promise<{ code: number; body: unknown }> {
   if (path === "api/runs") {
     // A ticket's run is answered on the Tickets page, so the app's chat doesn't offer its plan or Keep card.
     const tickets = await new TicketStore(store.repoDir).list().catch(() => []);
     return { code: 200, body: (await store.list()).map((r) => ({ ...(app ? inAppWords(summary(r)) : summary(r)), ticket: answersFor(r, tickets)?.id ?? null })) };
   }
-  if (path === "api/usage") return { code: 200, body: await accountUsage(store.repoDir) };
+  if (path === "api/usage") return { code: 200, body: await accountUsage(store.repoDir, undefined, elsewhere) };
   // Who sits in the office before any run: the team (or none), the agents and only, so an empty office shows just the brain.
   if (path === "api/team") {
     const r = await loadRecipe(store.repoDir).catch(() => defaultRecipe());
@@ -165,7 +169,7 @@ export async function officeApi(store: RunStore, path: string, shipsSoon?: boole
     const state = { ...loaded, reason: app ? appWords(loaded.reason) : loaded.reason, baton: { ...loaded.baton, next: app ? appWords(next) : next } };
     const events = await store.events(id);
     const ticket = await ticketAt(store.repoDir, loaded);
-    return { code: 200, body: { state, events: events.slice(-400), usage: await runUsage(store.repoDir, state), waiting: ticket ? ticketWaiting(ticket, !!state.changes?.kept, shipsSoon) : await waitingOn(state, store.repoDir), ticket: ticket ? ticketView(ticket, shipsSoon) : null } };
+    return { code: 200, body: { state, events: events.slice(-400), usage: await runUsage(store.repoDir, state, elsewhere), waiting: ticket ? ticketWaiting(ticket, !!state.changes?.kept, shipsSoon) : await waitingOn(state, store.repoDir), ticket: ticket ? ticketView(ticket, shipsSoon) : null } };
   }
   return { code: 404, body: { error: "not found" } };
 }

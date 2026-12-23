@@ -187,15 +187,14 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   /* In the app the office fills its frame: one line on top, and the cards on the right in a Details drawer. */
   .inapp, .inapp body { height: 100%; }
   .inapp body { display: flex; flex-direction: column; overflow: hidden; }
-  .inapp header { padding: 8px 12px; flex-wrap: nowrap; }
-  .inapp header h1, .inapp header .task { display: none; }
-  .inapp header select { max-width: 160px; min-width: 0; }
+  .inapp header { padding: 8px 12px; gap: 8px 12px; }
+  .inapp header h1 { display: none; }
+  /* The name of the work on screen, all of it, over more lines when it's long. */
+  .inapp header .task { flex: 1 1 200px; min-width: 0; color: var(--ink); font-weight: 600; overflow-wrap: anywhere; }
   /* The ticket says where it stands, so the run's own state steps aside for it. */
   .inapp #status:has(~ #ticket:not([hidden])) { display: none; }
-  .inapp .nowline { flex: 1; min-width: 0; display: flex; gap: 10px; align-items: baseline; white-space: nowrap; overflow: hidden; color: var(--muted); font-size: 12.5px; }
-  .inapp #phaseTitle { color: var(--ink); font-weight: 600; font-size: 14px; }
-  .inapp #plan-box { overflow: hidden; text-overflow: ellipsis; }
-  .inapp #plan-box b { color: var(--ink); }
+  .inapp header select { width: 128px; } .inapp #status.done { display: none; }
+  .inapp .nowline { color: var(--muted); font-size: 12.5px; }
   .inapp #app { flex: 1; min-height: 0; }
   .inapp main { height: 100%; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 0; padding: 0; position: relative; }
   .inapp .stage { height: 100%; min-height: 0; border: 0; border-radius: 0; }
@@ -286,7 +285,7 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   <span class="pill" id="status" hidden></span>
   <span class="tkpill" id="ticket" hidden></span>
   <div class="nowline" id="nowline" hidden></div>
-  <select id="runs" aria-label="Run"></select>
+  <select id="runs" aria-label="Earlier work" hidden></select>
   <button type="button" class="btn" id="details" aria-expanded="false" aria-controls="side" hidden>Details</button>
 </header>
 <div id="app" class="empty">No runs yet. Start one with <code>ai-connectors run "your task"</code>.</div>
@@ -603,8 +602,8 @@ ${OFFICE_SCENE}
     app.appendChild($("layout").content.cloneNode(true));
     mounted = true;
     if (inApp) {
-      // The step and the plan share stay in sight above the office, also with the drawer closed.
-      $("nowline").appendChild($("phaseTitle")); $("nowline").appendChild($("plan-box"));
+      // The step stays in sight above the office, also with the drawer closed. The plan share is at the top of every tab.
+      $("nowline").appendChild($("phaseTitle"));
       $("nowline").hidden = $("details").hidden = false;
       $("details").addEventListener("click", function () {
         $("details").setAttribute("aria-expanded", document.body.classList.toggle("details") ? "true" : "false");
@@ -1273,7 +1272,7 @@ ${OFFICE_SCENE}
     setTeam(s.recipe.team);
     annotate(events);
     // A ticket's task holds the whole write-up; its first line is the ticket's number and title.
-    $("task").textContent = String(s.task).split("\n")[0]; $("task").title = s.task;
+    $("task").textContent = inApp && data.ticket ? data.ticket.title : String(s.task).split("\n")[0]; $("task").title = s.task;
     var tk = $("ticket"), t = data.ticket;
     tk.hidden = !t;
     if (t) {
@@ -1752,15 +1751,17 @@ ${OFFICE_SCENE}
 
   function clip(t, n) { t = String(t || ""); return t.length > n ? t.slice(0, n - 1) + "…" : t; }
 
-  var runsList = [];
+  var runsList = [], shownRuns = "";
   function refreshList() {
     return fetch("api/runs").then(function (r) { return r.json(); }).then(function (runs) {
       runsList = runs;
-      var sel = $("runs"); sel.hidden = !runs.length;
+      var sel = $("runs"); sel.hidden = runs.length < 2;
       var current = selected || (runs[0] && runs[0].id);
-      sel.innerHTML = runs.map(function (r) {
-        return '<option value="' + esc(r.id) + '"' + (r.id === current ? " selected" : "") + ">" + esc(String(r.task).split("\n")[0]) + " (" + esc(r.status) + ")</option>";
+      // The menu's button keeps its own name: the work on screen is written out beside it, and ticked in the list.
+      var html = '<option value="" selected hidden>Earlier work</option>' + runs.map(function (r) {
+        return '<option value="' + esc(r.id) + '">' + (r.id === current ? "\u2713 " : "") + esc(String(r.task).split("\n")[0]) + " (" + esc(r.status) + ")</option>";
       }).join("");
+      if (html !== shownRuns) { shownRuns = html; sel.innerHTML = html; }
       return current;
     });
   }
@@ -1835,7 +1836,7 @@ ${OFFICE_SCENE}
 
   $("runs").addEventListener("change", function (e) {
     if (rp.on) stopReplay();
-    selected = e.target.value; lastHolder = null; deskId = null;
+    selected = e.target.value; e.target.value = ""; lastHolder = null; deskId = null;
     history.replaceState(null, "", "?run=" + encodeURIComponent(selected));
   });
   tick();
