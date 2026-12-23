@@ -57,6 +57,7 @@ The whole office from the app, on any AI you bring.
 - Tests in a project's folders run. When the top folder has no test script, QA finds each folder's own (like `backend` and `frontend`, each with its own package.json) and runs them all, also after one failed, with a line for each. Each folder's packages are there on a run's branch, so the team can run a test while it builds. Before, only the top folder counted and such a project's tests were skipped.
 - Your packages are safe when a run's branch is thrown away or kept: the links to them go first, before git deletes the folder.
 - A project without its packages says its tests can't run, instead of borrowing the test tools of the app itself and failing.
+- The app looks for a project's packages before any AI starts on a ticket, which costs no tokens. When the folders with tests miss some, the ticket says so and stops at **Needs packages**, with the exact commands, the folders and an **Install** button. Nothing installs until you press it, and only what you were shown runs. After that, every ticket that waited starts by itself. **Start without them** goes ahead anyway.
 
 ### PM mode
 - A ticket's token limits can count tokens by price (`pm.countBy: cost`), so one read again from Claude's cache counts a twentieth of a new one.

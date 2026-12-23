@@ -808,7 +808,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   }
   function needsYou(w) { return (w.office ? w.office.name + " needs you: " : "Needs you: ") + (WAIT_WORD[w.kind] || "a look"); }
   // Ticket news worth a notice: it waits on you, or it went out, or it failed.
-  var TICKET_NEWS = { "needs-info": "needs you", "needs-approval": "needs your approval", "needs-go-ahead": "waits for your go-ahead", shipped: "shipped", deployed: "deployed", failed: "failed" };
+  var TICKET_NEWS = { "needs-install": "needs its packages installed", "needs-info": "needs you", "needs-approval": "needs your approval", "needs-go-ahead": "waits for your go-ahead", shipped: "shipped", deployed: "deployed", failed: "failed" };
   function noticeWaits(list) {
     var keys = {}, n = 0, fresh = [];
     list.forEach(function (p) {
@@ -1193,10 +1193,10 @@ export const APP_PAGE = String.raw`<!doctype html>
     var act = function (what, word) { return '<button type="button" data-act="' + what + '" data-id="' + id + '">' + word + "</button>"; };
     var asks = over ? "" : tkAsksHtml(t, kept);
     // The changes have their own Throw it away, and work under way has Stop above the chat.
-    if ((t.column === "todo" || t.column === "you") && t.status !== "needs-approval") asks += '<div class="row">' + (t.status === "failed" ? act("goon", "Pick it up again") : "") + act("close", "Close ticket") + (t.status === "needs-info" || t.status === "needs-go-ahead" ? "" : '<span class="msg" data-msg="' + id + '"></span>') + "</div>";
+    if ((t.column === "todo" || t.column === "you") && t.status !== "needs-approval") asks += '<div class="row">' + (t.status === "failed" ? act("goon", "Pick it up again") : "") + act("close", "Close ticket") + (t.status === "needs-install" || t.status === "needs-info" || t.status === "needs-go-ahead" ? "" : '<span class="msg" data-msg="' + id + '"></span>') + "</div>";
     return '<div class="tk inchat' + (tkWaits(t) ? " wait" : "") + '" data-tk="' + id + '"><div class="head"><span class="id">' + id + '</span><button type="button" class="ttl" data-ticket="' + id + '" title="Open it on the Tickets page">' + esc(t.title) + "</button>" + tkState(t) + "</div>" +
       (ok && t.summary ? '<div class="sum">' + md(t.summary) + "</div>" : "") +
-      (t.status === "needs-approval" || t.status === "needs-info" || t.status === "needs-go-ahead" ? "" : '<div class="tknote">' + esc(last.note) + "</div>") + used +
+      (t.status === "needs-install" || t.status === "needs-approval" || t.status === "needs-info" || t.status === "needs-go-ahead" ? "" : '<div class="tknote">' + esc(last.note) + "</div>") + used +
       (asks ? '<div class="body">' + asks + "</div>" : "") + "</div>";
   }
   function chatTickets() { return !!conv && conv.turns.some(function (t) { return !!t.ticket; }); }
@@ -1855,7 +1855,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   // ---- tickets ----
   // tkOpen: the ticket open over the board. tkAll: every finished ticket shows. tkDrag: the card being dragged.
   var tkOpen = null, tkSeen = "", tkData = null, tkAll = false, tkDrag = null, tkNew = null;
-  var TK_TONE = { "needs-info": "st-ask", "needs-approval": "st-ask", "needs-go-ahead": "st-ask", shipped: "st-ok", deployed: "st-ok", failed: "st-bad", closed: "st-off", "new": "", planning: "st-go", planned: "st-go", "in-progress": "st-go", "in-qa": "st-go", "pm-review": "st-go" };
+  var TK_TONE = { "needs-install": "st-ask", "needs-info": "st-ask", "needs-approval": "st-ask", "needs-go-ahead": "st-ask", shipped: "st-ok", deployed: "st-ok", failed: "st-bad", closed: "st-off", "new": "", planning: "st-go", planned: "st-go", "in-progress": "st-go", "in-qa": "st-go", "pm-review": "st-go" };
   function loadTickets() {
     if (!current) return;
     var id = current;
@@ -1875,7 +1875,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       paintTickets();
     }).catch(function (e) { if (id === current) $(tkOffice ? "shipbox" : "tkboard").innerHTML = '<div class="empty">' + esc(e.message) + "</div>"; });
   }
-  function tkWaits(t) { return t.status === "needs-info" || t.status === "needs-go-ahead" || (t.status === "needs-approval" && !t.shipsItself); }
+  function tkWaits(t) { return t.status === "needs-install" || t.status === "needs-info" || t.status === "needs-go-ahead" || (t.status === "needs-approval" && !t.shipsItself); }
   function tokWord(n) { return n >= 1000000 ? (Math.round(n / 100000) / 10) + "m" : n >= 1000 ? Math.round(n / 1000) + "k" : String(n || 0); }
   // PM mode: the ticket's size, the PM's estimate, and its running token total against its limit.
   function tkPmLine(t) {
@@ -1936,6 +1936,14 @@ export const APP_PAGE = String.raw`<!doctype html>
   function tkAsksHtml(t, kept) {
     var h = "", last = t.history[t.history.length - 1] || { note: "" };
     var asker = t.chat ? "The team asks:" : "The project manager asks:";
+    if (t.status === "needs-install") {
+      var tid = esc(t.id), tried = last.status === "needs-install" && last.note.charCodeAt(0) === 96;
+      h += '<div class="tkbox"><b>' + "This project's packages aren't installed.</b> Its tests can't run without them, so no AI has started. Install runs this on your computer, with the packages' own set-up scripts:" +
+        "<ul>" + (t.install || []).map(function (s) { return "<li><code>" + esc(s.command) + "</code> in <code>" + esc(s.dir || (proj() || {}).path || "") + "</code></li>"; }).join("") + "</ul>" +
+        (tried ? '<div class="diff">' + esc(last.note) + "</div>" : "") +
+        (t.installing ? '<p class="tknote">Installing. This can take a few minutes...</p></div>' :
+          '<div class="row" style="margin-top:8px"><button class="primary" data-act="install" data-id="' + tid + '">Install</button><button data-act="skipinstall" data-id="' + tid + '" title="Tests that need the packages will not run">Start without them</button><span class="msg" data-msg="' + tid + '"></span></div></div>');
+    }
     if (t.status === "needs-info") {
       h += '<div class="tkbox"><b>' + asker + '</b><ul>' + t.questions.map(function (q) { return "<li>" + esc(q) + "</li>"; }).join("") + "</ul>" +
         '<textarea data-answer="' + esc(t.id) + '" placeholder="Your answer">' + esc(kept[t.id] || "") + "</textarea>" +
@@ -1992,7 +2000,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       (t.status !== "closed" && t.status !== "shipped" && t.status !== "deployed" && t.status !== "needs-approval" ? '<button data-act="close" data-id="' + esc(t.id) + '">Close ticket</button>' : "") +
       (t.run ? '<button data-act="run" data-id="' + esc(t.id) + '">See the work in the office</button>' : "") +
       // The boxes above have a line of their own for what went wrong.
-      (t.status !== "needs-info" && t.status !== "needs-approval" && t.status !== "needs-go-ahead" ? '<span class="msg" data-msg="' + esc(t.id) + '"></span>' : "") +
+      (t.status !== "needs-install" && t.status !== "needs-info" && t.status !== "needs-approval" && t.status !== "needs-go-ahead" ? '<span class="msg" data-msg="' + esc(t.id) + '"></span>' : "") +
       "</div></div>";
     $("tklist").innerHTML = h + "</div>";
   }
@@ -2146,6 +2154,8 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (act === "run") { show("office"); return; }
     var body = {}, tk = ((tkData && tkData.tickets) || []).filter(function (t) { return t.id === id; })[0], kept = !!(tk && tk.kept), to = "/tickets/" + id + "/" + act;
     if (act === "catchup") { to = "/catchup"; body.run = tk.run; }
+    if (act === "install") body.steps = tk.install;
+    if (act === "skipinstall") { to = "/tickets/" + id + "/install"; body.skip = true; }
     if (act === "replan") {
       var fix = document.querySelector(tkRoot() + ' textarea[data-answer="' + id + '"]');
       if (!fix || !fix.value.trim()) return tkSay(id, "Type what should change in the plan first.");

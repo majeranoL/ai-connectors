@@ -50,6 +50,7 @@ function ticketView(t: Ticket, soon?: boolean): { id: string; title: string; sta
 function ticketWaiting(t: Ticket, kept: boolean, soon?: boolean): Waiting | null {
   // Also while work goes on in the checkout: it may be this very ticket being pushed, and it can't be finished then.
   if (shipsItself(t, soon) || (t.status === "needs-approval" && kept && soon)) return null;
+  if (t.status === "needs-install") return { kind: "ticket", ticket: "info", text: `${t.id} needs this project's packages installed first.` };
   if (t.status === "needs-info") return { kind: "ticket", ticket: "info", text: `${t.id} needs info: the team has questions before it starts.` };
   if (t.status === "needs-go-ahead") return { kind: "ticket", ticket: "info", text: `${t.id} waits for your go-ahead.` };
   if (t.status === "needs-approval" && kept) return { kind: "ticket", ticket: "finish", text: `${t.id} is signed off and its changes are already kept. It only has to be finished.` };

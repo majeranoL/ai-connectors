@@ -63,7 +63,7 @@ describe("tickets", () => {
   it("puts every ticket in exactly one column of the board", () => {
     const at = (status: TicketStatus) => columnOf({ status });
     expect(TICKET_STATUSES.map((s) => [s, at(s)])).toEqual([
-      ["new", "todo"], ["needs-info", "you"], ["planning", "building"], ["planned", "building"], ["in-progress", "building"], ["in-qa", "qa"], ["pm-review", "qa"],
+      ["new", "todo"], ["needs-install", "you"], ["needs-info", "you"], ["planning", "building"], ["planned", "building"], ["in-progress", "building"], ["in-qa", "qa"], ["pm-review", "qa"],
       ["needs-approval", "you"], ["needs-go-ahead", "you"], ["shipped", "done"], ["deployed", "done"], ["failed", "you"], ["closed", "done"],
     ]);
     // Signed off and shipping by itself: nothing for you to do. Once nothing is going to ship it, it's yours.

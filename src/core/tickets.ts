@@ -3,6 +3,7 @@ import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { inTurn, readShared, writeAtomic } from "./files.js";
 import { MAIN_OFFICE_ID } from "./offices.js";
+import type { InstallStep } from "./packages.js";
 import { SIZES, type Size } from "./pmsettings.js";
 import { STATE_DIR } from "./store.js";
 
@@ -21,6 +22,7 @@ export type Priority = (typeof PRIORITIES)[number];
 
 export const TICKET_STATUSES = [
   "new",
+  "needs-install",
   "needs-info",
   "planning",
   "planned",
@@ -39,6 +41,7 @@ export type TicketStatus = (typeof TICKET_STATUSES)[number];
 /** What each status reads as, in the app and in notices. */
 export const STATUS_LABEL: Record<TicketStatus, string> = {
   new: "New",
+  "needs-install": "Needs packages",
   "needs-info": "Needs info",
   planning: "Planning",
   planned: "Planned",
@@ -54,7 +57,7 @@ export const STATUS_LABEL: Record<TicketStatus, string> = {
 };
 
 /** The statuses where the ticket waits on you. */
-export const WAITS_ON_YOU: TicketStatus[] = ["needs-info", "needs-approval", "needs-go-ahead"];
+export const WAITS_ON_YOU: TicketStatus[] = ["needs-install", "needs-info", "needs-approval", "needs-go-ahead"];
 /** Reads in place of "Needs your approval" while a signed-off ticket only waits for the checkout. */
 const WAITING_TO_SHIP = "Waiting to ship";
 
@@ -77,6 +80,7 @@ const COLUMN: Record<TicketStatus, Column> = {
   "in-progress": "building",
   "in-qa": "qa",
   "pm-review": "qa",
+  "needs-install": "you",
   "needs-info": "you",
   "needs-approval": "you",
   "needs-go-ahead": "you",
@@ -130,6 +134,10 @@ export interface Ticket extends TicketInput {
   status: TicketStatus;
   /** The run working on it now, or the last one that did. */
   run: string | null;
+  /** The packages its project misses, which you install before any AI starts on it. */
+  install?: InstallStep[];
+  /** It starts without looking for packages: you said so, or they were just installed. */
+  installOk?: boolean;
   /** What the PM asked before planning, still waiting on your answer. */
   questions: string[];
   /** Every question the PM has asked, so an answered one isn't asked again. */
@@ -361,7 +369,7 @@ export class TicketStore {
       const t = await this.get(id);
       if (!t || FINISHED.includes(t.status)) return null;
       t.description += `\n\nThen: ${text}`;
-      if (t.status !== "new" && t.status !== "failed") t.more = [...(t.more ?? []), text];
+      if (t.status !== "new" && t.status !== "failed" && t.status !== "needs-install") t.more = [...(t.more ?? []), text];
       t.history.push({ at: new Date().toISOString(), status: t.status, note: "You added to it." });
       t.updatedAt = new Date().toISOString();
       await this.save(t);

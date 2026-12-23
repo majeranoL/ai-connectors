@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { appendFile, mkdir, readFile, symlink, unlink } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 
 const exec = promisify(execFile);
@@ -57,6 +57,47 @@ export function packageManager(dir: string, pkg: PackageJson): "npm" | "pnpm" | 
   if (pm === "yarn" || existsSync(join(dir, "yarn.lock"))) return "yarn";
   if (pm === "bun" || existsSync(join(dir, "bun.lockb")) || existsSync(join(dir, "bun.lock"))) return "bun";
   return "npm";
+}
+
+/** A command that installs packages, and the project folder it runs in: "" is the project itself. */
+export interface InstallStep {
+  dir: string;
+  command: string;
+}
+
+/**
+ * What to install before this project's tests can run: a command for each folder with tests, and for the top one,
+ * whose listed packages aren't all there. Only looks; nothing is installed and no tokens are used.
+ */
+export function missingPackages(root: string): InstallStep[] {
+  const top = readPackage(root);
+  const tested = projectFolders(root).filter((at) => readPackage(join(root, at))?.scripts?.test);
+  if (!tested.length || existsSync(join(root, ".pnp.cjs"))) return [];
+  const steps: InstallStep[] = [];
+  for (const at of new Set(["", ...tested])) {
+    const dir = join(root, at);
+    const pkg = readPackage(dir);
+    if (!pkg || Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).every((name) => isInstalled(dir, name))) continue;
+    // Workspaces are installed together, from the top.
+    const shared = !!top && (!!top.workspaces || existsSync(join(root, "pnpm-workspace.yaml")));
+    const step = shared ? { dir: "", command: installCommand(root, top) } : { dir: at, command: installCommand(dir, pkg) };
+    if (!steps.some((s) => s.dir === step.dir)) steps.push(step);
+  }
+  return steps;
+}
+
+/** Whether a package is where Node would find it from this folder: here, or in a folder above. */
+function isInstalled(dir: string, name: string): boolean {
+  for (let at = dir; ; at = dirname(at)) {
+    if (existsSync(join(at, "node_modules", name))) return true;
+    if (dirname(at) === at) return false;
+  }
+}
+
+function installCommand(dir: string, pkg: PackageJson): string {
+  const pm = packageManager(dir, pkg);
+  // With a lock file, npm ci installs exactly what it lists and leaves the file alone.
+  return pm === "npm" && existsSync(join(dir, "package-lock.json")) ? "npm ci" : `${pm} install`;
 }
 
 /**

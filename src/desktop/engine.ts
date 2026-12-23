@@ -47,6 +47,8 @@ import { DeployError, deployInfo, deploySummary, runDeploy, type DeployInfo, typ
 import { commitFromReport, gitHelperFor, keptOnto, pushBranch, PushError, pushStatus, recentSubjects, writeCommitMessage, type PushStatus } from "../core/gitops.js";
 import { waitingOn, type Waiting } from "../office/server.js";
 import { oneSessionFor } from "../core/onesession.js";
+import { type InstallStep, missingPackages } from "../core/packages.js";
+import { runCommand } from "../core/qa.js";
 import { pmProblem, pmProblems, SIZES, type PmState, type Size } from "../core/pm.js";
 import { chatTicket, chatTicketTask, checkTicket, type Column, columnOf, FINISHED, type TicketPm, inLine, MAX_INFO_ROUNDS, nextUp, shipsItself, STATUS_LABEL, TicketError, ticketLabel, TicketStore, ticketTask, WAITS_ON_YOU, type Ticket, type TicketStatus } from "../core/tickets.js";
 
@@ -137,6 +139,8 @@ export type ShownTicket = Ticket & {
   column: Column;
   /** It only waits for the checkout, and ships without you. */
   shipsItself: boolean;
+  /** Its project's packages are being installed right now. */
+  installing: boolean;
   /** Where its changes were kept already, if they were: approving then only finishes the ticket. Not set while it ships. */
   kept: { target: string | null; commit: string | null } | null;
 };
@@ -213,6 +217,10 @@ function alive(pid: number | undefined): boolean {
     return (err as NodeJS.ErrnoException).code === "EPERM";
   }
 }
+
+/** The longest an install of a project's packages may take. */
+const INSTALL_MS = 20 * 60_000;
+const NEEDS_PACKAGES = "This project's packages aren't installed, so its tests can't run. No AI has started.";
 
 const MEMORY_FILE = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,80}\.md$/;
 const MAX_TASK = 4000;
@@ -2071,7 +2079,7 @@ export class AppEngine {
       all.map(async (t): Promise<ShownTicket> => {
         const run = t.run && !FINISHED.includes(t.status) ? await runs.load(t.run).catch(() => null) : null;
         const changes = this.taken.get(this.takeKey(p.id, t.id)) !== "ship" ? run?.changes : null;
-        return { ...t, column: columnOf(t, soon), shipsItself: shipsItself(t, soon), kept: changes?.kept ? { target: changes.target, commit: changes.commit } : null, ...(run ? { tokens: tokensOf(run) } : {}) };
+        return { ...t, column: columnOf(t, soon), shipsItself: shipsItself(t, soon), installing: t.status === "needs-install" && this.installing.has(id), kept: changes?.kept ? { target: changes.target, commit: changes.commit } : null, ...(run ? { tokens: tokensOf(run) } : {}) };
       }),
     );
     return { tickets, line: inLine(all).map((t) => t.id), autoShip: !!recipe.tickets?.autoShip, labels: STATUS_LABEL, checkoutBusy: this.mainBusy(id) };
@@ -2109,6 +2117,60 @@ export class AppEngine {
     // It is in line now, also when the line can't be looked at: the next look starts it.
     await this.pumpTickets(id).catch(() => undefined);
     return (await new TicketStore(p.path).get(t.id)) ?? t;
+  }
+
+  /** The projects whose packages are being installed. */
+  private installing = new Set<string>();
+
+  /**
+   * Install the packages a ticket waits for, on your press: exactly the commands and folders you were shown, one
+   * after the other, with the checkout held. Then every ticket that waited for them starts. `skip` starts this one without.
+   */
+  async installTicket(id: string, ticket: string, raw: unknown): Promise<Ticket> {
+    const body = (raw ?? {}) as { steps?: unknown; skip?: unknown };
+    const p = await this.project(id);
+    const { store, t } = await this.ticketOf(p, ticket);
+    if (t.status !== "needs-install") throw new AppError("That ticket isn't waiting for packages.", 409);
+    if (this.installing.has(id)) throw new AppError("The packages are already being installed.", 409);
+    this.refuseTaken(id, t.id);
+    const go = (which: string, note: string) => store.move(which, "new", note, { install: [], installOk: true });
+    if (body.skip === true) {
+      await go(t.id, "You said to start without the packages, so tests that need them won't run.");
+    } else {
+      const steps = missingPackages(p.path);
+      const same = (list: unknown) => Array.isArray(list) && JSON.stringify(list.map((s) => [s?.dir, s?.command])) === JSON.stringify(steps.map((s) => [s.dir, s.command]));
+      if (steps.length && !same(body.steps)) {
+        await store.move(t.id, "needs-install", NEEDS_PACKAGES, { install: steps });
+        throw new AppError("What has to be installed changed since you looked. Look again.", 409);
+      }
+      if (steps.length) {
+        if (this.mainBusy(id)) throw new BusyError("Wait for the running task to finish first.");
+        this.installing.add(id);
+        const done = this.withCheckout(id, async () => {
+          const failed = await this.installAll(p, steps);
+          this.installing.delete(id);
+          if (failed) await store.move(t.id, "needs-install", failed, { install: missingPackages(p.path) });
+          else for (const w of await store.list()) if (w.status === "needs-install") await go(w.id, "The packages are installed.");
+        }).catch((err: Error) => logProblem("install", err)).finally(() => this.installing.delete(id));
+        this.flows.set(this.slotKey(id, "\u0000install"), done);
+        return (await store.get(t.id))!;
+      }
+      await go(t.id, "The packages are there now.");
+    }
+    await this.pumpTickets(id).catch(() => undefined);
+    return (await store.get(t.id))!;
+  }
+
+  /** Run the install commands. Answers with what went wrong, or null when all went through. */
+  private async installAll(p: Project, steps: InstallStep[]): Promise<string | null> {
+    for (const s of steps) {
+      const res = await runCommand(s.command, join(p.path, s.dir), INSTALL_MS);
+      if (res.passed) continue;
+      const what = `\`${s.command}\` in ${s.dir || "the project's folder"}`;
+      const why = res.missing ? "couldn't run on this computer" : res.timedOut ? `took longer than ${INSTALL_MS / 60_000} minutes, so I stopped it` : `failed (exit code ${res.code})`;
+      return `${what} ${why}.${res.output ? `\n${res.output.split("\n").slice(-8).join("\n").slice(-800)}` : ""}`;
+    }
+    return null;
   }
 
   /** Answer the PM's questions. The PM plans again with your answers. */
@@ -2297,6 +2359,9 @@ export class AppEngine {
     const p = await this.project(id).catch(() => null);
     if (!p || !existsSync(join(p.path, RECIPE_FILE))) return;
     const store = new TicketStore(p.path);
+    // You may have installed the packages yourself meanwhile.
+    const unpacked = this.installing.has(id) ? [] : (await store.list()).filter((t) => t.status === "needs-install");
+    if (unpacked.length && !missingPackages(p.path).length) for (const t of unpacked) await store.move(t.id, "new", "The packages are there now.", { install: [] });
     const waiting = (await store.list()).filter((t) => t.status === "new" || (t.status === "needs-approval" && t.more?.length));
     if (!waiting.length) return;
     // A recipe that can't be read fails its tickets when they start, below.
@@ -2323,7 +2388,7 @@ export class AppEngine {
     const key = this.slotKey(id, office);
     const free = () => !this.busy.has(key) && !this.moving.has(key) && !(office === mainId && this.mainBusy(id));
     // With offices, a ticket the PM has questions about holds its office's line as well.
-    const holds: TicketStatus[] = recipe.offices.length ? WAITS_ON_YOU : ["needs-approval"];
+    const holds: TicketStatus[] = recipe.offices.length ? WAITS_ON_YOU : ["needs-approval", "needs-install"];
     while (free()) {
       const all = await store.list();
       // What you added to a finished ticket goes first: it is the ticket this office is on.
@@ -2356,6 +2421,11 @@ export class AppEngine {
       if (t.office || recipe.offices.length) {
         recipe = recipeForOffice(recipe, t.office);
         checkOfficeReady(recipe);
+      }
+      const install = simple || !recipe.qa?.tests || t.installOk ? [] : missingPackages(p.path);
+      if (install.length) {
+        await store.move(t.id, "needs-install", NEEDS_PACKAGES, { install });
+        return "refused";
       }
       // The PM always plans first, and the run stops after the plan so questions can come back.
       const everyPlan = recipe.approvePlan === true;

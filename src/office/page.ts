@@ -1273,7 +1273,7 @@ ${OFFICE_SCENE}
     var tk = $("ticket"), t = data.ticket;
     tk.hidden = !t;
     if (t) {
-      var tone = { "needs-info": "ask", "needs-approval": "ask", shipped: "ok", deployed: "ok", failed: "bad", closed: "off" }[t.status] || "";
+      var tone = { "needs-install": "ask", "needs-info": "ask", "needs-approval": "ask", shipped: "ok", deployed: "ok", failed: "bad", closed: "off" }[t.status] || "";
       if (t.label === "Waiting to ship") tone = "";
       tk.className = "tkpill " + tone; tk.textContent = t.id + " · " + t.label; tk.title = t.note;
     }

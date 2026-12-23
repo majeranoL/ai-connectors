@@ -3,6 +3,10 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentAdapter, StepOutcome, StepRequest } from "../src/adapters/types.js";
+import { initCommand } from "../src/cli/commands.js";
+import { loadRecipe, type Recipe, RECIPE_FILE, recipeToYaml } from "../src/core/recipe.js";
+import { RunStore } from "../src/core/store.js";
+import { startApp } from "../src/desktop/server.js";
 import type { AgentName, Part, ReviewReport, WorkReport } from "../src/core/schemas.js";
 import type { LimitReading } from "../src/core/usage.js";
 
@@ -135,4 +139,54 @@ export function installCommunity(dir: string, only: string[] = ["", COMMUNITY.ba
     chmodSync(join(modules, ".bin", name), 0o755);
     writeFileSync(join(modules, ".bin", `${name}.cmd`), `@node "%~dp0\\..\\${name}\\run.cjs" %*\r\n`);
   }
+}
+
+export const ticketForm = {
+  title: "Restyle the login page",
+  type: "change",
+  priority: "normal",
+  area: "Frontend",
+  description: "The login page still has the old colors, so it should match the new homepage in every part.",
+  acceptance: ["Same colors and buttons as the homepage"],
+};
+
+export type Call = "plan" | "build" | "review" | "answer";
+
+/**
+ * The app on a project, with a team that plans, builds and reviews by itself. `on` changes what a step does: throw
+ * nothing, return an outcome to use it, or nothing for the usual answer. Every build writes its number to work.txt.
+ */
+export async function officeOn(dir: string, on: (call: Call, req: StepRequest, nth: number) => StepOutcome | void | Promise<StepOutcome | void> = () => undefined, change: (r: Recipe) => void = () => {}) {
+  const calls: Call[] = [], prompts: string[] = [];
+  const answer = async (req: StepRequest): Promise<StepOutcome> => {
+    const props = (req.schema as { properties?: object }).properties ?? {};
+    const call: Call = "findings" in props ? "review" : req.access === "write" ? "build" : req.prompt.includes("implementation plan") ? "plan" : "answer";
+    calls.push(call);
+    prompts.push(req.prompt);
+    const nth = calls.filter((c) => c === call).length;
+    const said = await on(call, req, nth);
+    if (said) return said;
+    if (call === "review") return ok(review());
+    if (call === "build") writeFileSync(join(req.cwd, "work.txt"), `build ${nth}\n`);
+    return ok(work({ summary: `Did ${call} ${nth}`, plan: call === "plan" ? `Plan ${nth}` : null, filesChanged: call === "build" ? ["work.txt"] : [] }));
+  };
+  const agent = (name: "claude" | "codex") => {
+    const a = new FakeAgent(name);
+    for (let i = 0; i < 60; i++) a.then(answer);
+    return a;
+  };
+  const claude = agent("claude"), codex = agent("codex");
+  const configDir = tempDir();
+  const start = () => startApp({ configDir, key: "k", limitGraceMs: 0, adapters: () => ({ claude, codex }) });
+  const app = await start();
+  await initCommand(dir, { classic: true }, () => {});
+  const recipe = await loadRecipe(dir);
+  change(recipe);
+  writeFileSync(join(dir, RECIPE_FILE), recipeToYaml(recipe));
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], { cwd: dir, stdio: "pipe" }).toString().trim();
+  git("add", "-A");
+  git("commit", "-q", "-m", "Set up ai-connectors");
+  const { id } = await app.engine.addProject(dir);
+  const ticket = async (n = 1) => (await app.engine.tickets(id)).tickets.find((t) => t.id === `T-${n}`)!;
+  return { app, start, id, engine: app.engine, calls, prompts, git, ticket, runs: () => new RunStore(dir).list() };
 }
