@@ -34,7 +34,7 @@ import { type Attached, AttachedError, attachedTo, copyAttached, readAttached, r
 import { checkSeers, forSeers, routeSeen } from "../core/seers.js";
 import { approvesPlan, chatContext, chatTurn, CONTINUE, rememberRequest, runToResume, saveTicketTurn } from "../core/chat.js";
 import { recipeForRoute, route, type Route } from "../core/router.js";
-import { UsageStore } from "../core/usage.js";
+import { newestLimits, UsageStore } from "../core/usage.js";
 import { checkOfficeReady, findOffice, mainOffice, officeDir, recipeForOffice, requireOffice, startInOffice } from "../core/offices.js";
 import { addOffice, companyOf, officesFromRooms, putInOffice, removeOffice, updateOffice } from "../core/company.js";
 import { ConversationStore, type Conversation } from "../core/conversation.js";
@@ -817,6 +817,16 @@ export class AppEngine {
     }
   }
 
+  /** The newest plan reading for Claude Code and Codex in any project: they sign in once on this computer, so a limit is the same everywhere. */
+  async planLimits(): Promise<ReturnType<typeof newestLimits>> {
+    let newest: ReturnType<typeof newestLimits> = {};
+    for (const p of await this.load()) {
+      const { claude, codex } = await new UsageStore(join(p.path, STATE_DIR)).load();
+      newest = newestLimits(newest, { ...(claude && { claude }), ...(codex && { codex }) });
+    }
+    return newest;
+  }
+
   private async save(projects: Project[]): Promise<void> {
     await mkdir(this.opts.configDir, { recursive: true });
     await writeFile(this.listFile, JSON.stringify({ projects }, null, 2) + "\n");
@@ -824,7 +834,7 @@ export class AppEngine {
 
   async projects(): Promise<
     Array<
-      Project & { exists: boolean; setUp: boolean; noAgents: boolean; noHistory: boolean; isApp: boolean; running: string | null; stopping: boolean; error: string | null; waiting: Waiting | null; tickets: TicketGlance | null; offices: OfficeGlance[]; unlisted: { id: string; stopping: boolean } | null }
+      Project & { exists: boolean; setUp: boolean; noAgents: boolean; noHistory: boolean; isApp: boolean; deploys: boolean; running: string | null; stopping: boolean; error: string | null; waiting: Waiting | null; tickets: TicketGlance | null; offices: OfficeGlance[]; unlisted: { id: string; stopping: boolean } | null }
     >
   > {
     return Promise.all(
@@ -855,6 +865,7 @@ export class AppEngine {
           setUp,
           noAgents,
           noHistory: setUp && !(await this.hasHistory(p.path)),
+          deploys: !!recipe?.deploy.command,
           running: main.running,
           stopping: main.stopping,
           error: main.error,
