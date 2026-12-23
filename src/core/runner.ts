@@ -20,6 +20,7 @@ import {
   removePartWorktree,
 } from "./git.js";
 import { linkDependencies, unlinkDependencies } from "./packages.js";
+import { attachedTo, canSee, picturesNote } from "./attached.js";
 import { failedPoints, renumbered, settledTicks, ticksFor, worstTicks } from "./ticks.js";
 import { pageProblems, pagesForBuilder, pagesForQa, touchesPages, type PageCheck } from "./pages.js";
 import { checkPage, detectSuites, qaFinding, runSuites, suitesCommand, testNote, type CommandResult, type QaResult, type TestSuite } from "./qa.js";
@@ -86,7 +87,7 @@ import {
   workerKey,
   type JoinInfo,
   type NewRunEvent, type RunEvent, type RunState, type RunStatus, type StepUse } from "./store.js";
-import { MAX_CRITERIA, MAX_INFO_ROUNDS, MAX_TITLE, writtenUp } from "./tickets.js";
+import { MAX_CRITERIA, MAX_INFO_ROUNDS, MAX_TITLE, ticketOfRun, writtenUp } from "./tickets.js";
 import { countOf, sinceLast, totalOf, type TokenUse } from "./tokens.js";
 import { computeUsage, freeAgainAt, newestLimits, timeText, usageSettings, UsageStore, type LimitReading, type UsageView } from "./usage.js";
 
@@ -130,6 +131,8 @@ export interface ResumeOptions {
   size?: Size;
   /** What you added to the task since: next for a finished run whose changes you haven't kept yet, or along with what is left. */
   more?: string;
+  /** Pictures that came with your answer, by their whole paths. */
+  pictures?: string[];
 }
 
 /** The steps of a PM ticket, as the baton and the office name them. */
@@ -248,7 +251,7 @@ export class Runner {
   async start(
     task: string,
     given: Recipe,
-    extra: { conversation?: string | null; office?: string; workDir?: string | null; pm?: { size: Size | null } | null; /** What says the ticket is done, point by point. */ points?: string[]; /** A ticket's run, which the usage brake covers. */ ticket?: boolean; session?: Turn["session"]; routed?: boolean; writeUp?: { planFirst: boolean } } = {},
+    extra: { conversation?: string | null; office?: string; workDir?: string | null; pm?: { size: Size | null } | null; /** What says the ticket is done, point by point. */ points?: string[]; /** Pictures that came with a question, by their whole paths. */ pictures?: string[]; /** A ticket's run, which the usage brake covers. */ ticket?: boolean; session?: Turn["session"]; routed?: boolean; writeUp?: { planFirst: boolean } } = {},
   ): Promise<RunState> {
     readyToRun(given);
     const recipe = solo(lean(given));
@@ -291,6 +294,7 @@ export class Runner {
       conversation: extra.conversation ?? null,
       ...(extra.writeUp ? { writeUp: { title: "", doneWhen: [], asked: 0, planFirst: extra.writeUp.planFirst } } : {}),
       ...(extra.points?.length ? { points: extra.points } : {}),
+      ...(extra.pictures?.length ? { pictures: extra.pictures } : {}),
       ...(extra.office ? { office: extra.office, workDir: extra.workDir ?? null } : {}),
       budgetStep: recipe.saving?.runTokens ?? null,
     };
@@ -316,6 +320,7 @@ export class Runner {
     this.hold = new AbortController();
     // At the usage brake, a note that comes with your yes is something you add to the ticket. In PM mode the PM hears it.
     const more = options.more?.trim() || (state.brake?.ask && !state.pm ? options.feedback?.trim() : undefined);
+    if (options.pictures?.length) state.pictures = [...(state.pictures ?? []), ...options.pictures];
     // Your words can change what "done" means, so the list may be written again. Without them it stays as it is.
     if (state.writeUp && (more || options.feedback?.trim())) state.writeUp.open = true;
     if (state.status === "done") {
@@ -415,6 +420,15 @@ export class Runner {
   /** What says the ticket is done, as it stands now. */
   private pointsOf(state: RunState): string[] {
     return state.writeUp?.doneWhen ?? state.points ?? [];
+  }
+
+  /** A line on the person's pictures that this session hasn't had yet, for whoever does the work. QA goes by the list. */
+  private async pictureNote(state: RunState, key: string, resumes: string | undefined, agent: AgentName, model: string | null | undefined): Promise<{ add: (prompt: string) => string; given: () => void }> {
+    const owner = ticketOfRun(state);
+    const files = owner ? await attachedTo(this.opts.repoDir, owner) : (state.pictures ?? []);
+    const had = resumes ? (state.shownPictures?.[key] ?? []) : [];
+    const note = picturesNote(files.filter((f) => !had.includes(f)), canSee(state.recipe, agent, model));
+    return { add: (prompt) => (note ? `${prompt}\n\n${note}` : prompt), given: () => void (files.length && (state.shownPictures = { ...state.shownPictures, [key]: files })) };
   }
 
   // ---- PM mode ---------------------------------------------------------------------------------
@@ -701,10 +715,11 @@ export class Runner {
     }, settings.countBy);
     const key = sessionKey(agent, crew.pm.worker);
     const resumes = state.sessions[key];
+    const pictures = await this.pictureNote(state, key, resumes, agent, pmModel(crew, settings));
     let outcome: StepOutcome;
     try {
       outcome = await adapter.run({
-        prompt: req.prompt,
+        prompt: pictures.add(req.prompt),
         cwd: this.workDir(state),
         access: req.access,
         schema: req.schema,
@@ -725,6 +740,7 @@ export class Runner {
     }
     endPart(watch.total, watch.raw);
     await chain;
+    if (outcome.kind === "ok") pictures.given();
     if (outcome.sessionId) state.sessions[key] = outcome.sessionId;
     this.ownUse(state, outcome, resumes);
     // The result has the real count of what the session wrote; a session that was stopped has only what was watched.
@@ -1282,7 +1298,7 @@ export class Runner {
     // A look at the change alone needs no strong model, except on the topics that always get a check.
     const own = one ? qa.model ?? settings.qaModel : null;
     const model = !one ? null : sensitiveTopics(pm.sizing!, settings).length && (!own || /haiku/i.test(own)) ? settings.workerModel : (own ?? settings.workerModel);
-    const desk: Desk = { worker: qa.worker, cwd: this.workDir(state), extra: { pages: pagesForQa(state.qa?.pages, capabilitiesOf(this.opts.adapters[qa.agent]).readRepo) }, lead: true, name: qa.name, ...(model ? { model } : {}) };
+    const desk: Desk = { worker: qa.worker, cwd: this.workDir(state), extra: { pages: pagesForQa(state.qa?.pages, capabilitiesOf(this.opts.adapters[qa.agent]).readRepo && canSee(state.recipe, qa.agent, model ?? qa.model)) }, lead: true, name: qa.name, ...(model ? { model } : {}) };
     const shared = { memory: await this.readMemory(state, brain), batonPath: join(this.store.dir(state.id), "baton.md") };
     const stepNo = state.step + 1;
     await this.handoff(state, qa.agent, PM_BUILD.name, `on to ${qa.name}`);
@@ -1414,7 +1430,7 @@ export class Runner {
     if (pm.pageFails > settings.fixRounds) return "done";
     const one = worksAsOne(state.recipe, crew);
     const who = one || pmEdits(pm.size, settings) ? "Fix the page yourself" : "Have the dev fix the page";
-    pm.nextPrompt = `${pagesForBuilder(check)}\n\n${who}${one ? "" : ", call QA again"}, then answer.`;
+    pm.nextPrompt = `${pagesForBuilder(check, canSee(state.recipe, crew.pm.agent, pmModel(crew, settings)))}\n\n${who}${one ? "" : ", call QA again"}, then answer.`;
     pm.qaNudged = false;
     pm.stage = "work";
     return "again";
@@ -1984,7 +2000,9 @@ export class Runner {
         ...desk.extra,
       });
       const model = desk.model ?? deskModelFor(state.recipe, agent, desk.worker);
-      const asked = writes ? withWriteUp(prompt) : prompt;
+      const pictures = isReview ? null : await this.pictureNote(state, key, resumes, agent, model);
+      const worded = pictures ? pictures.add(prompt) : prompt;
+      const asked = writes ? withWriteUp(worded) : worded;
       const full = new AbortController();
       const watch = desk.room === undefined ? null : new SessionWatch(undefined, pmSettings(state.recipe).countBy);
       const outcome = await adapter.run({
@@ -2010,6 +2028,7 @@ export class Runner {
         signal: AbortSignal.any([full.signal, this.hold.signal, ...(this.opts.signal ? [this.opts.signal] : [])]),
       });
       if (lead && outcome.sessionId) state.sessions[key] = outcome.sessionId;
+      if (lead && outcome.kind === "ok") pictures?.given();
       const usd = this.usdOf(state, outcome, resumes);
       this.ownUse(state, outcome, resumes);
       this.recordUse(state, { name: desk.name ?? agentLabel(agent, desk.worker), agent, job: `${phase.name} ${role}`, model, resumed: !!resumes, use: outcome.use, usd, limits: outcome.limits });

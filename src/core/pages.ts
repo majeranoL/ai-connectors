@@ -84,13 +84,13 @@ export function pageProblems(check: PageCheck | null | undefined): string[] {
 const picture = (p: PageShot, width: number) => p.pictures.find((x) => x.width === width)?.file;
 
 /** The same for the builder, with where to look. */
-export function pagesForBuilder(check: PageCheck): string {
+export function pagesForBuilder(check: PageCheck, canLook = true): string {
   const lines = pageProblems(check).map((l) => `- ${l}.`);
   const phone = check.pages.flatMap((p) => (p.sideways > 0 && picture(p, PAGE_WIDTHS[0]) ? [`${p.page}: ${picture(p, PAGE_WIDTHS[0])}`] : []));
   const opens = check.pages.some((p) => p.problem);
   return [
     `The app opened the pages this ticket changed and found a problem:\n${lines.join("\n")}`,
-    ...(phone.length ? [`Pictures at phone width, to look at with Read: ${phone.join(", ")}`] : []),
+    ...(canLook && phone.length ? [`Pictures at phone width, to look at with Read: ${phone.join(", ")}`] : []),
     ...(opens && check.output ? [`The last lines the app printed:\n${check.output}`] : []),
     ...(opens ? ["If an address is wrong, give the right one in pages."] : []),
   ].join("\n");

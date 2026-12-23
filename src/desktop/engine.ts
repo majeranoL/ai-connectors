@@ -28,6 +28,8 @@ import { describeDisagreement } from "../core/memory.js";
 import { FolderError, folderPlaces, listFolder, searchFolders, type FolderEntry, type FolderListing, type FolderPlace } from "../core/folders.js";
 import { findTools, freshWindowsPath, type ToolStatus } from "../core/tools.js";
 import { checkModels, defaultRecipe, hasNoAgents, loadRecipe, OFFICE_ID, onlyAgent, parseRecipe, LocalUrl, Recipe, RECIPE_FILE, RecipeError, recipeToYaml } from "../core/recipe.js";
+import { type Attached, AttachedError, attachedTo, copyAttached, readAttached, readPicture, saveAttached, sweepAttached, unsaveAttached } from "../core/attached.js";
+import { checkSeers, forSeers, routeSeen } from "../core/seers.js";
 import { approvesPlan, chatContext, chatTurn, CONTINUE, rememberRequest, runToResume, saveTicketTurn } from "../core/chat.js";
 import { recipeForRoute, route, type Route } from "../core/router.js";
 import { UsageStore } from "../core/usage.js";
@@ -52,7 +54,7 @@ import { type InstallStep, missingPackages } from "../core/packages.js";
 import { MAX_PAGES, PAGE_WIDTHS, type PageCheck, pageProblems, pagesToOpen, type PageTaker, tidyErrors } from "../core/pages.js";
 import { probe, runCommand, testsToRun } from "../core/qa.js";
 import { envFiles, LeftBehind, missingToStart, type StartWith, suggestStart, type Trial, TryError, TryIt, type TryInstall } from "../core/tryit.js";
-import { pmBuildNotes, pmProblem, pmProblems, SIZES, type PmState, type Size } from "../core/pm.js";
+import { pmBuildNotes, pmProblem, pmProblems, SIZES, usesPm, type PmState, type Size } from "../core/pm.js";
 import { answersFor, chatTicket, chatTicketTask, checkTicket, type Column, columnOf, FINISHED, type TicketPm, inLine, leftBehind, mayGoOn, MAX_INFO_ROUNDS, nextUp, shipsItself, STATUS_LABEL, TicketError, ticketFor, ticketLabel, TicketStore, ticketTask, WAITS_ON_YOU, type Ticket, type TicketStatus } from "../core/tickets.js";
 
 /** What a run used so far, over everyone who worked on it. */
@@ -140,6 +142,8 @@ export interface TicketGlance {
 
 /** A ticket as the Tickets page shows it. */
 export type ShownTicket = Ticket & {
+  /** The pictures you sent with it, like "T-12/1.png", until it closes. */
+  pictures: string[];
   /** The board column it is in. */
   column: Column;
   /** It only waits for the checkout, and ships without you. */
@@ -515,6 +519,15 @@ function sendsOf(confirmed: unknown): Sends {
   const s: Sends = { branch: str(c.branch), head: str(c.head), remote: str(c.remote), deploy: str(c.deploy), anyway: c.anyway === true };
   if ((s.remote || s.deploy) && !(s.branch && s.head)) throw new AppError("Say which branch and commit to push or deploy.", 400);
   return s;
+}
+
+/** A problem with the pictures, as the app says it. */
+function asApp<T>(go: () => T): T {
+  try {
+    return go();
+  } catch (err) {
+    throw err instanceof AttachedError ? new AppError(err.message, 409) : err;
+  }
 }
 
 /**
@@ -1575,6 +1588,33 @@ export class AppEngine {
     });
   }
 
+  /** Save a new ticket's pictures. When that can't be done the ticket closes, so sending it again makes no second one. */
+  private async withPictures(p: Project, ticket: string, save: () => Promise<unknown>): Promise<void> {
+    try {
+      await save();
+    } catch (err) {
+      const why = `Its pictures couldn't be saved: ${(err as Error).message}`;
+      await new TicketStore(p.path).move(ticket, "closed", why);
+      throw new AppError(`${ticket} didn't start. ${why}`, 409);
+    }
+  }
+
+  /** A picture you attached, as the chat and the ticket show it. */
+  async attached(id: string, ref: string): Promise<Attached> {
+    const p = await this.project(id);
+    const got = await readPicture(p.path, ref);
+    if (!got) throw new AppError("That picture isn't kept any more.", 404);
+    return got;
+  }
+
+  /** When the app opens: delete the pictures whose ticket is finished, and a question's after a week. */
+  async tidyPictures(): Promise<void> {
+    for (const p of await this.load().catch(() => [] as Project[])) {
+      const finished = (await new TicketStore(p.path).list()).filter((t) => FINISHED.includes(t.status)).map((t) => t.id);
+      await sweepAttached(p.path, finished);
+    }
+  }
+
   /** When the app opens: take back what a crash left in a ticket's copy. */
   async tidyTrials(): Promise<void> {
     for (const wrong of await this.trials.sweep().catch((err: Error) => [err.message])) logProblem("try it", new Error(wrong));
@@ -1972,7 +2012,7 @@ export class AppEngine {
    * A chat message that asks for a change becomes a ticket, or joins the conversation's own ticket until you keep
    * that one. null: it's a question, something to remember, or an answer to a run that waits the old way.
    */
-  private async chatToTicket(p: Project, text: string, conversation: string | null, office: string | null): Promise<{ conversation: string; run: null; ticket: string } | null> {
+  private async chatToTicket(p: Project, text: string, conversation: string | null, office: string | null, pictures: Attached[]): Promise<{ conversation: string; run: null; ticket: string } | null> {
     if (rememberRequest(text)) return null;
     const chats = new ConversationStore(p.path);
     const c = conversation ? await chats.load(conversation).catch(() => null) : null;
@@ -1984,12 +2024,22 @@ export class AppEngine {
     let r;
     try {
       where = this.officeIn(recipe, office);
-      r = route(text, recipe.offices.length ? recipeForOffice(recipe, office) : recipe);
-    } catch {
+      r = (pictures.length ? routeSeen : route)(text, recipe.offices.length ? recipeForOffice(recipe, office) : recipe);
+    } catch (err) {
+      if (err instanceof AttachedError) throw new AppError(err.message, 409);
       return null;
     }
+    // The pictures are there before the team hears of the message, and gone again when it doesn't go through.
+    let refs: string[] = [];
+    const attach = async <T>(ticket: string, go: () => Promise<T>): Promise<T> => {
+      refs = await saveAttached(p.path, ticket, pictures);
+      return go().catch(async (err: unknown) => {
+        await unsaveAttached(p.path, refs);
+        throw err;
+      });
+    };
     const said = async (chat: Conversation, ticket: string, reply: string) => {
-      await saveTicketTurn(p.path, recipe, chat, text, ticket, reply);
+      await saveTicketTurn(p.path, recipe, chat, text, ticket, reply, refs);
       return { conversation: chat.id, run: null, ticket };
     };
     const store = new TicketStore(p.path);
@@ -2001,7 +2051,7 @@ export class AppEngine {
     if (c && open && !asks && !/^(?:@\S+\s+)?\/(?:ask|do|plan)\b/i.test(text)) {
       // It waits on you, so this is your answer.
       if (open.status === "needs-info") {
-        await this.answerTicket(p.id, open.id, text);
+        await attach(open.id, () => this.answerTicket(p.id, open.id, text));
         return said(c, open.id, `Sent your answer to ${open.id}.`);
       }
       if (open.status === "needs-go-ahead" && open.brake && /^(?:please )?stop(?: here| it| there)?(?: please)?[.!]*$/i.test(text.trim())) {
@@ -2010,11 +2060,11 @@ export class AppEngine {
       }
       if (open.status === "needs-go-ahead") {
         const yes = approvesPlan(text);
-        await this.goAheadTicket(p.id, open.id, yes ? {} : { note: text, change: !!open.plan });
+        await attach(open.id, () => this.goAheadTicket(p.id, open.id, yes ? {} : { note: text, change: !!open.plan }));
         return said(c, open.id, yes ? `${open.id} goes ahead.` : `Told the team on ${open.id}.`);
       }
       if (open.status === "failed" && CONTINUE.test(text)) {
-        await this.retryTicket(p.id, open.id);
+        await attach(open.id, () => this.retryTicket(p.id, open.id));
         return said(c, open.id, `Picked ${open.id} back up.`);
       }
     }
@@ -2022,14 +2072,22 @@ export class AppEngine {
     if (!r.text) throw new AppError("Say what you'd like after the @name or /command.");
     if (c && open) {
       this.refuseTaken(p.id, open.id);
-      if (await store.add(open.id, r.text)) {
+      const add = r.text;
+      if (await attach(open.id, () => store.add(open.id, add))) {
         // It goes on in the work it has, with what you added.
         if (open.status === "failed") await this.retryTicket(p.id, open.id);
         else await this.pumpTickets(p.id).catch(() => undefined);
         return said(c, open.id, `Added to ${open.id}.`);
       }
     }
-    return this.makeChatTicket(p, recipe, c ?? chats.create(text), text, r, where, said);
+    // "Fix it" after a question with pictures: the ticket gets them too.
+    const same = (x: string) => x.replace(/(^|\s)\/(?:ask|do|plan)\b\s*/gi, "$1").trim();
+    const yours = c?.turns.filter((x) => x.from === "you") ?? [];
+    const before = yours.filter((x) => x.pictures && same(x.text) === same(text)).at(-1) ?? yours.at(-1);
+    return this.makeChatTicket(p, recipe, c ?? chats.create(text), text, r, where, said, async (ticket) => {
+      if (before?.pictures && !before.ticket) await copyAttached(p.path, before.pictures, ticket);
+      refs = await saveAttached(p.path, ticket, pictures);
+    });
   }
 
   /** Make a ticket of a chat message and put it in its office's line. */
@@ -2041,6 +2099,7 @@ export class AppEngine {
     r: Route,
     where: OfficeRef,
     said: (chat: Conversation, ticket: string, reply: string) => Promise<{ conversation: string; run: null; ticket: string }>,
+    attach: (ticket: string) => Promise<void>,
   ): Promise<{ conversation: string; run: null; ticket: string }> {
     this.needTools(recipe);
     const store = new TicketStore(p.path);
@@ -2048,6 +2107,7 @@ export class AppEngine {
     // The router reads it again when the work starts, by the usage at that time.
     const say = `/${plan || r.kind === "big" ? "plan" : "do"} ${text.replace(/^\/(?:do|plan)\b\s*/i, "")}`;
     const t = await store.create({ ...chatTicket(r.text, where.hasOffices ? where.id : null), chat: { conversation: c.id, say, ...(plan ? { plan } : {}) } });
+    await this.withPictures(p, t.id, () => attach(t.id));
     const done = await said(c, t.id, `This is ticket ${t.id} now.`);
     // It is in line, also when the line can't be looked at: the next look starts it.
     await this.pumpTickets(p.id).catch(() => undefined);
@@ -2060,14 +2120,15 @@ export class AppEngine {
   }
 
   /** Send one chat message. Answers once the router has picked who handles it; the reply lands in the conversation. */
-  async chat(id: string, message: string, conversation?: string | null, office?: string | null): Promise<{ conversation: string; run: string | null; ticket?: string }> {
+  async chat(id: string, message: string, conversation?: string | null, office?: string | null, attached?: unknown): Promise<{ conversation: string; run: string | null; ticket?: string }> {
+    const pictures = asApp(() => readAttached(attached));
     const text = typeof message === "string" ? message.trim() : "";
-    if (!text) throw new AppError("Type a message first.");
+    if (!text) throw new AppError(pictures.length ? "Say in a few words what you want with the pictures." : "Type a message first.");
     if (text.length > MAX_TASK) throw new AppError(`Keep the message under ${MAX_TASK} characters.`);
     const p = await this.project(id);
     const plain = "I'm still working on the last message in this project.";
     // One message at a time per conversation, so the second of two joins the ticket the first one made.
-    const asTicket = await inTurn(`${p.path}\u0000chat ${conversation ?? ""}`, () => this.chatToTicket(p, text, conversation ?? null, office ?? null));
+    const asTicket = await inTurn(`${p.path}\u0000chat ${conversation ?? ""}`, () => this.chatToTicket(p, text, conversation ?? null, office ?? null, pictures));
     if (asTicket) return asTicket;
     const offices = await this.listsOffices(p);
     if (!offices && this.anyBusy(id)) throw new AppError(plain, 409);
@@ -2105,6 +2166,7 @@ export class AppEngine {
     if (!rememberRequest(text) && hasNoAgents(recipe)) throw new AppError(NO_AGENTS_APP_MESSAGE, 409);
     const key = this.slotKey(id, where.id);
     if (rememberRequest(text)) {
+      if (pictures.length) throw new AppError("The shared memory keeps words only. Take the pictures off, or say in words what to remember.");
       this.busy.set(key, where);
       try {
         const res = await chatTurn(text, { repoDir: p.path, home: this.opts.home, recipe, adapters: this.adaptersFor(recipe), conversation: conversation ?? null });
@@ -2123,6 +2185,7 @@ export class AppEngine {
         recipe,
         adapters: this.adaptersFor(recipe),
         conversation: conversation ?? null,
+        ...(pictures.length ? { pictures } : {}),
         ...(office && !ownOffice ? { office } : {}),
         others: (r: string) => this.othersAt(p, r),
         signal,
@@ -2276,7 +2339,7 @@ export class AppEngine {
         const changes = this.taken.get(this.takeKey(p.id, t.id)) !== "ship" ? run?.changes : null;
         const slot = this.keysOf(id).filter((k) => this.busy.has(k)).map((k) => this.running.get(k)!).find((s) => s.ticket === t.id);
         const limit = WORKS.includes(t.status) ? (slot?.limit ?? (run?.brake && brakeUsed(run.brake) ? limitUsed(run.brake) : null)) : null;
-        return { ...t, limit, saved: saved.get(t.id) ?? [], column: columnOf(t, soon), shipsItself: shipsItself(t, soon), installing: t.status === "needs-install" && this.installing.has(id), goesOn: t.status === "failed" && !!((await this.unfinished(p, t)) ?? (await this.finishedWork(p, t))), kept: changes?.kept ? { target: changes.target, commit: changes.commit } : null, ...(run ? { tokens: tokensOf(run) } : {}) };
+        return { ...t, limit, saved: saved.get(t.id) ?? [], column: columnOf(t, soon), shipsItself: shipsItself(t, soon), installing: t.status === "needs-install" && this.installing.has(id), goesOn: t.status === "failed" && !!((await this.unfinished(p, t)) ?? (await this.finishedWork(p, t))), kept: changes?.kept ? { target: changes.target, commit: changes.commit } : null, ...(run ? { tokens: tokensOf(run) } : {}), pictures: FINISHED.includes(t.status) ? [] : (await attachedTo(p.path, t.id)).map((f) => `${t.id}/${basename(f)}`) };
       }),
     );
     return { tickets, line: inLine(all).map((t) => t.id), autoShip: !!recipe.tickets?.autoShip, labels: STATUS_LABEL, checkoutBusy: this.mainBusy(id) };
@@ -2320,14 +2383,22 @@ export class AppEngine {
     const p = await this.project(id);
     if (!existsSync(join(p.path, RECIPE_FILE))) throw new AppError("Set this project up first, then submit tickets.", 409);
     if (hasNoAgents(await loadRecipe(p.path).catch(() => defaultRecipe()))) throw new AppError(NO_AGENTS_APP_MESSAGE, 409);
+    const pictures = asApp(() => readAttached((raw as { pictures?: unknown } | null)?.pictures));
     let input;
     try {
       input = checkTicket(raw);
+      if (pictures.length) {
+        const recipe = await loadRecipe(p.path);
+        const own = recipe.offices.length ? recipeForOffice(recipe, input.office) : recipe;
+        asApp(() => checkSeers(own));
+      }
       if (input.office) requireOffice(await loadRecipe(p.path), input.office);
     } catch (err) {
+      if (err instanceof AppError) throw err;
       throw new AppError((err as Error).message, err instanceof TicketError || err instanceof RecipeError ? 400 : 500);
     }
     const t = await new TicketStore(p.path).create(input);
+    await this.withPictures(p, t.id, () => saveAttached(p.path, t.id, pictures));
     // It is in line now, also when the line can't be looked at: the next look starts it.
     await this.pumpTickets(id).catch(() => undefined);
     return (await new TicketStore(p.path).get(t.id)) ?? t;
@@ -2726,6 +2797,8 @@ export class AppEngine {
         this.needTools(before.recipe);
         return await this.goOn(id, p, store, t, before, free);
       }
+      // With pictures, the ones who can look at them do the work. In PM mode that is the PM.
+      if (!usesPm(recipe) && (await attachedTo(p.path, t.id)).length) Object.assign(recipe, forSeers(recipe));
       // The PM always plans first, and the run stops after the plan so questions can come back.
       const everyPlan = recipe.approvePlan === true;
       recipe.approvePlan = true;

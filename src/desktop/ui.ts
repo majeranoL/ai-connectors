@@ -251,6 +251,13 @@ export const APP_PAGE = String.raw`<!doctype html>
   .bubble { max-width: 88%; padding: 10px 13px; border-radius: 12px; white-space: normal; overflow-wrap: anywhere; }
   .bubble.you { align-self: flex-end; background: #233746; border-bottom-right-radius: 4px; white-space: pre-wrap; }
   .bubble.ai { align-self: flex-start; background: var(--panel2); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
+  /* Pictures you attach: small ones above the box, and in your message. A press makes one bigger. */
+  .att { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; } .att:empty { display: none; }
+  .att .one { position: relative; } .att img { display: block; height: 64px; min-width: 48px; max-width: 160px; object-fit: cover; object-position: top; }
+  .att .one img { border: 1px solid var(--line); border-radius: 8px; } .att .one button { position: absolute; top: 4px; right: 4px; padding: 0 6px; line-height: 20px; font-size: 12.5px; background: var(--panel); }
+  .att > button { padding: 0; background: none; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; cursor: zoom-in; } .att > button:hover, .att > button:focus-visible { border-color: var(--muted); }
+  .att > button[aria-expanded=true] { cursor: zoom-out; } .att > button[aria-expanded=true] img { height: auto; max-width: 100%; }
+  .bubble.you .att { margin: 8px 0 0; } .drop { outline: 2px dashed var(--muted); outline-offset: -4px; }
   .bubble.ai pre { background: #0b151b; padding: 8px 10px; border-radius: 8px; overflow: auto; white-space: pre; }
   .bubble.ai p { margin: 0 0 8px; } .bubble.ai p:last-child { margin: 0; }
   .who { font-size: 12px; color: var(--muted); margin-top: 6px; }
@@ -474,11 +481,13 @@ export const APP_PAGE = String.raw`<!doctype html>
           <div id="deploycard" class="review" hidden></div>
         </div>
         <form id="composer">
+          <div id="messagepics" class="att"></div>
           <textarea id="message" placeholder="Ask a question or say what to change. Enter sends, Shift+Enter adds a line." aria-label="Message"></textarea>
           <div class="row">
             <select id="toOffice" aria-label="Which office it goes to" hidden></select>
             <select id="who" aria-label="Who handles it" title="Who handles it"><option value="">Anyone</option><option value="claude">Claude</option><option value="codex">Codex</option></select>
             <select id="kind" aria-label="What kind of message" title="Auto works out whether you want an answer, a change or a big task"><option value="">Auto</option><option value="ask">Just answer, no changes</option><option value="do">Make the change</option><option value="plan">Big task: plan, build and review</option></select>
+            <button type="button" data-addpic="message" title="Up to 3. You can also paste or drag them in">Add a picture</button>
             <button id="send" class="primary" type="submit">Send</button>
           </div>
           <div id="chatmsg" class="msg"></div>
@@ -775,6 +784,8 @@ export const APP_PAGE = String.raw`<!doctype html>
       </div>
       <label class="tklabel" for="tkdesc">Description</label>
       <textarea id="tkdesc" rows="5" placeholder="What should happen, who it's for, and what happens now. For a bug, the steps to see it."></textarea>
+      <div id="tkdescpics" class="att"></div>
+      <button type="button" data-addpic="tkdesc" title="Up to 3. You can also paste or drag them in">Add a picture</button>
       <label class="tklabel" for="tkacceptance">Acceptance criteria, one per line</label>
       <textarea id="tkacceptance" rows="4" placeholder="A member gets a reset email within a minute&#10;The old password stops working"></textarea>
       <div class="row" style="margin-top:10px"><button id="tksubmit" class="primary" type="submit">Submit ticket</button><span id="tkmsg" class="msg"></span></div>
@@ -943,8 +954,75 @@ export const APP_PAGE = String.raw`<!doctype html>
   // What you typed and haven't sent yet stays with its project, so it can't go out in another one.
   var TYPED = ["message", "tktitle", "tkarea", "tkdesc", "tkacceptance"], typed = {};
   function keepTyped(from, to) {
-    if (from) typed[from] = TYPED.map(function (k) { return $(k).value; });
+    if (from) { typed[from] = TYPED.map(function (k) { return $(k).value; }); typed[from].pics = pics; }
+    pics = (typed[to] || {}).pics || { message: [], tkdesc: [] }; paintPics();
     TYPED.forEach(function (k, i) { $(k).value = (typed[to] || [])[i] || ""; });
+  }
+  // Pictures to send with a message or a new ticket, shrunk already. They stay with their project too.
+  var pics = { message: [], tkdesc: [] }, PIC_SIDE = 1568, picInput = null, picWait = 0;
+  function paintPics() {
+    Object.keys(pics).forEach(function (box) {
+      $(box + "pics").innerHTML = pics[box].map(function (src, i) {
+        return '<span class="one"><img src="' + esc(src) + '" alt="Picture ' + (i + 1) + '"><button type="button" data-droppic="' + i + '" aria-label="Take picture ' + (i + 1) + ' off" title="Take it off">&times;</button></span>';
+      }).join("");
+    });
+  }
+  // Drawn again at 1,568 pixels at most: text stays readable, a big screen costs no more tokens than it has to, and
+  // what a photo knows about where it was taken stays behind.
+  function shrinkPic(file) {
+    if (!/^image\/(png|jpeg|webp)$/.test(file.type)) return Promise.reject(new Error((file.name || "That file") + " can't be used. PNG, JPEG and WebP pictures work."));
+    if (file.size > 20e6) return Promise.reject(new Error((file.name || "That picture") + " is over 20 MB."));
+    return createImageBitmap(file).then(function (b) {
+      var k = Math.min(1, PIC_SIDE / Math.max(b.width, b.height)), c = document.createElement("canvas"), g = c.getContext("2d");
+      c.width = Math.max(1, Math.round(b.width * k)); c.height = Math.max(1, Math.round(b.height * k));
+      g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.imageSmoothingQuality = "high"; g.drawImage(b, 0, 0, c.width, c.height);
+      var src = c.toDataURL("image/png");
+      return src.length > 2e6 ? c.toDataURL("image/jpeg", 0.9) : src;
+    }, function () { throw new Error((file.name || "That file") + " isn't a picture the app can open."); });
+  }
+  function addPics(box, files) {
+    var mine = pics, at = box === "message" ? "chatmsg" : "tkmsg";
+    say(at, ""); picWait += 1;
+    Array.prototype.slice.call(files).reduce(function (before, f) {
+      return before.then(function () {
+        if (mine[box].length >= 3) throw new Error("Up to 3 pictures go with one message.");
+        return shrinkPic(f).then(function (src) { mine[box].push(src); if (mine === pics) paintPics(); });
+      });
+    }, Promise.resolve()).catch(function (e) { if (mine === pics) say(at, e.message); }).then(function () { picWait -= 1; });
+  }
+  [["composer", "message"], ["tkform", "tkdesc"]].forEach(function (x) {
+    var form = $(x[0]), box = x[1], files = function (e) { return Array.prototype.indexOf.call((e.dataTransfer || {}).types || [], "Files") >= 0; };
+    $(box).addEventListener("paste", function (e) {
+      var d = e.clipboardData, f = d ? Array.prototype.filter.call(d.files || [], function (y) { return /^image\//.test(y.type); }) : [];
+      // Copied from a document, the words come along with a picture of them: then it's the words you want.
+      if (!f.length || d.getData("text/plain")) return;
+      e.preventDefault(); addPics(box, f);
+    });
+    form.addEventListener("dragover", function (e) { if (files(e)) { e.preventDefault(); form.classList.add("drop"); } });
+    form.addEventListener("dragleave", function (e) { if (!form.contains(e.relatedTarget)) form.classList.remove("drop"); });
+    form.addEventListener("drop", function (e) { form.classList.remove("drop"); if (files(e)) { e.preventDefault(); addPics(box, e.dataTransfer.files); } });
+    form.addEventListener("click", function (e) {
+      var b = e.target.closest("[data-droppic]");
+      if (b) { pics[box].splice(+b.getAttribute("data-droppic"), 1); paintPics(); return $(box).focus(); }
+      if (!e.target.closest("[data-addpic]")) return;
+      picInput = document.createElement("input"); picInput.type = "file"; picInput.multiple = true; picInput.accept = "image/png,image/jpeg,image/webp";
+      picInput.onchange = function () { addPics(box, picInput.files); $(box).focus(); };
+      picInput.click();
+    });
+  });
+  // The ones you sent, small, from the app's own folder.
+  function sentPics(refs) {
+    return refs && refs.length ? '<div class="att">' + refs.map(function (r, i) {
+      return '<button type="button" aria-expanded="false" title="Show it bigger or smaller" data-shot><img src="/api/projects/' + esc(current) + "/attached?ref=" + encodeURIComponent(r) + '" alt="Picture ' + (i + 1) + '"></button>';
+    }).join("") + "</div>" : "";
+  }
+  document.addEventListener("error", function (e) {
+    var b = e.target && e.target.tagName === "IMG" && e.target.closest(".att > button");
+    if (b) { var gone = document.createElement("small"); gone.textContent = "Picture deleted"; b.replaceWith(gone); }
+  }, true);
+  function picsSent(id, box, list) {
+    var from = id === current ? pics : (typed[id] || {}).pics;
+    if (from) { from[box] = from[box].filter(function (x) { return list.indexOf(x) < 0; }); paintPics(); }
   }
   function boxesNow(boxes) { var o = {}; boxes.forEach(function (k) { o[k] = $(k).value; }); return o; }
   // It went out: empty those boxes, also when another project is on screen by now. What you typed since stays.
@@ -1246,7 +1324,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     var turns = conv ? conv.turns : [], kept = tkTyped("#messages"), at = {};
     turns.forEach(function (t, i) { if (t.ticket) at[t.ticket] = i; });
     var html = turns.map(function (t, i) {
-      if (t.from === "you") return '<div class="bubble you">' + esc(t.text.replace(/^\/do\s+/, "")) + "</div>";
+      if (t.from === "you") return '<div class="bubble you">' + esc(t.text.replace(/^\/do\s+/, "")) + sentPics(t.pictures) + "</div>";
       var who = t.kind === "memory" ? "Shared memory" : tag(t.agent, t.name) + " " + didWord(t) + (t.reviewer ? " · checked by " + tag(t.reviewer, t.reviewerName) : "");
       var tk = t.ticket && at[t.ticket] === i && tkData && tkData.project === current ? tkById(t.ticket) : null;
       if (tk) return chatCard(tk, kept);
@@ -1340,15 +1418,17 @@ export const APP_PAGE = String.raw`<!doctype html>
   $("newconv").addEventListener("click", function () { newChat = true; conv = null; renderConvs(); renderChat(); $("message").focus(); });
   $("message").addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("composer").requestSubmit ? $("composer").requestSubmit() : send(); } });
   function send() {
-    var text = $("message").value.trim(); if (!text || pending) return;
+    var text = $("message").value.trim(), shots = pics.message.slice(); if (pending) return;
+    if (picWait) return say("chatmsg", "Still reading the picture. Send again in a moment.");
+    if (!text) return shots.length ? say("chatmsg", "Say in a few words what you want with the picture.") : undefined;
     if (!(proj() || {}).setUp) return say("chatmsg", "Press Set it up above first. Your message stays here.");
     var prefix = ($("who").value ? "@" + $("who").value + " " : "") + ($("kind").value ? "/" + $("kind").value + " " : "");
     say("chatmsg", ""); $("send").disabled = true; askToNotify();
     firstTask = null;
     var office = officesOf().length > 1 ? $("toOffice").value || officesOf()[0].id : null;
     var id = current, name = (proj() || {}).name, was = boxesNow(["message"]);
-    api("POST", "/api/projects/" + id + "/chat", { message: prefix + text, conversation: conv ? conv.id : null, office: office }).then(function (d) {
-      sent(id, was);
+    api("POST", "/api/projects/" + id + "/chat", { message: prefix + text, conversation: conv ? conv.id : null, office: office, pictures: shots.length ? shots : undefined }).then(function (d) {
+      sent(id, was); picsSent(id, "message", shots);
       return (id === current ? loadChat(d.conversation) : Promise.resolve()).then(loadProjects);
     }).catch(function (err) { say("chatmsg", elsewhere(id, name) + err.message); if (id === current) $("send").disabled = false; });
   }
@@ -2183,7 +2263,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (t.pm && t.pm.workers && Object.keys(t.pm.workers).length) {
       h += "<h4>Tokens by member</h4><ul>" + Object.keys(t.pm.workers).map(function (n) { return "<li>" + esc(n) + ": " + esc(tokWord(t.pm.workers[n])) + "</li>"; }).join("") + "</ul>";
     }
-    h += "<h4>" + esc(t.type.charAt(0).toUpperCase() + t.type.slice(1)) + (t.area ? " · " + esc(t.area) : "") + '</h4><div class="desc">' + esc(t.description) + "</div>" +
+    h += "<h4>" + esc(t.type.charAt(0).toUpperCase() + t.type.slice(1)) + (t.area ? " · " + esc(t.area) : "") + '</h4><div class="desc">' + esc(t.description) + "</div>" + sentPics(t.pictures) +
       // At approval the ticked list is up beside Keep.
       (t.status === "needs-approval" && !t.kept && tkDone(t) ? "" : tkPointsHtml(t)) +
       (t.answers.length ? "<h4>Your answers</h4><ol>" + t.answers.map(function (a) { return "<li>" + esc(a) + "</li>"; }).join("") + "</ol>" : "") +
@@ -2406,14 +2486,16 @@ export const APP_PAGE = String.raw`<!doctype html>
   }
   $("tkform").addEventListener("submit", function (e) {
     e.preventDefault();
+    if (picWait) return say("tkmsg", "Still reading the picture. Submit again in a moment.");
     askToNotify();
     var body = { title: $("tktitle").value, type: $("tktype").value, priority: $("tkpriority").value, area: $("tkarea").value, description: $("tkdesc").value, acceptance: $("tkacceptance").value };
     if ($("tkoffice").value) body.office = $("tkoffice").value;
     if ($("tksize").value) body.size = $("tksize").value;
+    var shots = pics.tkdesc.slice(); if (shots.length) body.pictures = shots;
     $("tksubmit").disabled = true;
     var id = current, was = boxesNow(["tktitle", "tkarea", "tkdesc", "tkacceptance"]);
     api("POST", "/api/projects/" + id + "/tickets", body).then(function (t) {
-      sent(id, was);
+      sent(id, was); picsSent(id, "tkdesc", shots);
       if (id !== current) return loadProjects();
       $("tkpriority").value = "normal"; $("tksize").value = "";
       closeTicketForm();

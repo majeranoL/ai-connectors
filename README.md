@@ -539,6 +539,9 @@ The ticket is a live card in the chat: how it stands, the tokens it used, its qu
 - **While the team is busy**, a new change waits in **To do** instead of being refused.
 - **Autopilot never ships a ticket from the chat.** It waits for you to keep it, with the same **Push** and **Deploy** boxes.
 - `/ask` always answers and `/do` always makes a ticket.
+- **Pictures:** paste, drag or pick up to 3 PNG, JPG or WebP pictures with a message, or on the **+ Ticket** form. The app shrinks each to 1568 pixels on its longest side before it is sent, which is about 1,500 tokens or less on Claude.
+  - They go with your words to the one that builds the ticket or answers the question, once, and to the AI it runs on. QA goes by the "Done when" list. An AI that can't look at pictures isn't given them: another member takes the work, or the app says so and sends nothing.
+  - They are kept in `.ai-connectors/local/pictures/`, which git ignores, and deleted when the ticket is kept or closed. A question's pictures go after a week.
 
 ### PM mode: one PM, with subagents
 
