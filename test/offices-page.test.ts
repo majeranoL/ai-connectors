@@ -537,6 +537,25 @@ describe("the tickets page", () => {
     expect(words(html)).toContain("Nothing has left the run yet. Keep merges it into main , and sends out only what you tick. No remote, so there is nowhere to push. No deploy command is set. Keep the changes Throw it away");
   });
 
+  it("shows a chat ticket's plan with a yes and a change, and its list only once it has one", async () => {
+    const { p, html } = await painted(ticket({ chat: { conversation: "c1" }, status: "needs-go-ahead", acceptance: [], plan: "1. **Blue** it" }));
+    const said = words(html);
+    expect(said).toContain("The plan is ready. Nothing in your files has changed yet. 1. Blue it");
+    expect(said).toContain("Go ahead Change the plan");
+    expect(said).not.toMatch(/project manager|Acceptance criteria|Done when/i);
+    await p.press("tklist", { "data-act": "replan", "data-id": "T-1" });
+    expect([p.sent, p.said["T-1"]]).toEqual([[], "Type what should change in the plan first."]);
+    expect(words((await painted(ticket({ chat: { conversation: "c1" } }))).html)).toMatch(/The changes are ready\. .*Done when a/);
+  });
+
+  it("offers to bring a ticket up to date when it clashes with your branch", async () => {
+    const p = await board([ticket()], {}, { push: { branch: "main", head: "abc", remote: null, ahead: 0, commits: [] }, deploy: { command: null }, changes: { files: [], diff: "", by: {}, target: "main", clash: true } });
+    await p.press("tkboard", { "data-open": "T-1" });
+    expect(words(p.$("tklist").innerHTML)).toContain("These changes clash with what's on main now.");
+    await p.press("tklist", { "data-act": "catchup", "data-id": "T-1" });
+    expect(p.sent).toEqual([{ method: "POST", path: "/api/projects/p1/catchup", body: { run: "r1" } }]);
+  });
+
   it("asks before closing with what really happens to the changes", async () => {
     const one = await painted(ticket({ status: "failed", kept: { target: "main", commit: null } }));
     await one.p.press("tklist", { "data-act": "close", "data-id": "T-1" });
@@ -872,10 +891,10 @@ describe("the Memory page", () => {
 
 describe("the steps over the chat", () => {
   it("leave out approving the plan when small changes start without one", async () => {
-    for (const approvePlan of [undefined, false]) {
+    for (const approvePlan of [undefined, false, true]) {
       const p = await page({ projects: [project()], settings: { recipe: Recipe.parse({ ...defaultRecipe(), ...(approvePlan === undefined ? {} : { approvePlan }) }) } });
       await p.settle();
-      expect(p.$("fl-2").hidden).toBe(approvePlan === false);
+      expect(p.$("fl-2").hidden).toBe(approvePlan !== true);
     }
   });
 });

@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { StepOutcome, StepRequest } from "../src/adapters/types.js";
 import { initCommand } from "../src/cli/commands.js";
 import { ConversationStore } from "../src/core/conversation.js";
-import { loadRecipe, type Recipe, RECIPE_FILE, recipeToYaml } from "../src/core/recipe.js";
+import { loadRecipe, parseRecipe, type Recipe, RECIPE_FILE, recipeToYaml } from "../src/core/recipe.js";
 import type { Ticket, TicketStatus } from "../src/core/tickets.js";
 import { startApp, type AppServer } from "../src/desktop/server.js";
 import { FakeAgent, ok, review, tempDir, tempGitRepo, work } from "./helpers.js";
@@ -227,5 +227,58 @@ describe("a chat ticket and the rest", () => {
     await chats.save(c);
     expect(await say("yes", c.id)).toMatchObject({ run });
     expect((await engine.tickets(id)).tickets).toEqual([]);
+  });
+});
+
+describe("a chat ticket worked by one session for the whole team", () => {
+  const TEAM = { members: [
+    { name: "Mia", title: "Project manager", agent: "claude", roles: ["plan", "answer"] },
+    { name: "Fay", title: "Frontend developer", agent: "claude", roles: ["code"] },
+    { name: "Quinn", title: "QA engineer", agent: "claude", roles: ["review"] },
+  ] };
+  const one = (over: Record<string, unknown> = {}, file: string | null = "nav.txt") => (req: StepRequest): StepOutcome => {
+    if (file) writeFileSync(join(req.cwd, file), "x\n");
+    return ok({ outcome: "done", size: "small", why: "One file.", touches: [], plan: "Change nav.txt", questions: [], estimateTokens: 20_000, summary: "The menu is blue.", filesChanged: file ? [file] : [], decisions: [], lessons: [], title: "Blue menu", doneWhen: ["The menu is blue"], ...over }, { sessionId: "one" });
+  };
+  async function openOne(claude: FakeAgent, extra: Record<string, unknown> = {}) {
+    app = await startApp({ configDir: tempDir(), key: "k", adapters: () => ({ claude, codex: new FakeAgent("codex") }) });
+    const dir = tempGitRepo();
+    await initCommand(dir, { classic: true }, () => {});
+    const base = JSON.parse(JSON.stringify(await loadRecipe(dir)));
+    writeFileSync(join(dir, RECIPE_FILE), recipeToYaml(parseRecipe(JSON.stringify({ ...base, team: TEAM, pm: { on: true }, saving: { on: true, oneSession: true, lightStart: true }, ...extra }))));
+    execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@e.com", "add", "-A"], { cwd: dir });
+    execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@e.com", "commit", "-qm", "setup"], { cwd: dir });
+    const { id } = await app.engine.addProject(dir), engine = app.engine;
+    const say = async (text: string, c: string | null = null) => { const r = await engine.chat(id, text, c); await engine.settle(id); return r; };
+    return { id, engine, say, ticket: async () => (await engine.tickets(id)).tickets[0]! };
+  }
+
+  it("takes one call for a small change, and what you add goes on in the same session", async () => {
+    const claude = new FakeAgent("claude").then(one()).then(one({ summary: "The footer is blue too.", title: "Blue menu and footer", doneWhen: ["The menu is blue", "The footer is blue"] }, "foot.txt"));
+    const { say, ticket } = await openOne(claude);
+    const { conversation } = await say("make the menu blue");
+    expect(claude.calls).toHaveLength(1);
+    expect(await ticket()).toMatchObject({ status: "needs-approval", title: "Blue menu", acceptance: ["The menu is blue"], pm: { size: "small" } });
+    await say("make the footer blue too", conversation);
+    expect(claude.calls).toHaveLength(2);
+    expect(claude.calls[1]).toMatchObject({ sessionId: "one", prompt: expect.stringContaining("make the footer blue too") });
+    expect(await ticket()).toMatchObject({ status: "needs-approval", title: "Blue menu and footer", acceptance: ["The menu is blue", "The footer is blue"], summary: "The footer is blue too." });
+  });
+
+  it("shows a big one's plan, writes it again with what you say, and builds it on your yes", async () => {
+    const claude = new FakeAgent("claude")
+      .then(one({ outcome: "big", size: "big", plan: "1. Everything" }, null))
+      .then(one({ outcome: "big", size: "big", plan: "1. Only the menu" }, null))
+      .then(one({ size: "normal" }))
+      .then(ok(review([], "Fine."), { sessionId: "qa" }));
+    const { say, ticket } = await openOne(claude, { approvePlan: true });
+    const { conversation } = await say("make the menu blue");
+    expect(await ticket()).toMatchObject({ status: "needs-go-ahead", plan: "1. Everything", title: "Blue menu" });
+    await say("only the menu, please", conversation);
+    expect(claude.calls[1]).toMatchObject({ sessionId: "one", prompt: expect.stringContaining("only the menu, please") });
+    expect(await ticket()).toMatchObject({ status: "needs-go-ahead", plan: "1. Only the menu" });
+    await say("yes", conversation);
+    expect(claude.calls).toHaveLength(4);
+    expect(await ticket()).toMatchObject({ status: "needs-approval", plan: null });
   });
 });
