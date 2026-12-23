@@ -506,6 +506,20 @@ describe("the tickets page", () => {
     expect(shown()).toHaveLength(10);
   });
 
+  it("finds tickets by number, title or text, closed ones too, and holds the order still meanwhile", async () => {
+    const p = await board([todo("T-1", { title: "Login page" }), todo("T-2", { description: "The login button is grey" }), todo("T-3"), ticket({ id: "T-4", title: "Old login", status: "closed", column: "done" })]);
+    const find = async (q: string) => { p.$("tkfind").value = q; p.$("tkfind").fire("input", {}); await p.settle(); return p.$("tkboard").innerHTML as string; };
+    let html = await find(" LOGIN ");
+    expect([inColumn(html, "todo"), inColumn(html, "done")]).toEqual([["T-1", "T-2"], ["T-4"]]);
+    expect(html).not.toMatch(/draggable="true"|data-move=/);
+    expect(inColumn(await find("grey login"), "todo")).toEqual(["T-2"]);
+    expect(inColumn(await find("t3"), "todo")).toEqual(["T-3"]);
+    expect(await find("<b>nothing")).toContain('No ticket has "&lt;b&gt;nothing" in it.');
+    html = await find("");
+    expect([inColumn(html, "todo"), inColumn(html, "done")]).toEqual([["T-1", "T-2", "T-3"], []]);
+    expect(html).toContain('draggable="true"');
+  });
+
   it("opens the form from + Ticket, and closes it once the ticket is in", async () => {
     const p = await board([], {}, { post: async () => ({ status: 200, body: { id: "T-1", status: "new" } }) });
     expect(p.$("tknew").hidden).toBe(true);
@@ -579,7 +593,7 @@ describe("the tickets page", () => {
   it("shows a chat ticket's plan with a yes and a change, and its list only once it has one", async () => {
     const { p, html } = await painted(ticket({ chat: { conversation: "c1" }, status: "needs-go-ahead", acceptance: [], plan: "1. **Blue** it" }));
     const said = words(html);
-    expect(said).toContain("The plan is ready. Nothing in your files has changed yet. 1. Blue it");
+    expect(said).toContain("The plan is ready. Nothing in your files has changed yet. Blue it");
     expect(said).toContain("Go ahead Change the plan");
     expect(said).not.toMatch(/project manager|Acceptance criteria|Done when/i);
     await p.press("tklist", { "data-act": "replan", "data-id": "T-1" });
@@ -1100,7 +1114,7 @@ describe("a ticket in the chat", () => {
 
   it("asks its questions and shows its plan in the chat", async () => {
     expect(words((await open(ticket({ status: "needs-info", questions: ["Which blue?"] }))).$("messages").innerHTML)).toContain("The team asks: Which blue? Send answer");
-    expect(words((await open(ticket({ status: "needs-go-ahead", plan: "1. Blue it" }))).$("messages").innerHTML)).toContain("1. Blue it Go ahead Change the plan");
+    expect(words((await open(ticket({ status: "needs-go-ahead", plan: "1. Blue it" }))).$("messages").innerHTML)).toContain("Blue it Go ahead Change the plan");
   });
 
   it("follows the ticket while the team works, and folds up once it's kept", async () => {

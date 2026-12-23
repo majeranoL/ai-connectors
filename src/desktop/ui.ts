@@ -72,6 +72,8 @@ export const APP_PAGE = String.raw`<!doctype html>
   .tc .by .id { font: 12px ui-monospace, Menlo, monospace; }
   .tc .why { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
   .tc .mv { margin-left: auto; display: flex; gap: 4px; } .tc .mv button { padding: 0; width: 24px; height: 24px; line-height: 1; }
+  .find { flex: 0 1 240px; min-width: 160px; } .findrow { margin-bottom: 12px; } .findrow .msg { margin: 0; }
+  .nofind { display: none !important; } .hit { background: var(--panel2); box-shadow: 0 0 0 4px var(--panel2); border-radius: 4px; color: var(--ink) !important; }
   .tklabel { display: block; color: var(--muted); margin: 10px 0 4px; }
   .tkauto { color: var(--muted); font-size: 13px; margin: 0 4px; }
   .tk { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; margin-bottom: 10px; }
@@ -265,6 +267,9 @@ export const APP_PAGE = String.raw`<!doctype html>
   .bubble.you .att { margin: 8px 0 0; } .drop { outline: 2px dashed var(--muted); outline-offset: -4px; }
   .bubble.ai pre { background: #0b151b; padding: 8px 10px; border-radius: 8px; overflow: auto; white-space: pre; }
   .bubble.ai p { margin: 0 0 8px; } .bubble.ai p:last-child { margin: 0; }
+  :is(.bubble.ai, .sum, .md) :is(ul, ol):not(.steps) { margin: 0 0 8px; padding-left: 20px; } :is(.bubble.ai, .sum, .md) li :is(ul, ol) { margin: 4px 0 0; } :is(.bubble.ai, .sum, .md) li { margin: 4px 0; }
+  :is(.bubble.ai, .sum, .md) h4 { margin: 12px 0 4px; font-size: 14px; font-weight: 600; } :is(.bubble.ai, .sum, .md) h4:first-child { margin-top: 0; }
+  :is(.bubble.ai, .sum, .md) a { color: var(--accent); text-underline-offset: 2px; }
   .who { font-size: 12px; color: var(--muted); margin-top: 6px; }
   .who .c { color: var(--claude); } .who .x { color: var(--codex); }
   .bubble.pending { color: var(--muted); }
@@ -630,12 +635,13 @@ export const APP_PAGE = String.raw`<!doctype html>
 
   <section id="view-tickets" class="view">
     <p class="tabline">Work that's waiting, running or done.</p>
-    <div class="tkbar"><button id="tkadd" class="primary" type="button">+ Ticket</button><p id="tkauto" class="tkauto"></p><span id="tkdone" class="msg" role="status"></span></div>
+    <div class="tkbar"><button id="tkadd" class="primary" type="button">+ Ticket</button><input id="tkfind" type="search" class="find" placeholder="Find a ticket" title="Looks in the number, the title and the text, closed tickets too" aria-label="Find a ticket" autocomplete="off" spellcheck="false"><p id="tkauto" class="tkauto"></p><span id="tkdone" class="msg" role="status"></span></div>
     <div id="tkboard" class="tkboard"></div>
   </section>
 
   <section id="view-settings" class="view">
     <p class="tabline">Pick your plan. The rest can stay as it is.</p>
+    <div class="row findrow"><input id="setfind" type="search" class="find" placeholder="Find a setting" aria-label="Find a setting" autocomplete="off" spellcheck="false"><span id="setfound" class="msg" role="status"></span></div>
     <div class="card">
       <h2 id="planh">Your plan</h2>
       <p class="help">How the team uses your plan. A press shows what it changes before anything is saved.</p>
@@ -1111,6 +1117,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     resumeRun = null; $("resume").hidden = true;
     $("notes").innerHTML = "";
     closeOfficeTicket(); tkData = null; tkSeen = ""; tkOpen = null; tkUndo = {}; tkChg = {}; ships = {}; tkDiffOpen = {}; tkAll = false;
+    $("tkfind").value = "";
     ["tklist", "tkboard"].forEach(function (b) { $(b).innerHTML = ""; }); $("tkbox").hidden = true; say("tkdone", "");
     say("chatmsg", "");
     trial = null; tryErr = {}; closeTry(); if (id) loadTry();
@@ -1439,6 +1446,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   }
   // A button that names a setting takes you to it, inside Advanced.
   function openSetting(id) {
+    $("setfind").value = ""; findSettings();
     show("settings");
     loadSettings().then(function () {
       unfold(id);
@@ -1450,6 +1458,27 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (b) { closeTry(); openSetting(b.getAttribute("data-setting")); }
   });
 
+  // ---- finding a setting: only the parts that have your words stay, with Advanced open ----
+  var foldsWere = null;
+  function findSettings() {
+    var q = $("setfind").value.trim(), page = $("view-settings"), n = 0;
+    var folds = page.querySelectorAll("#settings-advanced, details.fold");
+    if (q && !foldsWere) foldsWere = Array.prototype.map.call(folds, function (d) { return d.open; });
+    var words = function (el) {
+      return el.textContent + " " + Array.prototype.map.call(el.querySelectorAll("[placeholder], [data-tip]"), function (x) { return (x.getAttribute("placeholder") || "") + " " + (x.getAttribute("data-tip") || ""); }).join(" ");
+    };
+    page.querySelectorAll(".card").forEach(function (c) {
+      var hit = !q || finds(words(c), q); if (hit) n++;
+      c.classList.toggle("nofind", !hit);
+      if (q && c.tagName === "DETAILS") c.open = hit;
+      c.querySelectorAll("label").forEach(function (l) { l.classList.toggle("hit", !!q && finds(words(l), q)); });
+    });
+    if (q) $("settings-advanced").open = !!page.querySelector("#settings-advanced .card:not(.nofind)");
+    else if (foldsWere) { folds.forEach(function (d, i) { d.open = foldsWere[i]; }); foldsWere = null; }
+    $("settings-advanced").classList.toggle("nofind", !!q && !$("settings-advanced").open);
+    $("setfound").textContent = q && !n ? 'No setting has "' + q + '" in it.' : "";
+  }
+  $("setfind").addEventListener("input", findSettings);
   function show(v) {
     // The old agents tab now lives in Team, and the checks in Settings.
     v = ({ agents: "team", checks: "settings" })[v] || v;
@@ -1470,14 +1499,54 @@ export const APP_PAGE = String.raw`<!doctype html>
   // ---- chat ----
   var conv = null, pending = null, pendingOffice = null, chatTimer = null;
   var AG = { claude: "Claude", codex: "Codex" };
+  // An AI wrote this text, so it is escaped before anything is drawn from it. Stars in code and addresses are kept from turning bold.
+  function lit(v) { return esc(v).replace(/\*/g, "&#42;"); }
+  // Only web addresses become links, and a link whose words look like an address shows where it really goes.
+  function linkHtml(word, to) {
+    var u; try { u = new URL(to); } catch (e) {}
+    if (!u || (u.protocol !== "https:" && u.protocol !== "http:") || u.username || u.password) return word === to ? lit(to) : esc(word) + " (" + lit(to) + ")";
+    return '<a href="' + lit(u.href) + '" title="' + lit(u.href) + '" target="_blank" rel="noopener noreferrer">' + (word === to && to.toLowerCase().indexOf("//" + u.host) > 0 ? lit(to) : word === to || /:\/\/|^\s*[\w-]+(\.[\w-]+)+/.test(word) ? lit(u.href) : esc(word)) + "</a>";
+  }
+  function inlineHtml(text) {
+    var out = "", at = 0, re = /\x60([^\x60]+)\x60|\[([^\]\n]+)\]\(([^\s()]+(?:\([^\s()]*\)[^\s()]*)*)\)|https?:\/\/(?:[^\s<>"'\x60*]|\*(?!\*))+/g, m;
+    while ((m = re.exec(text))) {
+      var all = m[0];
+      if (!m[1] && !m[2]) { all = all.replace(/[.,;:!?\]*]+$/, ""); if (all.indexOf("(") < 0) all = all.replace(/\).*$/, ""); re.lastIndex = m.index + all.length; }
+      out += esc(text.slice(at, m.index)) + (m[1] ? "<code>" + lit(m[1]) + "</code>" : m[2] ? linkHtml(m[2], m[3]) : linkHtml(all, all));
+      at = m.index + all.length;
+    }
+    return (out + esc(text.slice(at))).replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/\n/g, "<br>");
+  }
+  // Small, safe Markdown: code blocks, headings, lists inside lists, links, inline code, bold and paragraphs.
+  function proseHtml(text) {
+    var out = "", para = [], lists = [], item = null, gap = false;
+    function endPara() { if (para.length) out += "<p>" + inlineHtml(para.join("\n")) + "</p>"; para = []; }
+    function endItem() { if (item) out += inlineHtml(item.join("\n")); item = null; }
+    function endLists(indent) { endItem(); while (lists.length && lists[lists.length - 1].indent > indent) out += "</li></" + lists.pop().tag + ">"; }
+    text.split(/\r?\n/).forEach(function (line) {
+      var li = /^(\s*)(?:[-*+]|(\d{1,9})[.)])\s+(.*)$/.exec(line), h = /^\s{0,3}#{1,6}\s+(.*?)\s*#*$/.exec(line);
+      if (!line.trim()) { gap = true; endPara(); return; }
+      if (li) {
+        endPara();
+        var indent = li[1].replace(/\t/g, "    ").length, tag = li[2] ? "ol" : "ul", top;
+        endLists(indent);
+        top = lists[lists.length - 1];
+        if (top && top.indent === indent && top.tag !== tag) { out += "</li></" + lists.pop().tag + ">"; top = null; }
+        if (top && top.indent === indent) out += "</li><li>";
+        else { lists.push({ indent: indent, tag: tag }); out += "<" + tag + (li[2] && li[2] !== "1" ? ' start="' + Number(li[2]) + '"' : "") + "><li>"; }
+        item = [li[3]];
+      } else if (h) { endPara(); endLists(-1); out += "<h4>" + inlineHtml(h[1]) + "</h4>"; }
+      // A line right under an item, or indented after a gap, still belongs to it.
+      else if (item && (!gap || /^\s{2,}/.test(line))) item.push(line.trim());
+      else { endLists(-1); para.push(line.trim()); }
+      gap = false;
+    });
+    endPara(); endLists(-1);
+    return out;
+  }
   function md(text) {
-    // Small, safe Markdown: escape first, then code blocks, inline code, bold and paragraphs.
-    var blocks = String(text || "").split(/\x60\x60\x60/);
-    return blocks.map(function (b, i) {
-      if (i % 2) return "<pre><code>" + esc(b.replace(/^[a-zA-Z0-9_-]*\n/, "")) + "</code></pre>";
-      return esc(b).split(/\n{2,}/).filter(function (p) { return p.trim(); }).map(function (p) {
-        return "<p>" + p.trim().replace(/\x60([^\x60]+)\x60/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/\n/g, "<br>") + "</p>";
-      }).join("");
+    return String(text || "").split(/\x60\x60\x60/).map(function (b, i) {
+      return i % 2 ? "<pre><code>" + esc(b.replace(/^[a-zA-Z0-9_-]*\n/, "")) + "</code></pre>" : proseHtml(b);
     }).join("");
   }
   function tag(a, name) { return '<span class="' + (a === "codex" ? "x" : "c") + '">' + esc(name || AG[a]) + "</span>"; }
@@ -2604,17 +2673,24 @@ export const APP_PAGE = String.raw`<!doctype html>
       '<div class="by"><span class="id">' + id + "</span>" + tkTags(t) + (line ? '<span class="mv">' + move("-1", up, "up", "&uarr;") + move("1", down, "down", "&darr;") + "</span>" : tkState(t)) + "</div>" + tkLimit(t) +
       (t.column === "you" || (t.column === "done" && (t.saved || []).length) ? '<p class="why">' + esc(tkWhy(t)) + "</p>" : "") + (t.column === "done" && undoButton(t) ? '<button type="button" class="undo" data-undo="' + id + '" aria-label="Undo ' + id + '">Undo</button>' : "") + "</li>";
   }
+  // Every word you typed has to be in it, in any order.
+  function finds(text, q) { text = text.toLowerCase(); return q.toLowerCase().split(/\s+/).every(function (w) { return text.indexOf(w) >= 0; }); }
+  function tkText(t) { return [t.id, t.id.replace("-", ""), t.title, t.description, t.area, t.summary].concat(t.acceptance, t.questions, t.answers).filter(Boolean).join("\n"); }
+  $("tkfind").addEventListener("input", function () { if (tkData) paintBoard(tkData.tickets); });
   function paintBoard(list) {
+    var q = $("tkfind").value.trim();
+    if (q) list = list.filter(function (t) { return finds(tkText(t), q); });
+    if (q && !list.length) { $("tkboard").innerHTML = '<div class="empty">No ticket has "' + esc(q) + '" in it.</div>'; return; }
     if (!list.length) { $("tkboard").innerHTML = '<div class="empty">No tickets yet. Press + Ticket to add one.</div>'; return; }
     var at = document.activeElement, on = at && at.getAttribute && $("tkboard").contains(at) ? [at.getAttribute("data-open"), at.getAttribute("data-move"), at.getAttribute("data-id")] : null;
     var newest = list.slice().sort(function (a, b) { return String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")); });
     $("tkboard").innerHTML = TK_COLS.map(function (c) {
-      var all = c[0] === "todo" ? tkData.line.map(tkById).filter(Boolean) : newest.filter(function (t) { return t.column === c[0]; });
-      var some = c[0] === "done" && !tkAll ? all.filter(function (t) { return t.status !== "closed" || (t.saved || []).length || (t.undo && t.undo.done); }).slice(0, TK_DONE) : all, more = all.length - some.length;
+      var all = c[0] === "todo" ? tkData.line.map(tkById).filter(function (t) { return t && list.indexOf(t) >= 0; }) : newest.filter(function (t) { return t.column === c[0]; });
+      var some = c[0] === "done" && !tkAll && !q ? all.filter(function (t) { return t.status !== "closed" || (t.saved || []).length || (t.undo && t.undo.done); }).slice(0, TK_DONE) : all, more = all.length - some.length;
       return '<section class="tkcol" data-col="' + c[0] + '" aria-label="' + c[1] + '"><h3>' + c[1] + "<span>" + all.length + "</span></h3>" +
-        (c[0] === "todo" && all.length > 1 ? '<p class="hint">The top one runs next. Drag to change the order.</p>' : "") +
-        "<ul>" + some.map(function (t, i) { return tkCard(t, i, c[0] === "todo" ? all : null); }).join("") + "</ul>" +
-        (more ? '<button type="button" data-all="1">Show ' + more + " older or closed</button>" : c[0] === "done" && tkAll ? '<button type="button" data-all="">Show fewer</button>' : "") + "</section>";
+        (c[0] === "todo" && all.length > 1 && !q ? '<p class="hint">The top one runs next. Drag to change the order.</p>' : "") +
+        "<ul>" + some.map(function (t, i) { return tkCard(t, i, c[0] === "todo" && !q ? all : null); }).join("") + "</ul>" +
+        (more ? '<button type="button" data-all="1">Show ' + more + " older or closed</button>" : c[0] === "done" && tkAll && !q ? '<button type="button" data-all="">Show fewer</button>' : "") + "</section>";
     }).join("");
     if (!on) return;
     var find = function (q) { return document.querySelector("#tkboard " + q); };
