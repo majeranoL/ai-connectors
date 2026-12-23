@@ -155,7 +155,7 @@ export const SavingSettings = z
 export type SavingSettings = z.infer<typeof SavingSettings>;
 
 /** Only addresses on this computer: the app check is for your own app, not other sites. */
-const LocalUrl = z
+export const LocalUrl = z
   .string()
   .trim()
   .regex(/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/.*)?$/i, "use an address on this computer, like http://localhost:3000");

@@ -518,7 +518,7 @@ describe("the tickets page", () => {
     const { html } = await painted(ticket({ shipWhenFree: true, shipsItself: true }));
     expect(html).toContain('<span class="st st-go">Waiting to ship</span>');
     expect(html).not.toContain('class="tk wait"');
-    expect(words(html)).toContain("It ships on its own once the work on your checkout is done.");
+    expect(words(html)).toContain("It ships on its own once the work in your project folder is done.");
     expect(html).toContain('data-act="approve"');
   });
 
@@ -535,7 +535,7 @@ describe("the tickets page", () => {
   it("keeps the approval card as it was otherwise", async () => {
     const { html } = await painted(ticket());
     expect(html).toContain('class="tk wait"');
-    expect(words(html)).toContain("Nothing has left the run yet. Keep merges it into main , and sends out only what you tick. No remote, so there is nowhere to push. No deploy command is set. Keep the changes Throw it away");
+    expect(words(html)).toContain("Nothing has left the run yet. Keep merges it into main , and sends out only what you tick. No remote, so there is nowhere to push. No deploy command is set. Keep the changes Try it Throw it away");
   });
 
   it("shows a chat ticket's plan with a yes and a change, and its list only once it has one", async () => {
@@ -567,7 +567,7 @@ describe("the tickets page", () => {
     for (const [t, busy] of [[ticket(), true], [ticket({ shipsItself: true }), false]] as const) {
       const three = await painted(t, busy);
       await three.p.press("tklist", { "data-act": "close", "data-id": "T-1" });
-      expect(three.p.asked).toEqual(["Close T-1? Your checkout is in use, so its changes may stay on their branch."]);
+      expect(three.p.asked).toEqual(["Close T-1? Your project folder is in use, so its changes may stay in the ticket's copy."]);
     }
   });
 
@@ -795,7 +795,7 @@ describe("approving a ticket in the office", () => {
     const p = await open();
     expect(p.$("shipbox").hidden).toBe(false);
     const box = words(p.$("shipbox").innerHTML);
-    for (const part of ["notes.txt", "Tests passed", "Keep merges it into main", "Push to origin/main git@example.com:me/shop.git, never forced.", "Deploy with npm run deploy"]) expect(box).toContain(part);
+    for (const part of ["notes.txt", "Tests passed", "Keep merges it into main", "Send to origin (main) origin/main at git@example.com:me/shop.git, never forced.", "Deploy with npm run deploy"]) expect(box).toContain(part);
     expect(p.$("shipbox").innerHTML).not.toContain(" checked");
     await p.press("shipbox", { "data-act": "approve", "data-id": "T-1" });
     expect(p.asked).toEqual([]);

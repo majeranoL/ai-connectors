@@ -8,7 +8,7 @@ import { KeyError, KeyStore } from "../core/keys.js";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { basename, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { execFileCapture, type Exec } from "../adapters/process.js";
 import type { Adapters, AgentAdapter } from "../adapters/types.js";
 import { applyQuick, describeEvent, deskList, doctorCommand, initCommand, makeAdapters, memoryCommand, repoDirFor } from "../cli/commands.js";
@@ -20,14 +20,14 @@ import { findSkills } from "../core/skills.js";
 import { applyProviderOffice, officeProviders, presetFor, providerOffice, SHORT_ID, softwareTeam, softwareTeamLean } from "../core/presets.js";
 import { agentsUsed, soloNote } from "../core/solo.js";
 import { setOnly } from "../core/useonly.js";
-import { ticketBrake } from "../core/brake.js";
+import { brakeUsed, limitUsed, type LimitUsed, ticketBrake } from "../core/brake.js";
 import { PLANS } from "../core/plans.js";
 import { pressPlan } from "../core/planpress.js";
 import { formatTokens, lean, quickByDefault } from "../core/saving.js";
 import { describeDisagreement } from "../core/memory.js";
 import { FolderError, folderPlaces, listFolder, searchFolders, type FolderEntry, type FolderListing, type FolderPlace } from "../core/folders.js";
 import { findTools, freshWindowsPath, type ToolStatus } from "../core/tools.js";
-import { checkModels, defaultRecipe, hasNoAgents, loadRecipe, OFFICE_ID, onlyAgent, parseRecipe, Recipe, RECIPE_FILE, RecipeError, recipeToYaml } from "../core/recipe.js";
+import { checkModels, defaultRecipe, hasNoAgents, loadRecipe, OFFICE_ID, onlyAgent, parseRecipe, LocalUrl, Recipe, RECIPE_FILE, RecipeError, recipeToYaml } from "../core/recipe.js";
 import { approvesPlan, chatContext, chatTurn, CONTINUE, rememberRequest, runToResume, saveTicketTurn } from "../core/chat.js";
 import { recipeForRoute, route, type Route } from "../core/router.js";
 import { UsageStore } from "../core/usage.js";
@@ -50,6 +50,7 @@ import { waitingOn, type Waiting } from "../office/server.js";
 import { oneSessionFor } from "../core/onesession.js";
 import { type InstallStep, missingPackages } from "../core/packages.js";
 import { runCommand, testsToRun } from "../core/qa.js";
+import { envFiles, missingToStart, type StartWith, suggestStart, type Trial, TryError, TryIt, type TryInstall } from "../core/tryit.js";
 import { pmBuildNotes, pmProblem, pmProblems, SIZES, type PmState, type Size } from "../core/pm.js";
 import { answersFor, chatTicket, chatTicketTask, checkTicket, type Column, columnOf, FINISHED, type TicketPm, inLine, leftBehind, mayGoOn, MAX_INFO_ROUNDS, nextUp, shipsItself, STATUS_LABEL, TicketError, ticketFor, ticketLabel, TicketStore, ticketTask, WAITS_ON_YOU, type Ticket, type TicketStatus } from "../core/tickets.js";
 
@@ -122,6 +123,8 @@ interface Slot {
   ticket?: string | null;
   /** The run id, kept after the run ends so the ticket can be moved on. */
   last?: string | null;
+  /** How much of the 5-hour limit its ticket used, as last heard. */
+  limit?: LimitUsed;
   /** For a chat message: the conversation and the run it goes on with, known before the router and the run have started. */
   about?: { conversation: string | null; run: string | null };
 }
@@ -144,6 +147,8 @@ export type ShownTicket = Ticket & {
   goesOn: boolean;
   /** Its project's packages are being installed right now. */
   installing: boolean;
+  /** While it works: how much of the 5-hour limit it used, once Claude Code said so. */
+  limit: LimitUsed | null;
   /** Changes from its runs that it no longer points you to, since it was closed or started over. */
   saved: SavedWork[];
   /** Where its changes were kept already, if they were: approving then only finishes the ticket. Not set while it ships. */
@@ -169,6 +174,20 @@ export interface OfficeGlance {
   error: string | null;
   /** What its newest run waits on you for, when you can answer it now. */
   waiting: Waiting | null;
+}
+
+/** What Try it needs from you before it starts: your first yes in this project, a start command, or packages. */
+export interface TryAsk {
+  /** You haven't agreed yet that a ticket's code runs with your keys and your database. */
+  first: boolean;
+  /** Env files the ticket's copy would borrow, and the ones it can't because git wouldn't ignore them there. */
+  files: string[];
+  held: string[];
+  start: string;
+  url: string;
+  /** The start command is the one in Settings, so it is changed there. */
+  fromSettings: boolean;
+  install: TryInstall | null;
 }
 
 /** Events worth a line in the chat while it works. */
@@ -212,6 +231,8 @@ export interface EngineOptions {
   home?: string;
   /** How long after a usage limit resets the app picks a paused task back up. A stand-in for tests. */
   limitGraceMs?: number;
+  /** Opens an address in the person's browser. */
+  openUrl?: (url: string) => void;
 }
 
 /** Wait this long after a limit's reset time before picking a task back up, so the CLI sees the new window. */
@@ -230,6 +251,18 @@ function alive(pid: number | undefined): boolean {
     // EPERM: it's there, it just belongs to someone else.
     return (err as NodeJS.ErrnoException).code === "EPERM";
   }
+}
+
+/** The team is on a ticket with one of these. */
+const WORKS: TicketStatus[] = ["planning", "planned", "in-progress", "in-qa", "pm-review"];
+
+/** Whether the install steps you were shown are still the ones to run. */
+function sameSteps(shown: unknown, steps: InstallStep[]): boolean {
+  return Array.isArray(shown) && JSON.stringify(shown.map((s) => [s?.dir, s?.command])) === JSON.stringify(steps.map((s) => [s.dir, s.command]));
+}
+
+function tryProblem(err: unknown): never {
+  throw err instanceof TryError ? new AppError(err.message, 409) : err;
 }
 
 /** The longest an install of a project's packages may take. */
@@ -629,7 +662,11 @@ export class AppEngine {
     }
   }
 
-  constructor(private readonly opts: EngineOptions) {}
+  constructor(private readonly opts: EngineOptions) {
+    this.trials = new TryIt(opts.configDir, opts.openUrl);
+  }
+
+  private readonly trials: TryIt;
 
   /** Tasks waiting out a usage limit, by project and run: the timer that picks each back up. */
   private wakes = new Map<string, ReturnType<typeof setTimeout>>();
@@ -716,6 +753,7 @@ export class AppEngine {
   async stopAll(timeoutMs = 8_000): Promise<void> {
     for (const t of this.wakes.values()) clearTimeout(t);
     this.wakes.clear();
+    const trial = this.trials.end().catch((err: Error) => logProblem("try it", err));
     const ids = new Set<string>();
     for (const [k, slot] of this.running) {
       if (!this.busy.has(k)) continue;
@@ -723,10 +761,9 @@ export class AppEngine {
       slot.stop.abort();
       ids.add(k.split("\u0000")[0]!);
     }
-    if (!ids.size) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([
-      Promise.all([...ids].map((id) => this.settle(id).catch(() => undefined))),
+      Promise.all([trial, ...[...ids].map((id) => this.settle(id).catch(() => undefined))]),
       new Promise((r) => (timer = setTimeout(r, timeoutMs))),
     ]);
     if (timer) clearTimeout(timer);
@@ -855,6 +892,7 @@ export class AppEngine {
   }
 
   async removeProject(id: string): Promise<void> {
+    if (this.trials.current()?.project === id) await this.stopTrying(id);
     const projects = await this.load();
     await this.save(projects.filter((p) => p.id !== id));
   }
@@ -1412,6 +1450,79 @@ export class AppEngine {
     return { run: res.run, conversation: null };
   }
 
+  /** What is being tried in this project, or last failed to start here. */
+  trial(id: string): Trial | null {
+    const t = this.trials.current();
+    return t?.project === id ? t : null;
+  }
+
+  /**
+   * Try a finished run's changes before you keep them: start its version of your app, and open its page in your
+   * browser. Answers with what it needs from you first, if anything; then it goes on in the background.
+   */
+  async tryIt(id: string, raw: unknown): Promise<{ trial: Trial | null; ask: TryAsk | null }> {
+    const body = (raw ?? {}) as { run?: unknown; ok?: unknown; start?: unknown; url?: unknown; change?: unknown; skip?: unknown; steps?: unknown };
+    const p = await this.project(id);
+    const saved = await this.loadRun(p, body.run as string);
+    if (saved.status !== "done" || !saved.worktree || saved.changes || !existsSync(saved.worktree.path)) throw new AppError("That run has no finished changes to try.", 409);
+    const copy = saved.worktree.path;
+    // Your .env files go only into a copy this app made itself, whatever the run's file says.
+    if (resolve(dirname(copy)) !== resolve(p.path, STATE_DIR, "worktrees")) throw new AppError("That run has no copy of its own to try.", 409);
+    const ticket = ticketFor(saved, await new TicketStore(p.path).list());
+    const { qa } = await loadRecipe(p.path).catch(() => defaultRecipe());
+    const notes = await this.trials.notes();
+    const set: StartWith | null = qa?.start && qa.url ? { start: qa.start, url: qa.url } : null;
+    let use = set ?? notes.start[id] ?? null;
+    let told: StartWith | null = null;
+    if (!set && typeof body.start === "string" && typeof body.url === "string") {
+      const start = body.start.replace(/\s*\n\s*/g, " ").trim(), url = LocalUrl.safeParse(body.url);
+      if (!start || start.length > MAX_TASK) throw new AppError("Say which command starts your app.");
+      if (!url.success) throw new AppError("Give the page's address on this computer, like http://localhost:3000.");
+      use = told = { start, url: url.data };
+    }
+    const install = body.skip === true ? null : missingToStart(p.path, copy);
+    const first = !notes.agreed.includes(id) && body.ok !== true;
+    if (first || !use || body.change === true || (install && !sameSteps(body.steps, install.steps))) {
+      const shown = use ?? suggestStart(p.path) ?? { start: "", url: "" };
+      return { trial: this.trial(id), ask: { first: !notes.agreed.includes(id), ...(await envFiles(p.path, copy)), ...shown, fromSettings: !!set, install } };
+    }
+    if (!notes.agreed.includes(id) || told) await this.trials.agree(id, told);
+    // Looked at last, with nothing awaited before it starts, so a Keep or an AI that began meanwhile is seen.
+    if (this.held.has(id)) throw new BusyError("Wait for the work on your project folder to finish first.");
+    if (ticket) this.refuseTaken(id, ticket.id);
+    if (this.keysOf(id).some((k) => this.busy.has(k) && [this.running.get(k)!].some((s) => s.run === saved.id || s.about?.run === saved.id || (!!ticket && s.ticket === ticket.id)))) throw new AppError("The team is working on these changes. Try them once it finishes.", 409);
+    const run = (at: string) => this.installAll(at, install!.steps);
+    try {
+      this.trials.begin({
+        ...use, project: id, run: saved.id, ticket: ticket?.id ?? null, repo: p.path, copy,
+        ...(install ? { install: () => (install.where === "copy" ? run(copy) : this.withCheckout(id, () => run(p.path))) } : {}),
+      });
+    } catch (err) {
+      throw new AppError((err as Error).message, 409);
+    }
+    return { trial: this.trial(id), ask: null };
+  }
+
+  /** Stop what is being tried in this project. */
+  async stopTrying(id: string): Promise<{ trial: Trial | null; ask: null }> {
+    if (this.trial(id)?.state === "installing") throw new AppError("The packages are being installed. Wait for that to finish first.", 409);
+    if (this.trial(id)) await this.trials.end().catch(tryProblem);
+    return { trial: this.trial(id), ask: null };
+  }
+
+  /** Before anything else happens to a run's copy: stop trying it, with your .env files out of it again. */
+  private async endTrial(saved: RunState, wait = false): Promise<void> {
+    if (!saved.worktree) return;
+    const t = this.trials.current();
+    if (t?.run === saved.id && t.state === "installing" && !wait) throw new AppError("Its packages are being installed. Wait for that to finish first.", 409);
+    await this.trials.end({ run: saved.id, copy: saved.worktree.path }).catch(tryProblem);
+  }
+
+  /** When the app opens: take back what a crash left in a ticket's copy. */
+  async tidyTrials(): Promise<void> {
+    for (const wrong of await this.trials.sweep().catch((err: Error) => [err.message])) logProblem("try it", new Error(wrong));
+  }
+
   /** What a finished run changed, file by file, with the diff. */
   async changes(
     id: string,
@@ -1452,6 +1563,7 @@ export class AppEngine {
     return this.withCheckout(id, async () => {
       const saved = await this.loadRun(p, run);
       if (saved.status !== "done" || !saved.worktree || saved.changes) throw new AppError("That run has no finished changes to bring up to date.", 409);
+      await this.endTrial(saved);
       const wt = saved.worktree;
       let res;
       try {
@@ -1530,6 +1642,7 @@ export class AppEngine {
   private async keepHeld(p: Project, run: string, anyway = false): Promise<Kept> {
     const saved = await this.loadRun(p, run);
     if (saved.status !== "done" || !saved.worktree) throw new AppError("That run has no finished changes to keep.", 409);
+    await this.endTrial(saved);
     if (!anyway) {
       // A key, a password file or a huge file in the changes waits for you to look before it lands in your branch.
       const warnings = await checkChanges(saved.worktree.path, await runChanges(saved.worktree, p.path)).catch(() => []);
@@ -1620,6 +1733,7 @@ export class AppEngine {
     const p = await this.project(id);
     const sends = sendsOf(confirmed);
     return this.withCheckout(id, async () => {
+      await this.endTrial(await this.loadRun(p, run));
       const res = await this.shipSteps(p, run, sends, "");
       return { ...res, note: res.note.trim() };
     });
@@ -1696,6 +1810,10 @@ export class AppEngine {
     return this.withCheckout(id, async () => {
       const saved = await this.loadRun(p, run);
       if (!saved.worktree || saved.status === "running") throw new AppError("That run has no changes to throw away.", 409);
+      // The whole copy goes, with anything borrowed that couldn't be taken back.
+      await this.endTrial(saved).catch((err) => {
+        if (!(err instanceof AppError) || this.trials.current()?.state === "installing") throw err;
+      });
       await discardChanges(p.path, saved.worktree);
       await this.closeRun(p, saved, { kept: false, target: null, commit: null }, `Threw away the changes on ${saved.worktree.branch}`);
       return { ok: true } as const;
@@ -2097,7 +2215,9 @@ export class AppEngine {
       all.map(async (t): Promise<ShownTicket> => {
         const run = t.run && !FINISHED.includes(t.status) ? await runs.load(t.run).catch(() => null) : null;
         const changes = this.taken.get(this.takeKey(p.id, t.id)) !== "ship" ? run?.changes : null;
-        return { ...t, saved: saved.get(t.id) ?? [], column: columnOf(t, soon), shipsItself: shipsItself(t, soon), installing: t.status === "needs-install" && this.installing.has(id), goesOn: t.status === "failed" && !!((await this.unfinished(p, t)) ?? (await this.finishedWork(p, t))), kept: changes?.kept ? { target: changes.target, commit: changes.commit } : null, ...(run ? { tokens: tokensOf(run) } : {}) };
+        const slot = this.keysOf(id).filter((k) => this.busy.has(k)).map((k) => this.running.get(k)!).find((s) => s.ticket === t.id);
+        const limit = WORKS.includes(t.status) ? (slot?.limit ?? (run?.brake && brakeUsed(run.brake) ? limitUsed(run.brake) : null)) : null;
+        return { ...t, limit, saved: saved.get(t.id) ?? [], column: columnOf(t, soon), shipsItself: shipsItself(t, soon), installing: t.status === "needs-install" && this.installing.has(id), goesOn: t.status === "failed" && !!((await this.unfinished(p, t)) ?? (await this.finishedWork(p, t))), kept: changes?.kept ? { target: changes.target, commit: changes.commit } : null, ...(run ? { tokens: tokensOf(run) } : {}) };
       }),
     );
     return { tickets, line: inLine(all).map((t) => t.id), autoShip: !!recipe.tickets?.autoShip, labels: STATUS_LABEL, checkoutBusy: this.mainBusy(id) };
@@ -2173,8 +2293,7 @@ export class AppEngine {
       await go(t.id, "You said to start without the packages, so tests that need them won't run.");
     } else {
       const steps = missingPackages(p.path);
-      const same = (list: unknown) => Array.isArray(list) && JSON.stringify(list.map((s) => [s?.dir, s?.command])) === JSON.stringify(steps.map((s) => [s.dir, s.command]));
-      if (steps.length && !same(body.steps)) {
+      if (steps.length && !sameSteps(body.steps, steps)) {
         await store.move(t.id, "needs-install", NEEDS_PACKAGES, { install: steps });
         throw new AppError("What has to be installed changed since you looked. Look again.", 409);
       }
@@ -2182,7 +2301,7 @@ export class AppEngine {
         if (this.mainBusy(id)) throw new BusyError("Wait for the running task to finish first.");
         this.installing.add(id);
         const done = this.withCheckout(id, async () => {
-          const failed = await this.installAll(p, steps);
+          const failed = await this.installAll(p.path, steps);
           this.installing.delete(id);
           if (failed) await store.move(t.id, "needs-install", failed, { install: missingPackages(p.path) });
           else for (const w of await store.list()) if (w.status === "needs-install") await go(w.id, "The packages are installed.");
@@ -2197,9 +2316,9 @@ export class AppEngine {
   }
 
   /** Run the install commands. Answers with what went wrong, or null when all went through. */
-  private async installAll(p: Project, steps: InstallStep[]): Promise<string | null> {
+  private async installAll(at: string, steps: InstallStep[]): Promise<string | null> {
     for (const s of steps) {
-      const res = await runCommand(s.command, join(p.path, s.dir), INSTALL_MS);
+      const res = await runCommand(s.command, join(at, s.dir), INSTALL_MS);
       if (res.passed) continue;
       const what = `\`${s.command}\` in ${s.dir || "the project's folder"}`;
       const why = res.missing ? "couldn't run on this computer" : res.timedOut ? `took longer than ${INSTALL_MS / 60_000} minutes, so I stopped it` : `failed (exit code ${res.code})`;
@@ -2300,6 +2419,8 @@ export class AppEngine {
       // Looked at again now that the checkout is held.
       const now = await store.get(t.id);
       if (now?.status !== "needs-approval" || !now.run) throw new AppError("That ticket isn't waiting for your approval.", 409);
+      // Before anything is kept, so a copy that isn't clean yet turns the press down and the ticket stays as it is.
+      await this.endTrial(await this.loadRun(p, now.run));
       await this.shipHeld(p, store, now, sends, "You approved it.");
     });
   }
@@ -2337,7 +2458,7 @@ export class AppEngine {
       const left = (why: string) => `Its changes weren't thrown away${why}. They are still on ${branch}.`;
       if (saved.status === "running") what = left("");
       else if (keep && (await changedFiles(saved.worktree.path, saved.worktree.base).catch(() => ["?"])).length) what = `The work so far is saved on ${branch}.`;
-      else await this.discard(id, saved.id).catch((err: Error) => (what = left(err instanceof BusyError ? ", because your checkout was in use" : `: ${err.message.replace(/\.$/, "")}`)));
+      else await this.discard(id, saved.id).catch((err: Error) => (what = left(err instanceof BusyError ? ", because your project folder was in use" : `: ${err.message.replace(/\.$/, "")}`)));
     }
     const closed = (await store.move(t.id, "closed", `Closed. ${what}`, { questions: [] }))!;
     const earlier = ((await this.savedWork(p, [closed])).get(t.id) ?? []).filter((s) => s.run !== t.run);
@@ -2422,6 +2543,8 @@ export class AppEngine {
 
   private async runnerFor(p: Project, run: string, onEvent: (e: RunEvent) => void, signal: AbortSignal) {
     const saved = await this.loadRun(p, run);
+    // No AI works in a copy that has your .env files in it.
+    await this.endTrial(saved, true);
     return { saved, runner: new Runner({ repoDir: p.path, home: this.opts.home, others: (r: string) => this.othersAt(p, r), adapters: this.adaptersFor(saved.recipe), onEvent, signal }) };
   }
 
@@ -2614,6 +2737,10 @@ export class AppEngine {
 
   /** Turn a run's events into the ticket's status as the work moves along. */
   private ticketEvent(id: string, slot: Slot, e: RunEvent): void {
+    if (e.type === "limit.used") {
+      slot.limit = { used: e.used, of: e.of };
+      return;
+    }
     if (e.type === "run.resumed" && !slot.ticket) {
       // A ticket's run picked up from somewhere else (the chat's plan card, say) still moves the ticket.
       const run = e.run;
@@ -2791,7 +2918,7 @@ export class AppEngine {
         await store.move(
           t.id,
           "needs-approval",
-          `QA and the project manager signed it off. It waits for the work on your checkout to finish (${mainOffice(recipe).name}'s task, or a keep, push or deploy), then ships on its own. You can also approve it yourself once that's done.`,
+          `QA and the project manager signed it off. It waits for the work in your project folder to finish (${mainOffice(recipe).name}'s task, or a keep, push or deploy), then ships on its own. You can also approve it yourself once that's done.`,
           { shipWhenFree: true },
         );
       });
@@ -2809,6 +2936,8 @@ export class AppEngine {
   /** Go on with what you added to a ticket, on the branch it already has. */
   private async doMore(id: string, p: Project, store: TicketStore, t: Ticket, own?: Slot): Promise<void> {
     const saved = await this.loadRun(p, t.run!);
+    // Before the ticket moves, so what you added is still on it if this can't be stopped.
+    await this.endTrial(saved, true);
     const more = (await store.get(t.id))?.more ?? [];
     await this.launch(
       id,

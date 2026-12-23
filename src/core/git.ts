@@ -3,7 +3,7 @@ import { promisify } from "node:util";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { unlinkDependencies } from "./packages.js";
+import { unlinkFolders } from "./packages.js";
 import { STATE_DIR } from "./store.js";
 
 const run = promisify(execFile);
@@ -88,7 +88,7 @@ export async function applyPatch(cwd: string, patchFile: string): Promise<boolea
 /** Remove a part's worktree and branch once its patch is saved. */
 export async function removePartWorktree(repoDir: string, path: string, branch: string): Promise<void> {
   // A link that stays would lead git into your own packages, so with one left the folder stays too.
-  const clear = await unlinkDependencies(path).then(() => true, () => false);
+  const clear = await unlinkFolders(path).then(() => true, () => !existsSync(path));
   if (clear) await git(repoDir, ["worktree", "remove", "--force", path]).catch(() => undefined);
   await git(repoDir, ["branch", "-D", branch]).catch(() => undefined);
 }
@@ -210,6 +210,29 @@ export async function keepChanges(
   }
   await removePartWorktree(repoDir, worktree.path, worktree.branch);
   return { target, commit, files };
+}
+
+/** The files of a folder as they are now, for putBack. Files git ignores aren't in it. */
+export async function snapshot(cwd: string): Promise<string> {
+  await unlocked(() => git(cwd, ["add", "-A"]));
+  return git(cwd, ["write-tree"]);
+}
+
+/** Put a folder's files back as they were at the snapshot: what was added since goes, what changed or went comes back. */
+export async function putBack(cwd: string, tree: string): Promise<void> {
+  if ((await snapshot(cwd)) !== tree) await unlocked(() => git(cwd, ["read-tree", "--reset", "-u", tree]));
+}
+
+/** Another look at the same folder may hold git's lock for a moment. */
+async function unlocked<T>(go: () => Promise<T>): Promise<T> {
+  for (let left = 10; ; left--) {
+    try {
+      return await go();
+    } catch (err) {
+      if (!left || !/index\.lock/.test((err as Error).message)) throw err;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  }
 }
 
 /** Throw a run's changes away: remove its worktree and delete its branch. */

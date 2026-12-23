@@ -1,4 +1,4 @@
-import type { BrakeState } from "./brake.js";
+import type { BrakeState, LimitUsed } from "./brake.js";
 import type { QaResult } from "./qa.js";
 import type { PmState, Size } from "./pm.js";
 import { appendFile, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
@@ -103,7 +103,7 @@ export interface RunState {
   checklist?: string[];
   /** How many times QA's checks failed in this build step, to stop a loop that isn't getting better. */
   qaTries?: number;
-  /** Set for a ticket with the usage brake on: how much of the 5-hour limit it used, and what it asks. */
+  /** Set for a ticket: how much of the 5-hour limit it used, and what the usage brake asks, if that is on. */
   brake?: BrakeState | null;
   /** Set for a ticket in PM mode: where the PM's work stands. */
   pm?: PmState | null;
@@ -187,6 +187,8 @@ export type RunEvent = { at: string; run: string } & (
   | { type: "run.finished"; status: RunStatus; reason: string | null }
   /** PM mode: the PM sized the ticket. */
   | { type: "pm.sized"; size: Size; by: "pm" | "you"; why: string; estimate: number; limit: number; name: string }
+  /** How much of the 5-hour limit the ticket used so far. Told as it changes, and not kept in the run's log. */
+  | ({ type: "limit.used" } & LimitUsed)
   /** PM mode: the ticket's running token total. */
   | { type: "pm.tokens"; tokens: number; limit: number | null }
   /** PM mode: the ticket stopped to ask you. */

@@ -12,10 +12,10 @@ const RECENT_MS = 10 * 60_000;
 
 /** Where a ticket stands with the brake, saved with its run. All numbers are percent of the 5-hour limit. */
 export interface BrakeState {
-  /** What it may use before it asks, and what Go on adds. */
-  step: number;
+  /** What it may use before it asks, and what Go on adds. null with the brake off: it only counts. */
+  step: number | null;
   /** It asks once it used this much. */
-  allow: number;
+  allow: number | null;
   /** What it used up to `from`: before a reset, or before it last rested. */
   before: number;
   /** The window it works in now, from its first reading there. null until Claude Code sends one. */
@@ -30,7 +30,7 @@ export function ticketBrake(recipe: Pick<Recipe, "usage" | "saving">): number | 
   return set !== undefined ? set : recipe.saving?.oneSession ? PLANS.pro.pauseTicketAt : PLANS.max.pauseTicketAt;
 }
 
-export function newBrake(step: number): BrakeState {
+export function newBrake(step: number | null): BrakeState {
   return { step, allow: step, before: 0, window: null, ask: null };
 }
 
@@ -41,7 +41,18 @@ export function brakeUsed(b: BrakeState): number {
 }
 
 export function brakeHit(b: BrakeState): boolean {
-  return brakeUsed(b) >= b.allow;
+  return b.allow !== null && brakeUsed(b) >= b.allow;
+}
+
+/** How much of the 5-hour limit a ticket used, and of how much with the brake on. */
+export interface LimitUsed {
+  used: number;
+  of: number | null;
+}
+
+/** What to show on the ticket while it works. null until Claude Code said how the limit stands. */
+export function limitUsed(b: BrakeState | null | undefined): LimitUsed | null {
+  return b && (b.window || b.before) ? { used: brakeUsed(b), of: b.allow } : null;
 }
 
 /** Take in what Claude Code just said. Sessions working side by side can send readings out of order, so an older one is left alone. */
@@ -77,7 +88,7 @@ export function restBrake(b: BrakeState): void {
 /** You said go on: as much again, from where it is. */
 export function goOnBrake(b: BrakeState): void {
   restBrake(b);
-  b.allow = b.before + b.step;
+  if (b.step !== null) b.allow = b.before + b.step;
   b.ask = null;
 }
 

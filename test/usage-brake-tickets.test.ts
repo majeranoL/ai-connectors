@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ClaudeAdapter } from "../src/adapters/claude.js";
 import type { ExecOptions } from "../src/adapters/process.js";
+import { limitUsed } from "../src/core/brake.js";
 import type { StepOutcome, StepRequest } from "../src/adapters/types.js";
 import { Recipe } from "../src/core/recipe.js";
 import { Runner } from "../src/core/runner.js";
@@ -120,10 +121,11 @@ describe("a ticket in one session", () => {
   });
 
   it("leaves chat and other runs alone, and tickets with the brake off", async () => {
-    for (const [recipe, extra] of [[pro(), { pm: { size: null } }], [pro({ usage: { pauseTicketAt: null } }), ticket]] as const) {
+    for (const [recipe, extra, used] of [[pro(), { pm: { size: null } }, null], [pro({ usage: { pauseTicketAt: null } }), ticket, { used: 35, of: null }]] as const) {
       const claude = new FakeAgent("claude").then(works([5, 40], () => done()), () => ok(review()));
       const state = await runner(claude).start("T-1", recipe, extra);
-      expect([state.status, state.brake ?? null]).toEqual(["done", null]);
+      // With the brake off it only counts, so the ticket can say what it used.
+      expect([state.status, limitUsed(state.brake)]).toEqual(["done", used]);
     }
   });
 
@@ -224,5 +226,23 @@ describe("a ticket at the brake in the app", () => {
     await engine.createTicket(id, ticketForm);
     await engine.settle(id);
     await expect(engine.stopHere(id, "T-2")).rejects.toThrow("isn't waiting at the usage brake");
+  });
+});
+
+describe("what a ticket shows of the limit while it works", () => {
+  it.each([["on", 5, { used: 3, of: 5 }], ["off", null, { used: 3, of: null }]])("moves with each reading, with the brake %s", async (_word, share, last) => {
+    const seen: unknown[] = [];
+    const look = async () => void seen.push((await o.ticket()).limit);
+    const o = await officeOn(tempGitRepo(), async (call, req, nth) => {
+      if (call !== "build" || nth > 1) return;
+      await look();
+      for (const p of [10, 11, 13]) (req.onLimits?.(planAt(p)), await look());
+    }, (r) => void (r.usage.pauseTicketAt = share));
+    apps.push(o.app);
+    await o.engine.createTicket(o.id, ticketForm);
+    await o.engine.settle(o.id);
+    // Nothing until the first reading, and nothing once it waits for you.
+    expect(seen).toEqual([null, { ...last, used: 0 }, { ...last, used: 1 }, last]);
+    expect(await o.ticket()).toMatchObject({ status: "needs-approval", limit: null });
   });
 });

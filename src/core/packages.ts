@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
-import { appendFile, mkdir, readFile, symlink, unlink } from "node:fs/promises";
+import { appendFile, mkdir, readdir, readFile, symlink, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 
@@ -68,16 +68,18 @@ export interface InstallStep {
 /**
  * What to install before this project's tests can run: a command for each folder with tests, and for the top one,
  * whose listed packages aren't all there. Only looks; nothing is installed and no tokens are used.
+ * To start the app, `all` looks at every folder that lists packages. `lender` is the project whose packages a run's
+ * copy borrows, for the folders where the copy has none of its own.
  */
-export function missingPackages(root: string): InstallStep[] {
+export function missingPackages(root: string, { all = false, lender = null as string | null } = {}): InstallStep[] {
   const top = readPackage(root);
-  const tested = projectFolders(root).filter((at) => readPackage(join(root, at))?.scripts?.test);
+  const tested = projectFolders(root).filter((at) => (all ? readPackage(join(root, at)) : readPackage(join(root, at))?.scripts?.test));
   if (!tested.length || existsSync(join(root, ".pnp.cjs"))) return [];
   const steps: InstallStep[] = [];
   for (const at of new Set(["", ...tested])) {
     const dir = join(root, at);
     const pkg = readPackage(dir);
-    if (!pkg || Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).every((name) => isInstalled(dir, name))) continue;
+    if (!pkg || Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).every((name) => isInstalled(dir, name) || (lender && !existsSync(join(dir, "node_modules")) && isInstalled(join(lender, at), name)))) continue;
     // Workspaces are installed together, from the top.
     const shared = !!top && (!!top.workspaces || existsSync(join(root, "pnpm-workspace.yaml")));
     const step = shared ? { dir: "", command: installCommand(root, top) } : { dir: at, command: installCommand(dir, pkg) };
@@ -122,6 +124,18 @@ export async function unlinkDependencies(worktreeDir: string): Promise<void> {
   for (const at of projectFolders(worktreeDir)) {
     const link = join(worktreeDir, at, "node_modules");
     if (isLink(link)) await unlink(link);
+  }
+}
+
+/**
+ * Before a branch's folder is deleted: take away every link to a folder in it, wherever it leads, so deleting can't
+ * go on into your own files. Installed packages keep the links among themselves.
+ */
+export async function unlinkFolders(dir: string): Promise<void> {
+  for (const e of await readdir(dir, { withFileTypes: true })) {
+    const at = join(dir, e.name);
+    if (isLink(at)) await unlink(at);
+    else if (e.isDirectory() && e.name !== "node_modules" && e.name !== ".git") await unlinkFolders(at);
   }
 }
 
