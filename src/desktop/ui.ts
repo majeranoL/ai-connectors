@@ -3042,7 +3042,13 @@ ${LOOK_CSS}
   // Undo on the Team page: what couldn't be saved goes back to how it was, or else the last change that was.
   $("teamundo").addEventListener("click", function () {
     if (!unsavedTeam && !unsavedAgents) return undoLast();
-    unsavedAgents = false; forgetTeam(); renderAgents(); renderTeam(); teamSay("");
+    // Leaving a box to press Undo may still be saving it: wait for that, then take back whichever it became.
+    var from = current;
+    inTurn(function () {}).then(function () {
+      if (current !== from) return;
+      if (!unsavedTeam && !unsavedAgents) return undoLast();
+      unsavedAgents = false; forgetTeam(); renderAgents(); renderTeam(); teamSay("");
+    });
   });
   function undoLast() {
     var u = undoTo; if (!u) return;

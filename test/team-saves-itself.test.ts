@@ -61,6 +61,16 @@ describe("a Team page that saves itself", () => {
     expect([w.$("teammsg").textContent, w.$("teamundo").hidden]).toEqual(["Undone.", true]);
   });
 
+  it("takes back what is still being saved when you press Undo", async () => {
+    const w = await app();
+    const left = w.leave(1, "name", "Nova");
+    for (let i = 0; i < 50 && !w.puts.length; i++) await Promise.resolve();
+    expect(w.names()).toEqual(["Sage", "Nova"]);
+    await w.click("teamundo");
+    await left;
+    expect([w.names(), w.$("teammsg").textContent]).toEqual([["Sage", "Cody"], "Undone."]);
+  });
+
   it("saves nothing while you type, or when nothing is different", async () => {
     const w = await app();
     await w.fire("view-team", "input", { id: "", closest: () => null });
