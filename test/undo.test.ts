@@ -13,6 +13,8 @@ const LINES = "1\n2\n3\n4\n5\n6\n7\n8\n9\n";
 
 function repoWith(files: Record<string, string>) {
   const repo = tempGitRepo();
+  git(repo, "config", "user.name", "Lee");
+  git(repo, "config", "user.email", "lee@example.com");
   for (const [f, t] of Object.entries(files)) put(repo, f, t);
   git(repo, "add", "-A");
   git(repo, "commit", "-qm", "set up");
@@ -46,7 +48,7 @@ describe("undoing a kept ticket", () => {
     expect([existsSync(join(repo, "new/page.txt")), read(repo, "gone.txt")]).toEqual([false, "x\n"]);
     expect([git(repo, "rev-parse", "HEAD"), git(repo, "rev-parse", "HEAD^"), git(repo, "status", "--porcelain", "--untracked-files=no")]).toEqual([commit, before, ""]);
     expect(git(repo, "log", "-1", "--format=%s")).toBe("Undo: Keep one");
-    expect(git(repo, "log", "-1", "--format=%an")).toBe(git(repo, "log", "-1", "--format=%an", before));
+    expect(git(repo, "log", "-1", "--format=%an")).toBe("Lee");
     // A second press finds nothing left to take back.
     expect((await undoInfo(repo, kept)).blocked).toContain("already");
   });
@@ -86,6 +88,19 @@ describe("undoing a kept ticket", () => {
     await undo(repo, kept);
     expect([read(repo, "a.txt"), read(repo, "ai-connectors.yaml")]).toEqual([LINES, "a: 2\n"]);
     expect(git(repo, "show", "--name-only", "--format=", "HEAD")).toBe("a.txt");
+  });
+
+  it("never commits something you staged yourself, also in a file the shared memory writes", async () => {
+    const repo = repoWith({ "a.txt": LINES, "AGENTS.md": "# Agents\n" });
+    const kept = await keep(repo, "one", { "a.txt": LINES.replace("1", "one") }), head = git(repo, "rev-parse", "HEAD");
+    put(repo, "AGENTS.md", "# Agents\n- Mine\n");
+    git(repo, "add", "AGENTS.md");
+    await expect(undo(repo, kept)).rejects.toThrow("aren't committed yet");
+    expect([git(repo, "rev-parse", "HEAD"), git(repo, "diff", "--cached", "--name-only")]).toEqual([head, "AGENTS.md"]);
+    // Changed but not staged, as the shared memory leaves it, it stays out of the commit.
+    git(repo, "reset", "-q");
+    await undo(repo, kept);
+    expect([git(repo, "show", "--name-only", "--format=", "HEAD"), read(repo, "AGENTS.md")]).toEqual(["a.txt", "# Agents\n- Mine\n"]);
   });
 
   it("says which branch to go to, when the work isn't in yours, and when you're in the middle of a merge", async () => {

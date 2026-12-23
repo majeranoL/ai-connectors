@@ -254,7 +254,9 @@ export async function undoInfo(repoDir: string, kept: { target: string; commit: 
   for (const open of ["MERGE_HEAD", "REVERT_HEAD", "CHERRY_PICK_HEAD"]) {
     if (existsSync(resolve(repoDir, await git(repoDir, ["rev-parse", "--git-path", open])))) return no("Your project is in the middle of a merge. Finish that first.");
   }
-  if (await hasOwnWork(repoDir, sharedDirs, info.files)) return no("Your project has changes that aren't committed yet. Commit or stash them first, so nothing of yours gets mixed in.");
+  // Whatever is staged would go into the same commit, so even the shared memory's files may not be.
+  const staged = await git(repoDir, ["diff", "--cached", "--name-only"]);
+  if (staged || (await hasOwnWork(repoDir, sharedDirs, info.files))) return no("Your project has changes that aren't committed yet. Commit or stash them first, so nothing of yours gets mixed in.");
   try {
     // Your branch without this work, worked out without touching a file.
     const tree = await git(repoDir, ["merge-tree", "--write-tree", "--name-only", `--merge-base=${commit}`, "HEAD", `${commit}^1`]);
