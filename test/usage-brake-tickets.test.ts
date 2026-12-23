@@ -7,7 +7,7 @@ import type { StepOutcome, StepRequest } from "../src/adapters/types.js";
 import { Recipe } from "../src/core/recipe.js";
 import { Runner } from "../src/core/runner.js";
 import { RunStore } from "../src/core/store.js";
-import type { LimitReading } from "../src/core/usage.js";
+import { type LimitReading, UsageStore } from "../src/core/usage.js";
 import type { AppServer } from "../src/desktop/server.js";
 import { blocking, FakeAgent, officeOn, ok, planAt, review, tempGitRepo, ticketForm, work } from "./helpers.js";
 
@@ -124,6 +124,17 @@ describe("a ticket in one session", () => {
       const claude = new FakeAgent("claude").then(works([5, 40], () => done()), () => ok(review()));
       const state = await runner(claude).start("T-1", recipe, extra);
       expect([state.status, state.brake ?? null]).toEqual(["done", null]);
+    }
+  });
+
+  it("counts the first answer too, from a reading of just before, but not from an older one", async () => {
+    for (const [minutes, status] of [[2, "paused"], [60, "done"]] as const) {
+      const claude = new FakeAgent("claude").then(works([10], () => done()), () => ok(review()));
+      const repoDir = tempGitRepo();
+      await new UsageStore(join(repoDir, ".ai-connectors")).record("claude", { ...planAt(5), at: new Date(Date.now() - minutes * 60_000).toISOString() });
+      const state = await new Runner({ repoDir, adapters: { claude, codex: new FakeAgent("codex") } }).start("T-1", pro(), ticket);
+      expect(state.status).toBe(status);
+      if (status === "paused") expect(state.brake!.ask).toContain("from 5% to 10%");
     }
   });
 

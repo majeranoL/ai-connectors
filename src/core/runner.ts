@@ -5,7 +5,7 @@ import { capabilitiesOf, looksTransient } from "../adapters/types.js";
 import { applyReview, applyWork, blockingFindings, emptyBaton, forPerson, renderFinding, settled, type StepInfo } from "./baton.js";
 import { agentFilesCurrent, syncAgentFiles } from "./agentfiles.js";
 import { Brain } from "./brain.js";
-import { brakeHit, brakeText, goOnBrake, newBrake, readBrake, restBrake, ticketBrake } from "./brake.js";
+import { brakeHit, brakeText, goOnBrake, newBrake, readBrake, restBrake, startBrake, ticketBrake } from "./brake.js";
 import { toolName } from "./agents.js";
 import { inTurn } from "./files.js";
 import {
@@ -285,7 +285,7 @@ export class Runner {
       budgetStep: recipe.saving?.runTokens ?? null,
     };
     const share = extra.ticket ? ticketBrake(recipe) : null;
-    if (share) state.brake = newBrake(share);
+    if (share) startBrake((state.brake = newBrake(share)), state.limits?.claude, at);
     // PM mode is for a development office's tickets, with a team that fits it.
     if (extra.pm && !extra.workDir && recipe.pm?.on) {
       const problem = pmProblem(recipe);
@@ -342,6 +342,7 @@ export class Runner {
     state.exhausted = [];
     state.resumeAt = null;
     state.limits = newestLimits(state.limits, await this.usageStore.load());
+    if (state.brake) startBrake(state.brake, state.limits.claude, this.now());
     state.status = "running";
     state.reason = null;
     state.pid = process.pid;

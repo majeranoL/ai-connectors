@@ -2,11 +2,13 @@
 // It only reads the percentages Claude Code sends while it works, so it uses no tokens.
 import { PLANS } from "./plans.js";
 import type { Recipe } from "./recipe.js";
-import type { LimitReading } from "./usage.js";
+import { liveWindows, type LimitReading } from "./usage.js";
 
 const WINDOW = "five_hour";
 /** Two reset times closer than this are the same window. */
 const SAME_WINDOW_MS = 60_000;
+/** A reading this new still says where the limit stands. */
+const RECENT_MS = 10 * 60_000;
 
 /** Where a ticket stands with the brake, saved with its run. All numbers are percent of the 5-hour limit. */
 export interface BrakeState {
@@ -48,7 +50,6 @@ export function readBrake(b: BrakeState, reading: LimitReading): void {
   if (!w || !Number.isFinite(w.usedPercent)) return;
   const at = b.window;
   if (!at) {
-    // shortcut: the first reading comes with the first answer, so that answer's own share isn't counted.
     b.window = { from: w.usedPercent, now: w.usedPercent, resetsAt: w.resetsAt };
     return;
   }
@@ -57,6 +58,14 @@ export function readBrake(b: BrakeState, reading: LimitReading): void {
     b.before = brakeUsed(b);
     b.window = { from: 0, now: w.usedPercent, resetsAt: w.resetsAt };
   } else if (later > -SAME_WINDOW_MS) at.now = Math.max(at.now, w.usedPercent);
+}
+
+/**
+ * Start counting from what Claude Code said just before the ticket starts or goes on. Its next reading comes only
+ * after the first answer, so without this that answer's share is missed. An older one would count what you used since.
+ */
+export function startBrake(b: BrakeState, last: LimitReading | undefined, now: Date): void {
+  if (last && now.getTime() - Date.parse(last.at) < RECENT_MS) readBrake(b, { ...last, windows: liveWindows(last, now) });
 }
 
 /** The ticket stopped working for a while: what the limit does until its next reading isn't its doing. */

@@ -601,8 +601,8 @@ The same settings are under Advanced, one by one. Any other mix of them reads **
 **The usage brake.** Once your 5-hour Claude limit has moved 5% since a ticket started, the ticket's session stops, its work stays on its branch, and the ticket waits for you, on its card in the chat and on the Tickets page. **Go on** gives it 5% more and picks the same session up where it stopped. **Stop here** ends the ticket and says where the work is saved. It never goes on by itself. Set the share, or turn it off, under Advanced, **Pause a ticket after it uses** (`usage.pauseTicketAt` in the recipe).
 
 - It reads the percentages Claude Code sends while it works, so it uses no tokens.
-- Your other Claude use at the same time moves the same percentage, so a ticket may pause early. What you use while the ticket waits doesn't count.
-- It can pass 5% a little: Claude Code decides when it sends a reading, usually in whole percents. With no reading there is no brake, and the token limit still stops the ticket.
+- Your other Claude use at the same time moves the same percentage, so a ticket may pause early. What you use while the ticket waits for more than ten minutes doesn't count.
+- It can pass 5% a little: Claude Code decides when it sends a reading, usually in whole percents. The first reading comes after Claude's first answer, so that answer only counts when the app has a reading from the ten minutes before. With no reading there is no brake, and the token limit still stops the ticket.
 - When the 5-hour limit resets while a ticket works, it counts on in the new window, on top of what the ticket used before.
 - It covers tickets only, not chat questions, and the 5-hour limit only, not the weekly one.
 
