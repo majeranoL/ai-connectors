@@ -298,7 +298,7 @@ A member can have a job title, like "Frontend developer", and extra words for wh
 | QA | QA engineer | Codex, Sol | reviews | verification-before-completion, requesting-code-review, systematic-debugging; caveman offered |
 | DevOps | DevOps engineer | Codex, Luna | reviews, handles git | finishing-a-development-branch, using-git-worktrees, caveman |
 
-A skill is ticked only if it's on your computer. The preset also reads the description of every other skill it finds and adds up to three that fit each job, like a design skill under another name for the designer, or a short-answers skill for DevOps. Before anything is saved, the page shows each member's suggestions: ticked, offered, matched by description, or not installed. Untick what you don't want, change anything else, then press **Save team**, or **Put my team back**.
+A skill is ticked only if it's on your computer. The preset also reads the description of every other skill it finds and adds up to three that fit each job, like a design skill under another name for the designer, or a short-answers skill for DevOps. Before anything is saved, the page shows each member's suggestions: ticked, offered, matched by description, or not installed. Untick what you don't want, change anything else, then press **Use this team**, or **Put my team back**.
 
 ### Skills and what each one does
 

@@ -12,14 +12,15 @@ type Json = Record<string, any>;
 const project = (id: string): Json => ({ id, name: id, path: "/" + id, exists: true, setUp: true, noAgents: false, isApp: false, running: null, stopping: false, error: null, waiting: null, tickets: null, offices: [], unlisted: null });
 
 /** Two projects, with settings that are really saved when the page saves them. */
-async function app(opts: { confirm?: (t: string) => boolean; projects?: string[]; change?: (recipe: Json) => void; settings?: Json } = {}) {
-  const ids = opts.projects ?? ["shop", "blog"], recipes: Json = {};
+async function app(opts: { confirm?: (t: string) => boolean; refuse?: boolean; projects?: string[]; change?: (recipe: Json) => void; settings?: Json } = {}) {
+  const ids = opts.projects ?? ["shop", "blog"], recipes: Json = {}, saves = { refuse: !!opts.refuse };
   for (const id of ids) recipes[id] = { ...structuredClone(defaultRecipe()), team: { members: [{ name: "Sage", cli: "claude", roles: ["plan"], title: null, focus: [], model: null, skills: [], about: null, git: false }], leadPlanner: null, mergePlans: "auto", maxAtOnce: 4, backups: {} } };
   for (const id of ids) opts.change?.(recipes[id]);
   const w = await appWindow((method, path, body) => {
     if (path === "/api/projects") return ids.map(project);
     const [, id, rest] = /^\/api\/projects\/([a-z]+)\/(.*)$/.exec(path) ?? [];
     if (!id) return path.endsWith("/runs") ? [] : { tools: [], ok: true };
+    if (rest === "settings" && method === "PUT" && saves.refuse) throw new Error("That can't be saved.");
     if (rest === "settings" && method === "PUT") recipes[id] = body!.recipe;
     if (rest === "settings") return { recipe: recipes[id], plans: PLANS, ticketBrake: ticketBrake(recipes[id]), keys: [], roles: [], skills: [], brain: { dir: "", vault: "" }, ...opts.settings };
     if (rest === "plan") return pressPlan(body!.team ? { ...recipes[id], team: null } : recipes[id], body!.plan, []);
@@ -29,7 +30,7 @@ async function app(opts: { confirm?: (t: string) => boolean; projects?: string[]
   }, { ...(opts.confirm ? { confirm: opts.confirm } : {}), stored: { "aic.project": ids[0] } });
   const go = (view: string) => w.press("nav", { "data-view": view });
   const pick = (id: string) => w.press("projects", { "data-id": id }, "li");
-  return { ...w, go, pick, recipes };
+  return { ...w, go, pick, recipes, saves };
 }
 
 describe("what you typed stays with its project", () => {
@@ -109,7 +110,10 @@ describe("the Team page's notes on what a choice costs", () => {
     expect(w.calls.find((c) => c.path === "/api/projects/shop/plan")!.body).toEqual({ plan: "pro", team: "low-usage" });
     expect(w.$("presetinfo").innerHTML).toContain("The project manager runs tickets, in one Claude session for the whole team.");
     expect(w.$("members").innerHTML).toContain('value="Frontend"');
-    await w.click("saveteam");
+    // Looking at it saves nothing until its button is pressed.
+    await w.edit("mergeplans", "pick", "view-team");
+    expect(w.calls.some((c) => c.method === "PUT")).toBe(false);
+    await w.press("presetinfo", { id: "presetuse" });
     const saved = w.calls.find((c) => c.method === "PUT")!.body.recipe;
     expect(saved).toMatchObject({ only: "claude", pm: { on: true, countBy: "cost" }, saving: { on: true, oneSession: true, lightStart: true } });
   });
@@ -209,7 +213,7 @@ describe("settings that save themselves", () => {
     await w.go("settings");
     const blog = structuredClone(w.recipes.blog);
     w.$("testcmd").value = "make test";
-    await Promise.all([w.fire("view-settings", "change", w.$("testcmd")), w.click("saveteam"), w.pick("blog")]);
+    await Promise.all([w.fire("view-settings", "change", w.$("testcmd")), w.fire("view-team", "change", Object.assign(w.$("mergeplans"), { value: "pick" })), w.pick("blog")]);
     expect(w.recipes.blog).toEqual(blog);
   });
 
@@ -223,15 +227,18 @@ describe("settings that save themselves", () => {
 });
 
 describe("changes that wait for you", () => {
-  it("hold a plan back until a team change is saved or undone, or a setting is fixed", async () => {
-    const w = await app();
+  it("hold a plan back until the team can be saved, or a setting is fixed", async () => {
+    const w = await app({ refuse: true });
     await w.go("team");
     await w.edit("mergeplans", "pick", "view-team");
+    expect([w.$("teammsg").textContent, w.$("teamundo").hidden]).toEqual(["That can't be saved.", false]);
     await w.go("settings");
     await w.press("planpick", { "data-plan": "pro" });
     expect(w.$("planmsg").textContent).toContain("Team page");
     expect(w.$("planbox").hidden).toBe(true);
     await w.click("teamundo");
+    expect([w.$("mergeplans").value, w.$("teammsg").textContent]).toEqual(["auto", ""]);
+    w.saves.refuse = false;
     await w.edit("warnAt", "x", "view-settings");
     await w.press("planpick", { "data-plan": "pro" });
     expect(w.$("planmsg").textContent).toContain("isn't saved yet");
@@ -243,28 +250,17 @@ describe("changes that wait for you", () => {
     expect(w.$("planbox").hidden).toBe(true);
   });
 
-  it("keep a team you're changing, until you save it or undo it", async () => {
-    const w = await app();
+  it("keep a team that couldn't be saved as you left it", async () => {
+    const w = await app({ refuse: true });
     await w.go("team");
-    w.$("members").innerHTML = "my rows";
     await w.edit("mergeplans", "pick", "view-team");
+    w.$("members").innerHTML = "my rows";
     await w.go("office");
     await w.go("team");
-    expect(w.$("members").innerHTML).toBe("my rows");
-    expect(w.$("mergeplans").value).toBe("pick");
+    expect([w.$("members").innerHTML, w.$("mergeplans").value]).toEqual(["my rows", "pick"]);
     await w.click("teamundo");
     expect(w.$("members").innerHTML).toContain("Sage");
     expect(w.$("mergeplans").value).toBe("auto");
-  });
-
-  it("say so beside Save defaults too, with their own undo", async () => {
-    const w = await app();
-    await w.go("team");
-    await w.fire("view-team", "change", { id: "claude-helpers", closest: (q: string) => (q === "#sides" ? {} : null) });
-    expect(w.$("agentsundo").hidden).toBe(false);
-    expect(w.$("teamundo").hidden).toBe(true);
-    await w.click("agentsundo");
-    expect(w.$("agentsundo").hidden).toBe(true);
   });
 
   it("asks before you leave the project without saving them", async () => {
