@@ -133,11 +133,15 @@ export class ClaudeAdapter implements AgentAdapter {
     return args;
   }
 
+  keyProblem(): string | null {
+    if (!this.provider?.apiKeyEnv || providerKey(this.provider, this.env)) return null;
+    return `${this.label} needs its key. ${keyHint(this.provider)}.`;
+  }
+
   async run(req: StepRequest): Promise<StepOutcome> {
     const p = this.provider;
-    if (p && p.apiKeyEnv && !providerKey(p, this.env)) {
-      return { kind: "error", message: `${this.label} needs its key. ${keyHint(p)}.` };
-    }
+    const missing = this.keyProblem();
+    if (missing) return { kind: "error", message: missing };
     const { onLine, onLimits } = req;
     // Plan limits are Claude's own, so a provider's session says nothing about them.
     const watch = onLimits && !p ? (line: string) => (onLine?.(line), limitsIn(line, onLimits)) : onLine;
@@ -166,9 +170,8 @@ export class ClaudeAdapter implements AgentAdapter {
       return { ok: false, message: res.spawnError ?? (res.stderr.trim() || `exited with ${res.code}`) };
     }
     const p = this.provider;
-    if (p?.apiKeyEnv && !providerKey(p, this.env)) {
-      return { ok: false, version: res.stdout.trim(), message: `Claude Code is installed, but ${this.label} needs its key. ${keyHint(p)}.` };
-    }
+    const missing = this.keyProblem();
+    if (missing) return { ok: false, version: res.stdout.trim(), message: `Claude Code is installed, but ${missing}` };
     return { ok: true, version: p ? `${res.stdout.trim()} on ${p.label}` : res.stdout.trim() };
   }
 }

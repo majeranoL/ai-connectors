@@ -85,6 +85,10 @@ The whole office from the app, on any AI you bring.
 - The PM itself can run on Codex. It builds small and normal tickets itself and hands every other job off, since Codex has no subagents for it, and QA checks the finished change in its own session. Settings and the Team page say so when no dev is on the PM's AI, and how to give the devs the normal tickets.
 - A note you add when you let a waiting ticket go on always reaches the team, together with what QA found, the failed tests or the workers' reports.
 - When a ticket reaches its token limit right after a handed-off job, the PM still gets the reports, so finished jobs aren't handed out again.
+- A worker on Claude Code that the PM handed a job to stops at the ticket's token limit while it works, and goes on in its own session after your go-ahead. One on Codex is still counted only after its job.
+- Workers on other AIs hear their own name and who gave them the job, and the lessons the worker before them saved. The PM hears their decisions and lessons.
+- A key that a worker on another AI is missing is asked for right after the ticket is sized, before anyone builds.
+- A pause at a usage limit names the AI that hit it, instead of saying that every agent did, and Claude Code's "You've hit your session limit" counts as one.
 - A Codex session's tokens count once when it goes on. Codex gives the whole session's total each time, which was added up again on every step.
 - The PM runs on Sonnet by default, like the rest of the team, so a ticket uses less of a Pro plan. Set `pm.pmModel: opus` (or a model on the Team page) for a stronger PM.
 - A member can run on a provider's plain API, text only, from the Team page and + Worker (like DeepSeek API: plans, reviews and answers), with no editing of ai-connectors.yaml.

@@ -111,7 +111,7 @@ export class CustomApiAdapter implements AgentAdapter {
     };
   }
 
-  private keyProblem(): string | null {
+  keyProblem(): string | null {
     if (!this.provider.apiKeyEnv || providerKey(this.provider, this.env)) return null;
     return `${this.label} needs its key. ${keyHint(this.provider)}.`;
   }
