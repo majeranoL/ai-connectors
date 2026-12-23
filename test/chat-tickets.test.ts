@@ -108,10 +108,13 @@ describe("a change typed in the chat", () => {
     const { conversation } = await say("make the login button blue");
     expect(await ticket()).toMatchObject({ status: "needs-info", questions: ["Which blue?"] });
     expect(agents.calls).toEqual(["build"]);
+    // A question of your own is answered, and the ticket goes on waiting.
+    expect((await say("Why does it matter?", conversation)).ticket).toBeUndefined();
+    expect(await status()).toBe("needs-info");
     await say("the dark one", conversation);
     expect(await status()).toBe("needs-approval");
-    expect(agents.prompts[1]).toContain("the dark one");
-    expect(agents.calls).toEqual(["build", "build", "review"]);
+    expect(agents.prompts[2]).toContain("the dark one");
+    expect(agents.calls).toEqual(["build", "answer", "build", "review"]);
   });
 
   it("takes what you type next into the same ticket until you keep it, then starts a new one", async () => {
