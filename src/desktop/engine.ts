@@ -50,7 +50,7 @@ import { oneSessionFor } from "../core/onesession.js";
 import { type InstallStep, missingPackages } from "../core/packages.js";
 import { runCommand, testsToRun } from "../core/qa.js";
 import { pmProblem, pmProblems, SIZES, type PmState, type Size } from "../core/pm.js";
-import { chatTicket, chatTicketTask, checkTicket, type Column, columnOf, FINISHED, type TicketPm, inLine, MAX_INFO_ROUNDS, nextUp, shipsItself, STATUS_LABEL, TicketError, ticketLabel, TicketStore, ticketTask, WAITS_ON_YOU, type Ticket, type TicketStatus } from "../core/tickets.js";
+import { chatTicket, chatTicketTask, checkTicket, type Column, columnOf, FINISHED, type TicketPm, inLine, mayGoOn, MAX_INFO_ROUNDS, nextUp, shipsItself, STATUS_LABEL, TicketError, ticketLabel, TicketStore, ticketTask, WAITS_ON_YOU, type Ticket, type TicketStatus } from "../core/tickets.js";
 
 /** What a run used so far, over everyone who worked on it. */
 function tokensOf(run: RunState): number {
@@ -679,7 +679,17 @@ export class AppEngine {
     const saved = await new RunStore(p.path).load(run).catch(() => null);
     // Picked up by hand, thrown away, or paused again for another reason: nothing to do.
     if (saved?.status !== "paused" || saved.resumeAt !== at) return;
+    const tickets = await new TicketStore(p.path).list();
+    if (!mayGoOn(saved, tickets)) {
+      // Its ticket was closed or started over meanwhile: going on would be paid work nobody asked for.
+      saved.resumeAt = null;
+      saved.reason = "Its ticket was closed or has a newer run, so this one doesn't go on by itself";
+      await new RunStore(p.path).save(saved).catch(() => undefined);
+      return;
+    }
     try {
+      const own = tickets.find((t) => t.run === run);
+      if (own) this.refuseTaken(id, own.id);
       await this.resume(id, run);
     } catch {
       // The office is busy with something else: look again in a few minutes.
@@ -1348,7 +1358,8 @@ export class AppEngine {
     const store = new RunStore(p.path);
     // A run another office is working on right now isn't one to pick up.
     const live = new Set(this.keysOf(id).map((k) => this.running.get(k)?.run).filter((r): r is string => !!r));
-    const target = run ?? (await store.list()).find((r) => r.status !== "done" && !live.has(r.id))?.id;
+    const tickets = run ? [] : await new TicketStore(p.path).list();
+    const target = run ?? (await store.list()).find((r) => r.status !== "done" && !live.has(r.id) && mayGoOn(r, tickets))?.id;
     if (!target) throw new AppError("There's nothing to pick up.");
     const saved = await store.load(target).catch(() => null);
     if (!saved) throw new AppError("That run isn't in this project.", 404);

@@ -227,6 +227,17 @@ export function writtenUp(task: string, w: { title: string; doneWhen: string[] }
   return w.doneWhen.length ? `${titled}${DONE_WHEN}${w.doneWhen.map((a, i) => `${i + 1}. ${a}`).join("\n")}\nReviewers: report each of these that isn't met as a blocking finding, and each that only the person can check with severity person.` : titled;
 }
 
+/** The ticket a run was started for, by its task's first line. A ticket itself remembers only its newest run. */
+export function ticketOfRun(r: { task: string }): string | null {
+  return /^(T-\d+) · /.exec(r.task)?.[1] ?? null;
+}
+
+/** Whether a run may start again by itself. A ticket's run may only while the ticket is open and has no newer run. */
+export function mayGoOn(r: { id: string; task: string }, tickets: readonly Ticket[]): boolean {
+  const t = tickets.find((x) => x.run === r.id);
+  return t ? !FINISHED.includes(t.status) : !ticketOfRun(r);
+}
+
 /** The task text a ticket's run works from. The PM plans from it and the reviewers check against it. */
 export function ticketTask(t: Ticket): string {
   const lines = [

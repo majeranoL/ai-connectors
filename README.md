@@ -36,7 +36,7 @@ When a newer version is out, a note at the top of the app links to it (it asks G
 - **A baton, not a chat log.** Each step ends with a structured summary (checked against a schema). The next agent gets it first, in its prompt and as `baton.md` / `baton.json` on disk.
 - **Review in both directions, plans included,** with any mix of members you set.
 - **A budget on every loop.** Findings are `blocking` or `minor`. The loop stops when no blocking findings are left, or at `maxRounds` (default 2), so a review loop can't quietly use up your plan.
-- **Swap on limits.** When one agent reports a usage limit, another picks up the baton. If all are out, the run pauses and says when the first limit resets; the app picks it back up by itself then.
+- **Swap on limits.** When one agent reports a usage limit, another picks up the baton. If all are out, the run pauses and says when the first limit resets; the app picks it back up by itself then, unless its ticket was closed or has a newer run.
 - **Ride out hiccups.** A dropped connection, a busy server or a CLI that falls over gets two more tries before the run pauses, and nothing is lost. Closing the app mid-run ends the agents' programs and pauses the task, ready to pick up next time.
 - **Its own branch.** The building agent works on an `ai-connectors/<run>` branch in a separate git worktree, never in your checkout, and a safety check looks for keys, password files and huge files before anything is kept.
 - **One set of instructions.** `AGENTS.md` is the source and `CLAUDE.md` imports it, so the agents stop drifting apart.
