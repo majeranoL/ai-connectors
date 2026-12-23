@@ -3,8 +3,9 @@ import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { inTurn, readShared, writeAtomic } from "./files.js";
 import { MAIN_OFFICE_ID } from "./offices.js";
+import type { InstallStep } from "./packages.js";
 import { SIZES, type Size } from "./pmsettings.js";
-import { STATE_DIR } from "./store.js";
+import { STATE_DIR, type RunState } from "./store.js";
 
 /**
  * Tickets: a proper write-up of what you want done, which the project manager (the planner) works
@@ -21,6 +22,7 @@ export type Priority = (typeof PRIORITIES)[number];
 
 export const TICKET_STATUSES = [
   "new",
+  "needs-install",
   "needs-info",
   "planning",
   "planned",
@@ -39,6 +41,7 @@ export type TicketStatus = (typeof TICKET_STATUSES)[number];
 /** What each status reads as, in the app and in notices. */
 export const STATUS_LABEL: Record<TicketStatus, string> = {
   new: "New",
+  "needs-install": "Needs packages",
   "needs-info": "Needs info",
   planning: "Planning",
   planned: "Planned",
@@ -54,7 +57,7 @@ export const STATUS_LABEL: Record<TicketStatus, string> = {
 };
 
 /** The statuses where the ticket waits on you. */
-export const WAITS_ON_YOU: TicketStatus[] = ["needs-info", "needs-approval", "needs-go-ahead"];
+export const WAITS_ON_YOU: TicketStatus[] = ["needs-install", "needs-info", "needs-approval", "needs-go-ahead"];
 /** Reads in place of "Needs your approval" while a signed-off ticket only waits for the checkout. */
 const WAITING_TO_SHIP = "Waiting to ship";
 
@@ -77,6 +80,7 @@ const COLUMN: Record<TicketStatus, Column> = {
   "in-progress": "building",
   "in-qa": "qa",
   "pm-review": "qa",
+  "needs-install": "you",
   "needs-info": "you",
   "needs-approval": "you",
   "needs-go-ahead": "you",
@@ -130,6 +134,10 @@ export interface Ticket extends TicketInput {
   status: TicketStatus;
   /** The run working on it now, or the last one that did. */
   run: string | null;
+  /** The packages its project misses, which you install before any AI starts on it. */
+  install?: InstallStep[];
+  /** It starts without looking for packages: you said so, or they were just installed. */
+  installOk?: boolean;
   /** What the PM asked before planning, still waiting on your answer. */
   questions: string[];
   /** Every question the PM has asked, so an answered one isn't asked again. */
@@ -147,6 +155,8 @@ export interface Ticket extends TicketInput {
   more?: string[];
   /** The plan that waits for your yes. */
   plan?: string | null;
+  /** What only you can check before you keep it, like a real sign-in. */
+  checklist?: string[];
   /** What the team says it did, once it's done. */
   summary?: string;
   /** The tokens its work used, as of the last time the team stopped. */
@@ -214,7 +224,37 @@ const DONE_WHEN = "\n\nAcceptance criteria:\n";
 export function writtenUp(task: string, w: { title: string; doneWhen: string[] }): string {
   const [head] = task.split(DONE_WHEN) as [string];
   const titled = w.title ? head.replace(/^(T-\d+ · ).*/, (_, id: string) => id + w.title) : head;
-  return w.doneWhen.length ? `${titled}${DONE_WHEN}${w.doneWhen.map((a, i) => `${i + 1}. ${a}`).join("\n")}\nReviewers: report each of these that isn't met as a blocking finding.` : titled;
+  return w.doneWhen.length ? `${titled}${DONE_WHEN}${w.doneWhen.map((a, i) => `${i + 1}. ${a}`).join("\n")}\nReviewers: report each of these that isn't met as a blocking finding, and each that only the person can check with severity person.` : titled;
+}
+
+/** The ticket a run was started for, by its task's first line. A ticket itself remembers only its newest run. */
+export function ticketOfRun(r: { task: string }): string | null {
+  return /^(T-\d+) · /.exec(r.task)?.[1] ?? null;
+}
+
+/** Whether a run may start again by itself. A ticket's run may only while the ticket is open and has no newer run. */
+export function mayGoOn(r: { id: string; task: string }, tickets: readonly Ticket[]): boolean {
+  const t = tickets.find((x) => x.run === r.id);
+  return t ? !FINISHED.includes(t.status) : !ticketOfRun(r);
+}
+
+type Worked = Pick<RunState, "id" | "task" | "status" | "worktree" | "changes">;
+
+/** The ticket a run belongs to: its newest run, or an earlier one. */
+export function ticketFor(r: Worked, tickets: readonly Ticket[]): Ticket | null {
+  const id = ticketOfRun(r);
+  return tickets.find((t) => t.run === r.id) ?? tickets.find((t) => t.id === id) ?? null;
+}
+
+/** Whether a run still holds changes that its ticket no longer points you to: it was closed, or started over. */
+export function leftBehind(r: Worked, t: Ticket): boolean {
+  return !!r.worktree && !r.changes && r.status !== "running" && (FINISHED.includes(t.status) || t.run !== r.id);
+}
+
+/** The ticket that answers for a run, so the chat needn't. null for finished work its ticket left behind: you keep or throw that away in the chat. */
+export function answersFor(r: Worked, tickets: readonly Ticket[]): Ticket | null {
+  const t = ticketFor(r, tickets);
+  return t && r.status === "done" && leftBehind(r, t) ? null : t;
 }
 
 /** The task text a ticket's run works from. The PM plans from it and the reviewers check against it. */
@@ -236,7 +276,7 @@ export function ticketTask(t: Ticket): string {
     "",
     "How this ticket is worked: the planner acts as project manager. If something the plan needs is missing from this ticket, " +
       "list it under openQuestions and keep the plan to what you can say now. Reviewers sign off for the project manager: " +
-      "check every acceptance criterion, and report each one that isn't met as a blocking finding.",
+      "check every acceptance criterion, and report each one that isn't met as a blocking finding, and each one that only the person can check with severity person.",
   );
   return lines.join("\n");
 }
@@ -361,7 +401,8 @@ export class TicketStore {
       const t = await this.get(id);
       if (!t || FINISHED.includes(t.status)) return null;
       t.description += `\n\nThen: ${text}`;
-      if (t.status !== "new" && t.status !== "failed") t.more = [...(t.more ?? []), text];
+      // Before its first run it is part of the ticket; after that, the team has to hear it as news.
+      if (t.run || !["new", "failed", "needs-install"].includes(t.status)) t.more = [...(t.more ?? []), text];
       t.history.push({ at: new Date().toISOString(), status: t.status, note: "You added to it." });
       t.updatedAt = new Date().toISOString();
       await this.save(t);

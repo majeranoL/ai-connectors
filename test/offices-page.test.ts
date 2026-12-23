@@ -1030,9 +1030,12 @@ describe("a ticket in the chat", () => {
   });
 
   it("picks a stopped one up again where it was", async () => {
-    const p = await open(ticket({ status: "failed" }));
-    await p.press("messages", { "data-act": "goon", "data-id": "T-1" });
-    expect(p.sent).toEqual([{ method: "POST", path: "/api/projects/p1/chat", body: { message: "go on", conversation: "c1", office: null } }]);
+    const p = await open(ticket({ status: "failed", goesOn: true }));
+    expect(words(p.$("messages").innerHTML)).toContain("Try again Start over Close ticket");
+    await p.press("messages", { "data-act": "retry", "data-id": "T-1" });
+    expect(p.sent).toEqual([{ method: "POST", path: "/api/projects/p1/tickets/T-1/retry", body: {} }]);
+    // With nothing to go on with, there is only one way to try it.
+    expect(words((await open(ticket({ status: "failed" }))).$("messages").innerHTML)).not.toContain("Start over");
   });
 
   it("makes a ticket of a message that only got an answer", async () => {

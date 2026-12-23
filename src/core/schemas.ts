@@ -18,7 +18,8 @@ export function otherAgent(agent: AgentName): AgentName {
   return agent === "claude" ? "codex" : "claude";
 }
 
-export const Severity = z.enum(["blocking", "minor"]);
+/** blocking: the team fixes it. minor: nice to have. person: no agent can check it, only you, so it goes on your checklist. */
+export const Severity = z.enum(["blocking", "minor", "person"]);
 export type Severity = z.infer<typeof Severity>;
 
 /**

@@ -16,6 +16,7 @@ import { lean } from "./saving.js";
 import { oneSessionFor } from "./onesession.js";
 import type { AgentName, Finding } from "./schemas.js";
 import { RunStore, STATE_DIR, type RunEvent, type RunState } from "./store.js";
+import { testsToRun } from "./qa.js";
 import { ticketLabel, TicketStore } from "./tickets.js";
 import { UsageStore } from "./usage.js";
 
@@ -128,6 +129,8 @@ function replyText(r: Route, state: RunState, events: RunEvent[]): string {
         : `${lastReview.name ?? NAME[lastReview.agent]} checked it: ${lastReview.summary.trim()}`,
     );
   }
+  const yours = [...testsToRun(state.qa), ...(state.checklist ?? [])];
+  if (yours.length && state.status === "done") parts.push(`Only you can check this:\n${yours.map((c) => `- ${c}`).join("\n")}`);
   if (state.status !== "done") {
     const why = forApp(state.reason ?? state.status).replace(/\.$/, "");
     parts.push(

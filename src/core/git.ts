@@ -3,6 +3,7 @@ import { promisify } from "node:util";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { unlinkDependencies } from "./packages.js";
 import { STATE_DIR } from "./store.js";
 
 const run = promisify(execFile);
@@ -86,7 +87,9 @@ export async function applyPatch(cwd: string, patchFile: string): Promise<boolea
 
 /** Remove a part's worktree and branch once its patch is saved. */
 export async function removePartWorktree(repoDir: string, path: string, branch: string): Promise<void> {
-  await git(repoDir, ["worktree", "remove", "--force", path]).catch(() => undefined);
+  // A link that stays would lead git into your own packages, so with one left the folder stays too.
+  const clear = await unlinkDependencies(path).then(() => true, () => false);
+  if (clear) await git(repoDir, ["worktree", "remove", "--force", path]).catch(() => undefined);
   await git(repoDir, ["branch", "-D", branch]).catch(() => undefined);
 }
 

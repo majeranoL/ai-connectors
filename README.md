@@ -36,7 +36,7 @@ When a newer version is out, a note at the top of the app links to it (it asks G
 - **A baton, not a chat log.** Each step ends with a structured summary (checked against a schema). The next agent gets it first, in its prompt and as `baton.md` / `baton.json` on disk.
 - **Review in both directions, plans included,** with any mix of members you set.
 - **A budget on every loop.** Findings are `blocking` or `minor`. The loop stops when no blocking findings are left, or at `maxRounds` (default 2), so a review loop can't quietly use up your plan.
-- **Swap on limits.** When one agent reports a usage limit, another picks up the baton. If all are out, the run pauses and says when the first limit resets; the app picks it back up by itself then.
+- **Swap on limits.** When one agent reports a usage limit, another picks up the baton. If all are out, the run pauses and says when the first limit resets; the app picks it back up by itself then, unless its ticket was closed or has a newer run.
 - **Ride out hiccups.** A dropped connection, a busy server or a CLI that falls over gets two more tries before the run pauses, and nothing is lost. Closing the app mid-run ends the agents' programs and pauses the task, ready to pick up next time.
 - **Its own branch.** The building agent works on an `ai-connectors/<run>` branch in a separate git worktree, never in your checkout, and a safety check looks for keys, password files and huge files before anything is kept.
 - **One set of instructions.** `AGENTS.md` is the source and `CLAUDE.md` imports it, so the agents stop drifting apart.
@@ -481,26 +481,27 @@ usage:
 
 After every build and every fix, ai-connectors runs your tests itself on the run's own branch, before anyone reviews the work. It doesn't ask an agent to do it, so it uses no tokens.
 
-- **The test command:** the one you set in Settings (or `ai-connectors qa test "npm test"`), or the one it finds: your `package.json` test script (with npm, pnpm, yarn or bun), pytest, `cargo test`, `go test ./...` or `make test`.
+- **The test command:** the one you set in Settings (or `ai-connectors qa test "npm test"`), or the one it finds: your `package.json` test script (with npm, pnpm, yarn or bun), pytest, `cargo test`, `go test ./...` or `make test`. When the top folder has none, it runs every folder's own, like `backend` and `frontend` with a package.json each.
 - **When the tests fail:** the failure and the last lines of the output go straight back to the builder as a blocking finding, so no review is spent on broken code. The builder is told to fix the code, not loosen the tests. After as many tries as the step's review rounds, the run stops and says how to give it one more.
 - **When they pass:** the reviewer is told so and doesn't run them again, and the Keep card shows "Tests passed" with the command and how long it took.
 - **The app check:** set a start command and a local address (`ai-connectors qa app "npm run dev" http://localhost:3000`). After the tests pass, QA starts your app from the run's branch, checks the page answers without an error, and stops it again. If something else already answers there, like your own copy of the app, it says so instead of checking the wrong one. It opens the page; it doesn't click through it.
-- **Dependencies:** a run's branch is a fresh copy without `node_modules`, so QA links your project's `node_modules` into it. Nothing is installed, and the link is kept out of git.
+- **Dependencies:** a run's branch is a fresh copy without `node_modules`, so QA links your project's `node_modules` into it, each folder's own, and takes the links away again once the tests ran. The time limit counts for each folder's tests on its own. A ticket installs nothing by itself: when packages are missing, it asks you first. The links are kept out of git.
 - **Turning it off:** untick it in Settings or run `ai-connectors qa off`. Reviewers still read the code.
 
 **Deploy** runs a command you set, like `npm run deploy` or `vercel --prod`, in your project folder. It runs when you press Deploy in the app (next to Push to GitHub), when you say yes to `ai-connectors deploy`, when you tick it beside Keep, or when autopilot ships a ticket (see Tickets). The card shows the command, the branch and the commit first, and warns about files that aren't committed and finished runs you haven't kept yet, because those aren't in the deploy. If the commit or the command changed after you looked, nothing runs. What it printed shows on the card, and the last 20 deploys are kept in `.ai-connectors/local/`, which is never committed.
 
 ## Tickets: the project manager runs the work
 
-For work you want to spell out, open **Tickets**, press **+ Ticket** and fill in a ticket: a title, a type (feature, bug, change or chore), a description, acceptance criteria (one per line), the affected area and a priority. A ticket without a real description or at least one acceptance criterion is turned back with what's missing, so the project manager always gets a proper write-up.
+For work you want to spell out, open **Tickets**, press **+ Ticket** and fill in a ticket: a title, a type (feature, bug, change or chore), a description, acceptance criteria (one per line, each something someone can check: "Same colors and buttons as the homepage" rather than "The login page works"), the affected area and a priority. A ticket without a real description or at least one acceptance criterion is turned back with what's missing, so the project manager always gets a proper write-up.
 
 Each ticket then walks the same path, and its status shows on the ticket, in the sidebar and in a notice when you're away:
 
 1. **New:** it waits its turn. Tickets run one at a time, critical first, then high, normal and low, oldest first, until you put them in your own order on the board (below).
-2. **Planning:** the planner, acting as project manager, plans it. If the ticket leaves out something the plan needs, the PM lists its questions and the ticket goes to **Needs info**. Your answer goes to the PM, who plans again. After three rounds of questions it plans with what it has.
-3. **Planned, In progress, In QA, PM review:** the team builds it on its own branch, QA runs your tests, and the reviewers sign off for the PM by checking every acceptance criterion. An unmet criterion goes back to the builders as a blocking finding. This adds no extra AI steps, so a ticket costs about what the same task costs in the chat.
-4. **Needs your approval:** with autopilot shipping off (the default), every signed-off ticket stops here. The ticket shows its files, the test result and the same **Keep the changes** as in the chat, with the **Push** (never forced) and **Deploy** boxes beside it, unticked. One press does what you ticked and nothing more, on the Tickets page or from **Review and keep** in the office. If a file may hold a password or a key, nothing is kept until you say to keep it anyway. Throw it away discards the changes.
-5. **Shipped or Deployed:** kept, and pushed or deployed if you ticked that. The history says which. **Failed** says why, with Try again.
+2. **Needs packages:** only when the project's packages (`node_modules`) aren't installed, so its tests couldn't run. The app looks before any AI starts, at no token cost. The ticket shows the exact commands and folders, like `npm ci` in `backend`, and **Install** runs just those on your computer. `npm ci` puts back everything the lock file lists, in place of what is in that folder's `node_modules`. **Start without them** goes ahead, and the tests that need them don't run.
+3. **Planning:** the planner, acting as project manager, plans it. If the ticket leaves out something the plan needs, the PM lists its questions and the ticket goes to **Needs info**. Your answer goes to the PM, who plans again. After three rounds of questions it plans with what it has.
+4. **Planned, In progress, In QA, PM review:** the team builds it on its own branch, QA runs your tests, and the reviewers sign off for the PM by checking every acceptance criterion. An unmet criterion goes back to the builders as a blocking finding. What only you can check, like a real sign-in, goes on your list instead and doesn't fail the ticket. This adds no extra AI steps, so a ticket costs about what the same task costs in the chat.
+5. **Needs your approval:** with autopilot shipping off (the default), every signed-off ticket stops here. The ticket shows its files, the test result and the same **Keep the changes** as in the chat, with the **Push** (never forced) and **Deploy** boxes beside it, unticked. Above it is **Only you can check this**, when there is something no agent could check. One press does what you ticked and nothing more, on the Tickets page or from **Review and keep** in the office. If a file may hold a password or a key, nothing is kept until you say to keep it anyway. Throw it away discards the changes.
+6. **Shipped or Deployed:** kept, and pushed or deployed if you ticked that. The history says which. **Failed** says why. **Try again** goes on with the work and the plan it has; **Start over** plans and builds it again from nothing, which uses tokens again, and leaves the earlier work on its own branch.
 
 The Tickets page is a board, and every ticket is in one of its five columns:
 
@@ -509,12 +510,12 @@ The Tickets page is a board, and every ticket is in one of its five columns:
 | **To do** | New tickets. The top one runs next; with several offices, each office takes its own top one. |
 | **Building** | Planning, Planned and In progress. |
 | **QA** | In QA, PM review, and signed-off tickets that are about to ship on their own. |
-| **Needs you** | Questions, approvals and failed tickets, each with its reason. |
-| **Done** | The last 10 shipped. A button shows the older and closed ones. |
+| **Needs you** | Packages to install, questions, approvals and failed tickets, each with its reason. |
+| **Done** | The last 10 shipped. A button shows the older and closed ones. A closed one with work still saved from an earlier run stays in sight, and says where that work is. |
 
 Drag a card within **To do**, or use its arrows, to change what runs next. Critical tickets always stay on top, and a ticket that comes in later joins at the end of your order. The other columns change on their own as the work goes on. Press a card to open the ticket.
 
-**Autopilot shipping** is a switch in Settings, under Tests and deploy (`tickets: { autoShip: true }` in the recipe). With it on, a ticket that isn't critical is kept, pushed and deployed on its own once QA and the PM sign it off. **Critical tickets always wait for you.** While a ticket waits for your approval, the next one waits too, so nothing is built on a branch that's about to change. Tickets are kept in `.ai-connectors/local/tickets/`, which is never committed.
+**Autopilot shipping** is a switch in Settings, under Tests and deploy (`tickets: { autoShip: true }` in the recipe). With it on, a ticket that isn't critical, and has nothing left that only you can check, is kept, pushed and deployed on its own once QA and the PM sign it off. **Critical tickets always wait for you.** While a ticket waits for your approval, the next one waits too, so nothing is built on a branch that's about to change. Tickets are kept in `.ai-connectors/local/tickets/`, which is never committed.
 
 ### Tickets from the chat
 

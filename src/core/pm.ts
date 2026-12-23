@@ -2,6 +2,7 @@
 // devs, QA and anyone else as Claude Code subagents, only when the ticket needs them. The app watches
 // the PM's session live: it counts tokens, sees each subagent start and finish, and holds the rules
 // (the token limit, QA on normal and big tickets, at most a few devs at once) so the PM can't skip them.
+import { PERSON_ONLY } from "./prompts.js";
 import { z } from "zod";
 import { agentInfo, canEdit, toolName } from "./agents.js";
 import { splitModel } from "./models.js";
@@ -66,6 +67,8 @@ export const PmReport = z.object({
   lessons: z.array(z.string()),
   /** For handoff: each job for a member on another AI. Empty otherwise. */
   handoffs: z.array(z.object({ to: z.string(), job: z.string(), files: z.array(z.string()) })).default([]),
+  /** What only the person can check, for their checklist. */
+  forPerson: z.array(z.string()).default([]),
 });
 export type PmReport = z.infer<typeof PmReport>;
 
@@ -291,7 +294,7 @@ function memberPrompt(m: CrewMember, about: string | null, preload: string[], ot
     }
     if (check.appRunsTests && testCommand) lines.push(`Don't run the tests: the app runs \`${testCommand}\` on the branch after you.`);
     else lines.push(testCommand ? `Run the tests with \`${testCommand}\`.` : "If the project has tests, say how they could be run; don't guess at commands.");
-    lines.push("End with PASS, or FAIL and each problem with its file.");
+    lines.push(`End with PASS, or FAIL and each problem with its file. List apart, as FOR THE PERSON, ${PERSON_ONLY}; that is no reason to FAIL.`);
   } else {
     lines.push("Change only the files your job is about. Another dev may be working on other files at the same time.");
     if (testCommand) lines.push(check.appRunsTests ? `The app runs \`${testCommand}\` on the branch when the PM finishes; run only the tests for what you changed, if any.` : `You may run the tests with \`${testCommand}\`.`);
@@ -410,6 +413,11 @@ export function sizingPrompt(o: {
   return lines.join("\n");
 }
 
+/** The rule for what no agent can check, in every PM-mode session. */
+export function forPersonLine(): string {
+  return `- forPerson: ${PERSON_ONLY}. One line each: what to try and what should happen. It goes on the person's checklist, and isn't a reason to stop.`;
+}
+
 /** The PM's work step: call the crew, follow the rules, and report. */
 export function workPrompt(o: {
   task: string;
@@ -466,6 +474,7 @@ export function workPrompt(o: {
     `- If a worker fails, try it ${s.retries === 1 ? "once more" : `${s.retries} more times`}. If it still fails, stop with outcome stuck.`,
     "- If the ticket turns out bigger than its size, don't add workers: stop with outcome bigger and say why.",
     `- This ticket's token limit is ${formatTokens(o.limit)}${s.countBy === "cost" ? " counted by price (a token read again from the cache counts a twentieth)" : ""}, every worker included. Work lean: don't reread what you already know.`,
+    forPersonLine(),
     "- Put anything the team should remember next time in lessons.",
     ...LEAN_LINES.map((l) => `- ${l}`),
   );

@@ -1,8 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentAdapter, StepOutcome, StepRequest } from "../src/adapters/types.js";
+import { initCommand } from "../src/cli/commands.js";
+import { loadRecipe, type Recipe, RECIPE_FILE, recipeToYaml } from "../src/core/recipe.js";
+import { RunStore } from "../src/core/store.js";
+import { startApp } from "../src/desktop/server.js";
 import type { AgentName, Part, ReviewReport, WorkReport } from "../src/core/schemas.js";
 import type { LimitReading } from "../src/core/usage.js";
 
@@ -91,3 +95,98 @@ export const planAt = (usedPercent: number, name = "five_hour"): LimitReading =>
 });
 
 export const limit = (message = "You've hit your usage limit"): StepOutcome => ({ kind: "limit", message });
+
+/** The two folders of a CommunityOS-like project, each with its own packages and tests. */
+export const COMMUNITY = { back: "Community-os-backend", front: "Community-os-frontend" };
+
+/**
+ * A git project laid out like CommunityOS: a backend tested by jest and a frontend tested by vitest, each in its own
+ * folder with its own package.json and lock file, and a top package.json that lists packages but has no test script.
+ * The runners are stand-ins (see installCommunity) that fail while the folder's result.txt says "fail".
+ */
+export function communityRepo(): string {
+  const dir = tempGitRepo();
+  const pkg = (at: string, body: object) => {
+    mkdirSync(join(dir, at, "src"), { recursive: true });
+    writeFileSync(join(dir, at, "package.json"), JSON.stringify(body, null, 2));
+    writeFileSync(join(dir, at, "package-lock.json"), "{}");
+    writeFileSync(join(dir, at, "src", "index.ts"), "export {};\n");
+    writeFileSync(join(dir, at, "result.txt"), "pass\n");
+  };
+  pkg(COMMUNITY.back, { name: "community-os-backend", scripts: { build: "nest build", test: "jest" }, devDependencies: { jest: "^30.0.0" } });
+  pkg(COMMUNITY.front, { name: "community-os-frontend", scripts: { build: "vite build", test: "vitest run" }, devDependencies: { vitest: "^4.0.0" } });
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ license: "MIT", dependencies: { ms: "^2.1.3" } }));
+  writeFileSync(join(dir, ".gitignore"), "node_modules/\n/package-lock.json\n");
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], { cwd: dir, stdio: "pipe" });
+  git("add", ".");
+  git("commit", "-q", "-m", "community");
+  return dir;
+}
+
+/** What npm would put in place: the folder's test runner, and the top folder's own package. */
+export function installCommunity(dir: string, only: string[] = ["", COMMUNITY.back, COMMUNITY.front]): void {
+  for (const at of only) {
+    const modules = join(dir, at, "node_modules");
+    const name = at === COMMUNITY.back ? "jest" : at === COMMUNITY.front ? "vitest" : "ms";
+    mkdirSync(join(modules, name), { recursive: true });
+    mkdirSync(join(modules, ".bin"), { recursive: true });
+    writeFileSync(join(modules, name, "package.json"), JSON.stringify({ name }));
+    writeFileSync(
+      join(modules, name, "run.cjs"),
+      `const said = require("fs").readFileSync("result.txt", "utf8").trim();\nconsole.log("${name}: " + said + " in " + process.cwd());\nprocess.exit(said === "fail" ? 1 : 0);\n`,
+    );
+    writeFileSync(join(modules, ".bin", name), `#!/bin/sh\nexec node "$(dirname "$0")/../${name}/run.cjs" "$@"\n`);
+    chmodSync(join(modules, ".bin", name), 0o755);
+    writeFileSync(join(modules, ".bin", `${name}.cmd`), `@node "%~dp0\\..\\${name}\\run.cjs" %*\r\n`);
+  }
+}
+
+export const ticketForm = {
+  title: "Restyle the login page",
+  type: "change",
+  priority: "normal",
+  area: "Frontend",
+  description: "The login page still has the old colors, so it should match the new homepage in every part.",
+  acceptance: ["Same colors and buttons as the homepage"],
+};
+
+export type Call = "plan" | "build" | "review" | "answer";
+
+/**
+ * The app on a project, with a team that plans, builds and reviews by itself. `on` changes what a step does: throw
+ * nothing, return an outcome to use it, or nothing for the usual answer. Every build writes its number to work.txt.
+ */
+export async function officeOn(dir: string, on: (call: Call, req: StepRequest, nth: number) => StepOutcome | void | Promise<StepOutcome | void> = () => undefined, change: (r: Recipe) => void = () => {}) {
+  const calls: Call[] = [], prompts: string[] = [];
+  const answer = async (req: StepRequest): Promise<StepOutcome> => {
+    const props = (req.schema as { properties?: object }).properties ?? {};
+    const call: Call = "findings" in props ? "review" : req.access === "write" ? "build" : req.prompt.includes("implementation plan") ? "plan" : "answer";
+    calls.push(call);
+    prompts.push(req.prompt);
+    const nth = calls.filter((c) => c === call).length;
+    const said = await on(call, req, nth);
+    if (said) return said;
+    if (call === "review") return ok(review());
+    if (call === "build") writeFileSync(join(req.cwd, "work.txt"), `build ${nth}\n`);
+    return ok(work({ summary: `Did ${call} ${nth}`, plan: call === "plan" ? `Plan ${nth}` : null, filesChanged: call === "build" ? ["work.txt"] : [] }));
+  };
+  const agent = (name: "claude" | "codex") => {
+    const a = new FakeAgent(name);
+    for (let i = 0; i < 60; i++) a.then(answer);
+    return a;
+  };
+  const claude = agent("claude"), codex = agent("codex");
+  const configDir = tempDir();
+  const start = () => startApp({ configDir, key: "k", limitGraceMs: 0, adapters: () => ({ claude, codex }) });
+  const app = await start();
+  await initCommand(dir, { classic: true }, () => {});
+  const recipe = await loadRecipe(dir);
+  change(recipe);
+  writeFileSync(join(dir, RECIPE_FILE), recipeToYaml(recipe));
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], { cwd: dir, stdio: "pipe" }).toString().trim();
+  git("add", "-A");
+  git("commit", "-q", "-m", "Set up ai-connectors");
+  const { id } = await app.engine.addProject(dir);
+  const ticket = async (n = 1) => (await app.engine.tickets(id)).tickets.find((t) => t.id === `T-${n}`)!;
+  return { app, start, id, engine: app.engine, calls, prompts, git, ticket, runs: () => new RunStore(dir).list() };
+}
