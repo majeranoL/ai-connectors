@@ -35,18 +35,23 @@ function nobody(who: Array<{ name: string; agent: AgentName; model?: string | nu
   return new AttachedError(`Whoever would do this can't look at pictures${names ? `: ${names}` : ""}. Take the pictures off and say it in words, or pick a model that can on the Team page, like Claude or Codex. Nothing was sent.`);
 }
 
+/** Without a team, the steps say who builds. */
+function builders(recipe: Recipe): Array<{ name: string; agent: AgentName; model: string | null }> {
+  return recipe.phases.filter((p) => p.kind === "build").map(({ author = "claude" }) => ({ name: labelOf(author), agent: author, model: recipe.agents[author]?.model ?? null }));
+}
+
 /** Refuse a ticket with pictures when nobody who would build it can look at them. */
 export function checkSeers(recipe: Recipe): void {
   const crew = usesPm(recipe) ? crewOf(recipe) : null;
-  const who = crew ? [crew.pm] : recipe.team ? membersFor(recipe.team, "code") : null;
-  if (who && !who.some((d) => sees(recipe, d))) throw nobody(who);
+  const who = crew ? [crew.pm] : recipe.team ? membersFor(recipe.team, "code") : builders(recipe);
+  if (!who.some((d) => sees(recipe, d))) throw nobody(who);
 }
 
 /** Route a message that has pictures: to somebody who can look at them, or to nobody, with the reason. */
 export function routeSeen(message: string, recipe: Recipe, opts: RouteOptions = {}): Route {
   const r = route(message, forSeers(recipe), opts);
   const named = /^(?:\/\w+\s+)?@/.test(message.trim());
-  if (r.kind !== "question" && !named && recipe.team && (r.kind === "big" || usesPm(recipe))) {
+  if (r.kind !== "question" && !named && (r.kind === "big" || usesPm(recipe))) {
     checkSeers(recipe);
     return r;
   }

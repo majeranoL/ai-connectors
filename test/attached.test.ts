@@ -22,7 +22,7 @@ function png(width = 800, height = 600): Buffer {
 /** A JPEG's first parts: an app marker, then the frame with its size. */
 const jpg = (width: number, height: number) => Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 4, 1, 1, 0xff, 0xc0, 0, 11, 8, height >> 8, height & 255, width >> 8, width & 255, 3, 0, 0, 0, 0]);
 const url = (b: Buffer, type = "png") => `data:image/${type};base64,${b.toString("base64")}`;
-const SHOT = url(png());
+const SHOT = url(png()), OTHER = url(png(20, 20));
 
 describe("what counts as a picture", () => {
   it("takes PNG and JPEG by what they are, up to 1,568 pixels and 3 at a time", () => {
@@ -99,6 +99,12 @@ describe("who can look at pictures", () => {
     expect(routeSeen("What is wrong here?", blind).name).toBe("Mia");
     expect(routeSeen("Fix the header", mixed(member("Dee", "ds", ["code"], { model: "deepseek-flash" }))).name).toBe("Dee");
   });
+
+  it("goes by the step that builds when there is no team", () => {
+    const steps = (author: string) => parseRecipe(JSON.stringify({ version: 1, providers: { deepseek: { preset: "deepseek" } }, agents: { ds: { provider: "deepseek" } }, phases: [{ name: "Build", kind: "build", author }] }));
+    expect(() => checkSeers(steps("ds"))).toThrow(/can't look at pictures/);
+    expect(() => checkSeers(steps("claude"))).not.toThrow();
+  });
 });
 
 describe("a ticket with pictures", () => {
@@ -172,8 +178,11 @@ describe("pictures in the app", () => {
     await o.engine.settle(o.id);
     expect(fix.ticket).toBe("T-1");
     expect(await attachedTo(o.dir, "T-1")).toHaveLength(1);
+    // Another question's picture in the same chat isn't the ticket's to delete.
+    await saveAttached(o.dir, asked.conversation, readAttached([OTHER]));
     await o.engine.closeTicket(o.id, "T-1");
-    expect(existsSync(folder(o.dir, "T-1")) || existsSync(folder(o.dir, asked.conversation))).toBe(false);
+    expect(existsSync(folder(o.dir, "T-1"))).toBe(false);
+    expect((await attachedTo(o.dir, asked.conversation)).map((f) => f.slice(-5))).toEqual(["2.png"]);
   });
 
   it("go with a new ticket from the form", async () => {

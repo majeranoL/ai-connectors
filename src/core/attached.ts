@@ -1,7 +1,7 @@
 // Pictures a person attaches to a chat message or a ticket: a broken screen instead of a description of it. The app's
 // window shrinks them first (desktop/ui.ts). Here they are checked, saved under a name of the app's own in a folder git
 // ignores, and deleted when their ticket closes.
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { copyFile, lstat, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { agentInfo } from "./agents.js";
@@ -133,7 +133,12 @@ export async function unsaveAttached(repoDir: string, refs: readonly string[]): 
   }
 }
 
-export async function dropAttached(repoDir: string, owner: string): Promise<void> {
+/** Delete a ticket's or a question's pictures. With `also`, that conversation's copies of the same pictures go too, and its others stay. */
+export async function dropAttached(repoDir: string, owner: string, also?: string): Promise<void> {
+  if (also) {
+    const mine = await Promise.all((await attachedTo(repoDir, owner)).map((f) => readFile(f)));
+    for (const f of await attachedTo(repoDir, also)) if (mine.some((m) => m.equals(readFileSync(f)))) await rm(f, { force: true });
+  }
   const dir = await folderOf(repoDir, owner).catch(() => null);
   if (dir) await rm(dir, { recursive: true, force: true });
 }

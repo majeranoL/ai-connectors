@@ -430,8 +430,8 @@ export class TicketStore {
     t.status = status;
     t.updatedAt = new Date().toISOString();
     await this.save(t);
-    // Finished with, so are the pictures that came with it, and the question's it took them from.
-    if (FINISHED.includes(status)) for (const owner of [t.id, ...(t.chat ? [t.chat.conversation] : [])]) await dropAttached(this.repoDir, owner).catch(() => undefined);
+    // Finished with, so are the pictures that came with it, and the same ones on the question before it.
+    if (FINISHED.includes(status)) await dropAttached(this.repoDir, t.id, t.chat?.conversation).catch(() => undefined);
     return t;
   }
 }
