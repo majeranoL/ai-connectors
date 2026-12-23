@@ -205,6 +205,16 @@ describe("PM mode: who works a ticket", () => {
     expect(oldWork).not.toMatch(/QA reads the diff itself/);
   });
 
+  it("asks you when QA passed the change but one of its points failed", async () => {
+    const pm = new FakeAgent("claude").then(ok(sizing())).then((req) => {
+      crewRun(req, [{ id: "t2", who: "qa-quinn" }]);
+      return ok(report({ ticks: [{ point: 1, result: "failed", note: "It is still green." }] }));
+    });
+    const s = await runnerFor(tempGitRepo(), pm).runner.start("T-1", recipe(), { pm: { size: null }, points: ["The button is blue"] });
+    expect(s.pm!.ask).toMatchObject({ kind: "stuck", text: expect.stringContaining("The button is blue. It is still green.") });
+    expect(s.ticks).toEqual([expect.objectContaining({ result: "failed" })]);
+  });
+
   it("gives QA the branch's starting commit for its diff, and the app runs the tests after the PM", async () => {
     const repo = tempGitRepo();
     const run = (test: string, extra: Record<string, unknown> = {}) => {

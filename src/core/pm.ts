@@ -8,7 +8,7 @@ import { agentInfo, canEdit, toolName } from "./agents.js";
 import { splitModel } from "./models.js";
 import type { Recipe } from "./recipe.js";
 import { PmSettings } from "./pmsettings.js";
-import { jsonSchemaFor, type AgentName } from "./schemas.js";
+import { jsonSchemaFor, Tick, type AgentName } from "./schemas.js";
 import { formatTokens } from "./saving.js";
 import { countOf, TokenCounter, totalOf, type ApiUsage, type TokenUse } from "./tokens.js";
 import { membersFor, teamDesks, type TeamDesk } from "./team.js";
@@ -70,6 +70,7 @@ export const PmReport = z.object({
   /** What only the person can check, for their checklist. */
   forPerson: z.array(z.string()).default([]),
   pages: z.array(z.string()).default([]).describe("The pages this change shows on, when it touches page files: up to 3 addresses in the running app, like /pricing, with a real id where one is needed. Empty otherwise."),
+  ticks: z.array(Tick).default([]).describe("One for each numbered acceptance criterion, as QA answered it, or as you saw it when QA wasn't called: passed, failed (why, in note) or person when only the person can check it (what to try, in note). Leave out one nobody checked."),
 });
 export type PmReport = z.infer<typeof PmReport>;
 
@@ -315,7 +316,7 @@ function memberPrompt(m: CrewMember, about: string | null, preload: string[], ot
     }
     if (check.appRunsTests && testCommand) lines.push(`Don't run the tests: the app runs \`${testCommand}\` on the branch after you.`);
     else lines.push(testCommand ? `Run the tests with \`${testCommand}\`.` : "If the project has tests, say how they could be run; don't guess at commands.");
-    lines.push(`End with PASS, or FAIL and each problem with its file. List apart, as FOR THE PERSON, ${PERSON_ONLY}; that is no reason to FAIL.`);
+    lines.push(`End with PASS, or FAIL and each problem with its file. List apart, as FOR THE PERSON, ${PERSON_ONLY}; that is no reason to FAIL. Say for each numbered acceptance criterion whether it passed, failed or is for the person.`);
   } else {
     lines.push("Change only the files your job is about. Another dev may be working on other files at the same time.");
     if (testCommand) lines.push(check.appRunsTests ? `The app runs \`${testCommand}\` on the branch when the PM finishes; run only the tests for what you changed, if any.` : `You may run the tests with \`${testCommand}\`.`);

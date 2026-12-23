@@ -97,7 +97,7 @@ describe("tickets", () => {
     expect(text).toContain("1. notes.txt exists at the top");
     expect(text).toContain("- Plain text is fine");
     expect(text).toMatch(/openQuestions/);
-    expect(text).toMatch(/blocking finding/);
+    expect(text).toMatch(/check every acceptance criterion/);
     expect((await store.create(checkTicket(good))).id).toBe("T-2");
   });
 });

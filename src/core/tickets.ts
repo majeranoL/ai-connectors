@@ -6,6 +6,7 @@ import { MAIN_OFFICE_ID } from "./offices.js";
 import type { InstallStep } from "./packages.js";
 import { SIZES, type Size } from "./pmsettings.js";
 import { STATE_DIR, type RunState } from "./store.js";
+import type { PointTick } from "./ticks.js";
 
 /**
  * Tickets: a proper write-up of what you want done, which the project manager (the planner) works
@@ -159,6 +160,8 @@ export interface Ticket extends TicketInput {
   plan?: string | null;
   /** What only you can check before you keep it, like a real sign-in. */
   checklist?: string[];
+  /** An answer for each acceptance point, once the work was checked: null for one that nobody answered. */
+  ticks?: Array<PointTick | null>;
   /** What the team says it did, once it's done. */
   summary?: string;
   /** The tokens its work used, as of the last time the team stopped. */
@@ -226,7 +229,7 @@ const DONE_WHEN = "\n\nAcceptance criteria:\n";
 export function writtenUp(task: string, w: { title: string; doneWhen: string[] }): string {
   const [head] = task.split(DONE_WHEN) as [string];
   const titled = w.title ? head.replace(/^(T-\d+ · ).*/, (_, id: string) => id + w.title) : head;
-  return w.doneWhen.length ? `${titled}${DONE_WHEN}${w.doneWhen.map((a, i) => `${i + 1}. ${a}`).join("\n")}\nReviewers: report each of these that isn't met as a blocking finding, and each that only the person can check with severity person.` : titled;
+  return w.doneWhen.length ? `${titled}${DONE_WHEN}${w.doneWhen.map((a, i) => `${i + 1}. ${a}`).join("\n")}` : titled;
 }
 
 /** The ticket a run was started for, by its task's first line. A ticket itself remembers only its newest run. */
@@ -278,7 +281,7 @@ export function ticketTask(t: Ticket): string {
     "",
     "How this ticket is worked: the planner acts as project manager. If something the plan needs is missing from this ticket, " +
       "list it under openQuestions and keep the plan to what you can say now. Reviewers sign off for the project manager: " +
-      "check every acceptance criterion, and report each one that isn't met as a blocking finding, and each one that only the person can check with severity person.",
+      "check every acceptance criterion.",
   );
   return lines.join("\n");
 }

@@ -79,16 +79,25 @@ export function blockingFindings(findings: Finding[]): Finding[] {
 const FAILS =
   /\b(?:tests|specs|suites?|builds?|lint(?:er)?|type ?checks?|compil\w+)\s+(?:(?:is|are|was|were|still|now|also|currently|do|does)\s+)*(?:(?:not|don't|doesn't)\s+pass|fail|broken|error)|\bfail(?:s|ed|ing)?\s+(?:\w+\s+){0,2}(?:tests|specs|builds?|lint)\b|\b(?:npm|pnpm|yarn|bun|vitest|jest|pytest)\b.*\bfail/i;
 
+/** Whether a note says that something fails, which is never the person's to check. */
+export function isFailure(note: string): boolean {
+  return FAILS.test(note);
+}
+
 /** A review's findings, with a failure that was passed on to the person put back with the team. */
 export function settled(findings: Finding[]): Finding[] {
-  return findings.map((f) => (f.severity === "person" && FAILS.test(f.note) ? { ...f, severity: "blocking" } : f));
+  return findings.map((f) => (f.severity === "person" && isFailure(f.note) ? { ...f, severity: "blocking" } : f));
+}
+
+/** Two lines that differ only in punctuation or capitals are the same line. */
+export function lineKey(s: string): string {
+  return s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 
 /** Put what only the person can check on the run's list, once each. Answers with the first item that is a failure instead, if any. */
 export function forPerson(state: { checklist?: string[] }, items: readonly string[]): string | null {
-  const key = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
   const list = state.checklist ?? [];
-  for (const item of items.map((i) => i.trim()).filter((i) => i && !FAILS.test(i))) if (!list.some((l) => key(l) === key(item))) list.push(item);
+  for (const item of items.map((i) => i.trim()).filter((i) => i && !FAILS.test(i))) if (!list.some((l) => lineKey(l) === lineKey(item))) list.push(item);
   state.checklist = list.slice(0, MAX_CHECKLIST);
   return items.find((i) => FAILS.test(i)) ?? null;
 }

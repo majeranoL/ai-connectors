@@ -136,7 +136,7 @@ export async function startInOffice(
   task: string,
   recipe: Recipe,
   office?: string | null,
-  extra: { conversation?: string | null; pm?: { size: Size | null } | null; ticket?: boolean } = {},
+  extra: { conversation?: string | null; pm?: { size: Size | null } | null; ticket?: boolean; points?: string[] } = {},
 ): Promise<RunState> {
   // A copy already narrowed to this office (and maybe planned on since) is used as it is.
   const made = officeOfCopy(recipe);

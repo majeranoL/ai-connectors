@@ -1407,7 +1407,7 @@ export class AppEngine {
   }
 
   /** Start a run: in the office's own copy of the recipe when the project has offices, as before when it has none. */
-  private begin(runner: Runner, repoDir: string, task: string, recipe: Recipe, office?: string | null, ticket?: { pm: { size: Size | null } | null }): Promise<RunState> {
+  private begin(runner: Runner, repoDir: string, task: string, recipe: Recipe, office?: string | null, ticket?: { pm: { size: Size | null } | null; points: string[] }): Promise<RunState> {
     const extra = ticket ? { ...ticket, ticket: true } : {};
     return office || recipe.offices.length ? startInOffice(runner, repoDir, task, recipe, office, extra) : runner.start(task, recipe, extra);
   }
@@ -2573,7 +2573,7 @@ export class AppEngine {
     this.refuseTaken(id, t.id);
     const saved = t.run ? await new RunStore(p.path).load(t.run).catch(() => null) : null;
     const kept = saved?.worktree && !saved.changes ? ` The earlier work stays on ${saved.worktree.branch}.` : "";
-    const moved = (await store.move(t.id, "new", `You started it over, from a new plan.${kept}`, { questions: [], run: null, more: [], plan: null, checklist: [], pm: undefined, tokens: undefined, installOk: false }))!;
+    const moved = (await store.move(t.id, "new", `You started it over, from a new plan.${kept}`, { questions: [], run: null, more: [], plan: null, checklist: [], ticks: undefined, pm: undefined, tokens: undefined, installOk: false }))!;
     await this.pumpTickets(id);
     return (await store.get(t.id)) ?? moved;
   }
@@ -2773,7 +2773,7 @@ export class AppEngine {
         async (onEvent, signal) => {
           if ((await store.move(t.id, "planning", note, { more: [] }))?.status === "closed") throw new Error("You closed it.");
           const runner = new Runner({ repoDir: p.path, home: this.opts.home, others: (r: string) => this.othersAt(p, r), ...this.pagesOf(p), adapters: this.adaptersFor(recipe), onEvent, signal });
-          if (!chat) return this.begin(runner, p.path, ticketTask(t), recipe, t.office, { pm });
+          if (!chat) return this.begin(runner, p.path, ticketTask(t), recipe, t.office, { pm, points: t.acceptance });
           const task = chatTicketTask(t) + (pm && chat.conversation ? `\n\nEarlier in the chat:\n${chat.conversation}` : "");
           return runner.start(task, recipe, {
             ticket: true,
@@ -2894,6 +2894,9 @@ export class AppEngine {
       const { title, doneWhen } = saved.writeUp?.title ? saved.writeUp : { title: t.title, doneWhen: t.acceptance }, tokens = tokensOf(saved);
       if (title !== t.title || doneWhen.join("\n") !== t.acceptance.join("\n") || tokens !== t.tokens) t = (await store.move(t.id, t.status, t.history[t.history.length - 1]!.note, { title, acceptance: doneWhen, tokens })) ?? t;
     }
+    // Each point's answer from the newest check. A point that nobody answered stays null once the work is done.
+    const ticks = saved.ticks || saved.status === "done" ? t.acceptance.map((_, i) => saved.ticks?.[i] ?? null) : undefined;
+    if (JSON.stringify(ticks) !== JSON.stringify(t.ticks)) t = (await store.move(t.id, t.status, t.history[t.history.length - 1]!.note, { ticks })) ?? t;
     const pmNow = pmView(saved.pm);
     if (pmNow) t = (await store.move(t.id, t.status, t.history[t.history.length - 1]!.note, { pm: pmNow })) ?? t;
     if (saved.status === "paused" && saved.brake?.ask) {
@@ -2943,6 +2946,8 @@ export class AppEngine {
       const checklist = [...testsToRun(saved.qa), ...(saved.checklist ?? [])];
       if (checklist.length || t.checklist?.length) t = (await store.move(t.id, t.status, t.history[t.history.length - 1]!.note, { checklist })) ?? t;
       const yours = checklist.length ? ` ${checklist.length === 1 ? "One thing is" : `${checklist.length} things are`} left that only you can check.` : "";
+      const no = ticks?.filter((x) => x?.result === "failed").length ?? 0;
+      const unmet = no ? ` ${no === 1 ? "One point of its list isn't" : `${no} points of its list aren't`} met.` : "";
       if (!saved.worktree && !saved.changes) {
         await store.move(t.id, "shipped", "Done, right in your folder: it has no git history, so there was no branch to keep.", { summary });
         return;
@@ -2954,12 +2959,12 @@ export class AppEngine {
           await store.move(t.id, "shipped", "Done. No files needed to change.", { summary });
           return;
         }
-        await store.move(t.id, "needs-approval", `It's done.${pageProblems(saved.qa?.pages).length ? " A page it changed still has a problem." : ""}${yours} Look it over, then keep it or throw it away.`, { summary, shipWhenFree: false });
+        await store.move(t.id, "needs-approval", `It's done.${pageProblems(saved.qa?.pages).length ? " A page it changed still has a problem." : ""}${unmet}${yours} Look it over, then keep it or throw it away.`, { summary, shipWhenFree: false });
         return;
       }
       const recipe = await loadRecipe(p.path).catch(() => defaultRecipe());
-      // Autopilot doesn't ship a page that is still wrong, or a change the app didn't start with.
-      const pages = pageProblems(saved.qa?.pages).length ? " A page it changed still has a problem." : saved.qa?.pages?.failed ? " The app didn't start with its changes." : "";
+      // Autopilot doesn't ship a point that isn't met, a page that is still wrong, or a change the app didn't start with.
+      const pages = unmet + (pageProblems(saved.qa?.pages).length ? " A page it changed still has a problem." : saved.qa?.pages?.failed ? " The app didn't start with its changes." : "");
       if (t.priority === "critical" || !recipe.tickets?.autoShip || yours || pages) {
         await store.move(
           t.id,
