@@ -1,5 +1,7 @@
 // The desktop app's window: one self-contained page with no outside requests.
 // It talks only to the app's own engine on 127.0.0.1, and escapes everything it shows.
+import { LOOK_CSS } from "../office/look.js";
+
 export const APP_PAGE = String.raw`<!doctype html>
 <html lang="en">
 <head>
@@ -7,11 +9,7 @@ export const APP_PAGE = String.raw`<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ai-connectors</title>
 <style>
-  :root {
-    --bg: #0d171d; --side: #0a1318; --panel: #132028; --panel2: #172833; --ink: #e7eef2; --muted: #93a5b1; --line: #22343f;
-    --claude: #ef8f66; --codex: #6aa6f4; --ok: #3fd07a; --warn: #f3b33d; --bad: #ef5b5b; --accent: #ff8a3d;
-    color-scheme: dark;
-  }
+${LOOK_CSS}
   * { box-sizing: border-box; }
   html, body { height: 100%; }
   /* hidden always wins, even over a class that sets display. */
@@ -19,15 +17,15 @@ export const APP_PAGE = String.raw`<!doctype html>
   body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); display: flex; }
   button, input, select, textarea { font: inherit; color: inherit; }
   button { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; cursor: pointer; }
-  button:hover { border-color: #3a5566; }
-  button.link { border: 0; padding: 0; background: transparent; color: var(--accent); text-decoration: underline; }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #1a0f08; font-weight: 600; }
+  button:hover { border-color: var(--line-over); }
+  button.link { border: 0; padding: 0; background: transparent; color: var(--accent-ink); text-decoration: underline; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-fill); font-weight: 600; }
   button.stop { border-color: var(--bad); color: var(--bad); }
   button:disabled { opacity: .5; cursor: default; }
-  input, select, textarea { background: #0b151b; border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; }
+  input, select, textarea { background: var(--field); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; }
   textarea { width: 100%; resize: vertical; }
-  input:focus, select:focus, textarea:focus, button:focus-visible, [role=button]:focus-visible { outline: 2px solid #3d6b86; outline-offset: 1px; }
-  code { font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; background: #0b151b; padding: 1px 5px; border-radius: 4px; }
+  input:focus, select:focus, textarea:focus, button:focus-visible, [role=button]:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+  code { font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--code); padding: 1px 5px; border-radius: 4px; }
 
   aside { width: 250px; flex: none; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; }
   .brand { padding: 16px 16px 10px; font-weight: 700; font-size: 16px; letter-spacing: .2px; }
@@ -36,7 +34,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   #projects { list-style: none; margin: 0; padding: 0 8px; overflow: auto; flex: 1; }
   #projects li { padding: 8px 10px; border-radius: 8px; cursor: pointer; display: flex; flex-direction: column; }
   #projects li:hover { background: var(--panel); }
-  #projects li.on { background: var(--panel2); box-shadow: inset 3px 0 0 var(--accent); }
+  #projects li.on { background: var(--picked); box-shadow: inset 3px 0 0 var(--accent); }
   #projects .path { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #projects .tag { font-size: 11px; color: var(--ok); }
   #projects .tag.warn { color: var(--warn); } #projects .tag.bad { color: var(--bad); }
@@ -56,7 +54,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   .view { flex: 1; overflow: auto; padding: 18px; display: none; }
   .view.on { display: block; }
   #view-office.on { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px 0; }
-  nav .count, #projects .count { background: var(--warn); color: #1d1405; border-radius: 9px; padding: 0 6px; font-size: 11px; font-weight: 700; margin-left: 2px; }
+  nav .count, #projects .count { background: var(--warn-fill); color: var(--on-fill); border-radius: 9px; padding: 0 6px; font-size: 11px; font-weight: 700; margin-left: 2px; }
   .tkbar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
   .tkbar .tkauto { flex: 1 1 320px; }
   .tkboard { display: grid; grid-template-columns: repeat(5, minmax(184px, 1fr)); gap: 12px; align-items: stretch; overflow-x: auto; min-height: calc(100% - 96px); }
@@ -67,7 +65,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   .tkcol .hint { color: var(--muted); font-size: 12px; margin: 0 4px 8px; }
   .tkcol ul { list-style: none; margin: 0; padding: 0; min-height: 24px; }
   .tc { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin-bottom: 8px; cursor: pointer; }
-  .tc:hover { border-color: #3a5566; } .tc.wait { border-color: var(--warn); }
+  .tc:hover { border-color: var(--line-over); } .tc.wait { border-color: var(--warn-fill); }
   .tc[draggable="true"] { cursor: grab; } .tc.lift { opacity: .45; }
   .tc.spot::before, .tkcol ul.spot::after { content: ""; display: block; height: 2px; border-radius: 1px; background: var(--accent); }
   .tc.spot::before { position: absolute; left: 0; right: 0; top: -6px; }
@@ -81,14 +79,14 @@ export const APP_PAGE = String.raw`<!doctype html>
   .tklabel { display: block; color: var(--muted); margin: 10px 0 4px; }
   .tkauto { color: var(--muted); font-size: 13px; margin: 0 4px; }
   .tk { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; margin-bottom: 10px; }
-  .tk.wait { border-color: var(--warn); }
+  .tk.wait { border-color: var(--warn-fill); }
   .tk > .head { display: flex; gap: 10px; align-items: center; padding: 10px 14px; cursor: pointer; }
   .tk .id { color: var(--muted); font: 12px ui-monospace, Menlo, monospace; }
   .tk .ttl { flex: 1; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tk .tknote { color: var(--muted); font-size: 13px; padding: 0 14px 10px; }
   .st { font-size: 11.5px; font-weight: 600; border-radius: 9px; padding: 2px 8px; white-space: nowrap; background: var(--panel2); color: var(--ink); }
-  .st.st-go { background: #173a52; color: #9fd0ff; } .st.st-ask { background: var(--warn); color: #1d1405; }
-  .st.st-ok { background: #14432a; color: #8ff0b4; } .st.st-bad { background: #4a1d1d; color: #ffb0b0; } .st.st-off { color: var(--muted); }
+  .st.st-go { background: var(--go-bg); color: var(--go-ink); } .st.st-ask { background: var(--warn-fill); color: var(--on-fill); }
+  .st.st-ok { background: var(--ok-bg); color: var(--ok-ink); } .st.st-bad { background: var(--bad-bg); color: var(--bad-ink); } .st.st-off { color: var(--muted); }
   .pr { font-size: 11px; color: var(--muted); } .pr.critical { color: var(--bad); font-weight: 700; } .pr.high { color: var(--warn); }
   .tk .body { border-top: 1px solid var(--line); padding: 10px 14px 12px; }
   .tk .body h4 { margin: 10px 0 4px; font-size: 12.5px; color: var(--muted); font-weight: 600; }
@@ -130,7 +128,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   details.advanced > summary { cursor: pointer; font-weight: 600; padding: 6px 0; color: var(--muted); }
   details.advanced[open] > summary { margin-bottom: 8px; }
   .q { display: inline-block; position: relative; width: 16px; height: 16px; line-height: 16px; margin-left: 6px; border-radius: 50%; border: 1px solid var(--line); color: var(--muted); font-size: 11px; font-weight: 600; text-align: center; cursor: help; vertical-align: middle; }
-  .q:hover::after, .q:focus::after { content: attr(data-tip); position: absolute; left: 0; top: 22px; z-index: 20; width: 280px; max-width: 70vw; padding: 8px 10px; border-radius: 8px; background: #0b151b; border: 1px solid var(--line); color: var(--ink); font-size: 12px; font-weight: 400; line-height: 1.4; text-align: left; white-space: normal; box-shadow: 0 6px 18px rgba(0,0,0,.4); }
+  .q:hover::after, .q:focus::after { content: attr(data-tip); position: absolute; left: 0; top: 22px; z-index: 20; width: 280px; max-width: 70vw; padding: 8px 10px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); color: var(--ink); font-size: 12px; font-weight: 400; line-height: 1.4; text-align: left; white-space: normal; box-shadow: 0 6px 18px var(--shadow); }
   .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
   /* Save stays in sight while something isn't saved. */
   .setnote { margin-top: 6px; display: flex; gap: 10px; align-items: baseline; font-size: 13px; } .grid > .setnote { grid-column: 2; margin: 0; } .setnote .msg { margin: 0; }
@@ -153,24 +151,24 @@ export const APP_PAGE = String.raw`<!doctype html>
   .skillpick { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12.5px; }
   .skillpick .lbl { color: var(--muted); margin-right: 2px; }
   .skillpick .chip { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px 3px 7px; cursor: pointer; }
-  .skillpick .chip:has(input:checked) { border-color: #3d6b86; background: #10232e; }
+  .skillpick .chip:has(input:checked) { border-color: var(--focus); background: var(--tint); }
   .skillpick .chip.gone { opacity: .7; text-decoration: line-through; }
   .skillpick .help { margin: 0; }
   .skillpick .sz { color: var(--muted); font-size: 11px; }
   tr.memmore td { padding-top: 0; border-top: none; }
   .jobline { display: grid; grid-template-columns: minmax(160px, 1fr) minmax(200px, 2fr); gap: 8px; margin-top: 6px; }
   .jobline label { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
-  .preset { background: #10232e; border: 1px solid #2c5970; border-radius: 10px; padding: 12px 14px; margin-bottom: 12px; }
+  .preset { background: var(--tint); border: 1px solid var(--tint-line); border-radius: 10px; padding: 12px 14px; margin-bottom: 12px; }
   .preset h3 { margin: 0 0 4px; font-size: 14px; }
   .preset ul { list-style: none; margin: 8px 0 10px; padding: 0; display: grid; gap: 6px; }
   .preset li { font-size: 12.5px; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
   .preset li b { min-width: 74px; }
   .preset .job { color: var(--muted); margin-right: 4px; }
   .preset .sg { border-radius: 999px; padding: 1px 8px; border: 1px solid var(--line); }
-  .preset .sg.on { border-color: #3d6b86; background: #163648; }
+  .preset .sg.on { border-color: var(--focus); background: var(--tint-on); }
   .preset .sg.off { color: var(--muted); }
   .preset .sg.no { color: var(--muted); text-decoration: line-through; opacity: .75; }
-  .rolepick { border: 1px solid #2c5970; border-radius: 10px; padding: 12px 14px; margin-bottom: 12px; }
+  .rolepick { border: 1px solid var(--tint-line); border-radius: 10px; padding: 12px 14px; margin-bottom: 12px; }
   .rolepick h3 { margin: 0 0 4px; font-size: 14px; }
   .rolegrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; margin: 10px 0; }
   .rolecard { display: grid; gap: 4px; text-align: left; border: 1px solid var(--line); border-radius: 10px; padding: 10px; background: transparent; color: inherit; cursor: pointer; font: inherit; }
@@ -182,13 +180,13 @@ export const APP_PAGE = String.raw`<!doctype html>
   .planbox ul { margin: 8px 0 12px; padding-left: 20px; }
   .planbox li { margin: 4px 0; }
   .card p.plannote { margin: 12px 0 0; }
-  .rolecard:hover, .rolecard:focus-visible { border-color: #3d6b86; }
-  .rolecard.sugg { border-color: #3d6b86; background: #10232e; }
-  .rolecard .tagline { font-size: 11px; color: #8fd0f0; text-transform: uppercase; letter-spacing: .04em; }
+  .rolecard:hover, .rolecard:focus-visible { border-color: var(--focus); }
+  .rolecard.sugg { border-color: var(--focus); background: var(--tint); }
+  .rolecard .tagline { font-size: 11px; color: var(--sky); text-transform: uppercase; letter-spacing: .04em; }
   .rolecard small { color: var(--muted); font-size: 12px; line-height: 1.35; }
   .rolecard .rs { font-size: 11.5px; color: var(--muted); }
   .rolehint { font-size: 12.5px; margin-top: 4px; }
-  .emptyteam { border: 1px dashed #2c5970; border-radius: 10px; padding: 14px; margin-bottom: 12px; }
+  .emptyteam { border: 1px dashed var(--tint-line); border-radius: 10px; padding: 14px; margin-bottom: 12px; }
   .emptyteam b { display: block; margin-bottom: 4px; }
   .side h2 .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
   .claude .dot { background: var(--claude); } .codex .dot { background: var(--codex); }
@@ -218,16 +216,16 @@ export const APP_PAGE = String.raw`<!doctype html>
   .keyrow input[type=password] { flex: 1; min-width: 200px; }
   .keyrow .kmore { flex-basis: 100%; font-size: 12px; color: var(--muted); }
   .kst { font-size: 12px; border-radius: 999px; padding: 1px 9px; border: 1px solid var(--line); }
-  .kst.ok { color: var(--ok); border-color: #275c3d; } .kst.warn { color: var(--warn); border-color: #6b5320; } .kst.bad { color: var(--bad); border-color: #6b2525; }
+  .kst.ok { color: var(--ok); border-color: var(--ok-line); } .kst.warn { color: var(--warn); border-color: var(--warn-line); } .kst.bad { color: var(--bad); border-color: var(--bad-line); }
   .msg.bad { color: var(--bad); } .msg.good { color: var(--ok); }
   #memwhere .warn { color: var(--warn); }
   .plans { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; max-height: 45vh; overflow: auto; }
   .plans h3 { font-size: 14px; margin: 0 0 8px; }
   .guide { display: block; } .guide .gstep { margin-top: 10px; } .guide .gstep > b { display: block; margin-bottom: 6px; }
-  .guide .gpick { display: flex; flex-wrap: wrap; gap: 6px; } .guide .gpick button[aria-pressed="true"] { outline: 2px solid var(--accent, #5fb3a1); }
+  .guide .gpick { display: flex; flex-wrap: wrap; gap: 6px; } .guide .gpick button[aria-pressed="true"] { outline: 2px solid var(--accent); }
   .guide form { display: flex; gap: 6px; flex-wrap: wrap; } .guide input[type=password] { flex: 1; min-width: 220px; }
-  .banner { background: #2a2210; border: 1px solid #5a4614; border-radius: 10px; padding: 10px 14px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
-  .banner.bad { background: #2c1414; border-color: #6b2525; }
+  .banner { background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 10px; padding: 10px 14px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .banner.bad { background: var(--bad-wash); border-color: var(--bad-line); }
   .start { margin: auto; max-width: 620px; padding: 40px 24px; }
   .start h2 { margin: 0 0 6px; font-size: 22px; }
   .start > p { color: var(--muted); margin: 0 0 18px; }
@@ -235,7 +233,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   .start li { display: flex; gap: 14px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
   .start li > div { flex: 1; min-width: 0; }
   .start .num { flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--panel2); border: 1px solid var(--line); font-weight: 700; }
-  .start li.done .num { background: var(--ok); border-color: var(--ok); color: #06210f; }
+  .start li.done .num { background: var(--ok-fill); border-color: var(--ok-fill); color: var(--on-fill); }
   .start .help { color: var(--muted); font-size: 13px; margin-top: 2px; }
   /* The office is the main view; the chat is a panel beside it that you can hide. */
   .work { --w: var(--chatw, 25vw); flex: 1; display: grid; grid-template-columns: clamp(280px, var(--w), max(280px, 100% - 320px)) 12px minmax(0, 1fr); min-height: 0; }
@@ -261,7 +259,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   .oline button { padding: 3px 10px; }
   #messages { flex: 1; overflow: auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
   .bubble { max-width: 88%; padding: 10px 13px; border-radius: 12px; white-space: normal; overflow-wrap: anywhere; }
-  .bubble.you { align-self: flex-end; background: #233746; border-bottom-right-radius: 4px; white-space: pre-wrap; }
+  .bubble.you { align-self: flex-end; background: var(--you); border-bottom-right-radius: 4px; white-space: pre-wrap; }
   .bubble.ai { align-self: flex-start; background: var(--panel2); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
   /* Pictures you attach: small ones above the box, and in your message. A press makes one bigger. */
   .att { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; } .att:empty { display: none; }
@@ -270,11 +268,11 @@ export const APP_PAGE = String.raw`<!doctype html>
   .att > button { padding: 0; background: none; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; cursor: zoom-in; } .att > button:hover, .att > button:focus-visible { border-color: var(--muted); }
   .att > button[aria-expanded=true] { cursor: zoom-out; } .att > button[aria-expanded=true] img { height: auto; max-width: 100%; }
   .bubble.you .att { margin: 8px 0 0; } .drop { outline: 2px dashed var(--muted); outline-offset: -4px; }
-  .bubble.ai pre { background: #0b151b; padding: 8px 10px; border-radius: 8px; overflow: auto; white-space: pre; }
+  .bubble.ai pre { background: var(--code); padding: 8px 10px; border-radius: 8px; overflow: auto; white-space: pre; }
   .bubble.ai p { margin: 0 0 8px; } .bubble.ai p:last-child { margin: 0; }
   :is(.bubble.ai, .sum, .md) :is(ul, ol):not(.steps) { margin: 0 0 8px; padding-left: 20px; } :is(.bubble.ai, .sum, .md) li :is(ul, ol) { margin: 4px 0 0; } :is(.bubble.ai, .sum, .md) li { margin: 4px 0; }
   :is(.bubble.ai, .sum, .md) h4 { margin: 12px 0 4px; font-size: 14px; font-weight: 600; } :is(.bubble.ai, .sum, .md) h4:first-child { margin-top: 0; }
-  :is(.bubble.ai, .sum, .md) a { color: var(--accent); text-underline-offset: 2px; }
+  :is(.bubble.ai, .sum, .md) a { color: var(--accent-ink); text-underline-offset: 2px; }
   .who { font-size: 12px; color: var(--muted); margin-top: 6px; }
   .who .c { color: var(--claude); } .who .x { color: var(--codex); }
   .bubble.pending { color: var(--muted); }
@@ -290,10 +288,10 @@ export const APP_PAGE = String.raw`<!doctype html>
   #composer select { flex: 1 1 90px; min-width: 0; }
   .opts { position: relative; min-width: 0; } .opts > summary { list-style: none; cursor: pointer; border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; color: var(--ink); background: var(--panel2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .opts > summary::-webkit-details-marker { display: none; }
-  .opts > .menu { position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 6; width: 248px; display: grid; gap: 4px; padding: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, .4); }
+  .opts > .menu { position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 6; width: 248px; display: grid; gap: 4px; padding: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px var(--shadow); }
   .opts > .menu label { font-size: 13px; } .opts > .menu select + label { margin-top: 8px; }
   #composer .row { margin-top: 8px; color: var(--muted); }
-  #office { width: 100%; height: 100%; min-height: 360px; border: 1px solid var(--line); border-radius: 12px; background: #0d171d; }
+  #office { width: 100%; height: 100%; min-height: 360px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
   .note { border: 1px solid var(--line); border-radius: 10px; margin-bottom: 12px; }
   .note summary { padding: 9px 12px; cursor: pointer; display: flex; justify-content: space-between; }
   .note summary small { color: var(--muted); }
@@ -314,7 +312,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   #firstrun { flex: 1; overflow: auto; padding: 24px; max-width: 820px; }
   #firstrun h2 { margin: 0 0 6px; }
   .tool { border: 1px solid var(--line); border-left: 4px solid var(--bad); border-radius: 10px; padding: 12px 14px; margin: 10px 0; background: var(--panel); }
-  .tool.ok { border-left-color: var(--ok); } .tool.optional { border-left-color: var(--warn); }
+  .tool.ok { border-left-color: var(--ok); } .tool.optional { border-left-color: var(--warn-fill); }
   .tool .head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
   .tool .state { font-size: 12.5px; color: var(--muted); }
   .tool.ok .state { color: var(--ok); }
@@ -327,10 +325,10 @@ export const APP_PAGE = String.raw`<!doctype html>
   .tool pre { max-height: 160px; overflow: auto; margin: 8px 0 0; padding: 8px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
   #toolsbtn { background: transparent; border: 0; color: var(--muted); text-align: left; padding: 2px 0; font-size: 12.5px; }
   #toolsbtn:hover { color: var(--ink); }
-  .modal { position: fixed; inset: 0; background: rgba(4, 9, 12, .72); display: flex; align-items: flex-start; justify-content: center; padding: 6vh 16px; z-index: 10; }
+  .modal { position: fixed; inset: 0; background: var(--veil); display: flex; align-items: flex-start; justify-content: center; padding: 6vh 16px; z-index: 10; }
   .modal[hidden] { display: none; }
   #quickadd .sheet, #tknew .sheet { overflow: auto; }
-  #quickadd .rolecard[aria-pressed="true"] { border-color: #8fd0f0; background: #10232e; }
+  #quickadd .rolecard[aria-pressed="true"] { border-color: var(--sky); background: var(--tint); }
   #quickadd .qafoot { position: sticky; bottom: -16px; display: grid; gap: 10px; margin: 0 -16px -16px; padding: 12px 16px 16px; background: var(--panel); border-top: 1px solid var(--line); }
   #quickadd .qafoot select { max-width: 240px; }
   #quickadd .qarow { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
@@ -347,19 +345,19 @@ export const APP_PAGE = String.raw`<!doctype html>
   .folders li:hover { background: var(--panel2); }
   .folders .fname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .folders .fname small { display: block; color: var(--muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; }
-  .folders .git { font-size: 11.5px; color: var(--ok); border: 1px solid #285a3d; border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
+  .folders .git { font-size: 11.5px; color: var(--ok); border: 1px solid var(--ok-line); border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
   .folders .none { color: var(--muted); cursor: default; justify-content: center; }
   .folders .none:hover { background: transparent; }
   .flow { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
   .chatshow { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; font-size: 12.5px; }
-  .chatshow .count { background: var(--warn); color: #1d1405; border-radius: 9px; padding: 0 6px; font-size: 11px; font-weight: 700; }
+  .chatshow .count { background: var(--warn-fill); color: var(--on-fill); border-radius: 9px; padding: 0 6px; font-size: 11px; font-weight: 700; }
   .flowsteps { display: flex; gap: 4px; list-style: none; margin: 0; padding: 0; flex-wrap: wrap; counter-reset: step; }
   .flowsteps li { border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; color: var(--muted); font-size: 12.5px; }
   .flowsteps li::before { counter-increment: step; content: counter(step); color: var(--ink); font-weight: 700; margin-right: 4px; }
   .flowsteps li.on { border-color: var(--accent); color: var(--ink); background: var(--panel2); }
   .shipbar { display: flex; gap: 6px; margin-left: auto; }
   .shipbar button { padding: 4px 10px; font-size: 12.5px; }
-  a.open { color: var(--accent); }
+  a.open { color: var(--accent-ink); }
   .review { border: 1px solid var(--accent); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; max-height: 55vh; overflow: auto; background: var(--panel2); }
   #review:focus { outline: none; }
   .review h3 { margin: 0 0 4px; font-size: 15px; }
@@ -371,7 +369,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   .ln-add { color: var(--ok); } .ln-del { color: var(--bad); } .review .by, .tk .by { color: var(--muted); }
   /* A ticket's approval box over the office. */
   #office { grid-row: 1; grid-column: -2; } #chat { grid-row: 1; }
-  #shipbox { grid-row: 1; grid-column: -2; align-self: end; justify-self: start; width: min(520px, calc(100% - 24px)); max-height: calc(100% - 72px); margin: 12px; overflow: auto; z-index: 2; box-shadow: 0 8px 24px rgba(0, 0, 0, .4); }
+  #shipbox { grid-row: 1; grid-column: -2; align-self: end; justify-self: start; width: min(520px, calc(100% - 24px)); max-height: calc(100% - 72px); margin: 12px; overflow: auto; z-index: 2; box-shadow: 0 8px 24px var(--shadow); }
   #shipbox .head { cursor: default; } #shipbox .head button { padding: 2px 10px; }
   .tk .chg ul.files { max-height: 180px; overflow: auto; }
   .tk .chg ul.files { list-style: none; margin: 6px 0; padding: 0; font-size: 13px; } .tk .chg ul.files li { padding: 2px 0; }
@@ -380,14 +378,14 @@ export const APP_PAGE = String.raw`<!doctype html>
   .did { margin: 0 0 8px; font-size: 15px; font-weight: 600; } .chg .where { color: var(--muted); font-size: 13px; margin: 6px 0; }
   .tk .chg .qa { margin: 6px 0; font-size: 13px; } .tk .chg .qa.ok { color: var(--ok); } .tk .chg .qa.bad { color: var(--bad); }
   /* One place for what waits on you, just above where you type: one card open, the rest one line each. */
-  .needs { flex: none; max-height: 52%; overflow: auto; border-top: 1px solid var(--line); padding: 10px 12px 0; background: #0f1b22; }
+  .needs { flex: none; max-height: 52%; overflow: auto; border-top: 1px solid var(--line); padding: 10px 12px 0; background: var(--floor); }
   .needs > div { margin-bottom: 10px; max-height: none; overflow: visible; }
   .askrow { display: flex; gap: 8px; align-items: center; padding: 4px 0; font-size: 13.5px; } .askrow .id { color: var(--muted); } .askrow .ttl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .askrow button { padding: 3px 10px; }
   .needs > .folded { padding: 7px 12px; cursor: pointer; border-color: var(--line); }
   .needs > .folded > :not(h3) { display: none !important; }
   .needs > .folded h3 { margin: 0; font-size: 13.5px; display: flex; gap: 10px; }
-  .needs > .folded h3::after { content: "Show"; margin-left: auto; color: var(--accent); font-weight: 500; font-size: 12.5px; }
+  .needs > .folded h3::after { content: "Show"; margin-left: auto; color: var(--accent-ink); font-weight: 500; font-size: 12.5px; }
   .pages { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 12px; font-size: 13px; }
   :is(.pages, .tested) .shots { display: flex; gap: 8px; align-items: flex-start; margin-top: 4px; }
   :is(.pages, .tested) .shots button { display: block; padding: 0; background: none; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; height: 176px; cursor: zoom-in; }
@@ -401,14 +399,14 @@ export const APP_PAGE = String.raw`<!doctype html>
   #browsercard h3 { font-size: 14px; margin: 16px 0 4px; } #browsercard #acctform h3 { margin-top: 12px; } #testdata ul { margin: 4px 0 8px; padding-left: 20px; }
   .testhead { margin: 12px 0 0; font-size: 13px; } .testhead .muted { color: var(--muted); }
   .pages .phone { flex: 0 0 88px; } :is(.pages, .tested) .desk { flex: 0 1 280px; min-width: 0; } .pages .bad { color: var(--bad); } .pages .muted { color: var(--muted); }
-  .safety { border: 1px solid #6b5320; border-radius: 8px; padding: 8px 10px; margin: 8px 0; color: var(--warn); }
+  .safety { border: 1px solid var(--warn-line); border-radius: 8px; padding: 8px 10px; margin: 8px 0; color: var(--warn); }
   .safety ul { margin: 4px 0 0; padding-left: 18px; color: var(--text, inherit); } .safety code { color: inherit; }
-  .clash { border: 1px solid #6b5320; border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
+  .clash { border: 1px solid var(--warn-line); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
   .keyhint { color: var(--muted); font-size: 12px; }
   details.more > summary { cursor: pointer; color: var(--muted); font-size: 12.5px; padding: 2px 0; }
   details.more > summary small { color: var(--ink); margin-left: 6px; }
   details.more[open] > summary { margin-bottom: 4px; }
-  .diff { white-space: pre; overflow: auto; max-height: 40vh; font: 12px/1.4 ui-monospace, Consolas, monospace; background: #0b151b; border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+  .diff { white-space: pre; overflow: auto; max-height: 40vh; font: 12px/1.4 ui-monospace, Consolas, monospace; background: var(--code); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
 </style>
 </head>
 <body>
@@ -682,6 +680,11 @@ export const APP_PAGE = String.raw`<!doctype html>
       <h2>Reply style</h2>
       <p class="help">How answers in the chat read. Warnings, errors and explanations you ask for stay full length.</p>
       <select id="replies" aria-label="Reply style"><option value="short">Short and plain</option><option value="caveman">Caveman: fewest words</option></select>
+    </div>
+    <div class="card">
+      <h2>Look</h2>
+      <p class="help">Light or dark, for every project on this computer.</p>
+      <select id="look" aria-label="Look"><option value="system">Same as this computer</option><option value="light">Light</option><option value="dark">Dark</option></select>
     </div>
     <div class="card" id="brakecard">
       <h2>Ticket pause</h2>
@@ -3389,6 +3392,16 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (at) at.insertAdjacentElement("afterend", $("setnote"));
     say("setsaid", said, good); $("setundo").hidden = !undoTo; $("setnote").hidden = !said;
   }
+  // The look belongs to this computer, not to a project. The office is a page of its own, so it gets it too.
+  $("look").value = document.documentElement.getAttribute("data-look") || "system";
+  $("look").addEventListener("change", function () {
+    var look = $("look").value;
+    api("PUT", "/api/look", { look: look }).then(function () {
+      var pages = [document]; try { pages.push($("office").contentWindow.document); } catch (e) {}
+      pages.forEach(function (d) { if (look === "system") d.documentElement.removeAttribute("data-look"); else d.documentElement.setAttribute("data-look", look); });
+      undoTo = null; setNote("look", "Saved.", true);
+    }).catch(function (err) { undoTo = null; setNote("look", err.message); });
+  });
   function saveSetting(id) {
     var from = current;
     return inTurn(function () {

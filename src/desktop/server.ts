@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { RunStore } from "../core/store.js";
 import { logProblem } from "../core/applog.js";
 import { officeApi } from "../office/server.js";
+import { withLook } from "../office/look.js";
 import { OFFICE_PAGE } from "../office/page.js";
 import { MAX_ATTACHED_BODY } from "../core/attached.js";
 import { AppEngine, AppError, type EngineOptions } from "./engine.js";
@@ -105,7 +106,7 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
       if (!sameKey(cookieKey(req), key)) return send(401, "<p>Open ai-connectors from the app, or from the link <code>ai-connectors app</code> printed.</p>");
       if (method !== "GET" && req.headers.origin !== origin) return send(403, { error: "wrong origin" });
 
-      if (method === "GET" && url.pathname === "/") return send(200, APP_PAGE);
+      if (method === "GET" && url.pathname === "/") return send(200, withLook(APP_PAGE, engine.look()));
 
       // The office, one per project, reading that project's runs.
       const office = /^\/p\/([a-f0-9]{12})\/office(\/.*)?$/.exec(url.pathname);
@@ -129,10 +130,12 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
         const p = await engine.project(office[1]!);
         const rest = office[2] ?? "";
         if (rest === "") return send(301, "", { location: `/p/${p.id}/office/` });
-        if (rest === "/") return send(200, OFFICE_PAGE);
+        if (rest === "/") return send(200, withLook(OFFICE_PAGE, engine.look()));
         const out = await officeApi(new RunStore(p.path), rest.slice(1), engine.shipsSoon(p.id), true, await engine.planLimits());
         return send(out.code, out.body);
       }
+
+      if (url.pathname === "/api/look" && method === "PUT") return send(200, await engine.saveLook((await readJson(req)).look));
 
       // The first-run check. ?again=1 re-reads PATH on Windows first.
       if (url.pathname === "/api/update" && method === "GET") return send(200, await engine.update());

@@ -35,6 +35,7 @@ import { checkSeers, forSeers, routeSeen } from "../core/seers.js";
 import { approvesPlan, chatContext, chatTurn, CONTINUE, rememberRequest, runToResume, saveTicketTurn } from "../core/chat.js";
 import { recipeForRoute, route, type Route } from "../core/router.js";
 import { newestLimits, UsageStore } from "../core/usage.js";
+import { type Look, LOOKS } from "../office/look.js";
 import { checkOfficeReady, findOffice, mainOffice, officeDir, recipeForOffice, requireOffice, startInOffice } from "../core/offices.js";
 import { addOffice, companyOf, officesFromRooms, putInOffice, removeOffice, updateOffice } from "../core/company.js";
 import { ConversationStore, type Conversation } from "../core/conversation.js";
@@ -815,6 +816,27 @@ export class AppEngine {
     } catch {
       return [];
     }
+  }
+
+  private get lookFile(): string {
+    return join(this.opts.configDir, "look.json");
+  }
+
+  /** Light, dark or the computer's own. Kept here because the window's own storage starts empty each time the app opens. */
+  look(): Look {
+    try {
+      const { look } = JSON.parse(readFileSync(this.lookFile, "utf8")) as { look?: Look };
+      return look && LOOKS.includes(look) ? look : "system";
+    } catch {
+      return "system";
+    }
+  }
+
+  async saveLook(look: unknown): Promise<{ look: Look }> {
+    if (!LOOKS.includes(look as Look)) throw new AppError("Pick light, dark or the same as this computer.");
+    await mkdir(this.opts.configDir, { recursive: true });
+    await writeFile(this.lookFile, JSON.stringify({ look }) + "\n");
+    return { look: look as Look };
   }
 
   /** The newest plan reading for Claude Code and Codex in any project: they sign in once on this computer, so a limit is the same everywhere. */

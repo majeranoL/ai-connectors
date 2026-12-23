@@ -10,7 +10,7 @@ async function office(server: { team: Json | null; runs: Json[]; agents?: Json; 
   const drawn: Json[] = [], ticks: Array<() => void> = [];
   const els = new Map<string, Json>();
   const make = (): Json => ({
-    innerHTML: "", textContent: "", value: "", className: "", title: "", hidden: false, style: {}, dataset: {}, content: { cloneNode: () => ({}) },
+    innerHTML: "", textContent: "", value: "", className: "", title: "", hidden: false, style: { setProperty() {} }, dataset: {}, content: { cloneNode: () => ({}) },
     classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
     addEventListener() {}, setAttribute() {}, getAttribute: () => null, appendChild() {}, contains: () => false, querySelector: () => null, querySelectorAll: () => [], focus() {}, closest: () => null,
   });
