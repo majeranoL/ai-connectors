@@ -109,6 +109,22 @@ describe("one session for the whole team", () => {
     expect(state.workerCost?.["claude#1"]?.tokens).toBe(0);
   });
 
+  it("shows an estimate corrected by the project's finished tickets, and keeps the PM's own guess to learn from", async () => {
+    const repo = tempGitRepo();
+    const byPrice = recipe({ pm: { on: true, countBy: "cost" } });
+    const small = (tokens: number) => (req: StepRequest) => {
+      req.onLine?.(edit("e", join(req.cwd, "notes.txt"), tokens));
+      return ok(answer({ size: "small", filesChanged: [], estimateTokens: 20_000 }), { sessionId: "one" });
+    };
+    const first = run(new FakeAgent("claude").then(small(60_000)), repo);
+    const one = await first.runner.start("T-1", byPrice, { pm: { size: null } });
+    expect(first.events.find((e) => e.type === "pm.sized")).toMatchObject({ estimate: 40_000 });
+    expect(one.pm).toMatchObject({ guess: 20_000, tokens: 60_000, sizing: { estimateTokens: 40_000 } });
+    const second = run(new FakeAgent("claude").then(small(1000)), repo);
+    await second.runner.start("T-2", byPrice, { pm: { size: null } });
+    expect(second.events.find((e) => e.type === "pm.sized")).toMatchObject({ estimate: 60_000 });
+  });
+
   it("shows the ticket as being built while the session works, not as being sized", async () => {
     const repo = tempGitRepo();
     let stage = "";
@@ -326,7 +342,7 @@ describe("a commit message with no AI", () => {
       expect(office.calls).toEqual(["build", "review", "build", "review"]);
       await office.engine.approveTicket(office.id, "T-1", {});
       expect((await office.ticket()).status).toBe("shipped");
-      return office.git("log", "--no-merges", "-1", "--format=%b");
+      return office.git("log", "-1", "--format=%b", "HEAD^2");
     } finally {
       await office.app.close();
     }

@@ -51,6 +51,40 @@ describe("skills", () => {
     expect(skills[1]!.body.length).toBeLessThan(SKILL_BUDGET + 200);
   });
 
+  it("finds skills Claude synced from your account: loose ones, and a plugin's in folders of their own", () => {
+    const home = tempDir();
+    skill(join(home, ".claude", "skills", "synced", "account-1"), "unslop", "unslop", "Use when changing screens", "Look at the page.");
+    const plugin = join(home, ".claude", "plugins", "synced", "account-1", "plugin-id");
+    skill(join(plugin, "skills", "engineering"), "tdd", "tdd", "Use for new logic", "Red, green.");
+    skill(join(plugin, "skills"), "grill", "grill", "Use before a feature", "Ask.");
+    mkdirSync(join(plugin, ".claude-plugin"));
+    writeFileSync(join(plugin, ".claude-plugin", "plugin.json"), '{"name":"matts-skills"}');
+    skill(join(home, ".claude", "plugins", "synced", "account-1", "no-manifest", "skills"), "plain", "plain", "", "Plain.");
+    // What Claude keeps for itself isn't a plugin.
+    skill(join(home, ".claude", "plugins", "synced", "account-1", ".staging", "skills"), "half", "half", "", "Half.");
+    skill(join(home, ".claude", "plugins", "cache", "market", "tools", "1.0.0", "skills", "misc"), "deep", "deep", "", "Deep.");
+
+    const found = findSkills(tempGitRepo(), home);
+    expect(found.map((s) => [s.name, s.claudeName, s.from])).toEqual([
+      ["deep", "tools:deep", "your Claude Code plugin tools"],
+      ["grill", "matts-skills:grill", "your Claude Code plugin matts-skills"],
+      ["plain", null, "a plugin synced from your Claude account"],
+      ["tdd", "matts-skills:tdd", "your Claude Code plugin matts-skills"],
+      ["unslop", null, "the skills synced from your Claude account"],
+    ]);
+  });
+
+  it("tells the agent to read a cut skill whole before it starts, when the work fits it", () => {
+    const home = tempDir();
+    for (const n of ["one", "two", "three"]) skill(join(home, ".claude", "skills"), n, n, "Long", "x".repeat(4000));
+    const { skills } = skillsForPrompt(["one", "two", "three"], findSkills(tempDir(), home), { each: 2500, total: 5100 });
+    for (const s of skills) {
+      expect(s.body).toContain(`read all of ${join(home, ".claude", "skills", s.name, "SKILL.md")} before you start`);
+      expect(s.body).toMatch(/when the work fits this skill/i);
+    }
+    expect(skills[2]!.body).not.toContain("xxx");
+  });
+
   it("keeps skills and what each agent or member does in ai-connectors.yaml", () => {
     const r = recipe((d) => {
       d.agents.claude.skills = ["db-migrations"];

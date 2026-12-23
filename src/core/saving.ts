@@ -12,8 +12,16 @@ import type { RunState } from "./store.js";
 /** What token saving trims: characters of shared memory, earlier chat messages, and skill text per member. */
 export const LEAN = { memory: 4000, history: 4, skillEach: 2500, skillsTotal: 6000, maxRounds: 2 };
 
+/** What a Claude Code session starts with, measured Dec 24, and about how many calls a step makes. Each call reads the start again. */
+const START_TOKENS = { light: 15_000, full: 47_000 };
+const CALLS_PER_STEP = 6;
+
+const startsLight = (r: Recipe) => !!r.saving?.lightStart || !!(r.pm?.on && r.pm.lightStart);
+
 /** A guess for one step when this project has no finished steps to go by yet. */
-export const DEFAULT_STEP_TOKENS = 60_000;
+export function firstGuess(recipe: Recipe): number {
+  return START_TOKENS[startsLight(recipe) ? "light" : "full"] * CALLS_PER_STEP;
+}
 
 /**
  * The recipe a run uses with token saving on: one member per step, no helpers or subagents,
@@ -52,17 +60,34 @@ export function quickByDefault(task: string, recipe: Recipe): boolean {
   return !!recipe.saving?.on && classify(task).kind !== "big";
 }
 
-/** Average tokens per step in this project's earlier runs, or null when there are none yet. */
-export function tokensPerStep(runs: ReadonlyArray<Pick<RunState, "cost">>): number | null {
+/** Average tokens per step in this project's earlier runs that worked the way this recipe does, or null when there are none yet. */
+export function tokensPerStep(runs: ReadonlyArray<Pick<RunState, "cost" | "recipe">>, like: Recipe): number | null {
+  const way = (r: Recipe) => `${startsLight(r)} ${!!r.saving?.oneSession}`;
   let tokens = 0;
   let steps = 0;
-  for (const r of runs.slice(0, 20)) {
+  for (const r of runs.filter((x) => way(x.recipe) === way(like)).slice(0, 20)) {
     for (const c of Object.values(r.cost)) {
       tokens += c?.tokens ?? 0;
       steps += c?.tokens ? c.steps : 0;
     }
   }
   return steps ? Math.round(tokens / steps) : null;
+}
+
+/**
+ * What to multiply the PM's own guess by: how far this project's newest finished tickets came from it, the middle one
+ * of ten. With none yet, the two tickets measured Dec 24 came to 2.2 and 2.6 times the guess, counted by price.
+ */
+export function estimateFix(runs: ReadonlyArray<Pick<RunState, "status" | "recipe" | "pm">>, recipe: Recipe): number {
+  const by = recipe.pm?.countBy;
+  const off = runs
+    .filter((r) => r.status === "done" && r.recipe.pm?.countBy === by)
+    .map((r) => (r.pm ? r.pm.tokens / (r.pm.guess ?? r.pm.sizing?.estimateTokens ?? 0) : 0))
+    .filter((x) => x > 0 && Number.isFinite(x))
+    .slice(0, 10)
+    .sort((a, b) => a - b);
+  if (!off.length) return by === "cost" ? 2 : 1;
+  return Math.min(10, Math.max(0.5, off[Math.floor(off.length / 2)]!));
 }
 
 export interface Estimate {
@@ -91,16 +116,16 @@ function stepsFor(recipe: Recipe, phase: Phase): { authors: number; reviewers: n
   return { authors: 1, reviewers: reviewer ? 1 + (recipe.agents[reviewer]?.helpers ?? 0) : 0 };
 }
 
-/** About how many tokens a run of this recipe will use, from this project's own average step when there is one. */
-export function estimateRun(recipe: Recipe, perStep: number | null): Estimate {
-  let steps = 0;
-  let most = 0;
-  for (const phase of recipe.phases) {
+/** About how many tokens a run of this recipe will use, from this project's own average step when there is one. A PM ticket is the PM's session and QA's check, however many phases the recipe has. */
+export function estimateRun(recipe: Recipe, perStep: number | null, pmTicket = false): Estimate {
+  let steps = pmTicket ? 2 : 0;
+  let most = pmTicket ? 2 * (1 + recipe.pm.fixRounds) : 0;
+  for (const phase of pmTicket ? [] : recipe.phases) {
     const { authors, reviewers } = stepsFor(recipe, phase);
     steps += authors + reviewers;
     most += authors + reviewers * phase.maxRounds + (reviewers ? phase.maxRounds - 1 : 0);
   }
-  const each = perStep ?? DEFAULT_STEP_TOKENS;
+  const each = perStep ?? firstGuess(recipe);
   return { steps, most, perStep: each, guessed: perStep === null, tokens: steps * each, mostTokens: most * each };
 }
 
@@ -141,7 +166,7 @@ export function overBudget(state: Pick<RunState, "cost" | "recipe" | "id" | "bud
   const { tokens, steps } = spentSoFar(state);
   // The first step always runs: until then there's only a guess, and the estimate already said it.
   if (!steps && tokens < limit) return null;
-  const next = tokens ? Math.round(tokens / steps) : perStep ?? DEFAULT_STEP_TOKENS;
+  const next = tokens ? Math.round(tokens / steps) : perStep ?? firstGuess(state.recipe);
   if (tokens < limit && tokens + next <= limit) return null;
   const how = `Pick it up to give it another ${formatTokens(state.budgetStep ?? limit)} tokens, or run \`ai-connectors resume ${state.id} --budget <tokens>\`.`;
   if (tokens >= limit) return `this run has used ${formatTokens(tokens)} tokens, which reaches your ${formatTokens(limit)}-token budget. ${how}`;

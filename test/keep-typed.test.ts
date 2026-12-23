@@ -12,15 +12,16 @@ type Json = Record<string, any>;
 const project = (id: string): Json => ({ id, name: id, path: "/" + id, exists: true, setUp: true, noAgents: false, isApp: false, running: null, stopping: false, error: null, waiting: null, tickets: null, offices: [], unlisted: null });
 
 /** Two projects, with settings that are really saved when the page saves them. */
-async function app(opts: { confirm?: (t: string) => boolean; projects?: string[] } = {}) {
+async function app(opts: { confirm?: (t: string) => boolean; projects?: string[]; change?: (recipe: Json) => void; settings?: Json } = {}) {
   const ids = opts.projects ?? ["shop", "blog"], recipes: Json = {};
   for (const id of ids) recipes[id] = { ...structuredClone(defaultRecipe()), team: { members: [{ name: "Sage", cli: "claude", roles: ["plan"], title: null, focus: [], model: null, skills: [], about: null, git: false }], leadPlanner: null, mergePlans: "auto", maxAtOnce: 4, backups: {} } };
+  for (const id of ids) opts.change?.(recipes[id]);
   const w = await appWindow((method, path, body) => {
     if (path === "/api/projects") return ids.map(project);
     const [, id, rest] = /^\/api\/projects\/([a-z]+)\/(.*)$/.exec(path) ?? [];
     if (!id) return path.endsWith("/runs") ? [] : { tools: [], ok: true };
     if (rest === "settings" && method === "PUT") recipes[id] = body!.recipe;
-    if (rest === "settings") return { recipe: recipes[id], plans: PLANS, ticketBrake: ticketBrake(recipes[id]), keys: [], roles: [], skills: [], brain: { dir: "", vault: "" } };
+    if (rest === "settings") return { recipe: recipes[id], plans: PLANS, ticketBrake: ticketBrake(recipes[id]), keys: [], roles: [], skills: [], brain: { dir: "", vault: "" }, ...opts.settings };
     if (rest === "plan") return pressPlan(recipes[id], body!.plan, []);
     if (rest!.startsWith("chat")) return method === "POST" ? { conversation: "c1" } : { conversations: [], current: null, pending: null, members: [] };
     if (rest === "tickets") return method === "POST" ? { id: "T-1", status: "new" } : { tickets: [], line: [], labels: {}, autoShip: false };
@@ -81,6 +82,32 @@ describe("the usage brake's setting", () => {
     w.$("brakeOn").checked = false;
     await w.click("savesettings");
     expect(w.recipes.shop.usage.pauseTicketAt).toBeNull();
+  });
+});
+
+describe("the Team page's notes on what a choice costs", () => {
+  const skills = [{ name: "long", description: "", from: "here", size: 33_500 }, { name: "short", description: "", from: "here", size: 800 }];
+  const members = async (oneSession: boolean, skillCap: number | null) => {
+    const w = await app({ settings: { skills, skillCap }, change: (r) => {
+      r.pm.on = true;
+      r.saving.oneSession = oneSession;
+      r.team.members.push({ ...r.team.members[0], name: "Pat" }, { ...r.team.members[0], name: "Cody", roles: ["code"] });
+    } });
+    await w.go("team");
+    return w.$("members").innerHTML as string;
+  };
+
+  it("mark a skill that's too long to include whole", async () => {
+    const html = await members(true, 2500);
+    expect(html).toContain("~8.4k, too long");
+    expect(html).not.toContain("~200, too long");
+    expect(html).toContain("The agent reads the whole file first when the work fits it");
+    expect(await members(false, null)).not.toContain("too long");
+  });
+
+  it("say beside the PM's model, and only there, that it works for the whole team in one session", async () => {
+    expect((await members(true, 2500)).match(/this model also builds tickets and answers chat questions/g)).toHaveLength(1);
+    expect(await members(false, null)).not.toContain("this model also builds tickets");
   });
 });
 

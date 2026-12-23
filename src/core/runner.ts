@@ -25,7 +25,7 @@ import { findOffice, needsGit, ownBranchOffice } from "./offices.js";
 import { findSkills, skillsForPrompt, type Skill } from "./skills.js";
 import { agentSettings, SavingSettings, type Phase, type Recipe, type TeamRole } from "./recipe.js";
 import { assignParts } from "./presets.js";
-import { describeEstimate, estimateRun, fitOrder, formatTokens, lean, LEAN, overBudget, spentSoFar, tokensPerStep } from "./saving.js";
+import { describeEstimate, estimateFix, estimateRun, fitOrder, formatTokens, lean, LEAN, overBudget, spentSoFar, tokensPerStep } from "./saving.js";
 import {
   crewOf,
   limitFor,
@@ -230,9 +230,9 @@ export class Runner {
   /** This project's average tokens per step in earlier runs, for the estimate and the budget. */
   private perStep: number | null = null;
 
-  private async loadPerStep(): Promise<void> {
+  private async loadPerStep(recipe: Recipe): Promise<void> {
     try {
-      this.perStep = tokensPerStep(await this.store.list());
+      this.perStep = tokensPerStep(await this.store.list(), recipe);
     } catch {
       this.perStep = null;
     }
@@ -295,9 +295,9 @@ export class Runner {
     }
     await this.emit(state, { type: "run.started", task });
     if (recipe.saving?.on || recipe.saving?.runTokens) {
-      await this.loadPerStep();
+      await this.loadPerStep(recipe);
       const limit = recipe.saving.runTokens ?? null;
-      await this.emit(state, { type: "budget", note: describeEstimate(estimateRun(recipe, this.perStep), limit), tokens: 0, limit });
+      await this.emit(state, { type: "budget", note: describeEstimate(estimateRun(recipe, this.perStep, !!state.pm), limit), tokens: 0, limit });
     }
     await this.persist(state);
     return this.advance(state);
@@ -336,7 +336,7 @@ export class Runner {
       const note = limit ? `The budget for this run is now ${formatTokens(limit)} tokens; it has used ${formatTokens(spent)}.` : "This run has no token budget now.";
       await this.emit(state, { type: "budget", note, tokens: spent, limit: limit || null });
     }
-    if (state.recipe.saving?.runTokens) await this.loadPerStep();
+    if (state.recipe.saving?.runTokens) await this.loadPerStep(state.recipe);
     if (state.brake?.ask) goOnBrake(state.brake);
     else if (state.brake) restBrake(state.brake);
     // Limits may have reset since the run paused; try both agents again.
@@ -799,7 +799,7 @@ export class Runner {
         return false;
       }
       pm.tries = 0;
-      pm.sizing = parsed.data;
+      pm.sizing = { ...parsed.data, estimateTokens: await this.corrected(state, pm, parsed.data.estimateTokens) };
       if (state.writeUp) this.takeWriteUp(state, parsed.data as typeof parsed.data & WriteUp);
       pm.announced = false;
       const size = pm.forced ?? parsed.data.size;
@@ -892,7 +892,7 @@ export class Runner {
       // Shown its plan first because you want every plan: the size is what it says.
       const shown = !!pm.planFirst && !pm.planOk;
       const size: Size = r.outcome === "big" && !shown ? "big" : r.size;
-      pm.sizing = { size, why: r.why, questions: r.outcome === "ask" ? r.questions : [], plan: r.plan, files: r.filesChanged, findings: [], estimateTokens: r.estimateTokens, touches, needs: [], summary: r.summary };
+      pm.sizing = { size, why: r.why, questions: r.outcome === "ask" ? r.questions : [], plan: r.plan, files: r.filesChanged, findings: [], estimateTokens: await this.corrected(state, pm, r.estimateTokens), touches, needs: [], summary: r.summary };
       // Big again after your go-ahead: asking the session once more would only go round.
       if (r.outcome === "stuck" || (r.outcome === "big" && pm.planOk)) {
         await this.pmAsk(state, pm, "stuck", `${boss.name} is stuck: ${r.summary} Go ahead to try again, add a note, or close the ticket.`);
@@ -934,6 +934,12 @@ export class Runner {
       this.skillCache = [];
     }
     return skillsForPrompt(picked, this.skillCache, { each: LEAN.skillEach, total: LEAN.skillsTotal }).skills;
+  }
+
+  /** The PM's guess, corrected by what this project's finished tickets really used. */
+  private async corrected(state: RunState, pm: PmState, guess: number): Promise<number> {
+    pm.guess = guess;
+    return Math.round(guess * estimateFix(await this.store.list().catch(() => []), state.recipe));
   }
 
   /** After sizing: ask the PM's questions, wait for your go-ahead on a big ticket, or start the work. */
