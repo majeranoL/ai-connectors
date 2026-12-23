@@ -80,6 +80,9 @@ export const OFFICE_PAGE = String.raw`<!doctype html>
   .inapp .notice { padding: 6px 10px; align-items: center; }
   .inapp .notice b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .inapp .notice .where { display: none; }
+  /* Beside the app's chat and tabs, those say it. At full screen they are hidden, so the office does. */
+  .inapp body:not(.big) .notice { display: none; }
+  .inapp body:not(.big) .tkpill.ask { background: #173a52; color: #9fd0ff; } .inapp body:not(.big) .tkpill.ask .st { display: none; }
   .notice b { color: #ffd27a; display: block; }
   .notice .where { color: #e9c98c; font-size: 12px; margin-top: 2px; }
   .notice button { flex: none; } .notice > div { flex: 1; }
@@ -841,6 +844,7 @@ ${OFFICE_SCENE}
     $("expand").textContent = on ? "Exit full screen" : "Full screen";
     $("expand").title = on ? "Back to the usual size" : "Make the office fill the window";
     if (inApp) { try { window.parent.postMessage({ type: "ai-connectors:office-big", on: on }, location.origin); } catch (e) {} }
+    if (latest && !rp.on) render(latest);
   }
   window.addEventListener("message", function (e) {
     if (e.origin === location.origin && e.data && e.data.type === "ai-connectors:office-big" && e.data.from === "app" && $("expand")) setBig(!!e.data.on);
@@ -1275,7 +1279,7 @@ ${OFFICE_SCENE}
     if (t) {
       var tone = { "needs-install": "ask", "needs-info": "ask", "needs-approval": "ask", shipped: "ok", deployed: "ok", failed: "bad", closed: "off" }[t.status] || "";
       if (t.label === "Waiting to ship") tone = "";
-      tk.className = "tkpill " + tone; tk.textContent = t.id + " · " + t.label; tk.title = t.note;
+      tk.className = "tkpill " + tone; tk.innerHTML = esc(t.id) + '<span class="st"> · ' + esc(t.label) + "</span>"; tk.title = t.note;
     }
     var pill = $("status");
     pill.hidden = false; pill.className = "pill " + s.status; pill.textContent = s.status;
@@ -1376,8 +1380,10 @@ ${OFFICE_SCENE}
       agents = teamNow(agents, s, data.usage || []);
       tripBy = tripBy && shown[tripBy] || null;
     } else addOthers(agents, s, data.usage || []);
+    var asksHere = !!data.waiting && (!inApp || document.body.classList.contains("big"));
     askId = askSeat(data.waiting, s, events, holder);
     if (data.waiting && (!askId || !agents[askId])) askId = seatFor(holder) || jobSeat(agents, data.waiting);
+    if (!asksHere) askId = null;
     scene.update({
       run: s.id, status: s.status, holder: seatFor(holder), agents: agents, beats: beats, lastBy: lastFinished ? seatOf(lastFinished) : null,
       trips: trips, tripBy: tripBy, visits: visitsNow(events, s, !!data.ticket, agents), waiting: askId ? { seat: askId, kind: data.waiting.kind } : null,

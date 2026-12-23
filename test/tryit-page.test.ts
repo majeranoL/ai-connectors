@@ -40,7 +40,7 @@ describe("Try it on the ticket", () => {
       if (method === "DELETE") state = null;
       return { trial: state, ask: null };
     });
-    expect(w.box()).toMatch(/Keep the changes<\/button><button type="button" data-try="start" data-run="r1"[^>]*>Try it</);
+    expect(w.box()).toMatch(/>Keep<\/button><button type="button" data-try="start" data-run="r1"[^>]*>Try it</);
     await w.press("start");
     expect(w.$("trybox").hidden).toBe(false);
     const said = w.$("tryasks").innerHTML;

@@ -18,6 +18,10 @@ The whole office from the app, on any AI you bring.
 - The chat says what really happened (**wrote the plan**, **paused**, **couldn't finish**) instead of "changed it" every time, puts a missing Claude Code sign-in in plain words, and shows the plan or Keep card as soon as the work ends. The push card opens after Keep only when there's somewhere to push, and lines that named a setting now have a button that takes you there.
 
 ### Shorter and plainer
+- The approval card opens with one plain sentence on what changed, then the "done when" list, pictures and test results. File names, the branch and the code sit behind **See what changed**. Warnings, failed tests and clashes stay above Keep.
+- The chat is as wide as you drag it, and opens wider by itself while something needs you.
+- What needs you shows in the chat, as a number on the tab, and as a Windows notice when you're away. A ticket from the board now has a line in the chat too. The office repeats it only at full screen.
+- **Who handles it** and **What should happen** sit behind one **Options** button by the message box.
 - Answers in the chat come first and in at most three short sentences. Lists, code, warnings, errors and explanations you ask for stay whole. **Reply style** in Settings has caveman as a choice (`chat.replies`), for chat answers only, so commit messages stay in plain words.
 - The Team page shows one line per agent: its name, what it does and what runs it. A press opens the rest.
 - Each tab says in one line what it's for, help texts are one or two short sentences, and technical words are now everyday ones, like **Project manager mode** for PM mode and **Work steps** for the steps of a full run. The commands and the names in ai-connectors.yaml are the same.
