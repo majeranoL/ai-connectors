@@ -48,7 +48,7 @@ describe("skills", () => {
     expect(missing).toEqual(["gone"]);
     expect(skills[0]).toEqual({ name: "small", description: "Short one", body: "Do the small thing." });
     expect(skills[1]!.body).toContain("the rest is in");
-    expect(skills[1]!.body.length).toBeLessThan(SKILL_BUDGET + 200);
+    expect(skills[1]!.body.replace(join(home, ".claude", "skills", "big", "SKILL.md"), "").length).toBeLessThan(SKILL_BUDGET + 200);
   });
 
   it("finds skills Claude synced from your account: loose ones, and a plugin's in folders of their own", () => {
