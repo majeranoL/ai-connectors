@@ -18,8 +18,10 @@ const git = (dir: string, ...args: string[]) => execFileSync("git", args, { cwd:
 function builder(words: string[]) {
   const claude = new FakeAgent("claude");
   const prompts: string[] = [];
+  const linked: string[] = [];
   const answer = (req: StepRequest): StepOutcome => {
     prompts.push(req.prompt);
+    linked.push(...["", back, front].filter((at) => lstatSync(join(req.cwd, at, "node_modules"), { throwIfNoEntry: false })?.isSymbolicLink()));
     if ("findings" in ((req.schema as { properties?: object }).properties ?? {})) return ok(review());
     if (req.access !== "write") return ok(work({ plan: "1. Build the login page" }));
     writeFileSync(join(req.cwd, front, "result.txt"), `${words.shift() ?? "pass"}\n`);
@@ -27,15 +29,15 @@ function builder(words: string[]) {
     return ok(work({ filesChanged: [`${front}/src/login.tsx`] }));
   };
   for (let i = 0; i < 20; i++) claude.then(answer);
-  return { claude, prompts };
+  return { claude, prompts, linked };
 }
 
 async function runOn(repoDir: string, words: string[]) {
-  const { claude, prompts } = builder(words);
+  const { claude, prompts, linked } = builder(words);
   const recipe = defaultRecipe();
   recipe.only = "claude";
   const state = await new Runner({ repoDir, adapters: { claude, codex: new FakeAgent("codex") } }).start("Restyle the login page", Recipe.parse(recipe));
-  return { state, prompts, events: await new RunStore(repoDir).events(state.id) };
+  return { state, prompts, linked, events: await new RunStore(repoDir).events(state.id) };
 }
 
 describe("tests in a project's folders", () => {
@@ -54,6 +56,18 @@ describe("tests in a project's folders", () => {
     const res = await runCommand(detectTestCommand(dir)!, dir, 60_000);
     expect(res.passed).toBe(true);
     expect(res.output).toMatch(/jest: pass in .*backend[\s\S]*vitest: pass in .*frontend/);
+  }, 60_000);
+
+  // An npm ci in the run's branch would follow such a link and empty the project's own packages.
+  it("never lets an agent work with links to your packages, also not after the tests ran", async () => {
+    const dir = communityRepo();
+    installCommunity(dir);
+    const { state, prompts, linked, events } = await runOn(dir, ["fail", "pass"]);
+    expect(events.filter((e) => e.type === "qa.finished" && e.what === "tests").map((e) => "passed" in e && e.passed)).toEqual([false, true]);
+    expect(prompts.length).toBeGreaterThan(3);
+    expect(linked).toEqual([]);
+    expect(existsSync(join(state.worktree!.path, back, "node_modules"))).toBe(false);
+    expect(existsSync(join(dir, back, "node_modules", "jest"))).toBe(true);
   }, 60_000);
 
   it("keeps to the top folder's own test script, and out of packages, sample projects and hidden folders", () => {

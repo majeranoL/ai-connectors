@@ -17,8 +17,8 @@ import {
   hasCommits,
   removePartWorktree,
 } from "./git.js";
-import { linkDependencies } from "./packages.js";
-import { checkPage, detectSuites, qaFinding, runSuites, suitesCommand, testNote, type QaResult, type TestSuite } from "./qa.js";
+import { linkDependencies, unlinkDependencies } from "./packages.js";
+import { checkPage, detectSuites, qaFinding, runSuites, suitesCommand, testNote, type CommandResult, type QaResult, type TestSuite } from "./qa.js";
 import { agentLabel, buildPrompt, followUpPrompt, withWriteUp, WRITE_UP, type OtherWork, type Profile, type PromptContext } from "./prompts.js";
 import { findOffice, needsGit, ownBranchOffice } from "./offices.js";
 import { findSkills, skillsForPrompt, type Skill } from "./skills.js";
@@ -1228,15 +1228,28 @@ export class Runner {
     return "stop";
   }
 
+  /**
+   * Your packages are linked into the branch only while the tests run. An agent never works beside the links: an
+   * npm ci in the branch would follow them and empty your project's own node_modules.
+   */
+  private async runTests(state: RunState, suites: TestSuite[], timeoutMinutes: number): Promise<CommandResult> {
+    const branch = state.worktree?.path;
+    if (branch) await linkDependencies(branch, this.opts.repoDir).catch(() => false);
+    try {
+      return await runSuites(suites, this.workDir(state), timeoutMinutes * 60_000);
+    } finally {
+      if (branch) await unlinkDependencies(branch);
+    }
+  }
+
   /** The app runs the project's tests on the branch (no tokens). A failure goes back to the PM's team, then to you. */
   private async pmCheck(state: RunState, pm: PmState): Promise<"done" | "again" | "stop"> {
     const qa = state.recipe.qa;
     const suites = qa?.tests ? this.testSuites(state) : [];
     const command = suitesCommand(suites);
     if (!qa || !command || this.stopped) return this.stopped ? (await this.finish(state, "paused", STOPPED_REASON), "stop") : "done";
-    if (state.worktree) await linkDependencies(state.worktree.path, this.opts.repoDir).catch(() => false);
     await this.emit(state, { type: "qa.started", what: "tests", command });
-    const res = await runSuites(suites, this.workDir(state), qa.timeoutMinutes * 60_000);
+    const res = await this.runTests(state, suites, qa.timeoutMinutes);
     state.qa = { tests: { ...res, at: this.now().toISOString() }, page: null };
     const note = testNote(res, qa.timeoutMinutes);
     await this.emit(state, { type: "qa.finished", what: "tests", command, passed: res.missing ? null : res.passed, note, ms: res.ms });
@@ -1437,9 +1450,8 @@ export class Runner {
           });
         }
       } else {
-        if (state.worktree) await linkDependencies(state.worktree.path, this.opts.repoDir).catch(() => false);
         await this.emit(state, { type: "qa.started", what: "tests", command });
-        const res = await runSuites(suites, cwd, qa.timeoutMinutes * 60_000);
+        const res = await this.runTests(state, suites, qa.timeoutMinutes);
         result.tests = { ...res, at: at() };
         const note = testNote(res, qa.timeoutMinutes) + (res.missing && !res.suites ? " Check the test command in Settings." : "");
         await this.emit(state, { type: "qa.finished", what: "tests", command, passed: res.missing ? null : res.passed, note, ms: res.ms });
@@ -1510,8 +1522,6 @@ export class Runner {
   private async setUpWorktree(state: RunState): Promise<void> {
     if (!(await this.canBranch())) return;
     state.worktree = await createWorktree(this.opts.repoDir, state.id);
-    // The team can run a test while it builds, too.
-    await linkDependencies(state.worktree.path, this.opts.repoDir).catch(() => false);
   }
 
   /** Usage for one agent right now: plan limits if the CLI reported them, else the recipe budget. */
