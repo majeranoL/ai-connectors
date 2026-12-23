@@ -32,6 +32,7 @@ export const OneReport = z.object({
   lessons: z.array(z.string()),
   /** What only the person can check, for their checklist. */
   forPerson: z.array(z.string()).default([]),
+  commit: z.string().default("").describe("The commit message's body for the whole ticket so far, not only this answer: what changed and why, in a few lines. Leave out what was run and whether it's committed. Empty when no file changed."),
 });
 export type OneReport = z.infer<typeof OneReport>;
 export const ONE_REPORT_SCHEMA = jsonSchemaFor(OneReport);

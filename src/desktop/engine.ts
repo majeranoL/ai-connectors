@@ -1653,7 +1653,7 @@ export class AppEngine {
     let messageBy: string | null = null;
     const helper = gitHelperFor(saved.recipe);
     if (saved.recipe.saving?.oneSession) {
-      message = commitFromReport(fallback, saved.baton.history);
+      message = commitFromReport(fallback, saved.baton.history, saved.pm?.commit);
     } else if (helper) {
       try {
         const changes = await runChanges(saved.worktree, p.path);

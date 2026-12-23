@@ -70,10 +70,10 @@ export function cleanCommitMessage(msg: CommitMessage, fallback: string): string
   return body ? `${first}\n\n${body}` : first;
 }
 
-/** The message without asking an AI: the task, and what the work's own report says it did. */
-export function commitFromReport(subject: string, history: ReadonlyArray<{ role: string; summary: string }>): string {
-  const last = history.filter((h) => h.role !== "review").at(-1);
-  return cleanCommitMessage({ subject, body: last?.summary ?? "" }, subject);
+/** The message without asking an AI: the task, and the session's own text for the whole ticket, or else what each build and fix reported. */
+export function commitFromReport(subject: string, history: ReadonlyArray<{ phase: string; role: string; summary: string }>, commit?: string): string {
+  const reports = history.filter((h) => h.role !== "review" && h.phase !== "plan").map((h) => h.summary.trim());
+  return cleanCommitMessage({ subject, body: commit || [...new Set(reports)].join("\n\n") }, subject);
 }
 
 export function commitPrompt(info: {

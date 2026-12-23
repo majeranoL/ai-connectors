@@ -686,6 +686,8 @@ export interface PmState {
   nextPrompt: string | null;
   /** The size was already shown for this plan. */
   announced: boolean;
+  /** One session's commit text for everything the ticket changed so far. */
+  commit?: string;
 }
 
 export function newPmState(forced: Size | null, planFirst = false): PmState {

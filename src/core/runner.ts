@@ -860,7 +860,7 @@ export class Runner {
         if (started && lostSession(outcome)) {
           // It hears the ticket again, with whatever it was to do next.
           delete state.sessions[sessionKey(boss.agent, boss.worker)];
-          pm.note = [pm.nextPrompt, pm.note].filter(Boolean).join("\n\n") || null;
+          pm.note = [pm.commit && `Done on this ticket's branch so far:\n${pm.commit}`, pm.nextPrompt, pm.note].filter(Boolean).join("\n\n") || null;
           pm.nextPrompt = null;
           return true;
         }
@@ -882,6 +882,7 @@ export class Runner {
       const r = parsed.data;
       if (state.writeUp) this.takeWriteUp(state, r as typeof r & WriteUp);
       const waits = r.outcome === "ask" || r.outcome === "big";
+      if (!waits && r.commit.trim()) pm.commit = r.commit.trim();
       await this.record(state, waits ? PM_PLAN : PM_BUILD, "author", 0, Math.max(stepNo, state.step), boss, {
         summary: r.summary, plan: r.plan || null, parts: null, decisions: r.decisions, filesChanged: r.filesChanged,
         tests: { command: null, passed: null }, openQuestions: r.outcome === "ask" ? r.questions : [], next: waits ? "Decide how to go on." : "Keep it or throw it away.", lessons: r.lessons,

@@ -9,7 +9,7 @@ import { crewOf } from "../src/core/pm.js";
 import { parseRecipe, Recipe, recipeToYaml } from "../src/core/recipe.js";
 import { Runner } from "../src/core/runner.js";
 import { RunStore, type RunEvent } from "../src/core/store.js";
-import { FakeAgent, ok, review, blocking, tempGitRepo, work } from "./helpers.js";
+import { FakeAgent, officeOn, ok, review, blocking, tempGitRepo, ticketForm, work } from "./helpers.js";
 
 const TEAM = {
   members: [
@@ -299,14 +299,60 @@ describe("the chat with one session", () => {
 });
 
 describe("a commit message with no AI", () => {
-  it("takes the task as its subject and the last report as its body", () => {
+  it("takes the task as its subject and every build's report as its body, without plans, reviews or AI credits", () => {
     const history = [
-      { role: "author", summary: "First try." },
-      { role: "review", summary: "Looks wrong." },
-      { role: "fix", summary: "The form saves again.\nCo-Authored-By: Claude <x@y.z>" },
-      { role: "review", summary: "Fine." },
+      { phase: "plan", role: "author", summary: "Read the form." },
+      { phase: "build", role: "author", summary: "The form trims names." },
+      { phase: "build", role: "review", summary: "Looks wrong." },
+      { phase: "build", role: "fix", summary: "The form saves again.\nCo-Authored-By: Claude <x@y.z>" },
+      { phase: "build", role: "review", summary: "Fine." },
+      { phase: "build", role: "fix", summary: "The form saves again.\nCo-Authored-By: Claude <x@y.z>" },
     ];
-    expect(commitFromReport("Fix the form", history)).toBe("Fix the form\n\nThe form saves again.");
+    expect(commitFromReport("Fix the form", history)).toBe("Fix the form\n\nThe form trims names.\n\nThe form saves again.");
+    expect(commitFromReport("Fix the form", history, "The form trims names and saves.")).toBe("Fix the form\n\nThe form trims names and saves.");
     expect(commitFromReport("Fix the form", [])).toBe("Fix the form");
+  });
+
+  /** Keeps a ticket whose first build QA sent back, and gives the commit's body. */
+  async function keptBody(first: Record<string, unknown>, fix: Record<string, unknown>) {
+    const office = await officeOn(tempGitRepo(), (call, req, nth) => {
+      if (call === "review") return ok(review(nth === 1 ? [blocking("The label is missing")] : []), { sessionId: "qa" });
+      writeFileSync(join(req.cwd, "work.txt"), `build ${nth}\n`);
+      return ok(answer({ filesChanged: ["work.txt"], ...(nth === 1 ? first : fix) }), { sessionId: "one" });
+    }, (r) => Object.assign(r, recipe()));
+    try {
+      await office.engine.createTicket(office.id, ticketForm);
+      await office.engine.settle(office.id);
+      expect(office.calls).toEqual(["build", "review", "build", "review"]);
+      await office.engine.approveTicket(office.id, "T-1", {});
+      expect((await office.ticket()).status).toBe("shipped");
+      return office.git("log", "--no-merges", "-1", "--format=%b");
+    } finally {
+      await office.app.close();
+    }
+  }
+
+  it("describes the whole ticket after a fix round, not only the fix", async () => {
+    const whole = "Redesign the page around one form, with a label on every field.";
+    expect(await keptBody({ summary: "Redesigned the page. Changes are uncommitted.", commit: "Redesign the page around one form." }, { summary: "Added the label.", commit: whole })).toBe(whole);
+  });
+
+  it("puts the build and the fix together when the session gives no commit text", async () => {
+    expect(await keptBody({ summary: "Redesigned the page." }, { summary: "Added the label." })).toBe("Redesigned the page.\n\nAdded the label.");
+  });
+
+  it("tells a new session what the ticket did so far when the first one is gone", async () => {
+    const claude = new FakeAgent("claude")
+      .then((req) => {
+        writeFileSync(join(req.cwd, "notes.txt"), "notes\n");
+        return ok(answer({ commit: "Redesign the page." }), { sessionId: "one" });
+      })
+      .then(ok(review([blocking("No label")])), { kind: "error", message: "No conversation found with session ID: one" })
+      .then(builds("notes.txt"), ok(review()));
+    const state = await run(claude).runner.start("T-1", recipe(), { pm: { size: null } });
+    expect(state.status).toBe("done");
+    expect(claude.calls.at(-2)!.prompt).toMatch(/Redesign the page\.[\s\S]*No label/);
+    // An answer with no commit text leaves the last one standing.
+    expect(state.pm!.commit).toBe("Redesign the page.");
   });
 });
