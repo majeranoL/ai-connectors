@@ -111,7 +111,8 @@ export const APP_PAGE = String.raw`<!doctype html>
   /* Trying a change before Keep: how it stands, under the buttons. */
   .tryline { margin-top: 8px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; } .tryline:empty { display: none; } .tryline b, .tryline a { color: var(--ink); } .tryline .bad { color: var(--bad); }
   .tryline .diff { margin: 8px 0; max-height: 160px; }
-  #tryform { width: min(560px, 100%); overflow: auto; } #tryform p { margin: 0; } #tryform ul { margin: 4px 0 0; padding-left: 20px; } #tryform .grid { grid-template-columns: 110px minmax(0, 1fr); } #tryform .grid input { width: 100%; }
+  #tryform { width: min(560px, 100%); overflow: auto; } #tryform p { margin: 0; } #tryform .help { color: var(--muted); font-size: 13px; } #tryasks { display: grid; gap: 8px; } #tryform ul { margin: 4px 0 0; padding-left: 20px; } #tryform .grid { grid-template-columns: 110px minmax(0, 1fr); } #tryform .grid input, #tryform .grid textarea { width: 100%; box-sizing: border-box; min-height: 0; }
+  .tklimit { color: var(--muted); font-size: 13px; margin-top: 4px; } .tk .tklimit { margin-top: 0; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 14px; }
   .card h2 { font-size: 15px; margin: 0 0 10px; }
   .card p.help { color: var(--muted); margin: -4px 0 12px; }
@@ -742,7 +743,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     <div id="tryasks"></div>
     <div id="trystarts">
       <div class="grid">
-        <label for="trystart">Start the app with</label><input id="trystart" placeholder="Like npm run dev">
+        <label for="trystart">Start the app with</label><textarea id="trystart" rows="3" spellcheck="false" placeholder="Like npm run dev"></textarea>
         <label for="tryurl">Then open</label><input id="tryurl" placeholder="Like http://localhost:3000">
       </div>
       <p class="help" style="margin-top:8px">Saved for this project. Put &amp; between two commands that run side by side, like a backend and a frontend.</p>
@@ -1635,7 +1636,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       (a.files.length ? "<p>Borrowed until you stop it: " + names(a.files) + ".</p>" : a.first && !held ? "<p>This project has no .env files to borrow.</p>" : "") + held +
       (a.fromSettings ? "<p>It starts with <code>" + esc(a.start) + "</code> and opens <code>" + esc(a.url) + '</code>. <button type="button" class="link" data-setting="qaStart">Change it in Settings</button></p>' : "") +
       (a.install ? "<p><b>" + (a.install.where === "copy" ? "This ticket needs packages your project doesn't have." : "This project's packages aren't installed.") + "</b> Install runs this on your computer, with the packages' own set-up scripts" + (a.install.where === "copy" ? ", in the ticket's copy" : "") + ":</p><ul>" +
-        a.install.steps.map(function (s) { return "<li><code>" + esc(s.command) + "</code>" + (s.dir ? " in <code>" + esc(s.dir) + "</code>" : "") + "</li>"; }).join("") + "</ul>" : "") +
+        a.install.steps.map(function (s) { return "<li><code>" + esc(s.command) + "</code>" + (s.dir ? " in <code>" + esc(s.dir) + "</code>" : "") + "</li>"; }).join("") + "</ul>" + (a.install.added.length ? "<p>The AI added " + names(a.install.added) + ". Install them only if you know them.</p>" : "") : "") +
       '<p class="help">What the app writes in the ticket\'s copy while you try it isn\'t kept.</p>';
     $("trystarts").hidden = a.fromSettings;
     $("trystart").value = a.start; $("tryurl").value = a.url;

@@ -286,7 +286,7 @@ The `team` command: `list`, `jobs`, `set`, `add "<name>" --cli codex --model lun
 
 A member can have a job title, like "Frontend developer", and extra words for what it works on, like `payments` or `src/admin`. Titles steer the work as above: each title brings its own words (a frontend developer knows CSS, components and pages are its job; a backend developer knows APIs, databases and migrations), and your words add to them. In `ai-connectors.yaml` they're `title:` and `focus:` on a member.
 
-**Use the software team preset** on the Team page (or `ai-connectors team preset software`) fills in six members:
+**Use the software team** on the Team page (or `ai-connectors team preset software`) fills in six members:
 
 | Member | Job title | CLI and model | Roles | Skills it suggests |
 | --- | --- | --- | --- | --- |
@@ -485,6 +485,11 @@ After every build and every fix, ai-connectors runs your tests itself on the run
 - **The test command:** the one you set in Settings (or `ai-connectors qa test "npm test"`), or the one it finds: your `package.json` test script (with npm, pnpm, yarn or bun), pytest, `cargo test`, `go test ./...` or `make test`. When the top folder has none, it runs every folder's own, like `backend` and `frontend` with a package.json each.
 - **When the tests fail:** the failure and the last lines of the output go straight back to the builder as a blocking finding, so no review is spent on broken code. The builder is told to fix the code, not loosen the tests. After as many tries as the step's review rounds, the run stops and says how to give it one more.
 - **When they pass:** the reviewer is told so and doesn't run them again, and the Keep card shows "Tests passed" with the command and how long it took.
+- **Try it:** beside **Keep the changes**, on a ticket everywhere it waits for you. It starts the ticket's version of your app and opens its page in your browser, so you can look around before you decide. **Stop**, Keep, Throw it away, a new change to the ticket or closing the app ends it, with everything it started. One ticket can be tried at a time, and your own copy is never closed for you.
+  - It uses the app check's start command below when that is set. Otherwise it suggests one from your project, and what you confirm is kept in the app's own folder, not in your project, and doesn't turn the app check on. Put `&` between two commands that run side by side, like `cd backend && npm run dev & cd frontend && npm run dev`. That works on Windows too.
+  - The ticket's copy borrows your `.env` and `.env.*` files while it runs: only ones git ignores, never over a file that is there. They are taken out when it stops, before anything is kept, and after a crash the next time the app opens. The app shows their names only, and hides their values in what it shows of the output.
+  - The code an AI wrote then runs with your keys and your database, so the app asks for your OK the first time in each project. Data you add is real.
+  - What the app writes in the ticket's copy meanwhile isn't kept, apart from files git ignores.
 - **The app check:** set a start command and a local address (`ai-connectors qa app "npm run dev" http://localhost:3000`). After the tests pass, QA starts your app from the run's branch, checks the page answers without an error, and stops it again. If something else already answers there, like your own copy of the app, it says so instead of checking the wrong one. It opens the page; it doesn't click through it.
 - **Dependencies:** a run's branch is a fresh copy without `node_modules`, so QA links your project's `node_modules` into it, each folder's own, and takes the links away again once the tests ran. The time limit counts for each folder's tests on its own. A ticket installs nothing by itself: when packages are missing, it asks you first. The links are kept out of git.
 - **Turning it off:** untick it in Settings or run `ai-connectors qa off`. Reviewers still read the code.
@@ -598,7 +603,7 @@ Pressing Pro also makes Claude the only AI, turns PM mode on, sets up the low-us
 
 The same settings are under Advanced, one by one. Any other mix of them reads **My own**. A new project starts with Pro's settings in the table (`init --classic` keeps the older defaults), and a project from before keeps its own until you press a plan. A project that already worked in one session, as Pro does, gets the usage brake without a new press.
 
-**The usage brake.** Once your 5-hour Claude limit has moved 5% since a ticket started, the ticket's session stops, its work stays on its branch, and the ticket waits for you, on its card in the chat and on the Tickets page. **Go on** gives it 5% more and picks the same session up where it stopped. **Stop here** ends the ticket and says where the work is saved. It never goes on by itself. Set the share, or turn it off, under Advanced, **Pause a ticket after it uses** (`usage.pauseTicketAt` in the recipe).
+**The usage brake.** Once your 5-hour Claude limit has moved 5% since a ticket started, the ticket's session stops, its work stays on its branch, and the ticket waits for you, on its card in the chat and on the Tickets page. While it works, the ticket shows how far it is, like "3% of its 5% used", or "3% of your 5-hour limit used" with the brake off. **Go on** gives it 5% more and picks the same session up where it stopped. **Stop here** ends the ticket and says where the work is saved. It never goes on by itself. Set the share, or turn it off, under Advanced, **Pause a ticket after it uses** (`usage.pauseTicketAt` in the recipe).
 
 - It reads the percentages Claude Code sends while it works, so it uses no tokens.
 - Your other Claude use at the same time moves the same percentage, so a ticket may pause early. What you use while the ticket waits for more than ten minutes doesn't count.
@@ -618,7 +623,7 @@ With token saving on, every run:
 
 **A budget per run.** `ai-connectors saving budget 300k` (or `--budget 300k` on one run) shows what the run will likely use when it starts, from your own earlier runs' average step, and pauses it before a step that would likely pass the budget. Picking it up in the app gives it the same budget again; `resume <run> --budget 600k` sets a new one. Token counts are what the CLIs report, cache reads included, so check one real run before you pick a number.
 
-**The low-usage software team.** `ai-connectors team preset software-lean`, or **Use the low-usage preset** on the Team page, sets up the same six jobs as the software team on cheaper models, and turns token saving on:
+**The low-usage software team.** `ai-connectors team preset software-lean`, or **Use the low-usage team** on the Team page, sets up the same six jobs as the software team on cheaper models, and turns token saving on:
 
 | Member | Model | Does |
 | --- | --- | --- |

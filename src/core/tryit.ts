@@ -6,7 +6,7 @@ import { execFile } from "node:child_process";
 import { dirname, join } from "node:path";
 import { inTurn, readShared, writeAtomic } from "./files.js";
 import { putBack, snapshot } from "./git.js";
-import { linkDependencies, missingPackages, packageManager, projectFolders, readPackage, unlinkDependencies, type InstallStep } from "./packages.js";
+import { linkDependencies, missingPackages, packageManager, projectFolders, readPackage, unlinkDependencies, type InstallStep, type PackageJson } from "./packages.js";
 import { launchApp, probe, type StartedApp, suitesCommand, waitForPage } from "./qa.js";
 
 /** How to start a project's app, and where its page answers. */
@@ -111,7 +111,13 @@ export class TryIt {
     }
     t.over = true;
     if (t.state !== "failed") t.state = "stopping";
-    await (t.ending ??= t.flow.then(() => this.clean(t)).finally(() => (t.ending = null)));
+    try {
+      await (t.ending ??= t.flow.then(() => this.clean(t)).finally(() => (t.ending = null)));
+    } catch (err) {
+      // Something borrowed is still in the copy: it stays on show, and the next press tries again.
+      Object.assign(t, { state: "failed", note: (err as Error).message, over: false });
+      throw err;
+    }
     if (this.now === t) this.now = null;
   }
 
@@ -263,11 +269,11 @@ function ownFolder(copy: string, at: string): boolean {
 function hideValues(text: string, repo: string, files: readonly string[]): string {
   const values = files.flatMap((f) => {
     try {
-      return [...readFileSync(join(repo, f), "utf8").matchAll(/^\s*(?:export\s+)?[\w.-]+\s*=\s*(.*)$/gm)].flatMap((m) => {
-        const v = m[1]!.trim().replace(/^(["'`])(.*)\1.*$/, "$2");
+      // A value in quotes can go on over several lines, like a private key.
+      return [...readFileSync(join(repo, f), "utf8").matchAll(/^[ \t]*(?:export[ \t]+)?[\w.-]+[ \t]*=[ \t]*(?:(["'`])([\s\S]*?)\1|(.*))/gm)].flatMap((m) =>
         // The password inside an address like a database's is printed on its own too.
-        return [v, /:\/\/[^:/@\s]*:([^@\s]+)@/.exec(v)?.[1] ?? ""];
-      });
+        (m[2] ?? m[3] ?? "").split(/\r?\n|\\n/).flatMap((v) => [v.trim(), /:\/\/[^:/@\s]*:([^@\s]+)@/.exec(v)?.[1] ?? ""]),
+      );
     } catch {
       return [];
     }
@@ -314,11 +320,15 @@ function viteConfig(dir: string): string {
 export interface TryInstall {
   where: "project" | "copy";
   steps: InstallStep[];
+  /** The packages the ticket added, by name: an AI picked them, so you see them before they are installed. */
+  added: string[];
 }
 
 export function missingToStart(repo: string, copy: string): TryInstall | null {
   const steps = missingPackages(repo, { all: true });
-  if (steps.length) return { where: "project", steps };
+  if (steps.length) return { where: "project", steps, added: [] };
   const own = missingPackages(copy, { all: true, lender: repo });
-  return own.length ? { where: "copy", steps: own } : null;
+  const lists = (root: string) => projectFolders(root).flatMap((at) => (({ dependencies, devDependencies } = {} as PackageJson) => Object.keys({ ...dependencies, ...devDependencies }))(readPackage(join(root, at)) ?? undefined));
+  const had = new Set(lists(repo));
+  return own.length ? { where: "copy", steps: own, added: [...new Set(lists(copy))].filter((n) => !had.has(n)) } : null;
 }

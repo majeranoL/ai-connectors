@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -10,7 +10,7 @@ import { startApp, type AppServer } from "../src/desktop/server.js";
 import { COMMUNITY, communityRepo, installCommunity, officeOn, tempDir, tempGitRepo, ticketForm } from "./helpers.js";
 
 const { back, front } = COMMUNITY;
-const SECRET = "made-up-secret-42";
+const SECRET = "made-up-secret-42", MULTILINE = "made-up-second-line";
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@example.com", ...args], { cwd, stdio: "pipe" }).toString().trim();
 const until = async (ok: () => unknown, ms = 30_000) => {
   for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 50))) if (await ok()) return;
@@ -57,7 +57,7 @@ fs.writeFileSync("result.txt", "changed by the app");
     const file = join(dir, folder, "package.json"), pkg = JSON.parse(readFileSync(file, "utf8"));
     pkg.scripts[script] = "node main.js";
     writeFileSync(file, JSON.stringify(pkg));
-    writeFileSync(join(dir, folder, ".env"), `DATABASE_URL=postgres://me:${SECRET}@db/${folder}\n`);
+    writeFileSync(join(dir, folder, ".env"), `DATABASE_URL=postgres://me:${SECRET}@db/${folder}\nSIGN_KEY="-----BEGIN KEY-----\n${MULTILINE}\n-----END KEY-----"\n`);
   }
   writeFileSync(join(dir, ".gitignore"), "node_modules/\n/package-lock.json\n.env\n");
   git(dir, "add", ".");
@@ -231,6 +231,23 @@ describe("Try it on a ticket", () => {
     expect(JSON.parse(readFileSync(join(configDir, "tryit.json"), "utf8")).loans).toEqual([]);
   }, 60_000);
 
+  it("never deletes your own .env through a link the app left, and holds Keep back until the copy is clean", async () => {
+    const { engine, id, dir, copy, running, run, ticket } = await waiting();
+    await running();
+    const lent = join(copy, front, ".env");
+    renameSync(join(copy, front), join(copy, "moved"));
+    symlinkSync(join(dir, front), join(copy, front), "junction");
+    expect(existsSync(lent)).toBe(true);
+    await expect(engine.approveTicket(id, "T-1", {})).rejects.toThrow(`I couldn't take ${front}/.env back`);
+    expect(readFileSync(join(dir, front, ".env"), "utf8")).toContain(SECRET);
+    expect(engine.trial(id)).toMatchObject({ run, state: "failed", note: expect.stringContaining("couldn't take") });
+    expect((await ticket()).status).toBe("needs-approval");
+    // Throwing it away still works: the whole copy goes.
+    await engine.closeTicket(id, "T-1");
+    expect(existsSync(copy)).toBe(false);
+    expect(readFileSync(join(dir, front, ".env"), "utf8")).toContain(SECRET);
+  }, 60_000);
+
   it("says why it didn't start, without your keys, and leaves the ticket as it was", async () => {
     const { engine, id, begin, copy, nothingLeft, ticket, opened } = await waiting((call, req) => {
       if (call === "build") writeFileSync(join(req.cwd, back, "broken.txt"), "x");
@@ -241,7 +258,8 @@ describe("Try it on a ticket", () => {
     const t = engine.trial(id)!;
     expect(t.note).toMatch(/stopped before http.* answered \(exit code 1\)/);
     expect(t.output).toContain("the backend broke");
-    expect(t.output).not.toContain(SECRET);
+    for (const value of [SECRET, MULTILINE]) expect(t.output).not.toContain(value);
+    expect(t.output).toContain("•••");
     expect([t.files, opened]).toEqual([[], []]);
     await nothingLeft();
     expect(existsSync(join(copy, back, "broken.txt"))).toBe(true);
@@ -286,13 +304,13 @@ describe("Try it on a ticket", () => {
     const { dir, copy, engine, id, run } = await waiting();
     rmSync(join(dir, front, "node_modules"), { recursive: true });
     const steps = [{ dir: front, command: "npm ci" }];
-    expect((await engine.tryIt(id, { run, ok: true })).ask!.install).toEqual({ where: "project", steps });
+    expect((await engine.tryIt(id, { run, ok: true })).ask!.install).toEqual({ where: "project", steps, added: [] });
     installCommunity(dir, [front]);
     expect(missingToStart(dir, copy)).toBeNull();
     // A package only the ticket lists goes into its own copy, never into yours.
     const file = join(copy, front, "package.json"), pkg = JSON.parse(readFileSync(file, "utf8"));
     writeFileSync(file, JSON.stringify({ ...pkg, dependencies: { chart: "1" } }));
-    expect(missingToStart(dir, copy)).toEqual({ where: "copy", steps });
+    expect(missingToStart(dir, copy)).toEqual({ where: "copy", steps, added: ["chart"] });
     expect(engine.trial(id)).toBeNull();
   }, 40_000);
 });

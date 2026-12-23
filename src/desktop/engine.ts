@@ -8,7 +8,7 @@ import { KeyError, KeyStore } from "../core/keys.js";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { basename, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { execFileCapture, type Exec } from "../adapters/process.js";
 import type { Adapters, AgentAdapter } from "../adapters/types.js";
 import { applyQuick, describeEvent, deskList, doctorCommand, initCommand, makeAdapters, memoryCommand, repoDirFor } from "../cli/commands.js";
@@ -1466,6 +1466,8 @@ export class AppEngine {
     const saved = await this.loadRun(p, body.run as string);
     if (saved.status !== "done" || !saved.worktree || saved.changes || !existsSync(saved.worktree.path)) throw new AppError("That run has no finished changes to try.", 409);
     const copy = saved.worktree.path;
+    // Your .env files go only into a copy this app made itself, whatever the run's file says.
+    if (resolve(dirname(copy)) !== resolve(p.path, STATE_DIR, "worktrees")) throw new AppError("That run has no copy of its own to try.", 409);
     const ticket = ticketFor(saved, await new TicketStore(p.path).list());
     const { qa } = await loadRecipe(p.path).catch(() => defaultRecipe());
     const notes = await this.trials.notes();
@@ -1473,7 +1475,7 @@ export class AppEngine {
     let use = set ?? notes.start[id] ?? null;
     let told: StartWith | null = null;
     if (!set && typeof body.start === "string" && typeof body.url === "string") {
-      const start = body.start.trim(), url = LocalUrl.safeParse(body.url);
+      const start = body.start.replace(/\s*\n\s*/g, " ").trim(), url = LocalUrl.safeParse(body.url);
       if (!start || start.length > MAX_TASK) throw new AppError("Say which command starts your app.");
       if (!url.success) throw new AppError("Give the page's address on this computer, like http://localhost:3000.");
       use = told = { start, url: url.data };
@@ -1509,10 +1511,10 @@ export class AppEngine {
   }
 
   /** Before anything else happens to a run's copy: stop trying it, with your .env files out of it again. */
-  private async endTrial(saved: RunState): Promise<void> {
+  private async endTrial(saved: RunState, wait = false): Promise<void> {
     if (!saved.worktree) return;
     const t = this.trials.current();
-    if (t?.run === saved.id && t.state === "installing") throw new AppError("Its packages are being installed. Wait for that to finish first.", 409);
+    if (t?.run === saved.id && t.state === "installing" && !wait) throw new AppError("Its packages are being installed. Wait for that to finish first.", 409);
     await this.trials.end({ run: saved.id, copy: saved.worktree.path }).catch(tryProblem);
   }
 
@@ -1731,6 +1733,7 @@ export class AppEngine {
     const p = await this.project(id);
     const sends = sendsOf(confirmed);
     return this.withCheckout(id, async () => {
+      await this.endTrial(await this.loadRun(p, run));
       const res = await this.shipSteps(p, run, sends, "");
       return { ...res, note: res.note.trim() };
     });
@@ -1807,7 +1810,10 @@ export class AppEngine {
     return this.withCheckout(id, async () => {
       const saved = await this.loadRun(p, run);
       if (!saved.worktree || saved.status === "running") throw new AppError("That run has no changes to throw away.", 409);
-      await this.endTrial(saved);
+      // The whole copy goes, with anything borrowed that couldn't be taken back.
+      await this.endTrial(saved).catch((err) => {
+        if (!(err instanceof AppError) || this.trials.current()?.state === "installing") throw err;
+      });
       await discardChanges(p.path, saved.worktree);
       await this.closeRun(p, saved, { kept: false, target: null, commit: null }, `Threw away the changes on ${saved.worktree.branch}`);
       return { ok: true } as const;
@@ -2413,6 +2419,8 @@ export class AppEngine {
       // Looked at again now that the checkout is held.
       const now = await store.get(t.id);
       if (now?.status !== "needs-approval" || !now.run) throw new AppError("That ticket isn't waiting for your approval.", 409);
+      // Before anything is kept, so a copy that isn't clean yet turns the press down and the ticket stays as it is.
+      await this.endTrial(await this.loadRun(p, now.run));
       await this.shipHeld(p, store, now, sends, "You approved it.");
     });
   }
@@ -2536,7 +2544,7 @@ export class AppEngine {
   private async runnerFor(p: Project, run: string, onEvent: (e: RunEvent) => void, signal: AbortSignal) {
     const saved = await this.loadRun(p, run);
     // No AI works in a copy that has your .env files in it.
-    await this.endTrial(saved);
+    await this.endTrial(saved, true);
     return { saved, runner: new Runner({ repoDir: p.path, home: this.opts.home, others: (r: string) => this.othersAt(p, r), adapters: this.adaptersFor(saved.recipe), onEvent, signal }) };
   }
 
@@ -2928,6 +2936,8 @@ export class AppEngine {
   /** Go on with what you added to a ticket, on the branch it already has. */
   private async doMore(id: string, p: Project, store: TicketStore, t: Ticket, own?: Slot): Promise<void> {
     const saved = await this.loadRun(p, t.run!);
+    // Before the ticket moves, so what you added is still on it if this can't be stopped.
+    await this.endTrial(saved, true);
     const more = (await store.get(t.id))?.more ?? [];
     await this.launch(
       id,
