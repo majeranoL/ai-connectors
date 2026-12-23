@@ -14,6 +14,8 @@ const RULES: Array<[RegExp, string]> = [
   [/Pick one with `ai-connectors resume [^`]*`, or leave out --pick to have ([^.]+?) merge them/g, "Pick one, or let $1 merge them"],
   // "..., or run `ai-connectors resume run-1 --budget <tokens>`."
   [/,? or run `ai-connectors resume [^`]*`/g, ""],
+  // "Connect it in the app, or run `claude auth login` in a terminal, then try again": the Connect button is right there.
+  [/Connect it in the app, or run `(?:claude auth|codex) login` in a terminal/g, "Connect it"],
   // Anything else that still names the command.
   [/[Rr]un `ai-connectors resume[^`]*`/g, "pick it up"],
   [/`ai-connectors [^`]*`/g, "the app"],
