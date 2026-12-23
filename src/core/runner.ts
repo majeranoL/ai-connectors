@@ -407,6 +407,8 @@ export class Runner {
     // Once written, only your words open the list again: in a fix round it could drop the very point it failed.
     const takes = doneWhen.length > 0 && (!!state.writeUp.open || !state.writeUp.doneWhen.length);
     state.writeUp = { ...state.writeUp, title: (title || state.writeUp.title).slice(0, MAX_TITLE), ...(takes ? { doneWhen, open: false } : {}) };
+    // The ticks were for the list before this one.
+    if (takes) state.ticks = null;
     state.task = writtenUp(state.task, state.writeUp);
   }
 
@@ -1146,7 +1148,13 @@ export class Runner {
         await this.pmAsk(state, pm, "stuck", `${crew.pm.name} says it isn't right yet: ${fails.replace(/\.$/, "")}. Go ahead for another try, or close the ticket.`);
         return false;
       }
-      state.ticks = ticksFor(state, this.pointsOf(state), settledTicks(r.ticks), r.qa.called ? "pm" : "builder", crew.pm.name);
+      const ticks = settledTicks(r.ticks);
+      state.ticks = ticksFor(state, this.pointsOf(state), ticks, r.qa.called ? "pm" : "builder", crew.pm.name);
+      const unmet = r.qa.called ? failedPoints(this.pointsOf(state), ticks) : [];
+      if (unmet.length) {
+        await this.pmAsk(state, pm, "stuck", `QA still finds a point that isn't met: ${unmet.slice(0, 3).map((f) => f.note.replace(/^Not met: /, "")).join("; ")} Go ahead for another try, or close the ticket.`);
+        return false;
+      }
       pm.stage = "check";
       return true;
     }

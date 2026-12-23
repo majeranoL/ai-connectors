@@ -29,9 +29,9 @@ const built = (over: Record<string, unknown> = {}) => (req: StepRequest) => {
 };
 type Say = { point: number; result: "passed" | "failed" | "person"; note?: string };
 const checked = (ticks: Say[], findings: Parameters<typeof review>[0] = []) => ok({ ...review(findings), ticks: ticks.map((t) => ({ note: "", ...t })) });
-const start = (claude: FakeAgent, recipe = one()) => {
+const start = (claude: FakeAgent, recipe = one(), planFirst = false) => {
   const runner = new Runner({ repoDir: tempGitRepo(), adapters: { claude, codex: new FakeAgent("codex") }, retryWaitsMs: [0, 0] });
-  return { runner, state: runner.start("T-1 · Blue button", recipe, { pm: { size: null }, writeUp: { planFirst: false } }) };
+  return { runner, state: runner.start("T-1 · Blue button", recipe, { pm: { size: null }, writeUp: { planFirst } }) };
 };
 const said = (ticks: unknown) => (ticks as Array<{ result: string; who: string; by: string } | null>).map((t) => (t ? `${t.result} ${t.who} ${t.by}` : null));
 
@@ -91,6 +91,19 @@ describe("the done-when list, ticked", () => {
     const s = await runner.resume(first.id, { more: "Also make the footer blue" });
     expect(s.writeUp!.doneWhen).toHaveLength(4);
     expect(said(s.ticks)).toEqual([null, null, null, "passed qa Quinn"]);
+  });
+
+  it("shows no old ticks on a new list whose plan waits for you", async () => {
+    const plan = (doneWhen: string[]) => built({ outcome: "big", size: "big", plan: "1. Change the button", filesChanged: [], doneWhen });
+    const claude = new FakeAgent("claude").then(plan(LIST), built(), checked([1, 2, 3].map((point) => ({ point, result: "passed" as const }))));
+    const { runner, state } = start(claude, one(), true);
+    const first = await runner.resume((await state).id, {});
+    expect(said(first.ticks)).toEqual(LIST.map(() => "passed qa Quinn"));
+    claude.then(plan(["The footer is blue", ...LIST]));
+    const s = await runner.resume(first.id, { more: "Also make the footer blue" });
+    expect(s.pm!.ask).toMatchObject({ kind: "plan" });
+    expect(s.writeUp!.doneWhen[0]).toBe("The footer is blue");
+    expect(s.ticks ?? null).toBeNull();
   });
 
   it("goes by the words of a point when the builder numbers its own list another way", () => {
