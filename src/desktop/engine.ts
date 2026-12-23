@@ -353,7 +353,7 @@ export interface NewAgentChoice extends AgentChoice {
 }
 
 /**
- * Agents on the providers from Settings > AI providers and keys that a new member could run on, for
+ * Agents on the providers from Settings > AI keys that a new member could run on, for
  * providers whose models run through Claude Code. DeepSeek gives ds-pro and ds-flash, as its whole-office preset does,
  * and ds-api: the same provider's plain API, text only, for a member who plans, reviews, designs or answers.
  */
@@ -444,7 +444,7 @@ interface OfficeRef {
   main: boolean;
 }
 
-const AUTOPILOT_OFF = "QA and the project manager signed it off. Autopilot shipping is off, so it waits for your approval.";
+const AUTOPILOT_OFF = "QA and the project manager signed it off. It waits for your OK.";
 
 /** Where a run's changes went, as far as its record says. */
 function alreadyKept(c: NonNullable<RunState["changes"]>): string {
@@ -1170,7 +1170,7 @@ export class AppEngine {
     await new Brain(p.path, checked.brain).writeTeam(checked).catch(() => undefined);
     const settings = await this.settings(id);
     const row = settings.keys.find((k) => k.id === pick);
-    if (row && !row.saved && !row.fromEnv) lines.push(`Add your ${row.label} key under Settings, AI providers and keys, before you send a task.`);
+    if (row && !row.saved && !row.fromEnv) lines.push(`Add your ${row.label} key under Settings, Advanced, AI keys, before you send a task.`);
     return { ...settings, lines };
   }
 
@@ -2992,7 +2992,7 @@ export class AppEngine {
       // PM mode: one PM calls the team as subagents. A team it doesn't fit keeps the full team's way.
       if (recipe.pm?.on && !simple) {
         const problem = pmProblem(recipe);
-        if (problem) pmNote = `PM mode is on, but ${problem}, so the full team works this ticket.`;
+        if (problem) pmNote = `Project manager mode is on, but ${problem}, so the full team works this ticket.`;
         else pm = { size: t.size ?? null };
       }
       if (chat) {
@@ -3077,7 +3077,7 @@ export class AppEngine {
     }
     let next: { status: TicketStatus; note: string } | null = null;
     if (e.type === "step.started") {
-      if (e.role === "review") next = { status: "pm-review", note: "The project manager is checking it against the acceptance criteria." };
+      if (e.role === "review") next = { status: "pm-review", note: "The project manager is checking it against the \"done when\" list." };
       else if (/plan/i.test(e.phase) && e.role === "author") next = { status: "planning", note: "The project manager is planning it." };
       else next = { status: "in-progress", note: e.role === "fix" ? "The team is fixing what the review found." : "The team is building it." };
     } else if (e.type === "qa.started") next = { status: "in-qa", note: "QA is running the checks." };
@@ -3380,7 +3380,7 @@ export class AppEngine {
       }
       const st = await pushStatus(p.path);
       try {
-        await this.shipHeld(p, store, t, { branch: st.branch, head: st.head, remote: st.remote?.name ?? null, deploy: recipe.deploy?.command ?? null, anyway: false }, "QA and the project manager signed it off, so autopilot shipped it.");
+        await this.shipHeld(p, store, t, { branch: st.branch, head: st.head, remote: st.remote?.name ?? null, deploy: recipe.deploy?.command ?? null, anyway: false }, "QA and the project manager signed it off, so it went out without asking you.");
       } catch (err) {
         if (!(err instanceof KeepRefusedError)) throw err;
         await yours(`QA and the project manager signed it off, but it couldn't be kept yet: ${err.message} Press Keep once that's sorted.`);

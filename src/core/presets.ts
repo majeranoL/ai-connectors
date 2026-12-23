@@ -290,8 +290,7 @@ export function softwareTeam(installed: ReadonlyArray<{ name: string; descriptio
 
 /**
  * The same six jobs for a small plan like Claude Pro: Opus only plans, Sonnet and Codex build at medium
- * effort, Haiku and Codex Luna review at low effort, and every member gets one skill plus caveman for short
- * answers. One member works on each step, picked by job, and token saving comes on with it.
+ * effort, Haiku and Codex Luna review at low effort, and every member gets one skill. One member works on each step, picked by job, and token saving comes on with it.
  */
 const LEAN: Record<string, { model: string; roles?: TeamRole[]; skill: string; about?: string }> = {
   PM: { model: "opus:medium", roles: ["plan"], skill: "writing-plans" },
@@ -314,7 +313,7 @@ export const SOFTWARE_TEAM_LEAN: PresetMember[] = SOFTWARE_TEAM.map((m) => {
     model: l.model,
     roles: l.roles ?? [...m.roles],
     about: l.about ?? m.about,
-    skills: [l.skill, "caveman"],
+    skills: [l.skill],
     optional: [],
   };
 });

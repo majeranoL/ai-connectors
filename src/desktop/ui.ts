@@ -56,7 +56,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   nav .count { background: var(--warn); color: #1d1405; border-radius: 9px; padding: 0 6px; font-size: 11px; font-weight: 700; margin-left: 2px; }
   .tkbar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
   .tkbar .tkauto { flex: 1 1 320px; }
-  .tkboard { display: grid; grid-template-columns: repeat(5, minmax(184px, 1fr)); gap: 12px; align-items: stretch; overflow-x: auto; min-height: calc(100% - 60px); }
+  .tkboard { display: grid; grid-template-columns: repeat(5, minmax(184px, 1fr)); gap: 12px; align-items: stretch; overflow-x: auto; min-height: calc(100% - 96px); }
   .tkboard .empty { grid-column: 1 / -1; align-self: start; color: var(--muted); padding: 32px 12px; text-align: center; border: 1px dashed var(--line); border-radius: 12px; }
   .tkboard:has(> .empty) { display: block; }
   .tkcol { background: var(--side); border-radius: 12px; padding: 12px 8px; min-width: 0; }
@@ -114,9 +114,13 @@ export const APP_PAGE = String.raw`<!doctype html>
   .tryline .diff { margin: 8px 0; max-height: 160px; }
   #tryform { width: min(560px, 100%); overflow: auto; } #tryform p { margin: 0; } #tryform .help { color: var(--muted); font-size: 13px; } #tryasks { display: grid; gap: 8px; } #tryform ul { margin: 4px 0 0; padding-left: 20px; } #tryform .grid { grid-template-columns: 110px minmax(0, 1fr); } #tryform .grid input, #tryform .grid textarea { width: 100%; box-sizing: border-box; min-height: 0; }
   .tklimit { color: var(--muted); font-size: 13px; margin-top: 4px; } .tk .tklimit { margin-top: 0; }
+  .tabline { margin: 0 0 12px; color: var(--muted); }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 14px; }
   .card h2 { font-size: 15px; margin: 0 0 10px; }
   .card p.help { color: var(--muted); margin: -4px 0 12px; }
+  details.fold { padding: 0; margin-bottom: 8px; }
+  .fold > summary { padding: 12px 16px; cursor: pointer; } .fold > summary h2 { display: inline; margin: 0 8px 0 4px; } .fold > summary span { color: var(--muted); font-size: 13px; }
+  .fold[open] > summary { margin-bottom: 8px; } .fold[open] { padding: 0 16px 16px; } .fold[open] > summary { padding: 12px 0 0; }
   details.advanced { margin: 14px 0; }
   details.advanced > summary { cursor: pointer; font-weight: 600; padding: 6px 0; color: var(--muted); }
   details.advanced[open] > summary { margin-bottom: 8px; }
@@ -186,26 +190,21 @@ export const APP_PAGE = String.raw`<!doctype html>
   th { font-weight: 600; color: var(--muted); font-size: 12.5px; }
   td input[type=text], td input:not([type]) { width: 100%; }
   td input[type=number] { width: 70px; }
-  /* The team table keeps its columns whatever the menus hold: a long option must not squeeze the names. */
-  .teambox { container-type: inline-size; }
-  table.team { table-layout: fixed; }
-  table.team th:nth-child(1) { width: 19%; } table.team th:nth-child(2) { width: 21%; }
-  table.team th:nth-child(n+4) { width: 62px; text-align: center; } table.team th:last-child { width: 88px; }
-  table.team td.role { text-align: center; }
+  /* One line per agent; a press opens its boxes under it. */
+  table.team, table.team tbody { display: block; }
+  table.team tr { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 12px 0 4px; }
+  table.team td { border-bottom: none; padding: 0; }
+  table.team td:nth-child(-n+2) { flex: 1 1 200px; min-width: 0; }
+  table.team td[data-k=modelcell] { flex: 1 1 100%; min-width: 0; }
   table.team td select { width: 100%; min-width: 0; }
   table.team td .mpick { min-width: 0; } table.team td .mpick select { width: auto; }
-  /* Too narrow for columns: each member is a block, with its roles in a line. */
-  @container (max-width: 760px) {
-    table.team, table.team tbody { display: block; }
-    table.team thead { display: none; }
-    table.team tr { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 0 4px; }
-    table.team td { border-bottom: none; padding: 0; }
-    table.team td:nth-child(-n+2) { flex: 1 1 200px; min-width: 0; }
-    table.team td[data-k=modelcell] { flex: 1 1 100%; min-width: 0; }
-    table.team td.role::after { content: attr(data-label); margin-left: 5px; font-size: 12.5px; color: var(--muted); }
-    table.team tr.memmore { padding: 0 0 10px; border-bottom: 1px solid var(--line); }
-    table.team tr.memmore td { flex: 1 1 100%; }
-  }
+  table.team td.role::after { content: attr(data-label); margin-left: 4px; font-size: 12.5px; color: var(--muted); }
+  table.team tr.memhead { padding: 0; border-top: 1px solid var(--line); } table.team tr.memhead td { flex: 1 1 100%; }
+  table.team tr.memmore { padding: 0 0 16px; } table.team tr.memmore td { flex: 1 1 100%; }
+  [data-line] { display: flex; flex-wrap: wrap; gap: 0 12px; align-items: baseline; width: 100%; border: 0; border-radius: 0; padding: 12px 24px 12px 4px; background: transparent; text-align: left; position: relative; overflow-wrap: anywhere; }
+  [data-line]:hover { background: var(--panel2); } [data-line] small { color: var(--muted); font-size: 12.5px; margin-left: auto; }
+  [data-line]::after { content: ""; position: absolute; right: 8px; top: 16px; width: 6px; height: 6px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+  [data-line][aria-expanded=true]::after { top: 19px; transform: rotate(225deg); }
   .msg { white-space: pre-wrap; margin-top: 10px; font-size: 13px; }
   .keyrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 9px 0; border-top: 1px solid var(--line); margin: 0; }
   .keyrow > b { min-width: 110px; }
@@ -411,7 +410,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     <h3 style="margin:18px 0 4px;font-size:15px">Then</h3>
     <ol class="help" style="margin-top:4px">
       <li>Press <b>Add a project folder</b> on the left.</li>
-      <li>Then <b>Try the real agents</b> in Settings, under Advanced.</li>
+      <li>Then open <b>Is everything ready</b> in Settings, under Advanced.</li>
     </ol>
     <div class="row" style="margin-top:14px">
       <button id="toolsagain" type="button">Check again</button>
@@ -505,14 +504,15 @@ export const APP_PAGE = String.raw`<!doctype html>
   </section>
 
   <section id="view-team" class="view">
+    <p class="tabline">Your AI workers and what each one does.</p>
     <div class="card">
-      <h2>Your team<span class="q" tabindex="0" role="img" aria-label="Help: One row per AI agent: its name, the AI that runs it, a model and its roles. Open Job, skills and what it may do under an agent to change its job title, skills and how it works." data-tip="One row per AI agent: its name, the AI that runs it, a model and its roles. Open Job, skills and what it may do under an agent to change its job title, skills and how it works.">?</span></h2>
-      <details class="more"><summary>How members share the work</summary><p class="help" style="margin:4px 0 8px">Members with a role work on its steps together. A job title steers the work to the right person.<span class="q" tabindex="0" role="img" aria-label="Help: Planners each write a plan, then the lead planner merges them; reviewers each check the work; coders share a build that splits into parts. Frontend work goes to the frontend developer, backend work to the backend developer." data-tip="Planners each write a plan, then the lead planner merges them; reviewers each check the work; coders share a build that splits into parts. Frontend work goes to the frontend developer, backend work to the backend developer.">?</span></p></details>
-      <div id="noteam" class="help" hidden>No team yet: Claude and Codex share the work the classic way.</div>
+      <h2>Your team<span class="q" tabindex="0" role="img" aria-label="Help: Press an agent to change its AI, model, job and skills." data-tip="Press an agent to change its AI, model, job and skills.">?</span></h2>
+      <details class="more"><summary>How agents share the work</summary><p class="help" style="margin:4px 0 8px">Agents with the same role share its steps. The job title decides who gets what.</p></details>
+      <div id="noteam" class="help" hidden>No team yet: Claude and Codex share the work.</div>
       <div id="emptyteam" class="emptyteam" hidden><b>No AI agents yet, only the brain.</b><span class="help">Add your first agent, or start with a ready-made team below.</span></div>
       <div id="rolepick" class="rolepick" hidden></div>
       <div id="presetinfo" class="preset" hidden></div>
-      <div class="teambox"><table class="team"><thead><tr><th>Name</th><th>AI that runs it</th><th>Model</th><th>Plans</th><th>Codes</th><th>Reviews</th><th>Answers</th><th></th></tr></thead><tbody id="members"></tbody></table></div>
+      <div><table class="team"><tbody id="members"></tbody></table></div>
       <div class="row" style="margin-top:10px">
         <button id="addmember" type="button" class="primary">Add an AI agent</button>
       </div>
@@ -530,7 +530,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     <div id="teambar" class="row savebar">
       <button id="saveteam" class="primary">Save team</button>
       <button id="teamundo" type="button" hidden>Undo my changes</button>
-      <button id="teamoff" type="button">Go back to classic Claude and Codex</button>
+      <button id="teamoff" type="button">Turn the team off</button>
       <span id="teamunsaved" class="help" role="status" hidden>Not saved yet</span>
     </div>
     <div id="teammsg" class="msg"></div>
@@ -541,16 +541,16 @@ export const APP_PAGE = String.raw`<!doctype html>
       <p class="help">Saved with Save team, above.</p>
       <div class="grid">
         <label for="teamoffice" id="teamofficelbl" hidden>Settings for</label><select id="teamoffice" hidden></select>
-        <label for="leadplanner">Lead planner (merges the plans)</label><select id="leadplanner"></select>
-        <label for="mergeplans">When several plans are written</label><select id="mergeplans"><option value="auto">The lead planner merges them</option><option value="pick">I pick one myself</option></select>
-        <label for="maxatonce">Most members on one step at once</label><input id="maxatonce" type="number" min="1" max="12">
+        <label for="leadplanner">Main planner</label><select id="leadplanner"></select>
+        <label for="mergeplans">When several plans are written</label><select id="mergeplans"><option value="auto">The main planner merges them</option><option value="pick">I pick one myself</option></select>
+        <label for="maxatonce">Most agents working at once</label><input id="maxatonce" type="number" min="1" max="12">
       </div>
       <h3 style="margin:16px 0 4px;font-size:14px">Backups when usage runs low</h3>
-      <div class="help">The backup takes over when a role runs low. Pick one on the other CLI.</div>
+      <div class="help">Takes over when a role runs low. Pick one on another AI.</div>
       <div class="grid" id="backups">
         <label for="backup-plan">Plans</label><select id="backup-plan" data-backup="plan"></select>
-        <label for="backup-code">Writes code</label><select id="backup-code" data-backup="code"></select>
-        <label for="backup-review">Reviews</label><select id="backup-review" data-backup="review"></select>
+        <label for="backup-code">Builds</label><select id="backup-code" data-backup="code"></select>
+        <label for="backup-review">Checks</label><select id="backup-review" data-backup="review"></select>
         <label for="backup-answer">Answers questions</label><select id="backup-answer" data-backup="answer"></select>
       </div>
     </div>
@@ -565,6 +565,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   </section>
 
   <section id="view-memory" class="view">
+    <p class="tabline">What your team remembers about this project.</p>
     <div class="card">
       <h2>Search the memory</h2>
       <p class="help">Searches notes, decisions, past runs and chats.</p>
@@ -606,25 +607,27 @@ export const APP_PAGE = String.raw`<!doctype html>
   </section>
 
   <section id="view-tickets" class="view">
+    <p class="tabline">Work that's waiting, running or done.</p>
     <div class="tkbar"><button id="tkadd" class="primary" type="button">+ Ticket</button><p id="tkauto" class="tkauto"></p><span id="tkdone" class="msg" role="status"></span></div>
     <div id="tkboard" class="tkboard"></div>
   </section>
 
   <section id="view-settings" class="view">
+    <p class="tabline">Pick your plan. The rest can stay as it is.</p>
     <div class="card">
       <h2 id="planh">Your plan</h2>
       <p class="help">How the team uses your plan. A press shows what it changes before anything is saved.</p>
       <div id="planpick" class="planpick" role="group" aria-labelledby="planh">
         <button id="plan-pro" type="button" data-plan="pro" aria-pressed="false"><b>Pro</b><span>One Claude session does the whole team's work on Sonnet, and QA checks it on Haiku.</span></button>
-        <button id="plan-max" type="button" data-plan="max" aria-pressed="false"><b>Max</b><span>Each member in a session of its own, the PM on Opus, the others on Sonnet.</span></button>
-        <button id="plan-own" type="button" data-plan="own" aria-pressed="false"><b>My own</b><span>What the boxes under Advanced say, in PM mode and Token saving.</span></button>
+        <button id="plan-max" type="button" data-plan="max" aria-pressed="false"><b>Max</b><span>Each member in a session of its own, the project manager on Opus, the others on Sonnet.</span></button>
+        <button id="plan-own" type="button" data-plan="own" aria-pressed="false"><b>My own</b><span>Your own choices, under Advanced.</span></button>
       </div>
       <div id="planbox" class="planbox" hidden>
         <b id="planboxh"></b>
         <ul id="planchanges"></ul>
         <button id="plansave" class="primary" type="button">Save</button> <button id="plancancel" type="button">Cancel</button>
       </div>
-      <p class="help plannote">Models and ticket limits count in PM mode. A model set on the Team page wins.</p>
+      <p class="help plannote">Models and ticket limits count in project manager mode. A model set on the Team page wins.</p>
       <div id="planmsg" class="msg" role="status"></div>
     </div>
     <div class="card">
@@ -641,45 +644,56 @@ export const APP_PAGE = String.raw`<!doctype html>
       <div id="onlymsg" class="msg"></div>
       <label style="display:flex;gap:8px;align-items:center;margin-top:12px"><input id="approvePlan" type="checkbox"> Show me the plan of every change first. Without this, only big changes wait for your yes.</label>
     </div>
+    <div class="card">
+      <h2>Reply style</h2>
+      <p class="help">How answers in the chat read. Warnings, errors and explanations you ask for stay full length.</p>
+      <select id="replies" aria-label="Reply style"><option value="short">Short and plain</option><option value="caveman">Caveman: fewest words</option></select>
+      <div id="repliesmsg" class="msg" role="status"></div>
+    </div>
+    <div class="card" id="brakecard">
+      <h2>Ticket pause</h2>
+      <div class="grid">
+        <label for="brakeOn">Pause a ticket after it uses</label><span class="row"><input id="brakeOn" type="checkbox"><input id="brakeAt" type="number" min="1" max="100" aria-label="Percent of the 5-hour limit" style="width:5em"><span class="help" style="margin:0">% of the 5-hour limit<span class="q" tabindex="0" role="img" aria-label="Help: Stops and saves a ticket once your 5-hour Claude limit has moved this much. Your other Claude use counts too. Chat and the weekly limit aren't covered." data-tip="Stops and saves a ticket once your 5-hour Claude limit has moved this much. Your other Claude use counts too. Chat and the weekly limit aren't covered.">?</span></span></span>
+      </div>
+    </div>
     <details id="settings-advanced" class="advanced">
       <summary>Advanced</summary>
-    <div class="card" id="keyscard">
-      <h2>AI providers and keys</h2>
+    <details class="card fold" id="keyscard">
+      <summary><h2>AI keys</h2><span>Use other AIs with your own API key.</span></summary>
       <p class="help">Paste a provider's API key. It's kept on this computer only, never in the project or git.<span class="q" tabindex="0" role="img" aria-label="Help: Keys are kept on this computer only, in your home folder, for every project. They never go into the project, ai-connectors.yaml, the shared memory or git, and the app doesn't show them again. If the provider's environment variable is set, that one is used instead." data-tip="Keys are kept on this computer only, in your home folder, for every project. They never go into the project, ai-connectors.yaml, the shared memory or git, and the app doesn't show them again. If the provider's environment variable is set, that one is used instead.">?</span></p>
       <div id="keyrows"></div>
       <div id="keysmsg" class="msg"></div>
-    </div>
-    <div class="card">
-      <h2>Steps of a full run</h2>
+    </details>
+    <details class="card fold">
+      <summary><h2>Work steps</h2><span>Plan, build and check, in order.</span></summary>
       <p class="help" id="stepshelp"></p>
       <table><thead id="phasehead"></thead><tbody id="phases"></tbody></table>
       <div class="row" style="margin-top:10px"><button id="addphase" type="button">Add a step</button></div>
-    </div>
-    <div class="card">
-      <h2>Usage and hand-over</h2>
+    </details>
+    <details class="card fold">
+      <summary><h2>When usage runs low</h2><span>When to warn you and switch AI.</span></summary>
       <div class="grid">
         <label for="warnAt">Warn at (% of the limit)</label><input id="warnAt" type="number" min="1" max="100">
-        <label for="swapAt">Hand over at (% of the limit)</label><input id="swapAt" type="number" min="1" max="100" placeholder="off">
-        <label for="swapOnLimit">Hand over when one runs out</label><input id="swapOnLimit" type="checkbox">
-        <label for="brakeOn">Pause a ticket after it uses</label><span class="row" style="flex-wrap:nowrap"><input id="brakeOn" type="checkbox"><input id="brakeAt" type="number" min="1" max="100" aria-label="Percent of the 5-hour limit" style="width:5em"><span class="help" style="margin:0">% of the 5-hour limit<span class="q" tabindex="0" role="img" aria-label="Help: Once your 5-hour Claude limit has moved this much since the ticket started, the work stops, is saved, and the ticket asks you before it uses more. Your other Claude use in that time counts too. Chat questions are never paused, and the weekly limit isn't watched. This uses no tokens." data-tip="Once your 5-hour Claude limit has moved this much since the ticket started, the work stops, is saved, and the ticket asks you before it uses more. Your other Claude use in that time counts too. Chat questions are never paused, and the weekly limit isn't watched. This uses no tokens.">?</span></span></span>
+        <label for="swapAt">Switch to another AI at (% of the limit)</label><input id="swapAt" type="number" min="1" max="100" placeholder="off">
+        <label for="swapOnLimit">Switch when one runs out</label><input id="swapOnLimit" type="checkbox">
       </div>
-    </div>
-    <div class="card">
-      <h2>Tests and deploy</h2>
-      <p class="help">QA runs your tests after every build, before review. Deploy runs when you press it.<span class="q" tabindex="0" role="img" aria-label="Help: A failure goes straight back to the builder, so no review is spent on broken code. Running tests uses no tokens. With Ship finished tickets on their own on, deploy runs once QA and the project manager sign a ticket off." data-tip="A failure goes straight back to the builder, so no review is spent on broken code. Running tests uses no tokens. With Ship finished tickets on their own on, deploy runs once QA and the project manager sign a ticket off.">?</span></p>
+    </details>
+    <details class="card fold">
+      <summary><h2>Tests and deploy</h2><span>Your test and deploy commands.</span></summary>
+      <p class="help">QA runs your tests after every build.<span class="q" tabindex="0" role="img" aria-label="Help: Failed tests go straight back to the builder. Running tests uses no tokens." data-tip="Failed tests go straight back to the builder. Running tests uses no tokens.">?</span></p>
       <div class="grid">
         <label for="qaTests">Run the tests after each build</label><input id="qaTests" type="checkbox">
         <label for="testcmd">Test command</label><input id="testcmd" placeholder="Found by itself, like npm test">
         <label for="qaStart">Start the app with</label><input id="qaStart" placeholder="Optional, like npm run dev">
         <label for="qaUrl">Then check this page answers</label><input id="qaUrl" placeholder="Optional, like http://localhost:3000">
         <label for="qaPictures">Take page pictures</label><span class="row" style="flex-wrap:nowrap"><input id="qaPictures" type="checkbox"><span class="help" style="margin:0">Starts a ticket's app with your .env files before you look at it, where you said yes to Try it.</span></span>
-        <label for="qaBrowser">Test in the browser</label><span class="row" style="flex-wrap:nowrap"><input id="qaBrowser" type="checkbox"><span class="help" style="margin:0">PM mode's normal and big tickets that change a page. Up to 60k new tokens on Haiku.</span></span>
+        <label for="qaBrowser">Test in the browser</label><span class="row" style="flex-wrap:nowrap"><input id="qaBrowser" type="checkbox"><span class="help" style="margin:0">Normal and big tickets that change a page, in project manager mode. Up to 60k new tokens on Haiku.</span></span>
         <label for="deploycmd">Deploy command</label><input id="deploycmd" placeholder="Optional, like npm run deploy">
-        <label for="autoship">Ship finished tickets on their own</label><span class="row" style="flex-wrap:nowrap"><input id="autoship" type="checkbox"><span class="help" style="margin:0">Keeps, pushes (never forced) and deploys signed-off tickets. Critical ones wait.</span></span>
+        <label for="autoship">Keep, push and deploy finished tickets without asking</label><span class="row" style="flex-wrap:nowrap"><input id="autoship" type="checkbox"><span class="help" style="margin:0">Only ones QA and the project manager approved, and never a forced push. Critical ones wait.</span></span>
       </div>
-    </div>
-    <div class="card" id="browsercard">
-      <h2>Testing in the browser</h2>
+    </details>
+    <details class="card fold" id="browsercard">
+      <summary><h2>Testing in the browser</h2><span>The account and data QA may use.</span></summary>
       <p class="help">QA opens a ticket's app and says what works. These two are saved right away, on this computer only.</p>
       <form id="acctform" autocomplete="off">
         <h3>Test account</h3>
@@ -694,63 +708,63 @@ export const APP_PAGE = String.raw`<!doctype html>
       <h3>Test data</h3>
       <div id="testdata"></div>
       <div id="browsermsg" class="msg" role="status"></div>
-    </div>
-    <div class="card">
-      <h2>PM mode</h2>
-      <p class="help">One PM runs each ticket and calls the team as subagents only when needed.<span class="q" tabindex="0" role="img" aria-label="Help: Needs a team with a PM on Claude Code or Codex, a dev and a QA, on any AIs. Members on a Claude Code PM's own AI are its subagents; everyone else gets the jobs the PM hands off, and QA checks the finished change after the tests. The PM sizes each ticket. Small: the PM alone. Normal: the PM builds and QA checks. Big: up to your most devs at once, and it waits for your go-ahead on the plan and estimate. At a ticket's token limit the work pauses, is kept, and waits for you." data-tip="Needs a team with a PM on Claude Code or Codex, a dev and a QA, on any AIs. Members on a Claude Code PM's own AI are its subagents; everyone else gets the jobs the PM hands off, and QA checks the finished change after the tests. The PM sizes each ticket. Small: the PM alone. Normal: the PM builds and QA checks. Big: up to your most devs at once, and it waits for your go-ahead on the plan and estimate. At a ticket's token limit the work pauses, is kept, and waits for you.">?</span></p>
+    </details>
+    <details class="card fold">
+      <summary><h2>Project manager mode</h2><span>One lead agent runs each ticket.</span></summary>
+      <p class="help">The project manager calls the others in only when needed.<span class="q" tabindex="0" role="img" aria-label="Help: The project manager runs each ticket. Small: does it alone. Normal: builds it, then QA checks. Big: shows you the plan and estimate first. At the token limit, work pauses and waits for you." data-tip="The project manager runs each ticket. Small: does it alone. Normal: builds it, then QA checks. Big: shows you the plan and estimate first. At the token limit, work pauses and waits for you.">?</span></p>
       <div id="pmnote" class="safety" hidden></div>
       <div class="grid">
-        <label for="pmon">Run tickets in PM mode</label><input id="pmon" type="checkbox">
+        <label for="pmon">Let the project manager run tickets</label><input id="pmon" type="checkbox">
         <label for="pmsmall">Token limit, small tickets</label><input id="pmsmall" placeholder="500k">
         <label for="pmnormal">Token limit, normal tickets</label><input id="pmnormal" placeholder="4m">
-        <label for="pmcount">What the limits count</label><select id="pmcount"><option value="tokens">Every token</option><option value="cost">Tokens by price</option></select>
+        <label for="pmcount">What the limits count</label><select id="pmcount"><option value="tokens">Every token</option><option value="cost">Tokens weighted by price</option></select>
         <label for="pmalways">Always checked by QA</label><input id="pmalways" placeholder="logins, payments, deleting data, database changes">
-        <label for="pmbuilds">The PM builds normal tickets itself</label><input id="pmbuilds" type="checkbox">
-        <label for="pmdevs">Most devs at once</label><input id="pmdevs" type="number" min="1" max="4">
+        <label for="pmbuilds">The project manager builds normal tickets itself</label><input id="pmbuilds" type="checkbox">
+        <label for="pmdevs">Most developers at once</label><input id="pmdevs" type="number" min="1" max="4">
         <label for="pmextras">Designer and DevOps only when needed</label><input id="pmextras" type="checkbox">
-        <label for="pmchat">The PM answers chat questions alone</label><input id="pmchat" type="checkbox">
+        <label for="pmchat">The project manager answers chat questions alone</label><input id="pmchat" type="checkbox">
         <label for="pmretries">Tries again after a failure</label><input id="pmretries" type="number" min="0" max="3">
-        <label for="pmfixes">Fix rounds after QA finds a problem</label><input id="pmfixes" type="number" min="0" max="3">
+        <label for="pmfixes">Times to fix what QA finds</label><input id="pmfixes" type="number" min="0" max="3">
         <label for="pmdiff">QA reads only the change, and the app runs the tests</label><input id="pmdiff" type="checkbox">
-        <label for="pmmodel">PM's model, when the Team page sets none. In one session it also builds tickets and answers chat questions with no @name</label><input id="pmmodel" placeholder="sonnet">
+        <label for="pmmodel">Project manager's model, when the Team page sets none</label><input id="pmmodel" placeholder="sonnet">
         <label for="pmworkermodel">Everyone else's model</label><input id="pmworkermodel" placeholder="sonnet">
-        <label for="pmqamodel">QA's model, when it checks in a session apart</label><input id="pmqamodel" placeholder="everyone else's">
-        <label for="pmlight">Light start: only the tools each job needs</label><input id="pmlight" type="checkbox">
+        <label for="pmqamodel">QA's model, when it checks separately</label><input id="pmqamodel" placeholder="everyone else's">
+        <label for="pmlight">Load only the tools each job needs</label><input id="pmlight" type="checkbox">
       </div>
-    </div>
-    <div class="card">
-      <h2>Token saving</h2>
-      <p class="help">For small plans like Claude Pro: fewer members, shorter prompts.<span class="q" tabindex="0" role="img" aria-label="Help: One member works on each step, picked by job; helpers and subagents stay off; each prompt carries only the memory notes that fit the task; small tasks run as quick asks. A budget stops a run before it passes that many tokens; picking it up gives it the same again." data-tip="One member works on each step, picked by job; helpers and subagents stay off; each prompt carries only the memory notes that fit the task; small tasks run as quick asks. A budget stops a run before it passes that many tokens; picking it up gives it the same again.">?</span></p>
+    </details>
+    <details class="card fold">
+      <summary><h2>Token saving</h2><span>For small plans like Claude Pro.</span></summary>
+      <p class="help">Fewer agents and shorter instructions.<span class="q" tabindex="0" role="img" aria-label="Help: One agent per step, with shorter instructions. A run stops before it passes your limit." data-tip="One agent per step, with shorter instructions. A run stops before it passes your limit.">?</span></p>
       <div class="grid">
         <label for="savingOn">Save tokens</label><input id="savingOn" type="checkbox">
-        <label for="savingLight">Light start: no MCP servers, only the tools each step needs</label><input id="savingLight" type="checkbox">
-        <label for="savingOne">One session for the whole team, with only QA apart<span class="q" tabindex="0" role="img" aria-label="Help: One Claude session does every member's part of a ticket in PM mode, and the office shows whose part it's on. Only QA checks apart, from the change. A chat's next question goes on in the session that answered the last one, and commit messages come from the work's own report." data-tip="One Claude session does every member's part of a ticket in PM mode, and the office shows whose part it's on. Only QA checks apart, from the change. A chat's next question goes on in the session that answered the last one, and commit messages come from the work's own report.">?</span></label><input id="savingOne" type="checkbox">
-        <label for="runTokens">Token budget per run</label><input id="runTokens" placeholder="none, or like 300k">
+        <label for="savingLight">Load only the tools each step needs</label><input id="savingLight" type="checkbox">
+        <label for="savingOne">One session for the whole team, with QA separate<span class="q" tabindex="0" role="img" aria-label="Help: One Claude session does everyone's part. Only QA checks separately." data-tip="One Claude session does everyone's part. Only QA checks separately.">?</span></label><input id="savingOne" type="checkbox">
+        <label for="runTokens">Token limit per run</label><input id="runTokens" placeholder="none, or like 300k">
       </div>
-    </div>
-    <div class="card">
-      <h2>Shared memory (Obsidian)</h2>
+    </details>
+    <details class="card fold">
+      <summary><h2>Shared memory</h2><span>Where your team's notes are kept.</span></summary>
       <div class="grid">
         <label for="vault">Obsidian vault</label><div class="row" style="flex-wrap:nowrap"><input id="vault" placeholder="Leave empty to keep it in the project" style="flex:1"><button id="vaultchoose" type="button">Choose…</button></div>
         <label for="folder">Folder in the vault</label><input id="folder">
-        <label for="budget">Memory per step (characters)</label><input id="budget" type="number" min="0">
+        <label for="budget">How much memory each step reads</label><span class="row"><input id="budget" type="number" min="0"><span class="help" style="margin:0">characters</span></span>
         <label for="agentFiles">Copy it into AGENTS.md and CLAUDE.md</label><input id="agentFiles" type="checkbox">
       </div>
-    </div>
-      <div class="card">
-        <h2>Is everything ready?</h2>
+    </details>
+      <details class="card fold">
+        <summary><h2>Is everything ready</h2><span>Checks Claude Code, Codex and git.</span></summary>
         <p class="help">Checks that Claude Code, Codex and git are installed.</p>
         <button id="runchecks" class="primary">Run the checks</button>
-        <button id="livechecks">Try the real agents</button>
-        <p class="help">Try the real agents sends two tiny prompts each. It uses a little of each plan.<span class="q" tabindex="0" role="img" aria-label="Help: The real-agent check runs in an empty folder, so it doesn't touch your project." data-tip="The real-agent check runs in an empty folder, so it doesn't touch your project.">?</span></p>
+        <button id="livechecks">Test with real AI</button>
+        <p class="help">Test with real AI sends each one two tiny prompts, which uses a little of each plan.<span class="q" tabindex="0" role="img" aria-label="Help: The test runs in an empty folder, so it doesn't touch your project." data-tip="The test runs in an empty folder, so it doesn't touch your project.">?</span></p>
         <div id="checklines" class="lines" style="margin-top:12px"></div>
-      </div>
-      <div class="card">
-        <h2>Something not working?</h2>
+      </details>
+      <details class="card fold">
+        <summary><h2>Report a problem</h2><span>Copies a report for a GitHub issue.</span></summary>
         <p class="help">Copy a report of your versions and the newest errors, then paste it into a GitHub issue.<span class="q" tabindex="0" role="img" aria-label="Help: The app keeps a short log of crashes and errors on this computer only. Keys and passwords are blanked out of it." data-tip="The app keeps a short log of crashes and errors on this computer only. Keys and passwords are blanked out of it.">?</span></p>
         <button id="copyreport" type="button">Copy a problem report</button>
         <div id="reportmsg" class="msg"></div>
-      </div>
+      </details>
     </details>
     <div id="setbar" class="row savebar">
       <button id="savesettings" class="primary">Save settings</button>
@@ -800,17 +814,17 @@ export const APP_PAGE = String.raw`<!doctype html>
     <form id="tkform" autocomplete="off">
       <div class="grid">
         <label for="tktitle">Title</label><input id="tktitle" maxlength="120" placeholder="Like: Members can reset their password">
-        <label for="tktype">Type</label><select id="tktype"><option value="feature">Feature</option><option value="bug">Bug</option><option value="change">Change</option><option value="chore">Chore</option></select>
+        <label for="tktype">Type</label><select id="tktype"><option value="feature">Feature</option><option value="bug">Bug</option><option value="change">Change</option><option value="chore">Upkeep</option></select>
         <label for="tkpriority">Priority</label><select id="tkpriority"><option value="low">Low</option><option value="normal" selected>Normal</option><option value="high">High</option><option value="critical">Critical: waits for my approval</option></select>
         <label for="tkoffice" id="tkofficelbl" hidden>Office</label><select id="tkoffice" hidden></select>
-        <label for="tksize">Size</label><select id="tksize"><option value="">Let the PM pick</option><option value="small">Small: the PM alone</option><option value="normal">Normal: the PM builds, QA checks</option><option value="big">Big: waits for my go-ahead</option></select>
-        <label for="tkarea">Affected area</label><input id="tkarea" placeholder="Optional, like the login page or the billing API">
+        <label for="tksize">Size</label><select id="tksize"><option value="">Let the project manager pick</option><option value="small">Small: the project manager alone</option><option value="normal">Normal: it builds, then QA checks</option><option value="big">Big: waits for my go-ahead</option></select>
+        <label for="tkarea">Where in the app</label><input id="tkarea" placeholder="Optional, like the login page or the billing API">
       </div>
       <label class="tklabel" for="tkdesc">Description</label>
       <textarea id="tkdesc" rows="5" placeholder="What should happen, who it's for, and what happens now. For a bug, the steps to see it."></textarea>
       <div id="tkdescpics" class="att"></div>
       <button type="button" data-addpic="tkdesc" title="Up to 3. You can also paste or drag them in">Add a picture</button>
-      <label class="tklabel" for="tkacceptance">Acceptance criteria, one per line</label>
+      <label class="tklabel" for="tkacceptance">Done when, one per line</label>
       <textarea id="tkacceptance" rows="4" placeholder="A member gets a reset email within a minute&#10;The old password stops working"></textarea>
       <div class="row" style="margin-top:10px"><button id="tksubmit" class="primary" type="submit">Submit ticket</button><span id="tkmsg" class="msg"></span></div>
     </form>
@@ -1278,11 +1292,16 @@ export const APP_PAGE = String.raw`<!doctype html>
     else if (document.body.classList.contains("officebig")) officeBig(false, true);
   });
 
+  // Opens Advanced and the part of it that holds this box.
+  function unfold(id) {
+    $("settings-advanced").open = true;
+    var f = $(id).closest("details.fold"); if (f) f.open = true;
+  }
   // A button that names a setting takes you to it, inside Advanced.
   function openSetting(id) {
     show("settings");
     loadSettings().then(function () {
-      $("settings-advanced").open = true;
+      unfold(id);
       $(id).scrollIntoView({ block: "center" }); $(id).focus();
     });
   }
@@ -1363,7 +1382,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       html += '<div class="bubble ai pending"><div class="now">' + (pending.stopping ? "Stopping..." : doer + " is working on it" + (checker ? ", then " + esc(checker) + " checks it" : "") + "...") + "</div>" +
         (steps ? '<ul class="steps">' + steps + "</ul>" : "") + '<div class="who">' + esc(pending.reason) + "</div></div>";
     }
-    if (!html) html = '<div class="hello">Ask anything about ' + esc((proj() || {}).name || "this project") + ' or say what to change. <span id="helloplan">A change becomes a ticket: you see what changed, then keep it or throw it away. A big one shows you its plan first.</span> Plans, decisions and lessons all go into the shared memory. Say "remember that ..." to save something yourself.</div>';
+    if (!html) html = '<div class="hello">Ask a question or say what to change.' + ((proj() || {}).noHistory ? "" : " You decide what to keep.") + '<br>Say "remember that ..." to save something.</div>';
     $("send").disabled = !!pending;
     showStop(); paintSteps();
     if (html === shownChat) return;
@@ -1615,14 +1634,14 @@ export const APP_PAGE = String.raw`<!doctype html>
           '<div class="body"><div class="md">' + md(pl.plan) + '</div></div>' +
           '<div class="row"><button class="primary" data-pick="' + (i + 1) + '" data-run="' + esc(run.id) + '">Use this plan</button></div></details>';
       }).join("") +
-      '<div class="row"><button data-merge="' + esc(run.id) + '">Have the lead planner merge them</button></div>';
+      '<div class="row"><button data-merge="' + esc(run.id) + '">Have the main planner merge them</button></div>';
   }
   $("plans").addEventListener("click", function (e) {
     var b = e.target.closest("button[data-pick],button[data-merge]"); if (!b) return;
     var body = b.hasAttribute("data-pick") ? { run: b.getAttribute("data-run"), pick: Number(b.getAttribute("data-pick")) } : { run: b.getAttribute("data-merge") };
     api("POST", "/api/projects/" + current + "/resume", body).then(function () {
       shownPlans = ""; $("plans").hidden = true;
-      say("chatmsg", body.pick ? "Going on with that plan. Watch it in the office." : "The lead planner is merging the plans. Watch it in the office.", true);
+      say("chatmsg", body.pick ? "Going on with that plan. Watch it in the office." : "The main planner is merging the plans. Watch it in the office.", true);
       return loadProjects();
     }).catch(function (err) { say("chatmsg", err.message); });
   });
@@ -2072,7 +2091,6 @@ export const APP_PAGE = String.raw`<!doctype html>
   function paintPlanStep(asks) {
     var off = settings.recipe.approvePlan !== true;
     $("fl-2").hidden = off && !askingPlan && !asks;
-    if (!off && $("helloplan")) $("helloplan").textContent = "A change becomes a ticket: you approve its plan first, then keep what changed or throw it away.";
   }
   function paintVault() {
     if (!current) return;
@@ -2122,8 +2140,8 @@ export const APP_PAGE = String.raw`<!doctype html>
       if (id !== current) return;
       tkData = d; tkData.project = id;
       $("tkauto").innerHTML = d.autoShip
-        ? "Autopilot shipping is on: once QA and the project manager sign a ticket off, it's kept, pushed and deployed on its own. <b>Critical</b> tickets and tickets from the chat still wait for you. <button type=\"button\" class=\"link\" data-setting=\"autoship\">Change this</button>"
-        : "Autopilot shipping is off, so every finished ticket waits for your approval before it's kept, pushed or deployed. <button type=\"button\" class=\"link\" data-setting=\"autoship\">Change this</button>";
+        ? "Tickets that QA and the project manager approve are kept, pushed and deployed without asking you. <b>Critical</b> ones and ones from the chat still wait for you. <button type=\"button\" class=\"link\" data-setting=\"autoship\">Change this</button>"
+        : "Finished tickets wait for your OK before anything is kept, pushed or deployed. <button type=\"button\" class=\"link\" data-setting=\"autoship\">Change this</button>";
       var nu = tkNew && tkById(tkNew);
       if (nu && (nu.column === "you" || nu.column === "done")) { tkNew = null; say("tkdone", ""); }
       // The board holds still under a card that's being dragged; the next look draws it.
@@ -2206,7 +2224,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   function tkPointsHtml(t) {
     if (!t.acceptance.length) return "";
     var done = tkDone(t);
-    return "<h4>" + (t.chat ? "Done when" : "Acceptance criteria") + '</h4><ol class="points">' + t.acceptance.map(function (a, i) {
+    return '<h4>Done when</h4><ol class="points">' + t.acceptance.map(function (a, i) {
       if (!done) return "<li>" + esc(a) + "</li>";
       var x = t.ticks[i], p = tkPoint(t, x), box = x && x.result === "person" && (t.checklist || []).indexOf(x.note) >= 0;
       return "<li>" + esc(a) + '<span class="' + p[0] + '">' + esc(p[1]) + "</span>" + (box ? '<div class="sends">' + tkTickBox(t, x.note) + "</div>" : "") + "</li>";
@@ -2352,7 +2370,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       (t.column === "you" || (t.column === "done" && (t.saved || []).length) ? '<p class="why">' + esc(tkWhy(t)) + "</p>" : "") + "</li>";
   }
   function paintBoard(list) {
-    if (!list.length) { $("tkboard").innerHTML = '<div class="empty">No tickets yet. Press + Ticket, and the project manager takes it from there: plan, build, QA, review, then ship.</div>'; return; }
+    if (!list.length) { $("tkboard").innerHTML = '<div class="empty">No tickets yet. Press + Ticket to add one.</div>'; return; }
     var at = document.activeElement, on = at && at.getAttribute && $("tkboard").contains(at) ? [at.getAttribute("data-open"), at.getAttribute("data-move"), at.getAttribute("data-id")] : null;
     var newest = list.slice().sort(function (a, b) { return String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")); });
     $("tkboard").innerHTML = TK_COLS.map(function (c) {
@@ -2454,6 +2472,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   function showPmNote() {
     var notes = ((settings && settings.pmProblems) || []).concat($("pmbuilds").checked ? (settings && settings.pmBuildNotes) || [] : []), on = $("pmon").checked && notes.length > 0;
     $("pmnote").hidden = !on;
+    var f = $("pmnote").closest("details.fold"); if (on && f) f.open = true;
     $("pmnote").innerHTML = on ? notes.map(function (n) { return esc(n); }).join("<br>") : "";
   }
   $("pmon").addEventListener("change", showPmNote);
@@ -2597,7 +2616,7 @@ export const APP_PAGE = String.raw`<!doctype html>
         catalog(cli).map(function (f) { return '<option value="' + esc(f.name) + '"' + (fam === f.name ? " selected" : "") + ">" + esc(f.name) + "</option>"; }).join("") +
         '<option value="other"' + (other ? " selected" : "") + ">Other…</option></select>" +
       '<select data-k="ver" aria-label="' + esc((label || "Model") + ": version") + '"' + (fam === "" || other || !hasVersions(cli, fam) ? " hidden" : "") + ">" + (other ? "" : versionOptions(cli, fam, hit.ver)) + "</select>" +
-      '<input data-k="custom" aria-label="' + esc((label || "Model") + ": model name") + '" placeholder="Any model name the CLI takes" value="' + esc(other ? sp.model : "") + '"' + (other ? "" : " hidden") + ">" +
+      '<input data-k="custom" aria-label="' + esc((label || "Model") + ": model name") + '" placeholder="Any model name this AI takes" value="' + esc(other ? sp.model : "") + '"' + (other ? "" : " hidden") + ">" +
       '<select data-k="eff" aria-label="' + esc((label || "Model") + ": effort") + '"><option value="">Default effort</option>' +
         efforts(cli).map(function (e) { return '<option value="' + e + '"' + (sp.effort === e ? " selected" : "") + ">" + esc(EFFORT_LABEL[e] || e) + "</option>"; }).join("") + "</select>" +
       "</div>";
@@ -2648,12 +2667,12 @@ export const APP_PAGE = String.raw`<!doctype html>
     Object.keys(unsaved).forEach(function (k) { $(k)[typeof unsaved[k] === "boolean" ? "checked" : "value"] = unsaved[k]; });
   }
   ["input", "change"].forEach(function (type) {
-    $("settings-advanced").addEventListener(type, function (e) {
+    ["settings-advanced", "brakecard"].forEach(function (part) { $(part).addEventListener(type, function (e) {
       var t = e.target;
       if (t.closest("#keyscard")) return;
       if (t.closest("#phases")) return stepsTouched();
       if (t.id) { unsaved[t.id] = t.type === "checkbox" ? t.checked : t.value; showUnsaved(); }
-    });
+    }); });
     $("view-team").addEventListener(type, function (e) {
       if (e.target.closest("#sides")) { unsavedAgents = true; showUnsaved(); }
       else if (e.target.id !== "teamoffice") teamTouched();
@@ -2692,7 +2711,7 @@ export const APP_PAGE = String.raw`<!doctype html>
         '<label for="' + a + '-helpers">Extra agents (helpers)</label><select id="' + a + '-helpers">' + [0, 1, 2].map(function (n) { return '<option' + (n === s.helpers ? " selected" : "") + ">" + n + "</option>"; }).join("") + "</select>" +
         '<label>' + NAMES[a] + ' 2 model</label>' + pickerHtml(a, hm[0], a + "-h2", "Same as the lead", NAMES[a] + " 2 model") +
         '<label>' + NAMES[a] + ' 3 model</label>' + pickerHtml(a, hm[1], a + "-h3", "Same as the lead", NAMES[a] + " 3 model") +
-        '<label for="' + a + '-sub">Its own subagents</label><select id="' + a + '-sub"><option value=""' + (sub === "" ? " selected" : "") + '>The CLI decides</option><option value="on"' + (sub === "on" ? " selected" : "") + '>Allowed</option><option value="off"' + (sub === "off" ? " selected" : "") + ">Off</option></select>" +
+        '<label for="' + a + '-sub">Its own helpers</label><select id="' + a + '-sub"><option value=""' + (sub === "" ? " selected" : "") + '>The AI decides</option><option value="on"' + (sub === "on" ? " selected" : "") + '>Allowed</option><option value="off"' + (sub === "off" ? " selected" : "") + ">Off</option></select>" +
         profileHtml(s, a + "-profile") +
         "</div></div>";
     }).join("");
@@ -2711,10 +2730,10 @@ export const APP_PAGE = String.raw`<!doctype html>
     }).concat(picked.filter(function (n) { return names.indexOf(n) < 0; }).map(function (n) {
       return '<label class="chip gone" title="Not found on this computer"><input type="checkbox" data-skill="' + esc(n) + '" checked> ' + esc(n) + "</label>";
     }));
-    return '<div class="profile" id="' + esc(id) + '"><label class="gitpick"><input type="checkbox" data-k="git"' + (p && p.git ? " checked" : "") + "> Handles git: writes the commit message when you keep changes. Pushing to GitHub always waits for your press.</label>" +
+    return '<div class="profile" id="' + esc(id) + '"><label class="gitpick"><input type="checkbox" data-k="git"' + (p && p.git ? " checked" : "") + "> Writes the commit message when you keep changes. Pushing to GitHub always waits for your press.</label>" +
       '<label>What it does and may do<textarea data-k="about" maxlength="600" placeholder="For example: Plans the database changes and writes the migrations. Leaves the payment code alone.">' + esc((p && p.about) || "") + "</textarea></label>" +
-      '<div class="skillpick"><span class="lbl">Skills</span>' + (chips.length ? chips.join("") + '<span class="help">The number is about how many tokens a skill adds each time this member starts.' + (anyCut ? " One marked too long goes in with its first part only. The agent reads the whole file first when the work fits it, which uses the tokens shown." : "") + "</span>" :
-        '<span class="help">No skills found yet. A skill is a folder with a SKILL.md file in ~/.claude/skills, ~/.codex/skills, ~/.agents/skills, this project\'s .claude/skills, or a Claude Code plugin you installed.</span>') + "</div></div>";
+      '<div class="skillpick"><span class="lbl">Skills</span>' + (chips.length ? chips.join("") + '<span class="help">The number is about how many tokens a skill adds each time this agent starts.' + (anyCut ? " One marked too long goes in shortened, and the agent reads all of it only when the work needs it." : "") + "</span>" :
+        '<span class="help">No skills found yet. Put one in ~/.claude/skills, or install a Claude Code plugin that has some.</span>') + "</div></div>";
   }
   function readProfile(box) {
     if (!box) return { about: null, skills: [], git: false };
@@ -2731,7 +2750,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     say(msgId, "");
     return api("PUT", "/api/projects/" + current + "/settings", { recipe: recipe }).then(function (s) {
       if (saved) saved();
-      settings = s; renderAgents(); renderSettings(); renderTeam(); say(msgId, "Saved to ai-connectors.yaml.", true); return loadProjects().then(function () { return true; }, function () { return true; });
+      settings = s; renderAgents(); renderSettings(); renderTeam(); say(msgId, "Saved.", true); return loadProjects().then(function () { return true; }, function () { return true; });
     }).catch(function (err) { say(msgId, err.message); return false; });
   }
   $("saveagents").addEventListener("click", function () {
@@ -2753,7 +2772,7 @@ export const APP_PAGE = String.raw`<!doctype html>
 
   // ---- settings ----
   function agentSelect(v, nullable) {
-    return "<select>" + (nullable ? '<option value=""' + (v ? "" : " selected") + ">No review</option>" : "") +
+    return "<select>" + (nullable ? '<option value=""' + (v ? "" : " selected") + ">No check</option>" : "") +
       agentList().map(function (a) { return '<option value="' + esc(a.id) + '"' + (v === a.id ? " selected" : "") + ">" + esc(a.label) + "</option>"; }).join("") + "</select>";
   }
   function phaseRow(p) {
@@ -2761,9 +2780,9 @@ export const APP_PAGE = String.raw`<!doctype html>
       return "<tr>" +
         '<td><input data-k="name" value="' + esc(p.name) + '" aria-label="Step name"></td>' +
         '<td><select data-k="kind"><option value="plan"' + (p.kind === "plan" ? " selected" : "") + '>Plan</option><option value="build"' + (p.kind === "build" ? " selected" : "") + ">Build</option></select></td>" +
-        '<td><input data-k="review" type="checkbox"' + (p.review === false ? "" : " checked") + ' aria-label="Reviewed"></td>' +
-        '<td><input data-k="maxRounds" type="number" min="1" max="10" value="' + esc(p.maxRounds) + '" aria-label="Review rounds"></td>' +
-        '<td><input data-k="worktree" type="checkbox"' + (p.worktree ? " checked" : "") + ' aria-label="Own branch"></td>' +
+        '<td><input data-k="review" type="checkbox"' + (p.review === false ? "" : " checked") + ' aria-label="Checked by the team"></td>' +
+        '<td><input data-k="maxRounds" type="number" min="1" max="10" value="' + esc(p.maxRounds) + '" aria-label="Most times to recheck"></td>' +
+        '<td><input data-k="worktree" type="checkbox"' + (p.worktree ? " checked" : "") + ' aria-label="Works in its own copy"></td>' +
         '<td><button type="button" data-remove>Remove</button></td></tr>';
     }
     return "<tr>" +
@@ -2771,8 +2790,8 @@ export const APP_PAGE = String.raw`<!doctype html>
       '<td><select data-k="kind"><option value="plan"' + (p.kind === "plan" ? " selected" : "") + '>Plan</option><option value="build"' + (p.kind === "build" ? " selected" : "") + ">Build</option></select></td>" +
       '<td data-k="author">' + agentSelect(p.author, false) + "</td>" +
       '<td data-k="reviewer">' + agentSelect(p.reviewer, true) + "</td>" +
-      '<td><input data-k="maxRounds" type="number" min="1" max="10" value="' + esc(p.maxRounds) + '" aria-label="Review rounds"></td>' +
-      '<td><input data-k="worktree" type="checkbox"' + (p.worktree ? " checked" : "") + ' aria-label="Own branch"></td>' +
+      '<td><input data-k="maxRounds" type="number" min="1" max="10" value="' + esc(p.maxRounds) + '" aria-label="Most times to recheck"></td>' +
+      '<td><input data-k="worktree" type="checkbox"' + (p.worktree ? " checked" : "") + ' aria-label="Works in its own copy"></td>' +
       '<td><button type="button" data-remove>Remove</button></td></tr>';
   }
   function renderSettings() {
@@ -2781,10 +2800,10 @@ export const APP_PAGE = String.raw`<!doctype html>
     planFor = null; $("planbox").hidden = true;
     renderKeys();
     loadBrowserTest();
-    $("stepshelp").textContent = r.team ? "Who does each step comes from the roles on the Team page. Here you set the steps, the review rounds and the branch." : "One agent does each step and the other reviews it.";
+    $("stepshelp").textContent = r.team ? "The Team page says who does each step." : "One agent does each step and the other checks it.";
     $("phasehead").innerHTML = r.team
-      ? "<tr><th>Name</th><th>Kind</th><th>Reviewed by the team</th><th>Review rounds</th><th>Own branch</th><th></th></tr>"
-      : "<tr><th>Name</th><th>Kind</th><th>Done by</th><th>Reviewed by</th><th>Review rounds</th><th>Own branch</th><th></th></tr>";
+      ? "<tr><th>Name</th><th>Kind</th><th>Checked by the team</th><th>Most times to recheck</th><th>Works in its own copy</th><th></th></tr>"
+      : "<tr><th>Name</th><th>Kind</th><th>Done by</th><th>Checked by</th><th>Most times to recheck</th><th>Works in its own copy</th><th></th></tr>";
     if (unsavedSteps !== (r.team ? "team" : "classic")) { unsavedSteps = null; $("phases").innerHTML = r.phases.map(phaseRow).join(""); }
     $("warnAt").value = r.usage.warnAt; $("swapAt").value = r.usage.swapAt == null ? "" : r.usage.swapAt;
     $("brakeOn").checked = settings.ticketBrake != null; $("brakeAt").value = settings.ticketBrake || 5;
@@ -2793,7 +2812,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     $("qaTests").checked = qa.tests !== false; $("qaPictures").checked = qa.pictures !== false; $("qaBrowser").checked = qa.browser !== false; $("qaStart").value = qa.start || ""; $("qaUrl").value = qa.url || "";
     $("deploycmd").value = (r.deploy && r.deploy.command) || "";
     $("autoship").checked = !!(r.tickets && r.tickets.autoShip);
-    $("approvePlan").checked = r.approvePlan === true;
+    $("approvePlan").checked = r.approvePlan === true; $("replies").value = (r.chat && r.chat.replies) || "short";
     renderOnlyPick(r);
     var pm = r.pm || { on: false, limits: { small: 500000, normal: 4000000 }, alwaysQa: ["logins", "payments", "deleting data", "database changes"], maxDevs: 2, extrasWhenNeeded: true, chatAlone: true, retries: 1, fixRounds: 1, pmModel: "sonnet", workerModel: "sonnet", lightStart: true, qaDiffOnly: true };
     $("pmon").checked = !!pm.on; $("pmsmall").value = tokWord(pm.limits.small); $("pmnormal").value = tokWord(pm.limits.normal); $("pmcount").value = pm.countBy || "tokens";
@@ -2821,7 +2840,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   ["savingOn", "savingLight", "savingOne", "pmsmall", "pmnormal", "pmcount", "pmmodel", "pmworkermodel", "pmqamodel", "brakeOn", "brakeAt"].forEach(function (b) { $(b).addEventListener("change", function () { if (settings) showPlan(boxesPlan()); }); });
   // A plan saves the settings and team as they were, so it waits until what you changed is saved or undone.
   function planWaits() {
-    if (Object.keys(unsaved).length || unsavedSteps) return "You changed something under Advanced. Press Save settings first, then pick the plan again.";
+    if (Object.keys(unsaved).length || unsavedSteps) return "You changed a setting. Press Save settings first, then pick the plan again.";
     return unsavedTeam || unsavedAgents ? "You changed something on the Team page. Save or undo it there first, then pick the plan again." : "";
   }
   $("planpick").addEventListener("click", function (e) {
@@ -2903,21 +2922,21 @@ export const APP_PAGE = String.raw`<!doctype html>
     r.usage.warnAt = Number($("warnAt").value);
     r.usage.swapAt = $("swapAt").value === "" ? null : Number($("swapAt").value);
     var brake = Number($("brakeAt").value);
-    if ($("brakeOn").checked && !(brake >= 1 && brake <= 100)) return $("settings-advanced").open = true, say("settingsmsg", "Give the share a ticket may use as a number from 1 to 100.");
+    if ($("brakeOn").checked && !(brake >= 1 && brake <= 100)) return say("settingsmsg", "Give the share a ticket may use as a number from 1 to 100.");
     r.usage.pauseTicketAt = $("brakeOn").checked ? brake : null;
     r.swapOnLimit = $("swapOnLimit").checked; r.test = blank($("testcmd").value);
     r.qa = r.qa || {}; r.qa.tests = $("qaTests").checked; r.qa.pictures = $("qaPictures").checked; r.qa.browser = $("qaBrowser").checked; r.qa.start = blank($("qaStart").value); r.qa.url = blank($("qaUrl").value);
-    if (!!r.qa.start !== !!r.qa.url) return $("settings-advanced").open = true, say("settingsmsg","To check the app, give both the start command and the page address, or leave both empty.");
+    if (!!r.qa.start !== !!r.qa.url) return unfold("qaStart"), say("settingsmsg", "To check the app, give both the start command and the page address, or leave both empty.");
     r.deploy = r.deploy || {}; r.deploy.command = blank($("deploycmd").value);
     r.tickets = r.tickets || {}; r.tickets.autoShip = $("autoship").checked;
     r.brain.vault = blank($("vault").value); r.brain.folder = $("folder").value.trim() || "AI Office";
     r.brain.memoryBudget = Number($("budget").value); r.brain.agentFiles = $("agentFiles").checked;
     if ($("approvePlan").checked !== !!r.approvePlan) r.approvePlan = $("approvePlan").checked;
     var budget = readTokens($("runTokens").value);
-    if (budget === undefined) return $("settings-advanced").open = true, say("settingsmsg","Give the token budget as a number, like 300000 or 300k, or leave it empty.");
+    if (budget === undefined) return unfold("runTokens"), say("settingsmsg", "Give the token limit per run as a number, like 300000 or 300k, or leave it empty.");
     r.saving = { on: $("savingOn").checked, runTokens: budget, lightStart: $("savingLight").checked, oneSession: $("savingOne").checked };
     var pmSmall = readTokens($("pmsmall").value), pmNormal = readTokens($("pmnormal").value);
-    if (!pmSmall || !pmNormal) return $("settings-advanced").open = true, say("settingsmsg", "Give PM mode's token limits as numbers, like 500k or 4m.");
+    if (!pmSmall || !pmNormal) return unfold("pmsmall"), say("settingsmsg", "Give the project manager's token limits as numbers, like 500k or 4m.");
     r.pm = {
       on: $("pmon").checked, limits: { small: pmSmall, normal: pmNormal }, countBy: $("pmcount").value,
       alwaysQa: $("pmalways").value.split(",").map(function (x) { return x.trim(); }).filter(Boolean),
@@ -2933,6 +2952,12 @@ export const APP_PAGE = String.raw`<!doctype html>
     var r = clone(settings.recipe);
     r.approvePlan = e.target.checked;
     save(r, "onlymsg");
+  });
+  $("replies").addEventListener("change", function () {
+    if (!settings) return;
+    var r = clone(settings.recipe);
+    r.chat.replies = $("replies").value;
+    save(r, "repliesmsg");
   });
 
   // ---- team ----
@@ -2958,30 +2983,39 @@ export const APP_PAGE = String.raw`<!doctype html>
     if (!r.pm || !r.pm.on || !r.saving.oneSession || pm !== m) return "";
     return '<div class="help">Works for the whole team in one session: this model also builds tickets' + (r.pm.chatAlone ? " and answers chat questions with no @name" : "") + ".</div>";
   }
-  function memberRow(m, i) {
+  // An agent's line: its name, what it does and what runs it. A job the app knows has a line of its own.
+  function jobOf(m) {
+    var key = function (x) { return String(x || "").toLowerCase().replace(/[^a-z]/g, ""); };
+    var r = m.title && roles().filter(function (x) { return key(x.title) === key(m.title); })[0];
+    return r ? r.summary : (/^.*?[.!?](?=\s|$)/.exec(m.about || "") || [m.about])[0] || m.title || "No job yet";
+  }
+  function modelWord(cli, model) {
+    var sp = splitSpec(model), hit = sp.model && findModel(cli, sp.model); if (!hit) return sp.model;
+    var v = famOf(cli, hit.fam).versions.filter(function (x) { return x.id === hit.ver; })[0];
+    return hit.fam + (v ? " " + v.label : "");
+  }
+  function lineHtml(m) {
+    var a = memberAgentById(m.cli), office = teamOffices().length > 1 && officeName(m.office);
+    return "<b>" + esc(m.name || "New agent") + "</b><span>" + esc(jobOf(m)) + "</span><small>" + esc([a ? cliLabel(a) : m.cli, modelWord(m.cli, m.model), office].filter(Boolean).join(", ")) + "</small>";
+  }
+  function officeName(id) { return (teamOffices().filter(function (o) { return o.id === id; })[0] || teamOffices()[0]).name; }
+  function memberRow(m, i, open) {
+    open = open || !m.name;
     var cli = memberAgentById(m.cli) ? m.cli : "claude";
     // The member's office rides along on the row, so saving the team keeps it.
-    return '<tr data-i="' + i + '"' + (m.office ? ' data-office="' + esc(m.office) + '"' : "") + ">" +
+    return '<tr class="memhead"><td colspan="8"><button type="button" data-line aria-expanded="' + !!open + '">' + lineHtml(m) + "</button></td></tr>" +
+      '<tr data-i="' + i + '"' + (open ? "" : " hidden") + (m.office ? ' data-office="' + esc(m.office) + '"' : "") + ">" +
       '<td><input data-k="name" value="' + esc(m.name) + '" placeholder="Give it a name, like Nova" aria-label="Agent name"></td>' +
       '<td><select data-k="cli" aria-label="AI that runs it">' + agentOptions(cli) + "</select></td>" +
       '<td data-k="modelcell">' + pickerHtml(cli, m.model, "member-model-" + i, "Default model", "Model for " + (m.name || "this member")) + pmModelNote(m) + "</td>" +
-      ROLES.map(function (r) { return '<td class="role" data-label="' + { plan: "Plans", code: "Codes", review: "Reviews", answer: "Answers" }[r] + '"><input type="checkbox" data-role="' + r + '"' + (m.roles.indexOf(r) >= 0 ? " checked" : "") + ' aria-label="' + r + '"></td>'; }).join("") +
+      ROLES.map(function (r) { return '<td class="role" data-label="' + { plan: "Plans", code: "Builds", review: "Checks", answer: "Answers" }[r] + '"><input type="checkbox" data-role="' + r + '"' + (m.roles.indexOf(r) >= 0 ? " checked" : "") + ' aria-label="' + r + '"></td>'; }).join("") +
       '<td><button type="button" data-drop>Remove</button></td></tr>' +
-      '<tr class="memmore" data-more="' + i + '"><td colspan="8"><details class="more"' + (m.name ? "" : " open") + "><summary>Job, skills and what it may do<small>" + esc(memberSummary(m)) + "</small></summary>" +
+      '<tr class="memmore" data-more="' + i + '"' + (open ? "" : " hidden") + '><td colspan="8">' +
       '<div class="jobline">' +
       '<label>Job title<input data-k="title" maxlength="40" value="' + esc(m.title || "") + '" placeholder="For example: Front-end developer"><span class="rolehint" data-hint hidden></span></label>' +
-      '<label>Also works on (words, separated by commas)<input data-k="focus" value="' + esc((m.focus || []).join(", ")) + '" placeholder="For example: payments, src/admin"></label>' +
+      '<label>Also handles (words, separated by commas)<input data-k="focus" value="' + esc((m.focus || []).join(", ")) + '" placeholder="For example: payments, src/admin"></label>' +
       (teamOffices().length > 1 ? '<label>Works in<select data-k="office">' + officeOptions(teamOffices(), m.office && m.office !== teamOffices()[0].id ? m.office : "") + "</select></label>" : "") + "</div>" +
-      profileHtml(m, "member-" + i) + "</details></td></tr>";
-  }
-  function memberSummary(m) {
-    var bits = [];
-    if (m.title) bits.push(m.title);
-    var n = (m.skills || []).length;
-    if (n) bits.push(n + (n === 1 ? " skill" : " skills"));
-    if (m.git) bits.push("handles git");
-    if (m.about) bits.push("has its own instructions");
-    return bits.length ? bits.join(" · ") : "nothing set yet";
+      profileHtml(m, "member-" + i) + "</td></tr>";
   }
   function readMembers() {
     return Array.prototype.map.call($("members").querySelectorAll("tr[data-i]"), function (tr) {
@@ -3001,6 +3035,7 @@ export const APP_PAGE = String.raw`<!doctype html>
   function dropMember(tr) {
     var more = tr.nextElementSibling;
     if (more && more.classList.contains("memmore")) more.remove();
+    tr.previousElementSibling.remove();
     tr.remove();
   }
   // ---- how each office works together: lead planner, most at once and backups ----
@@ -3076,7 +3111,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     $("emptyteam").hidden = !t || draft.members.length > 0;
     $("teamoff").hidden = !settings.recipe.team;
     if (!fresh) closeRolePick();
-    $("members").innerHTML = draft.members.map(memberRow).join("");
+    $("members").innerHTML = draft.members.map(function (m, i) { return memberRow(m, i); }).join("");
     startSets();
     showSets();
     $("mergeplans").value = draft.mergePlans;
@@ -3093,6 +3128,16 @@ export const APP_PAGE = String.raw`<!doctype html>
     renderBackups(here(readMembers()), readBackups());
   });
   $("members").addEventListener("click", function (e) { if (e.target.hasAttribute("data-drop")) { dropMember(e.target.closest("tr")); teamTouched(); renderLead(here(readMembers()), $("leadplanner").value); renderBackups(here(readMembers()), readBackups()); } });
+  // Press an agent's line to open or close it. What you change shows on the line right away.
+  $("members").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-line]"); if (!b) return;
+    var tr = b.closest("tr").nextElementSibling, open = tr.hidden;
+    tr.hidden = tr.nextElementSibling.hidden = !open; b.setAttribute("aria-expanded", String(open));
+  });
+  ["input", "change"].forEach(function (type) { $("members").addEventListener(type, function () {
+    var lines = $("members").querySelectorAll("[data-line]");
+    readMembers().forEach(function (m, i) { lines[i].innerHTML = lineHtml(m); });
+  }); });
   // ---- adding an agent: pick a job and the app fills in its roles, skills and how it works ----
   function roles() { return (settings && settings.roles) || []; }
   function roleById(id) { return roles().filter(function (r) { return r.id === id; })[0] || null; }
@@ -3125,7 +3170,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       "<b>" + esc(r.title) + "</b><small>" + esc(r.summary) + "</small>" +
       '<span class="rs">' + esc(r.roles.map(function (x) { return ROLE_WORD[x] || x; }).join(", ")) + (sk.length ? " · skills: " + esc(sk.join(", ")) : "") + "</span></button>";
   }
-  var ROLE_WORD = { plan: "plans", code: "writes code", review: "reviews", answer: "answers questions" };
+  var ROLE_WORD = { plan: "plans", code: "builds", review: "checks", answer: "answers questions" };
   function openRolePick() {
     var members = readMembers(), next = nextRoleId(members), list = roles();
     var sugg = roleById(next);
@@ -3149,7 +3194,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       ? { name: freeName(r, taken), title: r.title, focus: (r.focus || []).slice(), cli: (settings && settings.onlyAgent) || "claude", model: null, roles: r.roles.slice(),
           skills: (r.skills || []).filter(function (k) { return k.ticked; }).map(function (k) { return k.name; }), about: r.about, git: !!r.git }
       : { name: "", title: null, focus: [], cli: (settings && settings.onlyAgent) || "claude", model: null, roles: [], skills: [], about: null };
-    $("members").insertAdjacentHTML("beforeend", memberRow(m, n));
+    $("members").insertAdjacentHTML("beforeend", memberRow(m, n, true));
     $("emptyteam").hidden = true; teamTouched();
     var row = $("members").querySelector('tr[data-i="' + n + '"]');
     renderLead(here(readMembers()), $("leadplanner").value);
@@ -3277,10 +3322,9 @@ export const APP_PAGE = String.raw`<!doctype html>
     var m = { name: cur.name || freeName(r, readMembers().map(function (x) { return x.name; })), title: r.title, focus: cur.focus, cli: cur.cli, model: cur.model, roles: r.roles.slice(),
       skills: (r.skills || []).filter(function (k) { return k.ticked; }).map(function (k) { return k.name; }), about: r.about, git: !!r.git, office: cur.office };
     var holder = document.createElement("tbody");
-    holder.innerHTML = memberRow(m, i);
-    more.parentNode.insertBefore(holder.children[1], more.nextSibling);
-    more.parentNode.insertBefore(holder.children[0], more.nextSibling);
-    tr.remove(); more.remove(); teamTouched();
+    holder.innerHTML = memberRow(m, i, true);
+    while (holder.lastChild) more.parentNode.insertBefore(holder.lastChild, more.nextSibling);
+    dropMember(tr); teamTouched();
     say("teammsg", "Filled in " + m.name + " as the " + r.title + ". Look it over, then press Save team.", true);
   });
   // The software team preset: fills the rows, ticks the skills found on this computer, and shows what it
@@ -3307,10 +3351,10 @@ export const APP_PAGE = String.raw`<!doctype html>
       return "<li><b>" + esc(m.name) + '</b><span class="job">' + esc(m.title || "") + "</span>" + (sg || '<span class="sg off">no skills suggested</span>') + "</li>";
     }).join("");
     var intro = isLean
-      ? "The same six jobs, all on Claude: Sonnet plans and builds, Haiku checks. Each has one skill plus caveman for short answers. Saving the team also does what pressing Pro in Settings does."
-      : "Six members with job titles, so frontend work goes to the frontend developer, backend work to the backend developer, and so on.";
+      ? "Six agents on Claude: Sonnet plans and builds, Haiku checks. Saving it also does what pressing Pro in Settings does."
+      : "Six agents, each with a job. Work goes to the one whose job fits.";
     return "<h3>" + (isLean ? "Low-usage software team" : "Software team") + ", not saved yet</h3>" +
-      '<div class="help">' + intro + ' Ticked skills were found on this computer. Look over each member below, untick any skill you don\'t want, then press Save team.</div>' +
+      '<div class="help">' + intro + ' Ticked skills are on this computer. Untick any you don\'t want, then press Save team.</div>' +
       "<ul>" + rows + "</ul>" +
       ((changes || []).length ? "<b>Saving it changes this too:</b><ul>" + changes.map(function (c) { return "<li>" + esc(c) + "</li>"; }).join("") + "</ul>" : "") +
       '<button type="button" id="presetundo">Put my team back</button>';
@@ -3539,7 +3583,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     $("keyrows").innerHTML = keys.map(keyRow).join("");
     // Came here from "Add the key" on the Team page: put the cursor in that box.
     if (focusKey) {
-      $("settings-advanced").open = true;
+      unfold("keyrows");
       var box = document.querySelector('#keyrows form[data-provider="' + focusKey + '"] input[type=password]');
       focusKey = null;
       if (box) { if (box.scrollIntoView) box.scrollIntoView({ block: "center" }); box.focus(); }

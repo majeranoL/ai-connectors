@@ -141,15 +141,15 @@ export function crewOf(recipe: Recipe): Crew | null {
  */
 export function pmProblem(recipe: Recipe): string | null {
   const crew = crewOf(recipe);
-  if (!crew) return "PM mode needs a team with a planner, who acts as the PM";
-  if (!crew.devs.length) return `PM mode needs a developer besides ${crew.pm.name}: give someone the code role`;
-  if (!crew.qa) return `PM mode needs a QA besides ${crew.pm.name}: give someone the review role`;
+  if (!crew) return "project manager mode needs a team with a planner, who acts as the PM";
+  if (!crew.devs.length) return `project manager mode needs a developer besides ${crew.pm.name}: give someone the code role`;
+  if (!crew.qa) return `project manager mode needs a QA besides ${crew.pm.name}: give someone the review role`;
   if (!canEdit(crew.pm.agent)) return `the PM reads the code and builds small tickets, and ${crew.pm.name} is on ${toolName(crew.pm.agent)}, which can't open files; put the PM on Claude Code or Codex`;
   // Anyone may be on another AI: the app runs them in steps of their own. A dev or DevOps there has to be able to change files.
   const cant = [...crew.devs, ...crew.extras].filter((m) => m.job !== "designer" && !canEdit(m.desk.agent));
   if (cant.length) {
     const m = cant[0]!;
-    return `${m.desk.name} is on ${toolName(m.desk.agent)}, which can't change files, so they can't build in PM mode; make them QA or a designer, or run them through Claude Code with that provider`;
+    return `${m.desk.name} is on ${toolName(m.desk.agent)}, which can't change files, so they can't build in project manager mode; make them QA or a designer, or run them through Claude Code with that provider`;
   }
   return null;
 }
@@ -163,7 +163,7 @@ export function pmProblems(recipe: Recipe): string[] {
   const named = recipe.offices.length > 1;
   return offices.flatMap((o) => {
     const problem = pmProblem(recipe.offices.length ? recipeForOffice(recipe, o.id) : recipe);
-    return problem ? [`PM mode can't run ${named ? `${o.name}'s` : "the"} tickets: ${problem}. Until then the full team works them.`] : [];
+    return problem ? [`Project manager mode can't run ${named ? `${o.name}'s` : "the"} tickets: ${problem}. Until then the full team works them.`] : [];
   });
 }
 
@@ -177,7 +177,7 @@ export function pmBuildNotes(recipe: Recipe): string[] {
     const names = devs.map((d) => d.desk.name).join(" and ");
     const tools = [...new Set(devs.map((d) => toolName(d.desk.agent)))].join(" and ");
     return [
-      `${pm.name}, the PM, is on ${toolName(pm.agent)} and writes the code for small and normal tickets itself. ${names} on ${tools} only ${devs.length > 1 ? "get" : "gets"} big ones. To give ${names} the normal ones too, untick "The PM builds normal tickets itself" under PM mode in Settings.`,
+      `${pm.name}, the PM, is on ${toolName(pm.agent)} and writes the code for small and normal tickets itself. ${names} on ${tools} only ${devs.length > 1 ? "get" : "gets"} big ones. To give ${names} the normal ones too, untick "The project manager builds normal tickets itself" in Settings, under Project manager mode.`,
     ];
   });
 }

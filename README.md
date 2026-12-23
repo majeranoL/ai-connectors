@@ -195,6 +195,7 @@ chat:
   here: true            # changes go into your checkout; false uses a separate branch (only the main office; other development offices always use a branch)
   bigTasks: plan        # plan: big tasks run the phases above; change: treat them as a normal change
   history: 12           # how many recent messages both agents see
+  replies: short        # how answers read: short (plain words) or caveman; both keep warnings, errors and asked-for explanations whole
 ```
 
 Swap the agents around, drop a review, or add phases (for example a second `plan` phase for a design review).
@@ -305,7 +306,7 @@ Every member (or, without a team, Claude and Codex) can have its own skills and 
 
 Before each step, a member gets the instructions of the skills you picked for it (up to 6,000 characters each and 16,000 in all; the rest stays in the file, and the prompt says where) and your line on what it does, with a note to stay within it. Skills work the same on either CLI, because they go into the prompt rather than relying on each CLI's own skill loader. The other members don't see them. `Team.md` in the brain lists everyone with their model, roles, skills and what they do, and the office shows the skills and that line on each desk.
 
-Tick **Handles git** for one of them (or set `git: true` in the recipe) and it writes the commit message when you keep a run's changes. ai-connectors makes the commit itself, under your own git name, and takes out any line that credits an AI. Pushing is never part of a run: it waits for you to press Push in the app or answer yes to `ai-connectors push`.
+Tick **Writes the commit message** for one of them (or set `git: true` in the recipe) and it writes the commit message when you keep a run's changes. ai-connectors makes the commit itself, under your own git name, and takes out any line that credits an AI. Pushing is never part of a run: it waits for you to press Push in the app or answer yes to `ai-connectors push`.
 
 ```yaml
 team:
@@ -450,7 +451,7 @@ Claude and Codex aren't the only agents. Add your own on a provider you have a k
 
 ### In the app, with no terminal
 
-1. **Add your key.** Open **Settings**, then **AI providers and keys**. Paste your DeepSeek key (or Kimi, MiMo, OpenRouter) and press **Save key**. The row then says *Saved on this computer*. The app never shows the key again; paste a new one to replace it, or press **Remove**.
+1. **Add your key.** Open **Settings**, then **Advanced** and **AI keys**. Paste your DeepSeek key (or Kimi, MiMo, OpenRouter) and press **Save key**. The row then says *Saved on this computer*. The app never shows the key again; paste a new one to replace it, or press **Remove**.
 2. **Set up the team.** On the **Team** page, press **Run the whole office on DeepSeek**, look over what it sets up, and press **Save the DeepSeek office**. The project manager and developers use `deepseek-v4-pro`, the designer, QA and DevOps use `deepseek-flash`, DeepSeek becomes the only AI in the project, and token saving turns on. Kimi and MiMo have the same button.
 3. **Check and run.** **Checks** confirms Claude Code is installed and the key is there. Then send a task from the Office as usual.
 
@@ -485,7 +486,7 @@ After every build and every fix, ai-connectors runs your tests itself on the run
 - **The test command:** the one you set in Settings (or `ai-connectors qa test "npm test"`), or the one it finds: your `package.json` test script (with npm, pnpm, yarn or bun), pytest, `cargo test`, `go test ./...` or `make test`. When the top folder has none, it runs every folder's own, like `backend` and `frontend` with a package.json each.
 - **When the tests fail:** the failure and the last lines of the output go straight back to the builder as a blocking finding, so no review is spent on broken code. The builder is told to fix the code, not loosen the tests. After as many tries as the step's review rounds, the run stops and says how to give it one more.
 - **When they pass:** the reviewer is told so and doesn't run them again, and the Keep card shows "Tests passed" with the command and how long it took.
-- **Page pictures:** when a ticket in PM mode changes a page, the app opens up to three of its pages after the tests pass, in a window you don't see, and puts a phone and a desktop picture of each on the ticket, above Keep. A page that scrolls sideways on a phone, or doesn't open, goes back to the builder first, for as many fix rounds as Settings allows; what is still wrong after that shows in red, and autopilot doesn't ship it. QA gets the pictures and the errors the pages printed. It costs no tokens until QA or the builder looks, and a ticket with no page changes never starts the app.
+- **Page pictures:** when a ticket in project manager mode changes a page, the app opens up to three of its pages after the tests pass, in a window you don't see, and puts a phone and a desktop picture of each on the ticket, above Keep. A page that scrolls sideways on a phone, or doesn't open, goes back to the builder first, for as many fix rounds as Settings allows; what is still wrong after that shows in red, and autopilot doesn't ship it. QA gets the pictures and the errors the pages printed. It costs no tokens until QA or the builder looks, and a ticket with no page changes never starts the app.
   - It starts the ticket's version of your app by itself, with your `.env` files, before you have looked at the code. So it works only in projects where you said yes to Try it once, starts the app the way Try it does, and takes the `.env` files back out before any AI goes on. Turn it off with **Take page pictures** under Tests and deploy.
   - It takes none, and says why, when your own copy is running at that address, when packages are missing, or when the app doesn't start. A page that asks for a login goes on your checklist instead.
   - With a test account under Settings, Testing in the browser, the app signs in for pages behind your login. Until you say there that the project uses test data, those pictures are for you alone: no AI gets them, and once signed in the window sends nothing to your app.
@@ -517,7 +518,7 @@ Each ticket then walks the same path, and its status shows on the ticket, in the
 2. **Needs packages:** only when the project's packages (`node_modules`) aren't installed, so its tests couldn't run. The app looks before any AI starts, at no token cost. The ticket shows the exact commands and folders, like `npm ci` in `backend`, and **Install** runs just those on your computer. `npm ci` puts back everything the lock file lists, in place of what is in that folder's `node_modules`. **Start without them** goes ahead, and the tests that need them don't run.
 3. **Planning:** the planner, acting as project manager, plans it. If the ticket leaves out something the plan needs, the PM lists its questions and the ticket goes to **Needs info**. Your answer goes to the PM, who plans again. After three rounds of questions it plans with what it has.
 4. **Planned, In progress, In QA, PM review:** the team builds it on its own branch, QA runs your tests, and the reviewers sign off for the PM by checking every acceptance criterion. An unmet criterion goes back to the builders as a blocking finding, and the builder can't take it off the list. What only you can check, like a real sign-in, goes on your list instead and doesn't fail the ticket. This adds no extra AI steps, so a ticket costs about what the same task costs in the chat.
-5. **Needs your approval:** with autopilot shipping off (the default), every signed-off ticket stops here. The ticket shows its files, the test result and the same **Keep the changes** as in the chat, with the **Push** (never forced) and **Deploy** boxes beside it, unticked. Each acceptance criterion shows **Passed**, **Failed**, **Check this yourself** or **Not checked**, and who says so. On a small ticket that skips QA it reads **The builder says so**, because nobody else checked. A point never stops you from keeping the changes. Beside them is **Only you can check this**, when there is something no agent could check. One press does what you ticked and nothing more, on the Tickets page or from **Review and keep** in the office. If a file may hold a password or a key, nothing is kept until you say to keep it anyway. Throw it away discards the changes.
+5. **Needs your approval:** with that switch off (the default), every signed-off ticket stops here. The ticket shows its files, the test result and the same **Keep the changes** as in the chat, with the **Push** (never forced) and **Deploy** boxes beside it, unticked. Each acceptance criterion shows **Passed**, **Failed**, **Check this yourself** or **Not checked**, and who says so. On a small ticket that skips QA it reads **The builder says so**, because nobody else checked. A point never stops you from keeping the changes. Beside them is **Only you can check this**, when there is something no agent could check. One press does what you ticked and nothing more, on the Tickets page or from **Review and keep** in the office. If a file may hold a password or a key, nothing is kept until you say to keep it anyway. Throw it away discards the changes.
 6. **Shipped or Deployed:** kept, and pushed or deployed if you ticked that. The history says which. **Failed** says why. **Try again** goes on with the work and the plan it has; **Start over** plans and builds it again from nothing, which uses tokens again, and leaves the earlier work on its own branch.
 
 The Tickets page is a board, and every ticket is in one of its five columns:
@@ -532,7 +533,7 @@ The Tickets page is a board, and every ticket is in one of its five columns:
 
 Drag a card within **To do**, or use its arrows, to change what runs next. Critical tickets always stay on top, and a ticket that comes in later joins at the end of your order. The other columns change on their own as the work goes on. Press a card to open the ticket.
 
-**Autopilot shipping** is a switch in Settings, under Tests and deploy (`tickets: { autoShip: true }` in the recipe). With it on, a ticket that isn't critical, has nothing left that only you can check and no point marked as failed, is kept, pushed and deployed on its own once QA and the PM sign it off. **Critical tickets always wait for you.** While a ticket waits for your approval, the next one waits too, so nothing is built on a branch that's about to change. Tickets are kept in `.ai-connectors/local/tickets/`, which is never committed.
+**Keep, push and deploy finished tickets without asking** is a switch in Settings, under Advanced, Tests and deploy (`tickets: { autoShip: true }` in the recipe). With it on, a ticket that isn't critical, has nothing left that only you can check and no point marked as failed, is kept, pushed and deployed on its own once QA and the PM sign it off. **Critical tickets always wait for you.** While a ticket waits for your approval, the next one waits too, so nothing is built on a branch that's about to change. Tickets are kept in `.ai-connectors/local/tickets/`, which is never committed.
 
 ### Tickets from the chat
 
@@ -550,9 +551,9 @@ The ticket is a live card in the chat: how it stands, the tokens it used, its qu
   - They go with your words to the one that builds the ticket or answers the question, once, and to the AI it runs on. QA goes by the "Done when" list. An AI that can't look at pictures isn't given them: another member takes the work, or the app says so and sends nothing.
   - They are kept in `.ai-connectors/local/pictures/`, which git ignores, and deleted when the ticket is kept or closed. A question's pictures go after a week.
 
-### PM mode: one PM, with subagents
+### Project manager mode: one PM, with subagents
 
-PM mode is a different way to work tickets, meant to use far fewer tokens. On a normal ticket the PM builds the change itself, in the session where it already read the code, so only QA starts a second session. Turn it on in Settings, under **PM mode** (`pm: { on: true }` in the recipe). The PM (your team's lead planner) is then the only main agent: it reads the ticket, picks a size, and calls the devs, QA and anyone else as **Claude Code subagents**, only when the ticket needs them. Each subagent gets the model and skills set on the Team page and only the tools its job needs, and the PM hands it the file names and findings, so nobody searches the code twice.
+Project manager mode is a different way to work tickets, meant to use far fewer tokens. On a normal ticket the PM builds the change itself, in the session where it already read the code, so only QA starts a second session. Turn it on in Settings, under Advanced, **Project manager mode** (`pm: { on: true }` in the recipe). The PM (your team's lead planner) is then the only main agent: it reads the ticket, picks a size, and calls the devs, QA and anyone else as **Claude Code subagents**, only when the ticket needs them. Each subagent gets the model and skills set on the Team page and only the tools its job needs, and the PM hands it the file names and findings, so nobody searches the code twice.
 
 | | Small | Normal | Big |
 |---|---|---|---|
@@ -569,7 +570,7 @@ The app watches the PM's session live and holds the rules, so the PM can't skip 
 - **Nothing reaches your main code** until you keep it, as with every ticket.
 - **Lean replies:** the PM and every worker are asked for short replies and the smallest change that meets the ticket (the ideas behind the caveman and Ponytail skills, as two lines, without loading either skill).
 
-**Skills:** tick a member's skills on the Team page, under its **Job, skills and what it may do**, from the skills in your Claude Code (`~/.claude/skills`, the project's `.claude/skills`, and your Claude Code plugins). In PM mode Claude Code loads each ticked skill whole into that member's subagent every time it starts, so the Team page shows about how many tokens each one adds; tick only what the job needs. The PM gets its own ticked skills once, in its first step. A skill only in a Codex folder is named in the prompt but not loaded.
+**Skills:** tick a member's skills on the Team page, by pressing the member's line, from the skills in your Claude Code (`~/.claude/skills`, the project's `.claude/skills`, and your Claude Code plugins). In project manager mode Claude Code loads each ticked skill whole into that member's subagent every time it starts, so the Team page shows about how many tokens each one adds; tick only what the job needs. The PM gets its own ticked skills once, in its first step. A skill only in a Codex folder is named in the prompt but not loaded.
 
 The ticket shows its size, the estimate, a running token total against its limit, and the tokens by member. The estimate is the PM's own guess, corrected by how far off it was on this project's finished tickets. You can set a ticket's size yourself on the form, and make a big ticket smaller when it waits for your go-ahead. In the chat, the PM answers questions alone.
 
@@ -594,7 +595,7 @@ pm:
   qaDiffOnly: true        # QA reads the git diff, not whole files, and the app runs the tests after
 ```
 
-PM mode needs a team with a PM (the plan role), at least one dev (code) and a QA (review). The PM has to be on an AI that can open files: Claude Code (on any provider) or Codex. With a PM on Claude Code, members on the PM's AI run as subagents inside its session; a PM on Codex has no subagents, so it hands every job off. Members on any other AI work in steps of their own: a dev, designer or DevOps on Codex or on Claude Code with another provider gets the jobs the PM hands off, one after another on the ticket's branch, and the PM goes on with their reports. QA can be on any AI, a plain API key included: it checks the finished change after the tests, from the diff and the test results, and what it finds goes back to the PM for the fix rounds you allow. Each member on another AI starts its own session, which costs more tokens than a subagent but spreads the usage over your plans. A designer or DevOps member is found by job title. Each office still works on one ticket at a time.
+Project manager mode needs a team with a PM (the plan role), at least one dev (code) and a QA (review). The PM has to be on an AI that can open files: Claude Code (on any provider) or Codex. With a PM on Claude Code, members on the PM's AI run as subagents inside its session; a PM on Codex has no subagents, so it hands every job off. Members on any other AI work in steps of their own: a dev, designer or DevOps on Codex or on Claude Code with another provider gets the jobs the PM hands off, one after another on the ticket's branch, and the PM goes on with their reports. QA can be on any AI, a plain API key included: it checks the finished change after the tests, from the diff and the test results, and what it finds goes back to the PM for the fix rounds you allow. Each member on another AI starts its own session, which costs more tokens than a subagent but spreads the usage over your plans. A designer or DevOps member is found by job title. Each office still works on one ticket at a time.
 
 ## Saving tokens
 
@@ -606,14 +607,14 @@ More agents use more tokens, but only the members that work on a step spend any.
 |---|---|---|
 | Token saving and light start | on | off |
 | Who works a ticket | one Claude session for the whole team, QA apart | a session for each member who works on it |
-| The PM's model in PM mode | Sonnet | Opus |
-| Everyone else's model in PM mode | Sonnet | Sonnet |
+| The PM's model in project manager mode | Sonnet | Opus |
+| Everyone else's model in project manager mode | Sonnet | Sonnet |
 | QA's model, checking apart | Haiku | as everyone else |
 | Token limit, small ticket | 200k, by price | 500k, every token |
 | Token limit, normal ticket | 600k, by price | 4 million, every token |
 | Usage brake | a ticket asks at 5% of your 5-hour limit | off |
 
-Pressing Pro also makes Claude the only AI, turns PM mode on, sets up the low-usage team if there's nobody yet, moves members on Opus or Fable to Sonnet and the ones who only check to Haiku, and drops the plan you approve before a small change in the chat (you still look over every change before it's kept). Max leaves those as they are. A model you set on the Team page afterwards wins, so Opus is one menu away.
+Pressing Pro also makes Claude the only AI, turns project manager mode on, sets up the low-usage team if there's nobody yet, moves members on Opus or Fable to Sonnet and the ones who only check to Haiku, and drops the plan you approve before a small change in the chat (you still look over every change before it's kept). Max leaves those as they are. A model you set on the Team page afterwards wins, so Opus is one menu away.
 
 The same settings are under Advanced, one by one. Any other mix of them reads **My own**. A new project starts with Pro's settings in the table (`init --classic` keeps the older defaults), and a project from before keeps its own until you press a plan. A project that already worked in one session, as Pro does, gets the usage brake without a new press.
 
@@ -631,7 +632,7 @@ With token saving on, every run:
 - **Reads less.** Each prompt carries your rules in full but only the lessons that share words with the task, the newest 10 decisions, a shorter baton (its newest 5 history lines), up to 2,500 characters of each skill, and the newest 4 chat messages. Agents are asked to open only the files the step needs and keep reports short.
 - **Runs small tasks as quick asks**: one member does it and one checks it, with no plan step. Big tasks still get a plan. `run --full` runs the whole plan anyway.
 
-**A light start.** `saving.lightStart: true` (or **Light start** under Token saving) starts every Claude Code step with only the built-in tools it needs and no MCP servers. Their descriptions are otherwise in the first tokens of every session. Leave it off if your agents work with an MCP server.
+**A light start.** `saving.lightStart: true` (or **Load only the tools each step needs** under Token saving) starts every Claude Code step with only the built-in tools it needs and no MCP servers. Their descriptions are otherwise in the first tokens of every session. Leave it off if your agents work with an MCP server.
 
 **One session for the whole team.** `saving.oneSession: true` (or the box under Token saving) has one Claude session do every member's part of a PM-mode ticket. Starting a session and reading the code are most of what a ticket costs, so five members in one session cost about what one does. The session sizes the ticket, asks you when something is missing or the ticket is big, builds it, and fixes what the app's tests and QA find, all in the same conversation. The office shows whose part it's on by the files it changes. QA is the one check that stays apart, with fresh eyes, from the change alone: on every normal and big ticket, and on small ones that touch `pm.alwaysQa`. `pm.qaModel: haiku` makes that check cheap; the topics in `alwaysQa` still get `pm.workerModel`. It needs everyone who builds to be on the PM's Claude Code account; other teams work as before.
 
@@ -648,7 +649,7 @@ With token saving on, every run:
 | QA | Claude Haiku, low | Reviews changes, in a session apart |
 | DevOps | Claude Haiku, low | Reviews CI and builds, writes commit messages |
 
-Each member gets one skill for its job plus caveman for short answers, when they're installed.
+Each member gets one skill for its job, when it's installed. Short replies are built in, so nobody needs the caveman skill for them.
 
 ## Usage tracker
 

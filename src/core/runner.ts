@@ -325,7 +325,7 @@ export class Runner {
     // PM mode is for a development office's tickets, with a team that fits it.
     if (extra.pm && !extra.workDir && recipe.pm?.on) {
       const problem = pmProblem(recipe);
-      if (problem) throw new Error(`This ticket can't run in PM mode: ${problem}. Fix the team, or turn PM mode off in Settings.`);
+      if (problem) throw new Error(`This ticket can't run in project manager mode: ${problem}. Fix the team, or turn project manager mode off in Settings.`);
       state.pm = newPmState(extra.pm.size, extra.writeUp?.planFirst);
     }
     await this.emit(state, { type: "run.started", task });
@@ -547,7 +547,7 @@ export class Runner {
         break;
       }
       if (!crew) {
-        await this.finish(state, "failed", `This ticket can't run in PM mode: ${pmProblem(state.recipe) ?? "the team changed"}.`);
+        await this.finish(state, "failed", `This ticket can't run in project manager mode: ${pmProblem(state.recipe) ?? "the team changed"}.`);
         break;
       }
       if (one && (pm.stage === "size" || pm.stage === "work")) {
@@ -2146,7 +2146,7 @@ export class Runner {
       // A step that may change files hears what the other offices are changing right now.
       const others = this.opts.others && !isReview && phase.kind !== "answer" ? await this.opts.others(state.id).catch(() => [] as OtherWork[]) : [];
       const resumes = lead ? state.sessions[key] : undefined;
-      const prompt = resumes && state.routed && phase.kind === "answer" ? followUpPrompt(state.task, schemaError) : buildPrompt({
+      const prompt = resumes && state.routed && phase.kind === "answer" ? followUpPrompt(state.task, schemaError, state.recipe.chat.replies) : buildPrompt({
         task: state.task,
         conversation: state.conversation ?? null,
         phase,
@@ -2170,6 +2170,7 @@ export class Runner {
         ...(isReview && phase.kind === "build" ? { points: this.pointsOf(state).length } : {}),
         ...(desk.name ? { name: desk.name } : {}),
         ...(state.recipe.saving?.on ? { lean: true } : {}),
+        replies: state.recipe.chat.replies,
         ...(office ? { office } : {}),
         ...(others.length ? { others } : {}),
         ...desk.extra,

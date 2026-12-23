@@ -101,7 +101,7 @@ describe("the Team page's notes on what a choice costs", () => {
     const html = await members(true, 2500);
     expect(html).toContain("~8.4k, too long");
     expect(html).not.toContain("~200, too long");
-    expect(html).toContain("The agent reads the whole file first when the work fits it");
+    expect(html).toContain("the agent reads all of it only when the work needs it");
     expect(await members(false, null)).not.toContain("too long");
   });
 
@@ -110,7 +110,7 @@ describe("the Team page's notes on what a choice costs", () => {
     await w.go("team");
     await w.click("presetlean");
     expect(w.calls.find((c) => c.path === "/api/projects/shop/plan")!.body).toEqual({ plan: "pro", team: "low-usage" });
-    expect(w.$("presetinfo").innerHTML).toContain("Tickets run in PM mode, in one Claude session for the whole team.");
+    expect(w.$("presetinfo").innerHTML).toContain("The project manager runs tickets, in one Claude session for the whole team.");
     expect(w.$("members").innerHTML).toContain('value="Frontend"');
     await w.click("saveteam");
     const saved = w.calls.find((c) => c.method === "PUT")!.body.recipe;
@@ -227,5 +227,31 @@ describe("a memory note you're editing", () => {
     const again = await engine.saveMemoryFile(id, "Lessons.md", saved.text.replace("- Use pnpm\n", ""), saved.text);
     expect(again.text).not.toContain("Use pnpm");
     expect(again.lines.join(" ")).not.toContain("Kept");
+  });
+});
+
+describe("one line per agent, and the reply style", () => {
+  const roles = [{ id: "frontend", title: "Front-end developer", summary: "Builds the screens", roles: ["code"], keywords: [], names: [] }];
+  it("shows what each agent does and what runs it, with its boxes closed until you press it", async () => {
+    const w = await app({ settings: { roles }, change: (r) => {
+      const m = r.team.members[0];
+      r.team.members = [{ ...m, name: "Nova", title: "Frontend developer", about: "Long text." }, { ...m, name: "Ann", title: "Bookkeeper", about: "Checks the dues. Leaves the code alone." }];
+    } });
+    await w.go("team");
+    const html = w.$("members").innerHTML as string;
+    expect(html).toContain("<b>Nova</b><span>Builds the screens</span><small>Claude Code</small>");
+    expect(html).toContain("<b>Ann</b><span>Checks the dues.</span>");
+    expect(html.match(/<tr data-i="\d" hidden/g)).toHaveLength(2);
+    expect(html.match(/class="memmore" data-more="\d" hidden/g)).toHaveLength(2);
+  });
+
+  it("saves the reply style as soon as you pick it", async () => {
+    const w = await app();
+    await w.go("settings");
+    expect(w.$("replies").value).toBe("short");
+    w.$("replies").value = "caveman";
+    await w.fire("replies", "change");
+    expect(w.recipes.shop.chat.replies).toBe("caveman");
+    expect(w.$("repliesmsg").textContent).toBe("Saved.");
   });
 });

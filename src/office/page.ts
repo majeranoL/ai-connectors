@@ -1534,7 +1534,7 @@ ${OFFICE_SCENE}
     if (st.limit) html += "<h4>Usage limit</h4><div class=\"now\">" + esc(window.OfficeScene.breakText(st.limit)) + "</div>";
     var where = roomOfDesk(deskId);
     if (where) html += "<h4>Room</h4><div class=\"now\">" + esc(where.name || "A room you added") + (where.about ? ": " + esc(where.about) : "") + "</div>";
-    if (st.title || st.role || st.git) html += "<h4>Job</h4><div class=\"now\">" + esc([st.title, st.role, st.git ? "handles git (writes the commit message when you keep changes)" : null].filter(Boolean).join("; ")) + "</div>";
+    if (st.title || st.role || st.git) html += "<h4>Job</h4><div class=\"now\">" + esc([st.title, st.role, st.git ? "writes the commit message when you keep changes" : null].filter(Boolean).join("; ")) + "</div>";
     if (st.about) html += "<h4>What it does</h4><div class=\"now\">" + esc(st.about) + "</div>";
     html += "<h4>Skills</h4>" + (st.skills && st.skills.length ? '<div class="chips">' + st.skills.map(function (k) { return "<span>" + esc(k) + "</span>"; }).join("") + "</div>" : '<div class="now">None given.</div>');
     html += "<h4>Files it changed</h4>" + (fileList.length ? "<ul>" + fileList.slice(0, 30).map(function (f) { return "<li><code>" + esc(f) + "</code></li>"; }).join("") + (fileList.length > 30 ? "<li>and " + (fileList.length - 30) + " more</li>" : "") + "</ul>" : '<div class="now">None yet.</div>');
@@ -1734,7 +1734,7 @@ ${OFFICE_SCENE}
       var f = (e.findings || []).map(function (x) {
         return '<div class="finding"><span class="sev ' + esc(x.severity) + '">' + (x.severity === "person" ? "for you to check" : esc(x.severity)) + "</span> " + (x.file ? "<code>" + esc(x.file) + "</code> " : "") + esc(x.note) + "</div>";
       }).join("");
-      return "<li>" + t + '<span class="who ' + esc(e.agent) + '">' + esc(label(e.agent, e.worker)) + "</span> " + esc(e.part ? "built " + e.part : stepDone(e.role, e.phase)) + ": " + esc(e.summary) + (e.subagents ? " (used " + e.subagents + " subagent" + (e.subagents === 1 ? "" : "s") + ")" : "") + f + "</li>";
+      return "<li>" + t + '<span class="who ' + esc(e.agent) + '">' + esc(label(e.agent, e.worker)) + "</span> " + esc(e.part ? "built " + e.part : stepDone(e.role, e.phase)) + ": " + esc(e.summary) + (e.subagents ? " (used " + e.subagents + " helper" + (e.subagents === 1 ? "" : "s") + ")" : "") + f + "</li>";
     }
     if (e.type === "memory.saved") return "<li>" + t + '<span class="who ' + esc(e.agent) + '">' + esc(e.name || label(e.agent, e.worker)) + "</span> saved to the brain: " +
       [(e.lessons || []).length ? (e.lessons.length === 1 ? "a lesson, " : "lessons, ") + e.lessons.map(esc).join("; ") : "",

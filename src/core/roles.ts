@@ -13,7 +13,7 @@ export interface RoleTemplate {
   id: string;
   /** Job title, like "Front-end developer". It also steers work: frontend work goes to it first. */
   title: string;
-  /** One line for the picker. */
+  /** Its line in the picker and on the Team page. */
   summary: string;
   roles: TeamRole[];
   /** How it works, in the words that go into its instructions. */
@@ -38,7 +38,7 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
   {
     id: "pm",
     title: "Project manager",
-    summary: "Turns your request into a plan with steps, and answers where the work stands. Writes no code.",
+    summary: "Plans the work and answers questions",
     roles: ["plan", "answer"],
     about:
       "Leads planning: turns the request into a clear plan with steps and parts the developers can build at the same time, and merges everyone's plans. Answers questions about where the work stands. Does not write code.",
@@ -52,7 +52,7 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
   {
     id: "frontend",
     title: "Front-end developer",
-    summary: "Builds pages, components and styles: everything that runs in the browser.",
+    summary: "Builds the screens",
     roles: ["code", "answer"],
     about:
       "Builds the user interface: pages, components, styles and what runs in the browser. Keeps screens responsive and accessible, and leaves the server and database to the back-end developer.",
@@ -65,7 +65,7 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
   {
     id: "backend",
     title: "Back-end developer",
-    summary: "Builds APIs, data, background jobs and the database.",
+    summary: "Builds the server and database",
     roles: ["code", "answer"],
     about:
       "Builds the server side: APIs, data, background jobs and the database. Writes migrations with care and leaves pages and styles to the front-end developer.",
@@ -78,7 +78,7 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
   {
     id: "fullstack",
     title: "Full-stack developer",
-    summary: "Builds a feature end to end, from the page to the database.",
+    summary: "Builds whole features",
     roles: ["code", "answer"],
     about:
       "Builds features end to end: the page, the API behind it and the data. Takes whatever work no specialist on the team covers, and keeps changes small and tested.",
@@ -91,7 +91,7 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
   {
     id: "mobile",
     title: "Mobile developer",
-    summary: "Builds the iOS and Android app: screens, navigation and device features.",
+    summary: "Builds the phone app",
     roles: ["code", "answer"],
     about:
       "Builds the mobile app: screens, navigation, offline data and device features on iOS and Android. Checks changes on small screens and leaves the server to the back-end developer.",
@@ -104,7 +104,7 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
   {
     id: "designer",
     title: "UI/UX designer",
-    summary: "Plans how screens look and flow, and reviews changes for layout and wording. Writes no code.",
+    summary: "Plans and checks how screens look",
     roles: ["plan", "review"],
     about: "Plans how screens look and flow, and reviews changes for layout, wording and accessibility. Does not write code.",
     focus: [],
@@ -116,7 +116,7 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
   {
     id: "architect",
     title: "Software architect",
-    summary: "Plans how the code fits together and reviews bigger changes for structure.",
+    summary: "Plans how the code fits together",
     roles: ["plan", "review"],
     about:
       "Plans how the pieces fit together before anyone builds: modules, data flow and the order of the work. Reviews changes for structure, naming and things that will be hard to change later. Does not write code.",
@@ -129,7 +129,7 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
   {
     id: "reviewer",
     title: "Code reviewer",
-    summary: "Reads every change for bugs and unclear code before it's called done.",
+    summary: "Checks changes for bugs",
     roles: ["review"],
     about:
       "Reviews every change: reads the diff for bugs, missing cases and unclear code, and says exactly what to fix. Only blocks a change for real problems.",
@@ -143,7 +143,7 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
   {
     id: "qa",
     title: "QA engineer",
-    summary: "Runs the tests and checks the work does what was asked.",
+    summary: "Tests that the work does what you asked",
     roles: ["review"],
     about:
       "Reviews every change: runs the tests, looks for bugs and missing cases, and checks the work does what was asked before it's called done.",
@@ -157,7 +157,7 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
   {
     id: "security",
     title: "Security reviewer",
-    summary: "Checks changes for leaks, weak sign-in and unsafe input handling.",
+    summary: "Checks changes for security risks",
     roles: ["review"],
     about:
       "Reviews changes for security: secrets in code, sign-in and permissions, unsafe input, injection and data that leaks to the wrong user. Explains each risk plainly and how to fix it.",
@@ -170,7 +170,7 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
   {
     id: "devops",
     title: "DevOps engineer",
-    summary: "Reviews builds, CI and deploys, and writes the commit message when you keep changes.",
+    summary: "Checks deploys and writes commit messages",
     roles: ["review"],
     about:
       "Reviews changes to builds, CI and deployment, and handles git: writes the commit message when you keep a run's changes. Pushing always waits for your press.",
@@ -185,7 +185,7 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
   {
     id: "data",
     title: "Data engineer",
-    summary: "Builds queries, reports, data pipelines and imports.",
+    summary: "Builds reports and data imports",
     roles: ["code", "answer"],
     about:
       "Builds what moves and shapes data: queries, reports, imports and pipelines. Checks numbers against the source and never changes real data without saying so first.",
@@ -198,7 +198,7 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
   {
     id: "writer",
     title: "Technical writer",
-    summary: "Writes the README, guides and changelogs, and answers questions about the project.",
+    summary: "Writes the docs",
     roles: ["code", "answer"],
     about:
       "Writes and updates the docs: README, guides, code comments and the changelog, in plain words for the people who use them. Changes docs only, never the code itself.",
@@ -212,7 +212,7 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
   {
     id: "helper",
     title: "Helper",
-    summary: "Answers your questions about the project. Changes nothing.",
+    summary: "Answers questions, changes nothing",
     roles: ["answer"],
     about: "Answers questions about the project and where things are in the code. Reads only, and changes nothing.",
     focus: [],
