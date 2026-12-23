@@ -16,9 +16,10 @@ afterEach(async () => {
 async function waiting(ms: number) {
   const dir = tempGitRepo();
   let limited = true;
-  const resetsAt = new Date(Date.now() + ms).toISOString();
-  const out: StepOutcome = { kind: "limit", message: "You've hit your usage limit", limits: { at: new Date().toISOString(), windows: [{ name: "five_hour", usedPercent: 100, resetsAt, windowMinutes: 300 }] } };
-  const office = await officeOn(dir, (call) => (call === "build" && limited ? out : undefined));
+  // Counted from when the limit is hit: setting the project up takes longer than that on a slow computer.
+  let resetsAt = "";
+  const out = (): StepOutcome => ({ kind: "limit", message: "You've hit your usage limit", limits: { at: new Date().toISOString(), windows: [{ name: "five_hour", usedPercent: 100, resetsAt, windowMinutes: 300 }] } });
+  const office = await officeOn(dir, (call) => (call === "build" && limited ? ((resetsAt ||= new Date(Date.now() + ms).toISOString()), out()) : undefined));
   apps.push(office.app);
   await office.engine.createTicket(office.id, ticketForm);
   await office.engine.settle(office.id);

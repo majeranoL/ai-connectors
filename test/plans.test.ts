@@ -19,6 +19,6 @@ describe("the plan choice", () => {
     const r = defaultRecipe();
     r.pm.on = true;
     r.saving.runTokens = 9;
-    expect(usePlan(r, "max")).toEqual({ ...r, saving: { ...r.saving, on: false, runTokens: 9 }, pm: { ...r.pm, pmModel: "opus", workerModel: "sonnet", limits: { small: 500_000, normal: 4_000_000 } } });
+    expect(usePlan(r, "max")).toEqual({ ...r, usage: { ...r.usage, pauseTicketAt: null }, saving: { ...r.saving, on: false, runTokens: 9 }, pm: { ...r.pm, pmModel: "opus", workerModel: "sonnet", limits: { small: 500_000, normal: 4_000_000 } } });
   });
 });

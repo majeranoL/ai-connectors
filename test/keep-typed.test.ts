@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { defaultRecipe } from "../src/core/recipe.js";
+import { ticketBrake } from "../src/core/brake.js";
 import { PLANS } from "../src/core/plans.js";
 import { pressPlan } from "../src/core/planpress.js";
 import { initCommand } from "../src/cli/commands.js";
@@ -19,7 +20,7 @@ async function app(opts: { confirm?: (t: string) => boolean; projects?: string[]
     const [, id, rest] = /^\/api\/projects\/([a-z]+)\/(.*)$/.exec(path) ?? [];
     if (!id) return path.endsWith("/runs") ? [] : { tools: [], ok: true };
     if (rest === "settings" && method === "PUT") recipes[id] = body!.recipe;
-    if (rest === "settings") return { recipe: recipes[id], plans: PLANS, keys: [], roles: [], skills: [], brain: { dir: "", vault: "" } };
+    if (rest === "settings") return { recipe: recipes[id], plans: PLANS, ticketBrake: ticketBrake(recipes[id]), keys: [], roles: [], skills: [], brain: { dir: "", vault: "" } };
     if (rest === "plan") return pressPlan(recipes[id], body!.plan, []);
     if (rest!.startsWith("chat")) return method === "POST" ? { conversation: "c1" } : { conversations: [], current: null, pending: null, members: [] };
     if (rest === "tickets") return method === "POST" ? { id: "T-1", status: "new" } : { tickets: [], line: [], labels: {}, autoShip: false };
@@ -61,6 +62,25 @@ describe("what you typed stays with its project", () => {
     w.$("message").value = "And a map";
     await going;
     expect(w.$("message").value).toBe("And a map");
+  });
+});
+
+describe("the usage brake's setting", () => {
+  it("shows what counts now, and saves your number or off", async () => {
+    const w = await app();
+    Object.assign(w.recipes.shop.saving, { oneSession: true });
+    await w.go("settings");
+    expect([w.$("brakeOn").checked, w.$("brakeAt").value]).toEqual([true, 5]);
+    w.$("brakeAt").value = "8";
+    await w.click("savesettings");
+    expect(w.recipes.shop.usage.pauseTicketAt).toBe(8);
+    w.$("brakeAt").value = "0";
+    await w.click("savesettings");
+    expect(w.$("settingsmsg").textContent).toContain("from 1 to 100");
+    expect(w.recipes.shop.usage.pauseTicketAt).toBe(8);
+    w.$("brakeOn").checked = false;
+    await w.click("savesettings");
+    expect(w.recipes.shop.usage.pauseTicketAt).toBeNull();
   });
 });
 

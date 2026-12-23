@@ -633,6 +633,7 @@ export const APP_PAGE = String.raw`<!doctype html>
         <label for="warnAt">Warn at (% of the limit)</label><input id="warnAt" type="number" min="1" max="100">
         <label for="swapAt">Hand over at (% of the limit)</label><input id="swapAt" type="number" min="1" max="100" placeholder="off">
         <label for="swapOnLimit">Hand over when one runs out</label><input id="swapOnLimit" type="checkbox">
+        <label for="brakeOn">Pause a ticket after it uses</label><span class="row" style="flex-wrap:nowrap"><input id="brakeOn" type="checkbox"><input id="brakeAt" type="number" min="1" max="100" aria-label="Percent of the 5-hour limit" style="width:5em"><span class="help" style="margin:0">% of the 5-hour limit<span class="q" tabindex="0" role="img" aria-label="Help: Once your 5-hour Claude limit has moved this much since the ticket started, the work stops, is saved, and the ticket asks you before it uses more. Your other Claude use in that time counts too. Chat questions are never paused, and the weekly limit isn't watched. This uses no tokens." data-tip="Once your 5-hour Claude limit has moved this much since the ticket started, the work stops, is saved, and the ticket asks you before it uses more. Your other Claude use in that time counts too. Chat questions are never paused, and the weekly limit isn't watched. This uses no tokens.">?</span></span></span>
       </div>
     </div>
     <div class="card">
@@ -1194,7 +1195,7 @@ export const APP_PAGE = String.raw`<!doctype html>
     var act = function (what, word) { return '<button type="button" data-act="' + what + '" data-id="' + id + '">' + word + "</button>"; };
     var asks = (over ? "" : tkAsksHtml(t, kept)) + tkSavedHtml(t);
     // The changes have their own Throw it away, and work under way has Stop above the chat.
-    if ((t.column === "todo" || t.column === "you") && t.status !== "needs-approval") asks += '<div class="row">' + tkAgainHtml(t) + act("close", "Close ticket") + (t.status === "needs-install" || t.status === "needs-info" || t.status === "needs-go-ahead" ? "" : '<span class="msg" data-msg="' + id + '"></span>') + "</div>";
+    if ((t.column === "todo" || t.column === "you") && t.status !== "needs-approval") asks += '<div class="row">' + tkAgainHtml(t) + (t.brake && t.status === "needs-go-ahead" ? "" : act("close", "Close ticket")) + (t.status === "needs-install" || t.status === "needs-info" || t.status === "needs-go-ahead" ? "" : '<span class="msg" data-msg="' + id + '"></span>') + "</div>";
     return '<div class="tk inchat' + (tkWaits(t) ? " wait" : "") + '" data-tk="' + id + '"><div class="head"><span class="id">' + id + '</span><button type="button" class="ttl" data-ticket="' + id + '" title="Open it on the Tickets page">' + esc(t.title) + "</button>" + tkState(t) + "</div>" +
       (ok && t.summary ? '<div class="sum">' + md(t.summary) + "</div>" : "") +
       (t.status === "needs-install" || t.status === "needs-approval" || t.status === "needs-info" || t.status === "needs-go-ahead" ? "" : '<div class="tknote">' + esc(last.note) + "</div>") + used +
@@ -1807,9 +1808,10 @@ export const APP_PAGE = String.raw`<!doctype html>
   var stepsAt = 0;
   function paintSteps() {
     var t = (chatTickets() && tkData && tkData.project === current && conv.turns.map(function (x) { return x.ticket && tkById(x.ticket); }).filter(Boolean).pop()) || {};
-    var at = stepsAt || (t.status === "needs-go-ahead" ? 1 : t.status === "needs-approval" ? 2 : $("pushcard").hidden ? 0 : 3);
+    var plan = t.status === "needs-go-ahead" && !t.brake;
+    var at = stepsAt || (plan ? 1 : t.status === "needs-approval" ? 2 : $("pushcard").hidden ? 0 : 3);
     ["fl-1", "fl-2", "fl-3", "fl-4"].forEach(function (k, i) { $(k).classList.toggle("on", i === at); });
-    if (settings && settings.recipe) paintPlanStep(t.status === "needs-go-ahead");
+    if (settings && settings.recipe) paintPlanStep(plan);
   }
   function paintPlanStep(asks) {
     var off = settings.recipe.approvePlan !== true;
@@ -1959,7 +1961,13 @@ export const APP_PAGE = String.raw`<!doctype html>
         '<textarea data-answer="' + esc(t.id) + '" placeholder="Your answer">' + esc(kept[t.id] || "") + "</textarea>" +
         '<div class="row" style="margin-top:8px"><button class="primary" data-act="answer" data-id="' + esc(t.id) + '">Send answer</button><span class="msg" data-msg="' + esc(t.id) + '"></span></div></div>';
     }
-    if (t.status === "needs-go-ahead") {
+    if (t.status === "needs-go-ahead" && t.brake) {
+      h += '<div class="tkbox"><b>It paused before using more of your limit.</b> ' + esc(t.brake) +
+        '<textarea data-answer="' + esc(t.id) + '" placeholder="A note for the team (optional)" aria-label="Your note" style="margin-top:8px">' + esc(kept[t.id] || "") + "</textarea>" +
+        '<div class="row" style="margin-top:8px"><button class="primary" data-act="go" data-id="' + esc(t.id) + '">Go on</button>' +
+        '<button data-act="stophere" data-id="' + esc(t.id) + '" title="Ends the ticket. The work so far stays saved on its branch.">Stop here</button>' +
+        '<span class="msg" data-msg="' + esc(t.id) + '"></span></div></div>';
+    } else if (t.status === "needs-go-ahead") {
       var plan = t.pm && t.pm.ask && t.pm.ask.kind === "plan";
       h += '<div class="tkbox"><b>' + (t.pm && t.pm.ask ? asker : "The plan is ready.") + "</b> " + esc(t.pm && t.pm.ask ? t.pm.ask.text : "Nothing in your files has changed yet.") +
         (t.plan ? '<div class="md">' + md(t.plan) + "</div>" : "") +
@@ -2479,6 +2487,7 @@ export const APP_PAGE = String.raw`<!doctype html>
       : "<tr><th>Name</th><th>Kind</th><th>Done by</th><th>Reviewed by</th><th>Review rounds</th><th>Own branch</th><th></th></tr>";
     if (unsavedSteps !== (r.team ? "team" : "classic")) { unsavedSteps = null; $("phases").innerHTML = r.phases.map(phaseRow).join(""); }
     $("warnAt").value = r.usage.warnAt; $("swapAt").value = r.usage.swapAt == null ? "" : r.usage.swapAt;
+    $("brakeOn").checked = settings.ticketBrake != null; $("brakeAt").value = settings.ticketBrake || 5;
     $("swapOnLimit").checked = r.swapOnLimit; $("testcmd").value = r.test || "";
     var qa = r.qa || { tests: true, start: null, url: null };
     $("qaTests").checked = qa.tests !== false; $("qaStart").value = qa.start || ""; $("qaUrl").value = qa.url || "";
@@ -2503,13 +2512,13 @@ export const APP_PAGE = String.raw`<!doctype html>
     var plans = settings.plans || {};
     return Object.keys(plans).filter(function (k) {
       var p = plans[k];
-      return $("savingOn").checked === p.saving && $("savingLight").checked === p.lightStart && $("savingOne").checked === p.oneSession &&
+      return ($("brakeOn").checked ? Number($("brakeAt").value) : null) === p.pauseTicketAt && $("savingOn").checked === p.saving && $("savingLight").checked === p.lightStart && $("savingOne").checked === p.oneSession &&
         $("pmcount").value === p.countBy && ($("pmqamodel").value.trim() || null) === p.qaModel && readTokens($("pmsmall").value) === p.small && readTokens($("pmnormal").value) === p.normal &&
         ($("pmmodel").value.trim() || "sonnet") === p.pmModel && ($("pmworkermodel").value.trim() || "sonnet") === p.workerModel;
     })[0] || "own";
   }
   function showPlan(plan) { ["pro", "max", "own"].forEach(function (k) { $("plan-" + k).setAttribute("aria-pressed", String(k === plan)); }); }
-  ["savingOn", "savingLight", "savingOne", "pmsmall", "pmnormal", "pmcount", "pmmodel", "pmworkermodel", "pmqamodel"].forEach(function (b) { $(b).addEventListener("change", function () { if (settings) showPlan(boxesPlan()); }); });
+  ["savingOn", "savingLight", "savingOne", "pmsmall", "pmnormal", "pmcount", "pmmodel", "pmworkermodel", "pmqamodel", "brakeOn", "brakeAt"].forEach(function (b) { $(b).addEventListener("change", function () { if (settings) showPlan(boxesPlan()); }); });
   // A plan saves the settings and team as they were, so it waits until what you changed is saved or undone.
   function planWaits() {
     if (Object.keys(unsaved).length || unsavedSteps) return "You changed something under Advanced. Press Save settings first, then pick the plan again.";
@@ -2593,6 +2602,9 @@ export const APP_PAGE = String.raw`<!doctype html>
     });
     r.usage.warnAt = Number($("warnAt").value);
     r.usage.swapAt = $("swapAt").value === "" ? null : Number($("swapAt").value);
+    var brake = Number($("brakeAt").value);
+    if ($("brakeOn").checked && !(brake >= 1 && brake <= 100)) return $("settings-advanced").open = true, say("settingsmsg", "Give the share a ticket may use as a number from 1 to 100.");
+    r.usage.pauseTicketAt = $("brakeOn").checked ? brake : null;
     r.swapOnLimit = $("swapOnLimit").checked; r.test = blank($("testcmd").value);
     r.qa = r.qa || {}; r.qa.tests = $("qaTests").checked; r.qa.start = blank($("qaStart").value); r.qa.url = blank($("qaUrl").value);
     if (!!r.qa.start !== !!r.qa.url) return $("settings-advanced").open = true, say("settingsmsg","To check the app, give both the start command and the page address, or leave both empty.");

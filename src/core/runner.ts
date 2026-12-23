@@ -1,10 +1,11 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { isAbsolute, join, join as join_, relative } from "node:path";
-import type { Adapters, AgentAdapter, StepOutcome } from "../adapters/types.js";
+import type { Adapters, AgentAdapter, StepOutcome, StepRequest } from "../adapters/types.js";
 import { capabilitiesOf, looksTransient } from "../adapters/types.js";
 import { applyReview, applyWork, blockingFindings, emptyBaton, forPerson, renderFinding, settled, type StepInfo } from "./baton.js";
 import { agentFilesCurrent, syncAgentFiles } from "./agentfiles.js";
 import { Brain } from "./brain.js";
+import { brakeHit, brakeText, goOnBrake, newBrake, readBrake, restBrake, startBrake, ticketBrake } from "./brake.js";
 import { toolName } from "./agents.js";
 import { inTurn } from "./files.js";
 import {
@@ -184,6 +185,9 @@ export function unfinished(who: string, phase: string, role: string, message: st
   return `${who} couldn't finish ${role === "review" ? "the review" : `the ${phase} step`}: ${message}`;
 }
 
+/** What a session that the usage brake stopped, or never let start, says. */
+const HELD = "Stopped at the usage brake.";
+
 /** Claude Code no longer has the session it was asked to go on with, so the step starts over in a new one. */
 const lostSession = (o: StepOutcome): boolean => o.kind === "error" && /no conversation found/i.test(o.message);
 
@@ -236,7 +240,7 @@ export class Runner {
   async start(
     task: string,
     given: Recipe,
-    extra: { conversation?: string | null; office?: string; workDir?: string | null; pm?: { size: Size | null } | null; session?: Turn["session"]; routed?: boolean; writeUp?: { planFirst: boolean } } = {},
+    extra: { conversation?: string | null; office?: string; workDir?: string | null; pm?: { size: Size | null } | null; /** A ticket's run, which the usage brake covers. */ ticket?: boolean; session?: Turn["session"]; routed?: boolean; writeUp?: { planFirst: boolean } } = {},
   ): Promise<RunState> {
     readyToRun(given);
     const recipe = solo(lean(given));
@@ -280,6 +284,8 @@ export class Runner {
       ...(extra.office ? { office: extra.office, workDir: extra.workDir ?? null } : {}),
       budgetStep: recipe.saving?.runTokens ?? null,
     };
+    const share = extra.ticket ? ticketBrake(recipe) : null;
+    if (share) startBrake((state.brake = newBrake(share)), state.limits?.claude, at);
     // PM mode is for a development office's tickets, with a team that fits it.
     if (extra.pm && !extra.workDir && recipe.pm?.on) {
       const problem = pmProblem(recipe);
@@ -298,7 +304,9 @@ export class Runner {
 
   async resume(id: string, options: ResumeOptions = {}): Promise<RunState> {
     const state = await this.store.load(id);
-    const more = options.more?.trim();
+    this.hold = new AbortController();
+    // At the usage brake, a note that comes with your yes is something you add to the ticket. In PM mode the PM hears it.
+    const more = options.more?.trim() || (state.brake?.ask && !state.pm ? options.feedback?.trim() : undefined);
     if (state.status === "done") {
       if (!more || !state.worktree) return state;
       this.addMore(state, more);
@@ -328,10 +336,13 @@ export class Runner {
       await this.emit(state, { type: "budget", note, tokens: spent, limit: limit || null });
     }
     if (state.recipe.saving?.runTokens) await this.loadPerStep();
+    if (state.brake?.ask) goOnBrake(state.brake);
+    else if (state.brake) restBrake(state.brake);
     // Limits may have reset since the run paused; try both agents again.
     state.exhausted = [];
     state.resumeAt = null;
     state.limits = newestLimits(state.limits, await this.usageStore.load());
+    if (state.brake) startBrake(state.brake, state.limits.claude, this.now());
     state.status = "running";
     state.reason = null;
     state.pid = process.pid;
@@ -359,6 +370,7 @@ export class Runner {
     const added = `Added to this ticket, with the work so far already on this branch: ${more}`;
     state.task = `${state.task}\n\n${added}`;
     state.qa = null;
+    if (state.brake) goOnBrake(state.brake);
     if (state.recipe.saving?.runTokens) state.recipe.saving.runTokens = spentSoFar(state).tokens + (state.budgetStep ?? state.recipe.saving.runTokens);
     const pm = state.pm;
     if (pm) {
@@ -417,7 +429,7 @@ export class Runner {
       if (pm.stage === "size" && pm.sizing?.questions.length) {
         if (note) replan(note);
         else pm.questionsDone = true;
-      } else if (note) pm.note = note;
+      } else if (note) pm.note = [pm.note, note].filter(Boolean).join("\n");
       return;
     }
     if (ask.kind === "plan") {
@@ -513,9 +525,11 @@ export class Runner {
     const agent = crew.pm.agent;
     const adapter = this.opts.adapters[agent];
     if (!adapter) return { outcome: { kind: "error", message: `No agent called "${agent}" is set up.` }, over: null, watch: new SessionWatch() };
+    if (this.heldBack(state)) return { outcome: { kind: "error", message: HELD }, over: null, watch: new SessionWatch() };
     const controller = new AbortController();
     const onStop = () => controller.abort();
     this.opts.signal?.addEventListener("abort", onStop, { once: true });
+    this.hold.signal.addEventListener("abort", onStop, { once: true });
     if (this.stopped) controller.abort();
     const base = pm.tokens;
     let over: "limit" | "devs" | "fails" | null = null;
@@ -674,10 +688,12 @@ export class Runner {
         light: settings.lightStart,
         short: req.parts === true,
         onLine: (line) => watch.feed(line),
+        ...this.brakeWatch(state),
         signal: controller.signal,
       });
     } finally {
       this.opts.signal?.removeEventListener("abort", onStop);
+      this.hold.signal.removeEventListener("abort", onStop);
     }
     endPart(watch.total, watch.raw);
     await chain;
@@ -713,6 +729,10 @@ export class Runner {
   private async pmTrouble(state: RunState, pm: PmState, crew: PmCrew, outcome: StepOutcome): Promise<"again" | "stop"> {
     if (this.stopped) {
       await this.finish(state, "paused", STOPPED_REASON);
+      return "stop";
+    }
+    if (this.held) {
+      await this.pauseAtBrake(state);
       return "stop";
     }
     if (outcome.kind === "limit") {
@@ -1116,6 +1136,10 @@ export class Runner {
         await this.finish(state, "paused", STOPPED_REASON);
         return false;
       }
+      if (this.held && result.kind !== "ok") {
+        await this.pauseAtBrake(state);
+        return false;
+      }
       if (result.kind === "limit") {
         if (!state.exhausted.includes(d.agent)) state.exhausted.push(d.agent);
         await this.pauseForLimits(state);
@@ -1198,6 +1222,10 @@ export class Runner {
     await this.emit(state, { type: "pm.tokens", tokens: pm.tokens, limit: pm.limit });
     if (this.stopped) {
       await this.finish(state, "paused", STOPPED_REASON);
+      return "stop";
+    }
+    if (this.held && result.kind !== "ok") {
+      await this.pauseAtBrake(state);
       return "stop";
     }
     if (result.kind === "limit") {
@@ -1793,6 +1821,7 @@ export class Runner {
     const writes = !!state.writeUp && role === "author" && lead && phase.kind !== "answer";
     for (;;) {
       if (this.stopped) return { kind: "error", message: STOPPED_REASON };
+      if (this.heldBack(state)) return { kind: "error", message: HELD };
       // A step that may change files hears what the other offices are changing right now.
       const others = this.opts.others && !isReview && phase.kind !== "answer" ? await this.opts.others(state.id).catch(() => [] as OtherWork[]) : [];
       const resumes = lead ? state.sessions[key] : undefined;
@@ -1835,7 +1864,8 @@ export class Runner {
         model,
         light: state.recipe.saving?.lightStart === true,
         short: state.recipe.saving?.oneSession === true && phase.kind !== "answer",
-        ...(this.opts.signal ? { signal: this.opts.signal } : {}),
+        ...this.brakeWatch(state),
+        signal: AbortSignal.any([this.hold.signal, ...(this.opts.signal ? [this.opts.signal] : [])]),
       });
       if (lead && outcome.sessionId) state.sessions[key] = outcome.sessionId;
       const usd = this.usdOf(state, outcome, resumes);
@@ -1846,6 +1876,11 @@ export class Runner {
         continue;
       }
       await this.recordLimits(state, agent, outcome.limits);
+      if (this.held && outcome.kind !== "ok") {
+        const tokens = outcome.use ? totalOf(outcome.use) : 0;
+        for (const bucket of [this.costOf(state, agent), this.workerBucket(state, agent, desk.worker)]) bucket.tokens += tokens;
+        return { kind: "error", message: HELD };
+      }
       if (outcome.kind === "error" && (outcome.transient || looksTransient(outcome.message))) {
         // A dropped connection or a busy server usually passes: wait a little and ask again before giving up.
         const waits = this.opts.retryWaitsMs ?? RETRY_WAITS_MS;
@@ -2441,10 +2476,15 @@ export class Runner {
       if (result.kind !== "ok") {
         if (result.kind === "limit" && !state.exhausted.includes(agent)) state.exhausted.push(agent);
         if (d.n > 1) await this.emit(state, { type: "helper.dropped", agent, worker, reason: result.message, ...named(d.seat) });
+        // Stopped at the usage brake: this desk's folder goes away below, so what it had is kept for whoever joins the parts.
+        const had = this.held && d.n > 1 ? await diffSince(d.cwd, worktree.base).catch(() => "") : "";
+        const file = join_(partsDir, `part-${d.n}.patch`);
+        if (had.trim()) await writeFile(file, had);
         joined.notBuilt.push({
           title: d.part.title,
-          reason:
-            result.kind === "format"
+          reason: had.trim()
+            ? `${who} stopped halfway; what they had is in ${file}, so apply that first and finish it`
+            : result.kind === "format"
               ? `${who} worked on it, but its report couldn't be read; check what it changed`
               : `${who} stopped: ${result.message}`,
         });
@@ -2521,6 +2561,37 @@ export class Runner {
     return !!this.opts.signal?.aborted;
   }
 
+  /** Ends every session of this run at once when the usage brake hits. */
+  private hold = new AbortController();
+
+  private get held(): boolean {
+    return this.hold.signal.aborted;
+  }
+
+  /** True when the usage brake has hit, so no new session starts until you say go on. */
+  private heldBack(state: RunState): boolean {
+    if (state.brake && brakeHit(state.brake)) this.hold.abort();
+    return this.held;
+  }
+
+  /** For a ticket with the usage brake: follow the 5-hour limit while a session works. */
+  private brakeWatch(state: RunState): Pick<StepRequest, "onLimits"> {
+    const brake = state.brake;
+    if (!brake) return {};
+    return {
+      onLimits: (reading) => {
+        readBrake(brake, reading);
+        this.heldBack(state);
+      },
+    };
+  }
+
+  /** The ticket waits at the usage brake with its work saved. Only your answer picks it up. */
+  private async pauseAtBrake(state: RunState): Promise<void> {
+    state.brake!.ask = brakeText(state.brake!);
+    await this.finish(state, "paused", state.brake!.ask);
+  }
+
   /** Wait, unless the person stops the run first. True when the wait ran its course. */
   private waitFor(ms: number): Promise<boolean> {
     if (this.stopped) return Promise.resolve(false);
@@ -2543,6 +2614,8 @@ export class Runner {
     if (this.stopped && status === "failed") {
       status = "paused";
       reason = STOPPED_REASON;
+    } else if (this.held && status === "failed") {
+      return this.pauseAtBrake(state);
     }
     state.status = status;
     state.reason = reason;

@@ -1,4 +1,5 @@
 // Pressing Pro or Max in Settings: the recipe it would save, and every change in plain words, to read before it saves.
+import { ticketBrake } from "./brake.js";
 import { splitModel } from "./models.js";
 import { usePlan, type PlanName } from "./plans.js";
 import { pmProblems } from "./pm.js";
@@ -74,5 +75,7 @@ export function pressPlan(before: Recipe, plan: PlanName, skills: ReadonlyArray<
   if (was.countBy !== pm.countBy || was.limits.small !== pm.limits.small || was.limits.normal !== pm.limits.normal) {
     changes.push(`Limits count ${pm.countBy === "cost" ? "tokens by price" : "every token"}: ${formatTokens(pm.limits.small)} for a small ticket, ${formatTokens(pm.limits.normal)} for a normal one.`);
   }
+  const had = ticketBrake(before), brake = ticketBrake(r);
+  if (had !== brake) changes.push(brake ? `Each ticket pauses and asks you once it has used ${brake}% of your 5-hour limit.` : `Tickets no longer pause at ${had}% of your 5-hour limit.`);
   return { recipe: r, changes };
 }

@@ -32,6 +32,8 @@ export interface StepRequest {
   short?: boolean | undefined;
   /** Each line of the CLI's output as it comes, for watching a session live. */
   onLine?: ((line: string) => void) | undefined;
+  /** Each time the CLI says how much of the plan's limits is used, while it works. Claude Code only; the others say it at the end. */
+  onLimits?: ((reading: LimitReading) => void) | undefined;
 }
 
 /** What the CLI reported during the step besides its answer: the plan's limits, and the tokens used by kind. */

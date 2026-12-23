@@ -20,6 +20,7 @@ import { findSkills } from "../core/skills.js";
 import { applyProviderOffice, officeProviders, presetFor, providerOffice, SHORT_ID, softwareTeam, softwareTeamLean } from "../core/presets.js";
 import { agentsUsed, soloNote } from "../core/solo.js";
 import { setOnly } from "../core/useonly.js";
+import { ticketBrake } from "../core/brake.js";
 import { PLANS } from "../core/plans.js";
 import { pressPlan } from "../core/planpress.js";
 import { formatTokens, lean, quickByDefault } from "../core/saving.js";
@@ -996,6 +997,8 @@ export class AppEngine {
       fromAgents: teamFromAgents(recipe),
       // What each plan choice sets.
       plans: PLANS,
+      // The usage brake as it counts now, also when the file leaves it to the plan.
+      ticketBrake: ticketBrake(recipe),
       // Skills on this computer that the agents and members can be given.
       skills,
       // Ready-made teams, with the skills found here ticked. Nothing is saved until you press Save.
@@ -1357,8 +1360,8 @@ export class AppEngine {
   }
 
   /** Start a run: in the office's own copy of the recipe when the project has offices, as before when it has none. */
-  private begin(runner: Runner, repoDir: string, task: string, recipe: Recipe, office?: string | null, pm?: { size: Size | null } | null): Promise<RunState> {
-    const extra = pm ? { pm } : {};
+  private begin(runner: Runner, repoDir: string, task: string, recipe: Recipe, office?: string | null, ticket?: { pm: { size: Size | null } | null }): Promise<RunState> {
+    const extra = ticket ? { ...ticket, ticket: true } : {};
     return office || recipe.offices.length ? startInOffice(runner, repoDir, task, recipe, office, extra) : runner.start(task, recipe, extra);
   }
 
@@ -1822,6 +1825,10 @@ export class AppEngine {
         await this.answerTicket(p.id, open.id, text);
         return said(c, open.id, `Sent your answer to ${open.id}.`);
       }
+      if (open.status === "needs-go-ahead" && open.brake && /^(?:please )?stop(?: here| it| there)?(?: please)?[.!]*$/i.test(text.trim())) {
+        await this.stopHere(p.id, open.id);
+        return said(c, open.id, `Stopped ${open.id}. Its work is saved.`);
+      }
       if (open.status === "needs-go-ahead") {
         const yes = approvesPlan(text);
         await this.goAheadTicket(p.id, open.id, yes ? {} : { note: text, change: !!open.plan });
@@ -2258,7 +2265,7 @@ export class AppEngine {
         id,
         where,
         async (onEvent, signal) => {
-          const moved = await store.move(t.id, change ? "planning" : "in-progress", `${said} The ${change ? "team plans it again" : "team carries on"}.`, { plan: null, ...(size ? { size } : {}) });
+          const moved = await store.move(t.id, change ? "planning" : "in-progress", `${said} The ${change ? "team plans it again" : "team carries on"}.`, { plan: null, brake: null, ...(size ? { size } : {}) });
           if (moved?.status === "closed") throw new Error("You closed it.");
           const { runner } = await this.runnerFor(p, t.run!, onEvent, signal);
           return runner.resume(t.run!, { ...(change ? {} : { approve: true }), ...(note ? { feedback: note } : {}), ...(size ? { size } : {}) });
@@ -2304,21 +2311,30 @@ export class AppEngine {
     return this.pressed(p, ticket, "close", () => this.closeTaken(p, ticket));
   }
 
-  private async closeTaken(p: Project, ticket: string): Promise<Ticket> {
+  /** Stop at the usage brake: the ticket ends, and the work so far stays on its branch. */
+  async stopHere(id: string, ticket: string): Promise<Ticket> {
+    const p = await this.project(id);
+    return this.pressed(p, ticket, "close", () => this.closeTaken(p, ticket, true));
+  }
+
+  private async closeTaken(p: Project, ticket: string, keep = false): Promise<Ticket> {
     const id = p.id;
     const { store, t } = await this.ticketOf(p, ticket);
     if (t.status === "closed") return t;
+    if (keep && !(t.status === "needs-go-ahead" && t.brake)) throw new AppError("That ticket isn't waiting at the usage brake.", 409);
     const its = (s?: Slot) => !!s && (s.ticket === t.id || (!!t.run && (s.run === t.run || s.last === t.run)));
     if (this.keysOf(id).some((k) => this.busy.has(k) && its(this.running.get(k)))) throw new AppError("The team is working on this ticket. Press Stop first.", 409);
     const pre = this.slotKey(id, "");
     if ([...this.moving].some(([k, m]) => k.startsWith(pre) && its(m.slot))) throw new BusyError("The team is moving this ticket on right now. Try again in a moment.");
     let what = "Any changes it made were thrown away.";
     const saved = t.run ? await new RunStore(p.path).load(t.run).catch(() => null) : null;
+    if (keep) what = saved && !saved.worktree && (saved.workDir || !(await this.hasHistory(p.path))) ? `Anything it changed so far is in ${saved.workDir ?? "your project's folder"}.` : "It hadn't changed any files yet.";
     if (saved?.changes?.kept) what = `Its changes stay on ${keptAt(saved.changes)}.`;
     else if (saved?.worktree && !saved.changes && !FINISHED.includes(t.status)) {
       const { branch } = saved.worktree;
       const left = (why: string) => `Its changes weren't thrown away${why}. They are still on ${branch}.`;
       if (saved.status === "running") what = left("");
+      else if (keep && (await changedFiles(saved.worktree.path, saved.worktree.base).catch(() => ["?"])).length) what = `The work so far is saved on ${branch}.`;
       else await this.discard(id, saved.id).catch((err: Error) => (what = left(err instanceof BusyError ? ", because your checkout was in use" : `: ${err.message.replace(/\.$/, "")}`)));
     }
     const closed = (await store.move(t.id, "closed", `Closed. ${what}`, { questions: [] }))!;
@@ -2355,9 +2371,9 @@ export class AppEngine {
       moved = (await store.move(t.id, "needs-approval", "Its work is finished already, so nothing ran again. Look it over, then keep it or throw it away.", { shipWhenFree: false }))!;
     } else {
       const saved = await this.unfinished(p, t);
-      if (saved?.status === "paused" && (saved.pm?.ask || (t.chat && saved.approval))) {
+      if (saved?.status === "paused" && (saved.brake?.ask || saved.pm?.ask || (t.chat && saved.approval))) {
         // It waits for your answer: going on without one would be a yes you didn't give.
-        moved = (await store.move(t.id, "needs-go-ahead", saved.pm?.ask?.text ?? "The plan is ready. Say go ahead, or what to change.", { plan: saved.approval?.plan ?? null }))!;
+        moved = (await store.move(t.id, "needs-go-ahead", saved.brake?.ask ?? saved.pm?.ask?.text ?? "The plan is ready. Say go ahead, or what to change.", { brake: saved.brake?.ask ?? null, plan: saved.approval?.plan ?? null }))!;
       } else {
         const note = saved ? "Back in line to go on where it stopped, with the work and the plan it has." : "Back in line to try again.";
         moved = (await store.move(t.id, "new", note, { questions: [], installOk: false, ...(saved ? {} : { run: null, more: [] }) }))!;
@@ -2573,9 +2589,10 @@ export class AppEngine {
         async (onEvent, signal) => {
           if ((await store.move(t.id, "planning", note, { more: [] }))?.status === "closed") throw new Error("You closed it.");
           const runner = new Runner({ repoDir: p.path, home: this.opts.home, others: (r: string) => this.othersAt(p, r), adapters: this.adaptersFor(recipe), onEvent, signal });
-          if (!chat) return this.begin(runner, p.path, ticketTask(t), recipe, t.office, pm);
+          if (!chat) return this.begin(runner, p.path, ticketTask(t), recipe, t.office, { pm });
           const task = chatTicketTask(t) + (pm && chat.conversation ? `\n\nEarlier in the chat:\n${chat.conversation}` : "");
           return runner.start(task, recipe, {
+            ticket: true,
             conversation: chat.conversation,
             routed: !pm && chat.route.kind !== "big",
             writeUp: { planFirst: chat.planFirst },
@@ -2691,8 +2708,12 @@ export class AppEngine {
     }
     const pmNow = pmView(saved.pm);
     if (pmNow) t = (await store.move(t.id, t.status, t.history[t.history.length - 1]!.note, { pm: pmNow })) ?? t;
+    if (saved.status === "paused" && saved.brake?.ask) {
+      await store.move(t.id, "needs-go-ahead", saved.brake.ask, { questions: [], plan: null, brake: saved.brake.ask });
+      return;
+    }
     if (saved.status === "paused" && saved.pm?.ask) {
-      await store.move(t.id, "needs-go-ahead", saved.pm.ask.text, { questions: [], plan: saved.pm.ask.kind === "plan" ? (saved.approval?.plan ?? null) : null });
+      await store.move(t.id, "needs-go-ahead", saved.pm.ask.text, { questions: [], brake: null, plan: saved.pm.ask.kind === "plan" ? (saved.approval?.plan ?? null) : null });
       return;
     }
     if (saved.status === "paused" && saved.approval) {
@@ -2707,7 +2728,7 @@ export class AppEngine {
         return;
       }
       if (waits) {
-        await store.move(t.id, "needs-go-ahead", "The plan is ready. Nothing in your files has changed yet: say go ahead, or what to change.", { questions: [], plan: saved.approval.plan });
+        await store.move(t.id, "needs-go-ahead", "The plan is ready. Nothing in your files has changed yet: say go ahead, or what to change.", { questions: [], brake: null, plan: saved.approval.plan });
         return;
       }
       await store.move(t.id, "planned", "The plan is ready; the team starts building.", { questions: [] });
