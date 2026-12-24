@@ -119,6 +119,11 @@ ${LOOK_CSS}
   .tryline .diff { margin: 8px 0; max-height: 160px; }
   #tryform { width: min(560px, 100%); overflow: auto; } #tryform p { margin: 0; } #tryform .help { color: var(--muted); font-size: 13px; } #tryasks { display: grid; gap: 8px; } #tryform ul { margin: 4px 0 0; padding-left: 20px; } #tryform .grid { grid-template-columns: 110px minmax(0, 1fr); } #tryform .grid input, #tryform .grid textarea { width: 100%; box-sizing: border-box; min-height: 0; }
   .tklimit { color: var(--muted); font-size: 13px; margin-top: 4px; } .tk .tklimit { margin-top: 0; }
+  /* What the agent does right now. Press it for its last steps. */
+  .live { font-size: 13px; margin: 0 14px 12px; min-width: 0; } .tc .live { margin: 4px 0 0; color: var(--go-ink); overflow-wrap: anywhere; }
+  .live button { display: flex; gap: 8px; align-items: baseline; width: 100%; border: 0; background: transparent; padding: 0; text-align: left; } .live button:hover .livenow { text-decoration: underline; }
+  .live button::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--go-ink); } .livenow { flex: 1; min-width: 0; overflow-wrap: anywhere; } .livemore { color: var(--muted); white-space: nowrap; }
+  .live ol { list-style: none; margin: 8px 0 0 16px; padding: 0; } .live li { display: flex; gap: 12px; padding: 4px 0; } .live time { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; } .live li span { min-width: 0; overflow-wrap: anywhere; }
   .tabline { margin: 0 0 12px; color: var(--muted); }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 14px; }
   .card h2 { font-size: 15px; margin: 0 0 10px; }
@@ -1873,7 +1878,7 @@ ${LOOK_CSS}
     if ((t.column === "todo" || t.column === "you") && t.status !== "needs-approval") asks += '<div class="row">' + tkAgainHtml(t) + (t.brake && t.status === "needs-go-ahead" ? "" : act("close", "Close ticket")) + (t.status === "needs-install" || t.status === "needs-info" || t.status === "needs-go-ahead" ? "" : '<span class="msg" data-msg="' + id + '"></span>') + "</div>";
     return '<div class="tk inchat' + (tkWaits(t) ? " wait" : "") + '" data-tk="' + id + '"><div class="head"><span class="id">' + id + '</span><button type="button" class="ttl" data-ticket="' + id + '" title="Open it on the Tickets page">' + esc(t.title) + "</button>" + tkState(t) + "</div>" +
       (over && t.summary ? '<div class="sum">' + md(t.summary) + "</div>" : "") +
-      (t.status === "needs-install" || t.status === "needs-approval" || t.status === "needs-info" || t.status === "needs-go-ahead" ? "" : '<div class="tknote">' + esc(last.note) + (newest ? aiUnder(last.note, id + ":" + last.at) : "") + "</div>") + (t.held ? '<div class="tknote">' + esc(t.held) + "</div>" : "") + used +
+      (t.status === "needs-install" || t.status === "needs-approval" || t.status === "needs-info" || t.status === "needs-go-ahead" ? "" : '<div class="tknote">' + esc(last.note) + (newest ? aiUnder(last.note, id + ":" + last.at) : "") + "</div>") + tkLive(t) + (t.held ? '<div class="tknote">' + esc(t.held) + "</div>" : "") + used +
       (asks ? '<div class="body">' + asks + "</div>" : "") + "</div>";
   }
   function asksHere() { var p = proj(); return !!(p && p.tickets && p.tickets.waiting); }
@@ -1915,7 +1920,7 @@ ${LOOK_CSS}
     var box = $("messages"), said = (conv ? conv.id : "") + ":" + turns.length + ":" + !!pending, stay = said === shownTurns && box.scrollHeight - box.scrollTop - box.clientHeight > 40 ? box.scrollTop : null;
     var on = document.activeElement, id = on && on.getAttribute && box.contains(on) ? on.getAttribute("data-answer") : null, from = id ? on.selectionStart : 0, to = id ? on.selectionEnd : 0;
     shownChat = html; shownTurns = said;
-    box.innerHTML = html; box.scrollTop = stay === null ? box.scrollHeight : stay;
+    box.innerHTML = html; paintLive(); box.scrollTop = stay === null ? box.scrollHeight : stay;
     var again = id && document.querySelector('#messages textarea[data-answer="' + id + '"]');
     if (again) { again.focus({ preventScroll: true }); again.setSelectionRange(from, to); }
     var list = box.querySelector(".steps"); if (list) list.scrollTop = list.scrollHeight;
@@ -2892,7 +2897,7 @@ ${LOOK_CSS}
     var id = current;
     return api("GET", "/api/projects/" + id + "/tickets").then(function (d) {
       if (id !== current) return;
-      tkData = d; tkData.project = id;
+      tkData = d; tkData.project = id; lookLive();
       paintAway(d.away);
       $("tkauto").innerHTML = d.autoShip && d.away && d.away.on
         ? "Finished tickets wait for you while you're away, also the ones that usually ship without asking."
@@ -2964,6 +2969,40 @@ ${LOOK_CSS}
     return '<div class="tknote tklimit" title="Your other Claude use in that time counts too. Codex and other AIs are not in this number.">' +
       (t.limit.of == null ? t.limit.used + "% of your 5-hour limit used" : t.limit.used + "% of its " + t.limit.of + "% used") + "</div>";
   }
+  // While it works: what the agent does right now, asked for on its own so the card around it isn't drawn again.
+  var liveNow = {}, liveOpen = {}, liveTimer = null, liveAsks = false;
+  function tkWorks(t) { return t.column === "building" || t.column === "qa"; }
+  function tkLive(t) {
+    var id = esc(t.id);
+    return !tkWorks(t) ? "" : '<div class="live" data-live="' + id + '" hidden><button type="button" data-livefold="' + id + '" aria-expanded="false" title="Its last 10 steps"><span class="livenow"></span><span class="livemore"></span></button><ol hidden></ol></div>';
+  }
+  function liveSteps(v) { return v.steps.map(function (x) { return "<li><time>" + esc(clock(x.at)) + "</time><span>" + esc(x.text) + "</span></li>"; }).join(""); }
+  function clock(iso) { try { return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }); } catch (e) { return ""; } }
+  function paintLive() {
+    document.querySelectorAll("[data-live]").forEach(function (el) {
+      var id = el.getAttribute("data-live"), v = liveNow[id], now = el.querySelector(".livenow"), b = el.querySelector("button"), list = el.querySelector("ol");
+      el.hidden = !v; if (!v) return;
+      if (now.textContent !== v.now) now.textContent = v.now;
+      if (!b) return;
+      var open = !!liveOpen[id] && v.steps.length > 0, steps = open ? liveSteps(v) : "";
+      b.setAttribute("aria-expanded", open ? "true" : "false"); b.disabled = !v.steps.length;
+      el.querySelector(".livemore").textContent = !v.steps.length ? "" : open ? "Hide steps" : "Last steps";
+      list.hidden = !open; if (list._was !== steps) { list._was = steps; list.innerHTML = steps; }
+    });
+  }
+  // Every second and a half while a ticket you can see works; it reads no files and uses no tokens.
+  function lookLive() {
+    var id = current;
+    if (liveAsks || !id || !tkData || tkData.project !== id || !tkData.tickets.some(tkWorks) || (view !== "tickets" && view !== "office")) return;
+    liveAsks = true; clearTimeout(liveTimer);
+    (document.hidden ? Promise.resolve(null) : api("GET", "/api/projects/" + id + "/live")).then(function (d) { if (d && id === current) { liveNow = d; paintLive(); } }, function () {}).then(function () {
+      liveAsks = false; liveTimer = setTimeout(lookLive, 1500);
+    });
+  }
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest("button[data-livefold]"); if (!b) return;
+    var id = b.getAttribute("data-livefold"); liveOpen[id] = !liveOpen[id]; paintLive();
+  });
   // What a signed-off ticket would keep, as the chat's Keep card shows it: the files, the tests and the diff.
   // Read once per run; a fresh run (after Try again) is read again.
   var tkChg = {}, tkDiffOpen = {};
@@ -3191,12 +3230,12 @@ ${LOOK_CSS}
     var t = list.filter(function (x) { return x.id === tkOpen; })[0];
     var kept = tkTyped("#tklist");
     $("tkbox").hidden = !t;
-    if (!t) { $("tklist").innerHTML = ""; return; }
+    if (!t) { $("tklist").innerHTML = ""; paintLive(); return; }
     var last = t.history[t.history.length - 1] || { note: "" };
     var h = '<div class="tk' + (tkWaits(t) ? " wait" : "") + '" data-tk="' + esc(t.id) + '">' +
       '<div class="head"><span class="id">' + esc(t.id) + '</span><span class="ttl">' + esc(t.title) + "</span>" + tkTags(t) + tkState(t) +
       '<button id="tkclose" type="button" data-act="shut">Close</button></div>' +
-      '<div class="tknote">' + esc(last.note) + "</div>" + tkPmLine(t) + tkLimit(t);
+      '<div class="tknote">' + esc(last.note) + "</div>" + tkLive(t) + tkPmLine(t) + tkLimit(t);
     h += '<div class="body">';
     h += tkAsksHtml(t, kept) + undoHtml(t) + tkSavedHtml(t);
     if (t.pm && t.pm.workers && Object.keys(t.pm.workers).length) {
@@ -3217,6 +3256,7 @@ ${LOOK_CSS}
       (t.status !== "needs-install" && t.status !== "needs-info" && t.status !== "needs-approval" && t.status !== "needs-go-ahead" && t.status !== "on-github" ? '<span class="msg" data-msg="' + esc(t.id) + '"></span>' : "") +
       "</div></div>";
     $("tklist").innerHTML = h + "</div>";
+    paintLive();
   }
   function tkTags(t) {
     return (t.issue ? '<span class="tag" title="' + esc(t.issue.repo) + '">Issue #' + esc(t.issue.number) + "</span>" : "") + (t.goal ? '<span class="tag" title="' + esc(t.goal.title) + '">Part ' + t.goal.n + " of " + t.goal.of + "</span>" : "") + (t.office && officesOf().length > 1 ? '<span class="tag">' + esc((officesOf().filter(function (o) { return o.id === t.office; })[0] || { name: t.office }).name) + "</span>" : "") +
@@ -3240,7 +3280,7 @@ ${LOOK_CSS}
     };
     return '<li class="tc' + (t.column === "you" ? " wait" : "") + '" data-card="' + id + '"' + (line ? ' draggable="true"' : "") + ">" +
       '<button class="open" type="button" data-open="' + id + '">' + esc(t.title) + "</button>" +
-      '<div class="by"><span class="id">' + id + "</span>" + tkTags(t) + (line ? '<span class="mv">' + move("-1", up, "up", "&uarr;") + move("1", down, "down", "&darr;") + "</span>" : tkState(t)) + "</div>" + tkLimit(t) +
+      '<div class="by"><span class="id">' + id + "</span>" + tkTags(t) + (line ? '<span class="mv">' + move("-1", up, "up", "&uarr;") + move("1", down, "down", "&darr;") + "</span>" : tkState(t)) + "</div>" + (tkWorks(t) ? '<div class="live" data-live="' + id + '" hidden><span class="livenow"></span></div>' : "") + tkLimit(t) +
       (t.held || t.column === "you" || (t.column === "done" && (t.saved || []).length) ? '<p class="why">' + esc(tkWhy(t)) + "</p>" : "") + (t.column === "done" && undoButton(t) ? '<button type="button" class="undo" data-undo="' + id + '" aria-label="Undo ' + id + '">Undo</button>' : "") + "</li>";
   }
   // Every word you typed has to be in it, in any order.

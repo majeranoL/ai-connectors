@@ -137,7 +137,7 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
         const rest = office[2] ?? "";
         if (rest === "") return send(301, "", { location: `/p/${p.id}/office/` });
         if (rest === "/") return send(200, withLook(OFFICE_PAGE, engine.look()));
-        const out = await officeApi(new RunStore(p.path), rest.slice(1), engine.shipsSoon(p.id), true, await engine.planLimits());
+        const out = await officeApi(new RunStore(p.path), rest.slice(1), engine.shipsSoon(p.id), true, await engine.planLimits(), engine.live(p.id).runs);
         return send(out.code, out.body);
       }
 
@@ -329,6 +329,9 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
             return send(200, await engine.pullState(id, url.searchParams.get("ticket") ?? ""));
           case "GET undo":
             return send(200, await engine.undoInfo(id, url.searchParams.get("ticket") ?? ""));
+          case "GET live":
+            await engine.project(id);
+            return send(200, engine.live(id).tickets);
           case "GET tickets":
             return send(200, await engine.tickets(id));
           case "POST tickets":
