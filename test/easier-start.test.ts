@@ -72,7 +72,7 @@ describe("the app names its own buttons, not terminal commands", () => {
   it("shows a first-run guide instead of setup's terminal lines", () => {
     const s = lastScript(APP_PAGE);
     expect(() => new Function(s)).not.toThrow();
-    for (const id of ["gAI", "gKeyForm", "gTeam", "noagents-add"]) expect(APP_PAGE).toContain(`id="${id}"`);
+    for (const id of ["gAI", "gKeyForm", "gTeam", "hirelist"]) expect(APP_PAGE).toContain(`id="${id}"`);
     expect(s).toContain('say("chatmsg", "Set up. Next, pick who does the work just above.", true)');
     expect(s).not.toContain('say("chatmsg", d.lines.join');
     // The starter team: someone to plan, someone to build, someone to check; a provider gets its whole office.

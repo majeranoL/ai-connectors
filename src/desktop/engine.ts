@@ -36,7 +36,7 @@ import { approvesPlan, chatContext, chatTurn, CONTINUE, rememberRequest, runToRe
 import { recipeForRoute, route, type Route } from "../core/router.js";
 import { newestLimits, UsageStore } from "../core/usage.js";
 import { type Look, LOOKS } from "../office/look.js";
-import { checkOfficeReady, emptyOffice, findOffice, listed, listOffices, mainOffice, officeDir, recipeForOffice, requireOffice, startInOffice } from "../core/offices.js";
+import { checkOfficeReady, emptyOffice, findOffice, listed, listOffices, mainOffice, officeDir, officeNeeds, type OfficeNeed, recipeForOffice, requireOffice, startInOffice } from "../core/offices.js";
 import { addOffice, addStartingOffices, companyOf, missingOffices, officesFromRooms, putInOffice, removeOffice, updateOffice } from "../core/company.js";
 import { ConversationStore, type Conversation } from "../core/conversation.js";
 import { TOLD, type Browse, type Browsing, Runner, type RunnerOptions } from "../core/runner.js";
@@ -220,6 +220,8 @@ export interface SavedWork {
 
 /** What one office is doing, for the project list. */
 export interface OfficeGlance {
+  /** Who it has to hire before it can take work. */
+  needs: OfficeNeed;
   id: string;
   name: string;
   running: string | null;
@@ -1015,7 +1017,7 @@ export class AppEngine {
 
   async projects(): Promise<
     Array<
-      Project & { exists: boolean; setUp: boolean; noAgents: boolean; noHistory: boolean; isApp: boolean; deploys: boolean; running: string | null; stopping: boolean; error: string | null; waiting: Waiting | null; tickets: TicketGlance | null; offices: OfficeGlance[]; keep: string[]; unlisted: { id: string; stopping: boolean } | null }
+      Project & { exists: boolean; setUp: boolean; noAgents: boolean; needs: OfficeNeed; noHistory: boolean; isApp: boolean; deploys: boolean; running: string | null; stopping: boolean; error: string | null; waiting: Waiting | null; tickets: TicketGlance | null; offices: OfficeGlance[]; keep: string[]; unlisted: { id: string; stopping: boolean } | null }
     >
   > {
     return Promise.all(
@@ -1032,7 +1034,7 @@ export class AppEngine {
         const offices = (recipe?.offices ?? []).map((o): OfficeGlance => {
           const key = this.slotKey(p.id, o.id);
           const s = this.running.get(key);
-          return { id: o.id, name: o.name, running: s?.run ?? null, stopping: !!s?.stopping && this.busy.has(key), error: s?.error ?? null, waiting: waits?.get(o.id) ?? null };
+          return { id: o.id, name: o.name, needs: officeNeeds(recipe!, o), running: s?.run ?? null, stopping: !!s?.stopping && this.busy.has(key), error: s?.error ?? null, waiting: waits?.get(o.id) ?? null };
         });
         // Work in an office that was removed since: it has no line of its own, but can still be stopped.
         const gone = offices.length ? this.keysOf(p.id).find((k) => this.busy.has(k) && !offices.some((o) => k === this.slotKey(p.id, o.id))) : undefined;
@@ -1047,6 +1049,7 @@ export class AppEngine {
           isApp: exists && isAppSource(p.path),
           setUp,
           noAgents,
+          needs: recipe && officeNeeds(recipe, mainOffice(recipe)),
           noHistory: setUp && !(await this.hasHistory(p.path)),
           deploys: !!recipe?.deploy.command,
           running: main.running,

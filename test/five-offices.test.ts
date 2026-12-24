@@ -162,19 +162,20 @@ describe("a message to an empty office", () => {
 
 describe("the app's page", () => {
   const SHOP = { id: "p1", name: "Shop", path: "/shop", exists: true, setUp: true, noAgents: false, noHistory: false, isApp: false, running: null, stopping: false, error: null, waiting: null, tickets: null, unlisted: null };
-  const window = async (r: Recipe, answers: Record<string, (body: Json) => unknown> = {}) => {
+  const window = async (r: Recipe, answers: Record<string, (body: Json) => unknown> = {}, stored: Json = {}) => {
     const offices = companyOf(r).offices.map((o) => ({ ...o, running: null, stopping: false, error: null, waiting: null }));
     const w = await appWindow((method, path, body) => {
-      if (path === "/api/projects") return [{ ...SHOP, noAgents: !r.team!.members.length, offices }];
-      if (path.startsWith("/api/tools")) return { ok: true, tools: [], alone: null };
+      if (path === "/api/projects") return [{ ...SHOP, noAgents: !r.team!.members.length, needs: offices[0]?.needs ?? null, offices }];
+      if (path.startsWith("/api/tools")) return { ok: true, tools: [], alone: "claude" };
       const a = answers[`${method} ${path.replace("/api/projects/p1/", "")}`];
       if (a) return a(body ?? {});
       if (path.endsWith("/settings")) return { recipe: r, roles: roleChoices([]), plans: {}, keys: [], skills: [], offices: [], newAgents: [], models: { catalog: {} }, missingOffices: missingOffices(r).map((o) => o.name), brain: { dir: "", vault: "" } };
       if (path.includes("/chat")) return { conversations: [], current: null, pending: null, members: r.team!.members };
       return {};
-    });
+    }, { stored });
     return w;
   };
+  const list = (w: Awaited<ReturnType<typeof window>>) => (w.$("hirelist").innerHTML as string).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
   const refuse = (message: string) => () => { throw Object.assign(new Error(message), { code: "hire" }); };
 
   it("opens the form for the empty office's own job, and keeps what you typed", async () => {
@@ -193,10 +194,66 @@ describe("the app's page", () => {
     const w = await window(Recipe.parse({ team: { members: [M("Mia", ["plan"])] } }), { "POST offices": () => ({ recipe: hired(M("Mia", ["plan"])), missingOffices: [], lines: ["Added Design."], roles: [], keys: [], plans: {}, skills: [], offices: [], brain: { dir: "", vault: "" } }) });
     await w.press("nav", { "data-view": "team" });
     expect(w.$("addfive").hidden).toBe(false);
-    expect(w.$("addfivesay").textContent).toBe("Adds Design, Marketing and social media, Research, Customer support, with nobody in them. Your workers stay where they are.");
+    expect(w.$("addfivesay").textContent).toBe("Adds Design, Marketing and social media, Research and Customer support, with nobody in them. Your workers stay where they are.");
     await w.click("addfive");
     expect(w.calls.some((c) => c.method === "POST" && c.path.endsWith("/offices"))).toBe(true);
     expect(w.$("addfive").hidden).toBe(true);
     expect(w.$("teammsg").textContent).toBe("Added Design.");
+  });
+
+  it("shows what Software needs: a project manager first, developer and QA as optional", async () => {
+    const w = await window(starterRecipe());
+    expect(w.$("noagents").hidden).toBe(false);
+    expect(w.$("hirehead").textContent).toBe("Software: Needs a project manager");
+    expect(list(w)).toBe("Project manager Needed first. Plans and builds Add Developer Optional. Builds features Add QA Optional. Checks the work Add");
+    expect(w.$("hiremore").hidden).toBe(true);
+    expect(w.$("hireclose").hidden).toBe(true);
+    await w.press("noagents", { "data-hirejob": "qa" });
+    expect(w.$("quickadd").hidden).toBe(false);
+    expect(w.$("qaname").value).toBe("Scout");
+    // Designer, DevOps and the rest come once there is a project manager.
+    expect(w.$("qajobs").innerHTML).not.toMatch(/DevOps|UI\/UX|Front-end/);
+  });
+
+  it("says Ready for tickets once there is one, offers the rest, and goes away when you close it", async () => {
+    const w = await window(hired(M("Mia", ["plan"])), {}, { "aic.hire.p1": "on" });
+    expect(w.$("hirehead").textContent).toBe("Software: Ready for tickets");
+    expect(list(w)).toContain("Mia is in");
+    expect(w.$("hiremore").hidden).toBe(false);
+    expect(w.$("hiremore").innerHTML).toContain("Add DevOps");
+    await w.click("hireclose");
+    expect(w.$("noagents").hidden).toBe(true);
+  });
+
+  it("keeps a message that comes before the project manager, opens that job and sends nothing", async () => {
+    const w = await window(hired(M("Dee", ["code"])), {}, { "aic.hire.p1": "on" });
+    const sent = () => w.calls.filter((c) => c.method === "POST" && c.path.endsWith("/chat")).length;
+    w.$("message").value = "Add a contact page";
+    await w.fire("composer", "submit");
+    expect(sent()).toBe(0);
+    expect(w.$("message").value).toBe("Add a contact page");
+    expect(w.$("chatmsg").textContent).toBe("Software needs a project manager first. No AI started.");
+    expect(w.$("qaname").value).toBe("Sage");
+    // Something to remember needs nobody, and the other offices don't wait for Software.
+    w.$("message").value = "remember that we use tabs";
+    await w.fire("composer", "submit");
+    expect(sent()).toBe(1);
+  });
+
+  it("starts at Software again in the next project", async () => {
+    const offices = companyOf(starterRecipe()).offices.map((o) => ({ ...o, running: null, stopping: false, error: null, waiting: null }));
+    const w = await appWindow((_m, path) => (path === "/api/projects" ? ["p1", "p2"].map((id) => ({ ...SHOP, id, name: id, offices })) : path.includes("/chat") ? { conversations: [], current: null, pending: null, members: [] } : path.endsWith("/runs") ? [] : {}));
+    w.$("toOffice").value = "research";
+    await w.press("projects", { "data-id": "p2" }, "li");
+    expect(w.stored["aic.project"]).toBe("p2");
+    expect(w.$("toOffice").value).toBe("");
+  });
+
+  it("doesn't show in a project you already have, whoever works there", async () => {
+    const w = await window(hired(M("Dee", ["code"])));
+    expect(w.$("noagents").hidden).toBe(true);
+    w.$("message").value = "Add a contact page";
+    await w.fire("composer", "submit");
+    expect(w.calls.some((c) => c.method === "POST" && c.path.endsWith("/chat"))).toBe(true);
   });
 });
