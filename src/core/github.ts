@@ -52,21 +52,22 @@ const run = promisify(execFile);
 const READ_UP_TO = 50 * 1024 * 1024;
 const RECORDS = new RegExp(`(^|/)${STATE_DIR.replace(".", "\\.")}/(?!\\.gitignore$)`);
 
-/** Looks through every commit a push of `head` would send: each file's every version, their names, and the messages. */
-export async function lookThroughHistory(dir: string, head = "HEAD"): Promise<HistoryLook> {
+/** Looks through every commit a push of `head` would send, or only those after `since`: each file's every version, their names, and the messages. */
+export async function lookThroughHistory(dir: string, head = "HEAD", since?: string): Promise<HistoryLook> {
+  const range = since ? [head, `^${since}`] : [head];
   const git = async (args: string[]) => (await run("git", ["-c", "core.longpaths=true", "-c", "core.quotepath=off", ...args], { cwd: dir, maxBuffer: 1024 * 1024 * 1024, windowsHide: true })).stdout;
   const found = new Map<string, string>();
   const add = (path: string, why: string) => void (found.has(path) || found.set(path, why));
   const paths = new Map<string, string>();
-  for (const line of (await git(["rev-list", "--objects", head, "--"])).split("\n")) if (line.length > 41) paths.set(line.slice(0, line.indexOf(" ")), line.slice(line.indexOf(" ") + 1));
-  const names = new Set([...paths.values(), ...(await git(["log", "--format=", "--name-only", "-z", "--no-renames", "--root", head, "--"])).split("\0").map((n) => n.replace(/^\n+/, ""))]);
+  for (const line of (await git(["rev-list", "--objects", ...range, "--"])).split("\n")) if (line.length > 41) paths.set(line.slice(0, line.indexOf(" ")), line.slice(line.indexOf(" ") + 1));
+  const names = new Set([...paths.values(), ...(await git(["log", "--format=", "--name-only", "-z", "--no-renames", "--root", ...range, "--"])).split("\0").map((n) => n.replace(/^\n+/, ""))]);
   let records = false;
   for (const name of names) {
     const risky = name ? riskyName(name) : null;
     if (risky?.secret) add(name, risky.why);
     records ||= RECORDS.test(name);
   }
-  const said = riskyText(await git(["log", "--format=%B%x00", head, "--"]));
+  const said = riskyText(await git(["log", "--format=%B%x00", ...range, "--"]));
   if (said) add("a commit message", `It holds what looks like ${said}.`);
 
   const kinds = await catFile(dir, "--batch-check", [...paths.keys()]);

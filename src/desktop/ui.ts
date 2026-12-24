@@ -229,6 +229,7 @@ ${LOOK_CSS}
   .banner { background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 10px; padding: 10px 14px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
   #gitbox .sheet > *, #pubbox .sheet > * { flex: none; }
   .pubwho { display: grid; gap: 8px; margin: 12px 0; } .pubwho label { display: flex; gap: 8px; align-items: flex-start; } .pubwho input { margin: 3px 0 0; flex: none; } .pubwho .help { display: block; margin: 0; }
+  .tkbox.ship b a { color: var(--accent); } .pull { margin: 0 0 12px; } .pull label { display: block; margin-top: 8px; font-size: 13px; color: var(--muted); } .pull input, .pull textarea { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; color: var(--ink); }
   .gitfiles { list-style: none; margin: 6px 0 14px; padding: 6px 10px; max-height: 210px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; }
   .gitfiles li { padding: 3px 0; } .gitfiles label { display: flex; gap: 8px; align-items: flex-start; } .gitfiles input { margin: 3px 0 0; flex: none; }
   .gitfiles code { overflow-wrap: anywhere; } .gitfiles .help { display: block; margin: 0; } .gitfiles code .help { display: inline; }
@@ -1343,7 +1344,7 @@ ${LOOK_CSS}
     renderPlans(null); renderReview(null, null);
     resumeRun = null; $("resume").hidden = true;
     $("notes").innerHTML = "";
-    closeOfficeTicket(); tkData = null; tkSeen = ""; tkOpen = null; tkUndo = {}; tkLater = {}; tkChg = {}; ships = {}; tkDiffOpen = {}; tkAll = false;
+    closeOfficeTicket(); tkData = null; tkSeen = ""; tkOpen = null; tkUndo = {}; tkLater = {}; tkPull = {}; tkChg = {}; ships = {}; tkDiffOpen = {}; tkAll = false;
     $("tkfind").value = "";
     ["tklist", "tkboard"].forEach(function (b) { $(b).innerHTML = ""; }); $("tkbox").hidden = true; say("tkdone", "");
     say("chatmsg", "");
@@ -2380,7 +2381,7 @@ ${LOOK_CSS}
   // the server turns down a press on something that has moved on since.
   var ships = {};
   function shipLook(key, run, pid, paint, note) {
-    var got = ships[key] = { run: run, st: null, dp: null, err: null, push: false, deploy: false, note: note || "" };
+    var got = ships[key] = { run: run, st: null, dp: null, err: null, push: false, deploy: false, pull: false, pi: null, title: null, text: null, note: note || "" };
     Promise.all([api("GET", "/api/projects/" + pid + "/push"), api("GET", "/api/projects/" + pid + "/deploy")])
       .then(function (r) { got.st = r[0]; got.dp = r[1]; }, function (x) { got.err = x.message; })
       .then(function () { if (ships[key] === got) paint(got); });
@@ -2390,7 +2391,7 @@ ${LOOK_CSS}
     var st = e.st, dp = e.dp, n = (st.commits || []).length;
     if (!st.remote && !dp.command) return "";
     function box(what, label, more) {
-      return '<li><label><input type="checkbox" data-send="' + what + '" data-for="' + esc(key) + '"' + (e[what] ? " checked" : "") + "><span>" + label + "</span></label>" + (more ? "<small>" + more + "</small>" : "") + "</li>";
+      return '<li><label><input type="checkbox" data-send="' + what + '" data-for="' + esc(key) + '"' + (e[what] ? " checked" : "") + (e.pull && what !== "pull" ? " disabled" : "") + "><span>" + label + "</span></label>" + (more ? "<small>" + more + "</small>" : "") + "</li>";
     }
     return '<ul class="sends">' +
       (st.remote ? box("push", "Send to <b>" + (st.remote.url.indexOf("github.com") >= 0 ? "GitHub" : esc(st.remote.name)) + " (" + esc(st.branch || "") + ")</b>", "<code>" + esc(st.remote.name + "/" + (st.branch || "")) + "</code> at " + esc(st.remote.url) + ", never forced." +
@@ -2398,7 +2399,44 @@ ${LOOK_CSS}
           (n ? ": " + esc(st.commits.slice(0, 5).map(function (c) { return c.subject; }).join("; ")) + (st.ahead > Math.min(n, 5) ? "; and " + (st.ahead - Math.min(n, 5)) + " more" : "") : "") + "." : "")) :
         "") +
       (dp.command ? box("deploy", "Deploy with <code>" + esc(dp.command) + "</code>", dp.uncommitted ? dp.uncommitted + (dp.uncommitted === 1 ? " file" : " files") + " you haven't committed yet " + (dp.uncommitted === 1 ? "goes" : "go") + " out too." : "") :
-        "") + "</ul>";
+        "") +
+      (key.slice(0, 4) !== "run:" && st.remote && st.remote.url.indexOf("github.com") >= 0 ? box("pull", "Open a <b>pull request</b> instead of keeping it here", "Your branch stays as it is until you merge it on GitHub.") : "") + "</ul>" + (e.pull ? pullHtml(e, key) : "");
+  }
+  // The pull request's own words, shown and changed before anything goes out.
+  function pullHtml(e, key) {
+    var pi = e.pi, f = ' data-for="' + esc(key) + '"';
+    if (!pi) return '<p class="tknote">Looking at your project on GitHub…</p>';
+    var hub = pi.err || pi.blocked ? '<p class="help">' + esc(pi.err || pi.blocked) + "</p>" : hubHtml(pi.github, hubAsk);
+    if (hub) return '<div class="pull"' + f + ">" + hub + "</div>";
+    return '<div class="pull"' + f + '><p class="help">It goes to <b>' + esc(pi.repo) + "</b>, into <code>" + esc(pi.base) + "</code>. Everyone who can see that project can read it.</p>" +
+      '<label>Title<input data-pull="title"' + f + ' maxlength="250" value="' + esc(e.title) + '"></label><label>Text<textarea data-pull="text"' + f + ' rows="7">' + esc(e.text) + "</textarea></label></div>";
+  }
+  function pullLook(key) {
+    var e = ships[key], pid = tkData.project; if (!e) return;
+    var paint = function () { if (ships[key] === e && tkData && tkData.project === pid) { tkSeen = ""; paintTickets(); } };
+    return api("GET", "/api/projects/" + pid + "/pull?ticket=" + key).then(function (pi) {
+      e.pi = pi; if (e.title === null) { e.title = pi.title; e.text = pi.body; }
+      if (pi.github.job && pi.github.job.state === "working") setTimeout(function () { if (ships[key] === e && e.pull) pullLook(key); }, 2000);
+    }, function (err) { e.pi = { err: err.message }; }).then(paint);
+  }
+  function pullReady(e) { return !e.pull || !!(e.pi && !e.pi.err && !e.pi.blocked && e.pi.github.login); }
+  // How a ticket's pull request stands on GitHub, looked up when you open the ticket and when you press Check again.
+  var tkPull = {};
+  function pullCheck(t) {
+    var pid = tkData.project, mine = tkPull[t.id] = { n: t.pr.number };
+    api("GET", "/api/projects/" + pid + "/pullstate?ticket=" + t.id).then(function (r) { mine.state = r.state; }, function (err) { mine.err = err.message; })
+      .then(function () { if (tkData && tkData.project === pid && tkPull[t.id] === mine) { tkSeen = ""; paintTickets(); } });
+    return mine;
+  }
+  function onGitHubHtml(t) {
+    var id = esc(t.id), g = tkPull[t.id], b = function (act, word, main) { return '<button type="button"' + (main ? ' class="primary"' : "") + ' data-act="' + act + '" data-id="' + id + '">' + word + "</button>"; };
+    if (!g || g.n !== t.pr.number) g = pullCheck(t);
+    var url = "https://github.com/" + t.pr.repo + "/pull/" + t.pr.number, base = "<code>" + esc(t.pr.base) + "</code>";
+    return '<div class="tkbox ship"><b><a href="' + esc(encodeURI(url)) + '" target="_blank" rel="noopener noreferrer">Pull request #' + esc(t.pr.number) + "</a> " +
+      (g.state === "merged" ? "is merged.</b> Get the latest brings " + base + " here up to date, unless something of yours is in the way, and finishes the ticket." :
+        g.state === "closed" ? "was closed without merging.</b> The work is still here." : "is on GitHub.</b> Merge it there when you're happy with it. The app never merges it for you.") +
+      '<div class="row">' + (g.state === "merged" ? b("latest", "Get the latest", true) : g.state === "closed" ? b("takeback", "Bring it back here", true) : "") +
+      (g.state || g.err ? b("pullcheck", "Check again") : "") + '<span class="msg ' + (g.err ? "bad" : "") + '" data-msg="' + id + '">' + esc(g.err || (g.state ? "" : "Looking on GitHub…")) + "</span></div></div>";
   }
   function keepsWord(branch, e) { return "Keep merges it into <b>" + esc(branch) + "</b>." + (e.st.remote || e.dp.command ? " Nothing else goes out unless you tick it." : ""); }
   // Exactly what the boxes show goes with the press.
@@ -2413,7 +2451,20 @@ ${LOOK_CSS}
   ["review", "tklist", "shipbox", "messages"].forEach(function (at) {
     $(at).addEventListener("change", function (e) {
       var what = e.target.getAttribute("data-send"), ship = what && ships[e.target.getAttribute("data-for")];
-      if (ship) ship[what] = e.target.checked;
+      if (!ship) return;
+      ship[what] = e.target.checked;
+      if (what !== "pull") return;
+      // One or the other: a pull request takes the place of Keep and what goes with it.
+      if (ship.pull) { ship.push = ship.deploy = false; ship.pi = null; pullLook(e.target.getAttribute("data-for")); }
+      ship.note = ""; tkSeen = ""; paintTickets();
+    });
+    $(at).addEventListener("input", function (e) {
+      var what = e.target.getAttribute && e.target.getAttribute("data-pull"), ship = what && ships[e.target.getAttribute("data-for")];
+      if (ship) ship[what] = e.target.value;
+    });
+    $(at).addEventListener("click", function (e) {
+      var part = e.target.closest(".pull"), key = part && part.getAttribute("data-for"); if (!key || !ships[key]) return;
+      hubPress(e, function () { tkSeen = ""; paintTickets(); }, function () { return pullLook(key); });
     });
   });
   function lookAtSends(run) {
@@ -2755,7 +2806,7 @@ ${LOOK_CSS}
   // ---- tickets ----
   // tkOpen: the ticket open over the board. tkAll: every finished ticket shows. tkDrag: the card being dragged.
   var tkOpen = null, tkSeen = "", tkData = null, tkAll = false, tkDrag = null, tkNew = null;
-  var TK_TONE = { "needs-install": "st-ask", "needs-info": "st-ask", "needs-approval": "st-ask", "needs-go-ahead": "st-ask", shipped: "st-ok", deployed: "st-ok", failed: "st-bad", closed: "st-off", "new": "", planning: "st-go", planned: "st-go", "in-progress": "st-go", "in-qa": "st-go", "pm-review": "st-go" };
+  var TK_TONE = { "needs-install": "st-ask", "needs-info": "st-ask", "needs-approval": "st-ask", "needs-go-ahead": "st-ask", shipped: "st-ok", deployed: "st-ok", "on-github": "st-ask", failed: "st-bad", closed: "st-off", "new": "", planning: "st-go", planned: "st-go", "in-progress": "st-go", "in-qa": "st-go", "pm-review": "st-go" };
   function loadTickets() {
     if (!current) return;
     var id = current;
@@ -2943,8 +2994,8 @@ ${LOOK_CSS}
     return '<p class="did">' + esc(headline(t.summary || (c && c.c || {}).summary, t.title)) + "</p>" + (tkDone(t) ? tkPointsHtml(t) : "") + tkCheckHtml(t) + chg + '<div class="tkbox ship">' + (t.shipsItself ? "<b>It ships on its own once the work in your project folder is done.</b> " : "") +
       (stuck ? '<div class="row"><button data-act="look" data-id="' + id + '">Look again</button>' + away + msg(stuck) + "</div>" :
       !st ? '<p class="tknote">Looking at what could go out...</p>' :
-        keepsWord(st.branch, e) + sendsHtml(e, t.id) +
-        '<div class="row"><button class="primary" data-act="approve" data-id="' + id + '"' + (read && !e.busy ? "" : " disabled") + ">Keep</button>" + tryButton(t.run) + (tkTest[t.id] ? "" : away) + testButton(t) + (brokenIn(c && c.c) ? '<button data-act="fixbroken" data-id="' + id + '" title="Sends what QA found broken to the team, and tests only that again">Fix these</button>' : "") + (e.busy ? msg(sendsWord(e), true) : msg(e.note)) + "</div>" + none + '<div class="tryline" role="status">' + tryLine(t.run) + "</div>") + "</div>" + (t.shipsItself ? "" : notesBar(t)) + tkDiffHtml(t);
+        (e.pull ? "" : keepsWord(st.branch, e)) + sendsHtml(e, t.id) +
+        '<div class="row"><button class="primary" data-act="' + (e.pull ? "pull" : "approve") + '" data-id="' + id + '"' + (read && !e.busy && pullReady(e) ? "" : " disabled") + (e.pull ? ">Open the pull request</button>" : ">Keep</button>") + tryButton(t.run) + (tkTest[t.id] ? "" : away) + testButton(t) + (brokenIn(c && c.c) ? '<button data-act="fixbroken" data-id="' + id + '" title="Sends what QA found broken to the team, and tests only that again">Fix these</button>' : "") + (e.busy ? msg(sendsWord(e), true) : msg(e.note)) + "</div>" + none + '<div class="tryline" role="status">' + tryLine(t.run) + "</div>") + "</div>" + (t.shipsItself ? "" : notesBar(t)) + tkDiffHtml(t);
   }
   // Later parts of the goal hold this one's code, so they can't stay when it goes.
   var tkLater = {};
@@ -2989,6 +3040,7 @@ ${LOOK_CSS}
         '<span class="msg" data-msg="' + esc(t.id) + '"></span></div></div>';
     }
     if (t.status === "needs-approval") h += tkApproveHtml(t);
+    if (t.status === "on-github" && t.pr) h += onGitHubHtml(t);
     return h;
   }
   // Work a closed or started-over ticket left on its branches.
@@ -3066,7 +3118,7 @@ ${LOOK_CSS}
       (t.status !== "closed" && t.status !== "shipped" && t.status !== "deployed" && t.status !== "needs-approval" ? '<button data-act="close" data-id="' + esc(t.id) + '">Close ticket</button>' : "") +
       (t.run ? '<button data-act="run" data-id="' + esc(t.id) + '">See the work in the office</button>' : "") +
       // The boxes above have a line of their own for what went wrong.
-      (t.status !== "needs-install" && t.status !== "needs-info" && t.status !== "needs-approval" && t.status !== "needs-go-ahead" ? '<span class="msg" data-msg="' + esc(t.id) + '"></span>' : "") +
+      (t.status !== "needs-install" && t.status !== "needs-info" && t.status !== "needs-approval" && t.status !== "needs-go-ahead" && t.status !== "on-github" ? '<span class="msg" data-msg="' + esc(t.id) + '"></span>' : "") +
       "</div></div>";
     $("tklist").innerHTML = h + "</div>";
   }
@@ -3242,6 +3294,7 @@ ${LOOK_CSS}
     if (act === "undo") return askUndo(id);
     if (act === "laterno") { delete tkLater[id]; return paintTickets(); }
     if (act === "undono") { delete tkUndo[id]; return paintTickets(); }
+    if (act === "pullcheck") { delete tkPull[id]; tkSeen = ""; return paintTickets(); }
     if (act === "look") { delete ships[id]; tkSeen = ""; return paintTickets(); }
     if (act === "run") { show("office"); return; }
     var body = {}, tk = ((tkData && tkData.tickets) || []).filter(function (t) { return t.id === id; })[0], kept = !!(tk && tk.kept), to = "/tickets/" + id + "/" + act;
@@ -3270,14 +3323,17 @@ ${LOOK_CSS}
       if (note && note.value.trim()) body.note = note.value.trim();
       if (size && size.value) body.size = size.value;
     }
-    if (act === "approve" && !kept) {
+    if (act === "pull" || (act === "approve" && !kept)) {
       // The second half of a double click may land on a box that was just drawn again with something new in it.
       if (e.detail > 1) return;
       var ship = ships[id], chg = tkChg[id];
       if (!tk || !ship || !ship.st || ship.stuck || ship.busy) return;
       var unsent = tkNotes(tk).list.length;
       if (unsent && !confirm("You have " + unsent + (unsent === 1 ? " comment" : " comments") + " you haven't sent to the team. Keep the changes anyway?")) return;
-      sendsBody(ship, body);
+      if (act === "pull") {
+        if (!pullReady(ship)) return;
+        body = { title: ship.title, body: ship.text, branch: ship.pi.base, head: ship.pi.head };
+      } else sendsBody(ship, body);
       var held = keepAnyway(chg && chg.run === tk.run && chg.c ? chg.c.warnings || [] : []);
       if (held === false) return;
       if (held) body.anyway = true;
@@ -3290,8 +3346,15 @@ ${LOOK_CSS}
     if (act === "close" && !body.later && !confirm("Close " + id + "? " + (kept ? tkKept(tk) + " and stay there." :
       tk && tk.run && (tk.shipsItself || (tkData.checkoutBusy && !(tkData.away && tkData.away.on))) ? "Your project folder is in use, so its changes may stay in the ticket's copy." : "Any changes it made are thrown away."))) return;
     b.disabled = true;
-    tkSay(id, act === "catchup" ? "Bringing the changes up to date and testing them. If both sides changed the same lines, a member sorts it out, which can take a few minutes..." : act !== "approve" ? "" : kept ? "Finishing the ticket..." : sendsWord(ships[id]), true);
-    api("POST", "/api/projects/" + pid + to, body).then(function () {
+    tkSay(id, act === "catchup" ? "Bringing the changes up to date and testing them. If both sides changed the same lines, a member sorts it out, which can take a few minutes..." : act === "pull" ? "Opening the pull request..." : act !== "approve" ? "" : kept ? "Finishing the ticket..." : sendsWord(ships[id]), true);
+    var post = function () { return api("POST", "/api/projects/" + pid + to, body); };
+    post().catch(function (err) {
+      // The whole of every file was read this time, and something in one looks like a key.
+      if (act !== "pull" || err.code !== "safety" || body.anyway || !confirm(err.message + " Send them to GitHub anyway?")) throw err;
+      body.anyway = true;
+      return post();
+    }).then(function () {
+      if (act === "latest" || act === "takeback") delete tkPull[id];
       if (act === "comments") { delete tkNote[id]; keep("aic.notes." + pid + "." + id, null); }
       if (pid !== current) return loadProjects();
       tkSeen = "";
@@ -3306,6 +3369,7 @@ ${LOOK_CSS}
     }).catch(function (err) {
       if (pid !== current) return say("chatmsg", name + ", " + id + ": " + err.message);
       if (act === "undogo") { tkUndo[id] = { err: err.message }; return paintTickets(); }
+      if (act === "pull" && ships[id]) { ships[id].busy = false; ships[id].note = err.message; tkSeen = ""; paintTickets(); return; }
       if (act === "approve" && !kept) { tkLook(tk, err.message); tkSeen = ""; paintTickets(); return; }
       b.disabled = false; tkSay(id, err.message);
     });
