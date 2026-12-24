@@ -65,6 +65,8 @@ export const STATUS_LABEL: Record<TicketStatus, string> = {
 
 /** The statuses where the ticket waits on you. */
 export const WAITS_ON_YOU: TicketStatus[] = ["needs-install", "needs-info", "needs-approval", "needs-go-ahead"];
+/** Whether a ticket paused at the usage brake and waits for Go on or Stop here. */
+export const atBrake = (t: Pick<Ticket, "status" | "brake">): boolean => t.status === "needs-go-ahead" && !!t.brake;
 /** Reads in place of "Needs your approval" while a signed-off ticket only waits for the checkout. */
 const WAITING_TO_SHIP = "Waiting to ship";
 

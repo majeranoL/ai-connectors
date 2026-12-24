@@ -533,6 +533,7 @@ ${LOOK_CSS}
         <div id="needs" class="needs" hidden aria-label="Waiting on you">
           <div id="tkasks" hidden></div>
           <div id="goalbox" class="review goalbox" hidden></div>
+          <div id="linestop" class="review" hidden><h3>The line of tickets is stopped</h3><div>You pressed Stop while you were away, so no ticket starts by itself.</div><div class="row" style="margin-top:8px"><button type="button" class="primary" data-linego>Start the line again</button></div></div>
           <div id="plans" class="plans" hidden></div>
           <div id="review" class="review" tabindex="-1" hidden></div>
           <div id="pushcard" class="review" hidden></div>
@@ -665,6 +666,7 @@ ${LOOK_CSS}
       <span>Stops at <input id="awayat" type="number" min="1" max="100" value="50" aria-label="Percent of the 5-hour limit where it stops"> % of your 5-hour limit, or after <input id="awaytk" type="number" min="1" max="50" value="3" aria-label="Tickets it starts when an AI gives no percentage"> tickets when an AI doesn't say how much is used.</span>
       <p id="awaysay" class="help">Finished tickets wait for you. Nothing is kept, pushed or deployed. Closing the app or the lid stops it.</p>
       <p id="awaymsg" class="msg" role="status"></p>
+      <button type="button" id="awaygo" data-linego hidden>Start the line again</button>
     </div>
     <div id="tkboard" class="tkboard"></div>
   </section>
@@ -986,6 +988,7 @@ ${LOOK_CSS}
         setCurrent((here.filter(function (p) { return p.id === last; })[0] || here[0] || list[0] || { id: null }).id);
       }
       renderProjects();
+      $("linestop").hidden = !((proj() || {}).tickets || {}).stopped; syncNeeds();
       lookPush(); loadUsage();
       noticeWaits(list);
       syncOfficeMenus();
@@ -1802,7 +1805,7 @@ ${LOOK_CSS}
     if ((t.column === "todo" || t.column === "you") && t.status !== "needs-approval") asks += '<div class="row">' + tkAgainHtml(t) + (t.brake && t.status === "needs-go-ahead" ? "" : act("close", "Close ticket")) + (t.status === "needs-install" || t.status === "needs-info" || t.status === "needs-go-ahead" ? "" : '<span class="msg" data-msg="' + id + '"></span>') + "</div>";
     return '<div class="tk inchat' + (tkWaits(t) ? " wait" : "") + '" data-tk="' + id + '"><div class="head"><span class="id">' + id + '</span><button type="button" class="ttl" data-ticket="' + id + '" title="Open it on the Tickets page">' + esc(t.title) + "</button>" + tkState(t) + "</div>" +
       (over && t.summary ? '<div class="sum">' + md(t.summary) + "</div>" : "") +
-      (t.status === "needs-install" || t.status === "needs-approval" || t.status === "needs-info" || t.status === "needs-go-ahead" ? "" : '<div class="tknote">' + esc(last.note) + (newest ? aiUnder(last.note, id + ":" + last.at) : "") + "</div>") + used +
+      (t.status === "needs-install" || t.status === "needs-approval" || t.status === "needs-info" || t.status === "needs-go-ahead" ? "" : '<div class="tknote">' + esc(last.note) + (newest ? aiUnder(last.note, id + ":" + last.at) : "") + "</div>") + (t.held ? '<div class="tknote">' + esc(t.held) + "</div>" : "") + used +
       (asks ? '<div class="body">' + asks + "</div>" : "") + "</div>";
   }
   function asksHere() { var p = proj(); return !!(p && p.tickets && p.tickets.waiting); }
@@ -1823,7 +1826,7 @@ ${LOOK_CSS}
       if (t.from === "you") return '<div class="bubble you">' + esc(t.text.replace(/^\/do\s+/, "")) + sentPics(t.pictures) + "</div>";
       var who = t.kind === "memory" ? "Shared memory" : tag(t.agent, t.name) + " " + didWord(t) + (t.reviewer ? " · checked by " + tag(t.reviewer, t.reviewerName) : "");
       var tk = t.ticket && at[t.ticket] === i && tkData && tkData.project === current ? tkById(t.ticket) : null;
-      if (tk) return chatCard(tk, kept, i === turns.length - 1);
+      if (tk) return (t.aside ? '<div class="bubble ai">' + md(t.text) + "</div>" : "") + chatCard(tk, kept, i === turns.length - 1);
       var stopped = i === turns.length - 1 ? aiUnder(t.text, (conv ? conv.id : "") + ":" + i) : "";
       if (t.ticket) return '<div class="bubble ai">' + md(t.text) + stopped + "</div>";
       var asked = t.kind === "question" && turns[i - 1] && turns[i - 1].from === "you" ? '<button type="button" class="link" data-make="' + (i - 1) + '" title="The team makes the change you asked for">Make it a ticket</button>' : "";
@@ -2044,8 +2047,8 @@ ${LOOK_CSS}
   }
   function stopWork(b, office) {
     b.disabled = true; b.textContent = "Stopping...";
-    api("POST", "/api/projects/" + current + "/stop", office ? { office: office } : {}).then(function () {
-      say("chatmsg", "Stopping. The work pauses where it was; say \"go on\" or press Pick up where it stopped to carry on.", true);
+    api("POST", "/api/projects/" + current + "/stop", office ? { office: office } : {}).then(function (d) {
+      say("chatmsg", d.line ? "Stopping, and the line of tickets stops too. The work so far is saved." : "Stopping. The work pauses where it was; say \"go on\" or press Pick up where it stopped to carry on.", true);
       return loadProjects().then(function () { return loadChat(conv ? conv.id : null); });
     }).catch(function (err) { say("chatmsg", err.message); shownOffices = null; showStop(); });
   }
@@ -2131,7 +2134,7 @@ ${LOOK_CSS}
   $("chatshow").addEventListener("click", function () { setChat(!chatOpen); keep("aic.chat", chatOpen ? "shown" : "hidden"); });
 
   // ---- the bar above the composer: whatever waits on you, one card open at a time ----
-  var NEEDS = ["goalbox", "review", "plans", "pushcard", "deploycard"], needOpen = null;
+  var NEEDS = ["goalbox", "review", "plans", "pushcard", "deploycard", "linestop"], needOpen = null;
   function syncNeeds(opened) {
     var shown = NEEDS.map($).filter(function (c) { return !c.hidden; });
     var p = proj(), asks = (p && p.tickets && p.tickets.waiting) || 0, n = shown.length + asks;
@@ -2846,7 +2849,9 @@ ${LOOK_CSS}
     $("awayon").checked = a.on; $("away").classList.toggle("on", a.on);
     if (typing !== $("awayat")) $("awayat").value = set.at || a.at;
     if (typing !== $("awaytk")) $("awaytk").value = set.tickets || a.tickets;
-    if (a.ended) say("awaymsg", "It stopped. " + a.ended + " Switch it on again to go on.");
+    $("awaygo").hidden = !a.stopped;
+    if (a.stopped) say("awaymsg", "It stopped. You pressed Stop, so no ticket starts by itself.");
+    else if (a.ended) say("awaymsg", "It stopped. " + a.ended + " Switch it on again to go on.");
     else if ($("awaymsg").textContent.indexOf("It stopped.") === 0) say("awaymsg", "");
   }
   function sendAway() {
@@ -2858,6 +2863,16 @@ ${LOOK_CSS}
     }).catch(function (e) { if (id === current) { if (tkData) paintAway(tkData.away); say("awaymsg", e.message); } });
   }
   $("awayon").addEventListener("change", sendAway);
+  // The line goes on with the switch off, so it waits for you after each ticket.
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest("[data-linego]"); if (!b) return;
+    var id = current, at = b.id === "awaygo" ? "awaymsg" : "chatmsg"; b.disabled = true;
+    api("POST", "/api/projects/" + id + "/away", { on: false }).then(function () {
+      if (id !== current) return;
+      say("chatmsg", ""); tkSeen = "";
+      return Promise.all([loadTickets(), loadProjects()]);
+    }).catch(function (err) { if (id === current) say(at, err.message); }).then(function () { b.disabled = false; });
+  });
   ["awayat", "awaytk"].forEach(function (k) {
     $(k).addEventListener("change", function () {
       keep("aic.away", JSON.stringify({ at: $("awayat").value, tickets: $("awaytk").value }));
@@ -3143,7 +3158,7 @@ ${LOOK_CSS}
     if (t.column === "done" && (t.saved || []).length) return "Its work is still saved. Open it to see where.";
     if (t.status === "needs-info" && t.questions.length) return t.questions[0];
     if (t.pm && t.pm.ask && t.status === "needs-go-ahead") return t.pm.ask.text;
-    return (t.history[t.history.length - 1] || { note: "" }).note;
+    return t.held || (t.history[t.history.length - 1] || { note: "" }).note;
   }
   function tkCard(t, i, line) {
     var id = esc(t.id), up = line && line[i - 1], down = line && line[i + 1], crit = t.priority === "critical";
@@ -3154,7 +3169,7 @@ ${LOOK_CSS}
     return '<li class="tc' + (t.column === "you" ? " wait" : "") + '" data-card="' + id + '"' + (line ? ' draggable="true"' : "") + ">" +
       '<button class="open" type="button" data-open="' + id + '">' + esc(t.title) + "</button>" +
       '<div class="by"><span class="id">' + id + "</span>" + tkTags(t) + (line ? '<span class="mv">' + move("-1", up, "up", "&uarr;") + move("1", down, "down", "&darr;") + "</span>" : tkState(t)) + "</div>" + tkLimit(t) +
-      (t.column === "you" || (t.column === "done" && (t.saved || []).length) ? '<p class="why">' + esc(tkWhy(t)) + "</p>" : "") + (t.column === "done" && undoButton(t) ? '<button type="button" class="undo" data-undo="' + id + '" aria-label="Undo ' + id + '">Undo</button>' : "") + "</li>";
+      (t.held || t.column === "you" || (t.column === "done" && (t.saved || []).length) ? '<p class="why">' + esc(tkWhy(t)) + "</p>" : "") + (t.column === "done" && undoButton(t) ? '<button type="button" class="undo" data-undo="' + id + '" aria-label="Undo ' + id + '">Undo</button>' : "") + "</li>";
   }
   // Every word you typed has to be in it, in any order.
   function finds(text, q) { text = text.toLowerCase(); return q.toLowerCase().split(/\s+/).every(function (w) { return text.indexOf(w) >= 0; }); }
