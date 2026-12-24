@@ -7,6 +7,7 @@ import { MAIN_OFFICE_ID } from "./offices.js";
 import type { GoalPart } from "./goal.js";
 import type { InstallStep } from "./packages.js";
 import { SIZES, type Size } from "./pmsettings.js";
+import type { PullRequest } from "./pullrequest.js";
 import { STATE_DIR, type RunState } from "./store.js";
 import type { PointTick } from "./ticks.js";
 
@@ -34,6 +35,7 @@ export const TICKET_STATUSES = [
   "pm-review",
   "needs-approval",
   "needs-go-ahead",
+  "on-github",
   "shipped",
   "deployed",
   "failed",
@@ -53,6 +55,7 @@ export const STATUS_LABEL: Record<TicketStatus, string> = {
   "pm-review": "PM review",
   "needs-approval": "Needs your approval",
   "needs-go-ahead": "Waiting for your go-ahead",
+  "on-github": "On GitHub",
   shipped: "Shipped",
   deployed: "Deployed",
   failed: "Failed",
@@ -87,6 +90,7 @@ const COLUMN: Record<TicketStatus, Column> = {
   "needs-info": "you",
   "needs-approval": "you",
   "needs-go-ahead": "you",
+  "on-github": "you",
   failed: "you",
   shipped: "done",
   deployed: "done",
@@ -156,6 +160,8 @@ export interface Ticket extends TicketInput {
   chat?: { conversation: string; say: string; plan?: boolean };
   /** One part of a goal that was split: its goal, and its place in it. */
   goal?: GoalPart;
+  /** The pull request it was opened as, in place of keeping it here. */
+  pr?: PullRequest | null;
   /** What you added after the work started, for the team to do next. */
   more?: string[];
   /** What it asks you at the usage brake, or null when it waits for something else. */

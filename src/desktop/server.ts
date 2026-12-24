@@ -299,6 +299,10 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
             return send(200, await engine.deploy(id, await readJson(req)));
           case "POST discard":
             return send(200, await engine.discard(id, String((await readJson(req)).run ?? "")));
+          case "GET pull":
+            return send(200, await engine.pullInfo(id, url.searchParams.get("ticket") ?? ""));
+          case "GET pullstate":
+            return send(200, await engine.pullState(id, url.searchParams.get("ticket") ?? ""));
           case "GET undo":
             return send(200, await engine.undoInfo(id, url.searchParams.get("ticket") ?? ""));
           case "GET tickets":
@@ -318,12 +322,15 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
             return send(200, await engine.setAway(id, await readJson(req)));
           case "POST tickets/*": {
             if (extra === "order") return send(200, await engine.orderTickets(id, (await readJson(req)).ids));
-            const t = /^(T-\d+)\/(answer|approve|close|retry|startover|go|stophere|install|test|fixbroken|undo|comments)$/.exec(extra ?? "");
+            const t = /^(T-\d+)\/(answer|approve|close|retry|startover|go|stophere|install|test|fixbroken|undo|comments|pull|latest|takeback)$/.exec(extra ?? "");
             if (!t) return send(404, { error: "not found" });
             const body = await readJson(req);
             if (t[2] === "answer") return send(200, await engine.answerTicket(id, t[1]!, body.answer));
             if (t[2] === "approve") return send(200, await engine.approveTicket(id, t[1]!, body));
             if (t[2] === "close") return send(200, await engine.closeTicket(id, t[1]!, body.later));
+            if (t[2] === "pull") return send(200, await engine.openPull(id, t[1]!, body));
+            if (t[2] === "latest") return send(200, await engine.getLatest(id, t[1]!));
+            if (t[2] === "takeback") return send(200, await engine.takeBack(id, t[1]!));
             if (t[2] === "undo") return send(200, await engine.undoTicket(id, t[1]!, body));
             if (t[2] === "stophere") return send(200, await engine.stopHere(id, t[1]!));
             if (t[2] === "startover") return send(200, await engine.startOverTicket(id, t[1]!));

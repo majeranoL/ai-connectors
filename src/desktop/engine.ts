@@ -52,7 +52,8 @@ import { deskModelFor } from "../core/team.js";
 import { DeployError, deployInfo, deploySummary, runDeploy, type DeployInfo, type DeployRecord } from "../core/deploy.js";
 import { firstCommit, firstCommitInfo, StartGitError, type FirstCommitInfo } from "../core/startgit.js";
 import { account, createProject, ghProgram, GitHubError, lookThroughHistory, nameFor, type GitHubAccount, type HistoryLook } from "../core/github.js";
-import { addRemote, commitCount, commitFromReport, gitHelperFor, keptOnto, pushBranch, PushError, pushStatus, recentSubjects, viaGh, writeCommitMessage, type PushStatus } from "../core/gitops.js";
+import { branchNameFor, openPull, pullText, readPull, repoOf, type PullRequest, type PullState } from "../core/pullrequest.js";
+import { addRemote, commitCount, commitFromReport, gitHelperFor, keptOnto, pushBranch, PushError, pushAs, pushStatus, recentSubjects, remoteUrl, stepForward, viaGh, writeCommitMessage, type PushStatus } from "../core/gitops.js";
 import { waitingOn, type Waiting } from "../office/server.js";
 import { oneSessionFor } from "../core/onesession.js";
 import { type InstallStep, missingPackages } from "../core/packages.js";
@@ -316,6 +317,18 @@ export interface GitHubState extends GitHubAccount {
   job: ConnectJob | null;
 }
 
+export interface PullInfo {
+  title: string;
+  body: string;
+  github: GitHubState;
+  repo: string | null;
+  /** The branch it would go into, and the commit yours is at. */
+  base: string | null;
+  head: string | null;
+  remote: string | null;
+  blocked: string | null;
+}
+
 export interface PublishInfo extends HistoryLook {
   github: GitHubState;
   name: string;
@@ -486,6 +499,10 @@ interface OfficeRef {
 const AUTOPILOT_OFF = "QA and the project manager signed it off. It waits for your OK.";
 
 /** Where a run's changes went, as far as its record says. */
+function isFinished(run: RunState): run is RunState & { worktree: NonNullable<RunState["worktree"]> } {
+  return run.status === "done" && !!run.worktree;
+}
+
 function alreadyKept(c: NonNullable<RunState["changes"]>): string {
   return `Its changes were already kept on ${keptAt(c)}.`;
 }
@@ -508,7 +525,7 @@ export class SafetyHoldError extends AppError {
     message: string,
     readonly warnings: SafetyWarning[],
   ) {
-    super(message, 409);
+    super(message, 409, "safety");
   }
 }
 
@@ -2027,18 +2044,8 @@ export class AppEngine {
     return { agent: author, name: labelOf(author) };
   }
 
-  /** Keep, for work that already holds the checkout. */
-  private async keepHeld(p: Project, run: string, anyway = false): Promise<Kept> {
-    const saved = await this.loadRun(p, run);
-    if (saved.status !== "done" || !saved.worktree) throw new AppError("That run has no finished changes to keep.", 409);
-    const first = await this.keepFirst(p, saved);
-    if (first) throw new KeepRefusedError(`This is built on ${first.id}, which you haven't kept yet. Keep ${first.id} first.`);
-    await this.endTrial(saved);
-    if (!anyway) {
-      // A key, a password file or a huge file in the changes waits for you to look before it lands in your branch.
-      const warnings = await checkChanges(saved.worktree.path, await runChanges(saved.worktree, p.path)).catch(() => []);
-      if (warnings.length) throw new SafetyHoldError(describeWarnings(warnings), warnings);
-    }
+  /** The commit message for a finished run: its own report's, the git helper's, or the task's first line. */
+  private async messageFor(p: Project, saved: RunState & { worktree: NonNullable<RunState["worktree"]> }): Promise<{ message: string; messageBy: string | null }> {
     const fallback = commitSubject(saved.task);
     let message = fallback;
     let messageBy: string | null = null;
@@ -2066,6 +2073,22 @@ export class AppEngine {
         // A commit message is a nicety: keep the changes with the plain one.
       }
     }
+    return { message, messageBy };
+  }
+
+  /** Keep, for work that already holds the checkout. */
+  private async keepHeld(p: Project, run: string, anyway = false): Promise<Kept> {
+    const saved = await this.loadRun(p, run);
+    if (!isFinished(saved)) throw new AppError("That run has no finished changes to keep.", 409);
+    const first = await this.keepFirst(p, saved);
+    if (first) throw new KeepRefusedError(`This is built on ${first.id}, which you haven't kept yet. Keep ${first.id} first.`);
+    await this.endTrial(saved);
+    if (!anyway) {
+      // A key, a password file or a huge file in the changes waits for you to look before it lands in your branch.
+      const warnings = await checkChanges(saved.worktree.path, await runChanges(saved.worktree, p.path)).catch(() => []);
+      if (warnings.length) throw new SafetyHoldError(describeWarnings(warnings), warnings);
+    }
+    const { message, messageBy } = await this.messageFor(p, saved);
     let res: { target: string; commit: string | null; files: number };
     try {
       res = await keepChanges(p.path, saved.worktree, message, await this.vaultInside(p.path));
@@ -2422,7 +2445,7 @@ export class AppEngine {
     };
     const store = new TicketStore(p.path);
     const mine = c ? ((await store.list()).find((t) => t.chat?.conversation === c.id && (t.office ?? mainOffice(recipe).id) === where.id) ?? null) : null;
-    const open = mine && !FINISHED.includes(mine.status) && !(await this.keptRun(p, mine)) ? mine : null;
+    const open = mine && !FINISHED.includes(mine.status) && mine.status !== "on-github" && !(await this.keptRun(p, mine)) ? mine : null;
     // Asked with a question mark, it's a question, unless it asks for something ("can you keep the logo?"). The
     // words alone don't say: "When they log in" is a fine answer.
     const asks = r.kind === "question" && /\?\s*$/.test(text) && !/^(?:can|could|would|will) you\b/i.test(text);
@@ -3146,6 +3169,109 @@ export class AppEngine {
     });
   }
 
+  /** The pull request a finished ticket would become. It changes nothing, here or on GitHub. */
+  async pullInfo(id: string, ticket: string): Promise<PullInfo> {
+    const p = await this.project(id);
+    const { t } = await this.ticketOf(p, ticket);
+    const [st, github] = await Promise.all([pushStatus(p.path), this.github()]);
+    const repo = st.remote ? repoOf(await remoteUrl(p.path, st.remote.name)) : null;
+    const base = st.remote && st.upstream ? st.upstream.slice(st.remote.name.length + 1) : null;
+    const blocked = !repo ? "Pull requests work for projects on github.com only."
+      : !base || !st.head ? (st.blocked ?? "Push your branch first.")
+        : st.ahead ? `Push your branch first: ${st.ahead} commit${st.ahead === 1 ? "" : "s"} on ${st.branch} ${st.ahead === 1 ? "isn't" : "aren't"} on GitHub yet, and would be in the pull request too.`
+          : null;
+    const run = t.summary || !t.run ? null : await this.loadRun(p, t.run).catch(() => null);
+    return { ...pullText({ title: t.title, summary: t.summary || (run ? reportOf(run) : ""), acceptance: t.acceptance }), github, repo, base, head: st.head, remote: st.remote?.name ?? null, blocked };
+  }
+
+  /**
+   * Open a pull request in place of Keep. Only ever called from your press, with the text you saw. It sends the ticket's
+   * work as one new branch to the project your branch pushes to, and leaves your own branch as it is.
+   */
+  async openPull(id: string, ticket: string, raw: unknown): Promise<Ticket> {
+    const p = await this.project(id);
+    const o = (raw ?? {}) as Record<string, unknown>;
+    const title = typeof o.title === "string" ? o.title.trim() : "", body = typeof o.body === "string" ? o.body : "";
+    if (!title || title.length > 250 || /[\r\n]/.test(title)) throw new AppError("Give the pull request a title of one line, up to 250 characters.");
+    if (body.length > 60_000) throw new AppError("The pull request's text is too long for GitHub.");
+    await this.pressed(p, ticket, "ship", async () => {
+      const { store, t } = await this.ticketOf(p, ticket);
+      if (t.status !== "needs-approval" || !t.run) throw new AppError("That ticket isn't waiting for your approval.", 409);
+      if (t.more?.length) throw new AppError("What you added goes to the team first. Look at the ticket again once that's done.", 409);
+      const saved = await this.loadRun(p, t.run);
+      if (!isFinished(saved) || saved.changes) throw new AppError("That ticket has no finished changes to send.", 409);
+      const first = await this.keepFirst(p, saved);
+      if (first) throw new AppError(`This is built on ${first.id}, which isn't in your branch yet. Finish ${first.id} first.`, 409);
+      const info = await this.pullInfo(id, ticket);
+      if (info.blocked || !info.repo || !info.base || !info.remote) throw new AppError(info.blocked ?? "There's nowhere to send it.", 409);
+      if (o.branch !== info.base || o.head !== info.head) throw new AppError("Your branch changed since you looked. Look again first.", 409);
+      if (!info.github.login) throw new AppError("Sign in to GitHub first.", 409);
+      await this.endTrial(saved);
+      const hold = (warnings: SafetyWarning[]) => { if (warnings.length && o.anyway !== true) throw new SafetyHoldError(describeWarnings(warnings), warnings); };
+      hold(await checkChanges(saved.worktree.path, await runChanges(saved.worktree, p.path)).catch(() => []));
+      const open = (await changedFiles(saved.worktree.path, "HEAD")).length > 0;
+      const commit = await commitWork(p.path, saved.worktree, open ? (await this.messageFor(p, saved)).message : "");
+      if (commit === saved.worktree.base) throw new AppError("That ticket changed no files, so there's nothing to open a pull request with.", 409);
+      // All of every file this time, and of every commit on the way: once it's on GitHub, it's out.
+      hold((await lookThroughHistory(p.path, commit, info.head!)).found);
+      try {
+        const branch = await pushAs(p.path, info.remote, commit, branchNameFor(t.id, t.title));
+        const number = await openPull(this.opts.exec ?? execFileCapture, info.repo, { title, body, head: branch, base: info.base });
+        const pr: PullRequest = { number, url: `https://github.com/${info.repo}/pull/${number}`, repo: info.repo, branch, base: info.base, remote: info.remote };
+        await store.move(t.id, "on-github", `Opened as pull request #${number}. It goes into ${info.base} when you merge it on GitHub.`, { pr, shipWhenFree: false });
+        await new Brain(p.path, saved.recipe.brain).logDecision(saved, `Opened pull request #${number} for ${t.id}, ${t.title}`).catch(() => undefined);
+      } catch (err) {
+        throw new AppError((err as Error).message, err instanceof PushError || err instanceof GitHubError ? 409 : 500);
+      }
+    });
+    return (await new TicketStore(p.path).get(ticket))!;
+  }
+
+  private async pullOf(p: Project, ticket: string) {
+    const { store, t } = await this.ticketOf(p, ticket);
+    if (t.status !== "on-github" || !t.pr) throw new AppError("That ticket has no open pull request.", 409);
+    // The ticket is a file in the project folder, so what it says goes to git and gh only when it's the project's own.
+    const remotes = (await pushStatus(p.path)).remote;
+    if (remotes?.name !== t.pr.remote || repoOf(await remoteUrl(p.path, t.pr.remote)) !== t.pr.repo || !Number.isSafeInteger(t.pr.number) || !/^[\w][\w./-]*$/.test(t.pr.base)) throw new AppError("The pull request belongs to another project than the one your branch pushes to now.", 409);
+    const now = await readPull(this.opts.exec ?? execFileCapture, t.pr).catch((err: Error) => { throw new AppError(err.message, 409); });
+    return { store, t, pr: t.pr, now };
+  }
+
+  /** How a ticket's pull request stands on GitHub. It only looks. */
+  async pullState(id: string, ticket: string): Promise<{ state: PullState["state"] }> {
+    return { state: (await this.pullOf(await this.project(id), ticket)).now.state };
+  }
+
+  /** After you merged it on GitHub: bring your branch up to date, only as a plain step forward, and close the ticket. */
+  async getLatest(id: string, ticket: string): Promise<Ticket> {
+    const p = await this.project(id);
+    await this.pressed(p, ticket, "ship", () => this.yourTurn(id, async () => {
+      const { store, t, pr, now } = await this.pullOf(p, ticket);
+      if (now.state !== "merged") throw new AppError("The pull request isn't merged on GitHub yet.", 409);
+      const st = await pushStatus(p.path);
+      if (st.branch !== pr.base) throw new AppError(`Your project is on ${st.branch ?? "no branch"}. Switch to ${pr.base} first.`, 409);
+      await stepForward(p.path, pr.remote, pr.base, now.commit).catch((err: Error) => { throw new AppError(err.message, err instanceof PushError ? 409 : 500); });
+      const saved = t.run ? await this.loadRun(p, t.run).catch(() => null) : null;
+      if (saved?.worktree && !saved.changes) {
+        await discardChanges(p.path, saved.worktree);
+        await this.closeRun(p, saved, { kept: true, target: pr.base, commit: null }, `Pull request #${pr.number} for ${t.id} is in ${pr.base}`);
+      }
+      await store.move(t.id, "shipped", `Merged on GitHub as pull request #${pr.number}, and your ${pr.base} has it now.`, { questions: [] });
+    }));
+    return (await new TicketStore(p.path).get(ticket))!;
+  }
+
+  /** A pull request that was closed without merging: the ticket waits for you here again, with its work. */
+  async takeBack(id: string, ticket: string): Promise<Ticket> {
+    const p = await this.project(id);
+    await this.pressed(p, ticket, "ship", async () => {
+      const { store, t, pr, now } = await this.pullOf(p, ticket);
+      if (now.state !== "closed") throw new AppError(now.state === "open" ? "The pull request is still open on GitHub. Close it there first." : "It's merged on GitHub already. Press Get the latest.", 409);
+      await store.move(t.id, "needs-approval", `Pull request #${pr.number} was closed on GitHub without merging, so it waits here again.`, { pr: null });
+    });
+    return (await new TicketStore(p.path).get(ticket))!;
+  }
+
   /** Test it: QA uses a finished ticket's app in the browser now. It only records; nothing is fixed until you press Fix these. */
   async testTicket(id: string, ticket: string): Promise<Ticket> {
     const p = await this.project(id);
@@ -3346,6 +3472,7 @@ export class AppEngine {
       else if (keep && (await changedFiles(saved.worktree.path, saved.worktree.base).catch(() => ["?"])).length) what = `The work so far is saved on ${branch}.`;
       else await this.discard(id, saved.id).catch((err: Error) => (what = left(err instanceof BusyError ? ", because your project folder was in use" : `: ${err.message.replace(/\.$/, "")}`)));
     }
+    if (t.pr && t.status === "on-github") what += ` Pull request #${t.pr.number} is still there on GitHub: close it there if you don't want it.`;
     const closed = (await store.move(t.id, "closed", `Closed. ${what}`, { questions: [] }))!;
     const earlier = ((await this.savedWork(p, [closed])).get(t.id) ?? []).filter((s) => s.run !== t.run);
     if (!earlier.length) return closed;

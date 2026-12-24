@@ -26,6 +26,20 @@ if (args[0] === "repo" && args[1] === "create") {
 }
 const repo = args[0] === "api" && /^repos\/([^/]+\/[^/]+)$/.exec(args[1]);
 if (repo) { if (!existsSync(join(at, repo[1] + ".json"))) fail("gh: Not Found (HTTP 404)"); process.stdout.write(readFileSync(join(at, repo[1] + ".json"), "utf8")); process.exit(0); }
+// Pull requests, kept in pulls.json. A test says one is merged or closed by changing it there.
+const pullsFile = join(at, "pulls.json"), pulls = existsSync(pullsFile) ? JSON.parse(readFileSync(pullsFile, "utf8")) : [];
+if (args.join(" ").startsWith("api -X POST repos/") && args[3].endsWith("/pulls")) {
+  if (answers.pullFails) fail(answers.pullFails);
+  const o = JSON.parse(stdin);
+  if (pulls.some((p) => p.head === o.head && p.state === "open")) fail("gh: Validation Failed (HTTP 422)\nA pull request already exists for lian:" + o.head);
+  const pull = { number: pulls.length + 7, state: "open", merged: false, merge_commit_sha: null, repo: args[3], ...o };
+  writeFileSync(pullsFile, JSON.stringify([...pulls, pull]));
+  console.log(JSON.stringify(pull));
+  process.exit(0);
+}
+const pull = args[0] === "api" && /\/pulls\/(\d+)$/.exec(args[1]);
+if (pull) { const p = pulls.find((x) => x.number === Number(pull[1])); if (!p) fail("gh: Not Found (HTTP 404)"); console.log(JSON.stringify(p)); process.exit(0); }
+if (args[0] === "api" && /\/pulls\?head=/.test(args[1])) { console.log(JSON.stringify(pulls.filter((p) => p.state === "open" && args[1].includes(`:${p.head}&`)))); process.exit(0); }
 const key = Object.keys(answers).find((k) => args.join(" ").startsWith(k));
 if (key) { const a = answers[key]; if (a.fail) fail(a.fail); process.stdout.write(typeof a === "string" ? a : JSON.stringify(a)); process.exit(0); }
 fail(`fake gh: ${args.join(" ")}`, 2);

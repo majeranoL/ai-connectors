@@ -236,3 +236,46 @@ export async function commitCount(repoDir: string, head: string): Promise<number
 export async function addRemote(repoDir: string, name: string, url: string): Promise<void> {
   await git(repoDir, ["remote", "add", name, url]);
 }
+
+/** The address a remote was given, before any rewriting of git's own. */
+export async function remoteUrl(repoDir: string, name: string): Promise<string> {
+  return git(repoDir, ["config", "--get", `remote.${name}.pushurl`]).catch(() => git(repoDir, ["config", "--get", `remote.${name}.url`])).catch(() => "");
+}
+
+/** Sends one commit as a new branch. A name that's taken by other work gets a number; one that holds this commit already is used again. */
+export async function pushAs(repoDir: string, remote: string, commit: string, name: string): Promise<string> {
+  const env = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
+  try {
+    const { stdout } = await run("git", [...viaGh(), "ls-remote", "--heads", remote], { cwd: repoDir, windowsHide: true, timeout: 60_000, maxBuffer: 16 * 1024 * 1024, env });
+    const there = new Map(stdout.split("\n").filter(Boolean).map((l) => l.split("\t") as [string, string]).map(([sha, ref]) => [ref.replace("refs/heads/", ""), sha]));
+    let to = name;
+    for (let i = 2; there.has(to) && there.get(to) !== commit; i++) to = `${name}-${i}`;
+    if (!there.has(to)) await run("git", [...viaGh(), "push", "--porcelain", remote, `${commit}:refs/heads/${to}`], { cwd: repoDir, windowsHide: true, timeout: 180_000, env });
+    return to;
+  } catch (err) {
+    throw new PushError(pushHint(String((err as { stderr?: string }).stderr || (err as Error).message)));
+  }
+}
+
+/**
+ * Brings your branch up to what the remote has, only when that is a plain step forward. `needs` is the commit that has to
+ * be in there. Anything of yours in the way means nothing changes.
+ */
+export async function stepForward(repoDir: string, remote: string, branch: string, needs: string | null): Promise<void> {
+  try {
+    await run("git", [...viaGh(), "fetch", "--quiet", remote, `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`], { cwd: repoDir, windowsHide: true, timeout: 180_000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+  } catch (err) {
+    throw new PushError(pushHint(String((err as { stderr?: string }).stderr || (err as Error).message)));
+  }
+  const theirs = await git(repoDir, ["rev-parse", `refs/remotes/${remote}/${branch}`]);
+  const holds = (a: string, b: string) => git(repoDir, ["merge-base", "--is-ancestor", a, b]).then(() => true, () => false);
+  if (needs && !(await holds(needs, theirs))) throw new PushError(`The merged work isn't on ${branch} on GitHub. Look at the pull request there.`);
+  if (await holds(theirs, "HEAD")) return;
+  if (!(await holds("HEAD", theirs))) throw new PushError(`Your ${branch} and GitHub's both have new commits, so nothing was changed. Run git pull in a terminal, then press Get the latest again.`);
+  try {
+    await git(repoDir, ["merge", "--ff-only", "--quiet", theirs]);
+  } catch (err) {
+    const files = /overwritten by merge:\n((?:\t.*\n)+)/.exec(String((err as { stderr?: string }).stderr))?.[1]?.split("\n").map((f) => f.trim()).filter(Boolean) ?? [];
+    throw new PushError(`You have work of your own ${files.length ? `in ${files.slice(0, 5).join(", ")}` : "in the way"} that the update would replace, so nothing was changed. Commit it or put it aside first.`);
+  }
+}

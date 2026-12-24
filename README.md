@@ -565,6 +565,15 @@ A project with commits and no place to push to shows **Publish to GitHub** on th
 - **Your sign-in** is kept by GitHub's own tool, `gh`. **Install** shows its command and asks first (on Linux you run it yourself), and **Sign in to GitHub** opens the tool's own window, where it shows a code to type on GitHub. The app never sees your sign-in, and only github.com is supported.
 - It uses no tokens. After this, **Push to GitHub** sends new commits as before.
 
+### Opening a pull request
+
+On a finished ticket, tick **Open a pull request instead of keeping it here**. It takes the place of Keep, so nothing is merged on your computer, pushed to your own branch or deployed. It works for projects on github.com.
+
+- **You see the title and text first** and can change both. They come from the ticket, with no line that credits an AI. If the team has a member who handles git, it writes the commit message as with Keep; nothing else uses tokens.
+- **What goes out:** the ticket's work as one new branch with a plain name, like `t-12-reset-a-password`, to the project your own branch pushes to, never to the project it was forked from. Your branch has to be on GitHub first. All of every changed file is looked through for keys, and what looks like one waits for your second yes.
+- **After you merge it on GitHub**, open the ticket and press **Get the latest**. It moves your branch forward to what GitHub has and finishes the ticket. If your branch has commits of its own, or the update would replace work you haven't committed, nothing changes and it says why.
+- **The app never merges, closes or comments** on a pull request. One you closed without merging can be brought back here, with its work. In a goal, a ticket can open one only once the tickets before it are in your branch.
+
 ### Splitting a goal into tickets
 
 A big message in the chat gets a **Split into tickets** button beside Send. Nothing is split unless you press it.
