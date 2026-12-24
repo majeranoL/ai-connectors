@@ -705,6 +705,19 @@ ${LOOK_CSS}
       <div class="row" style="margin-top:12px"><button id="limitone" type="button" data-limit="one">Back to 1 agent</button><span id="limitmsg" class="msg" role="status"></span></div>
     </div>
     <div class="card">
+      <h2>How tickets are done</h2>
+      <label style="display:flex;gap:8px;align-items:flex-start"><input id="pmbest" type="checkbox"> <span><b>Best quality</b> on normal and big tickets<br><span class="help" id="bestline"></span></span></label>
+      <div id="besttools" hidden>
+        <h3 style="margin:16px 0 4px;font-size:14px">Connected tools it may use</h3>
+        <p class="help">A ticked tool can do everything it offers without asking you, changes included.</p>
+        <ul id="mcplist" class="limitlist"></ul>
+      </div>
+      <label for="pmrules" style="display:block;margin:16px 0 4px;font-weight:600;font-size:14px">Your rules for the work</label>
+      <textarea id="pmrules" rows="4" maxlength="4000" style="width:100%" placeholder="For example: Use the tdd skill for new logic."></textarea>
+      <p class="help">Every ticket reads these, so short ones cost less.</p>
+      <div id="bestmsg" class="msg" role="status"></div>
+    </div>
+    <div class="card">
       <h2>Your AIs</h2>
       <p class="help">You sign in on their own page. This app never sees your password or sign-in.</p>
       <div id="set-ais" class="ais"></div>
@@ -3814,6 +3827,20 @@ ${LOOK_CSS}
   $("limittogether").addEventListener("change", function () { changeLimit($("limittogether").checked ? "together" : "turns"); });
   $("limitkeepall").addEventListener("click", function () { changeLimit("keep"); });
   $("limitkeepone").addEventListener("click", function () { changeLimit("one"); });
+  function renderTools() {
+    var list = settings.mcp || [], main = mainOf(), codex = main && aiOf(memberAgentById(main.cli)) === "codex";
+    $("bestline").textContent = (codex ? "Sol plans and Astra builds." : "Opus plans, Sonnet builds and checks.") + " It can open your installed skills and search the web. A new feature asks its questions and shows you a short spec first. It uses more of your limit.";
+    $("besttools").hidden = codex || !list.length || !(settings.recipe.pm && settings.recipe.pm.best);
+    $("mcplist").innerHTML = list.map(function (t) {
+      return '<li><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" data-tool="' + esc(t.name) + '" data-hash="' + esc(t.hash) + '"' + (t.on ? " checked" : "") + "> <span><b>" + esc(t.name) + '</b> <span class="help">' + esc(t.runs) + (t.from === "project" ? ", from this project's own file" : "") + "</span></span></label></li>";
+    }).join("");
+  }
+  $("mcplist").addEventListener("change", function (e) {
+    var b = e.target.closest("[data-tool]"), from = current; if (!b) return;
+    api("POST", "/api/projects/" + from + "/tool", { name: b.getAttribute("data-tool"), hash: b.getAttribute("data-hash"), on: b.checked }).then(function (s) {
+      if (current !== from) return; settings = s; renderTools(); say("bestmsg", "Saved.", true);
+    }).catch(function (err) { if (current !== from) return; b.checked = !b.checked; say("bestmsg", err.message); });
+  });
   function renderSettings() {
     var r = settings.recipe;
     renderLimiter();
@@ -3837,7 +3864,7 @@ ${LOOK_CSS}
     renderOnlyPick(r);
     var pm = r.pm || pmStart();
     $("pmon").checked = !!pm.on; $("pmsmall").value = tokWord(pm.limits.small); $("pmnormal").value = tokWord(pm.limits.normal); $("pmcount").value = pm.countBy || "tokens";
-    $("pmalways").value = (pm.alwaysQa || []).join(", "); $("pmdevs").value = pm.maxDevs; $("pmbuilds").checked = pm.pmBuildsNormal !== false; $("pmqa").checked = pm.qa !== false; $("pmextras").checked = pm.extrasWhenNeeded !== false;
+    $("pmalways").value = (pm.alwaysQa || []).join(", "); $("pmdevs").value = pm.maxDevs; $("pmbuilds").checked = pm.pmBuildsNormal !== false; $("pmqa").checked = pm.qa !== false; $("pmbest").checked = !!pm.best; $("pmrules").value = pm.rules || ""; renderTools(); $("pmextras").checked = pm.extrasWhenNeeded !== false;
     $("pmchat").checked = pm.chatAlone !== false; $("pmretries").value = pm.retries; $("pmfixes").value = pm.fixRounds;
     $("pmmodel").value = pm.pmModel || ""; $("pmworkermodel").value = pm.workerModel || ""; $("pmqamodel").value = pm.qaModel || ""; $("pmlight").checked = pm.lightStart !== false; $("pmdiff").checked = pm.qaDiffOnly !== false;
     var sv = r.saving || { on: false, runTokens: null };
@@ -3973,6 +4000,8 @@ ${LOOK_CSS}
     pmalways: function (r) { pmOf(r).alwaysQa = $("pmalways").value.split(",").map(function (x) { return x.trim(); }).filter(Boolean); },
     pmdevs: function (r) { pmOf(r).maxDevs = whole("pmdevs", 1, 4); },
     pmbuilds: function (r) { pmOf(r).pmBuildsNormal = tick("pmbuilds"); },
+    pmbest: function (r) { pmOf(r).best = tick("pmbest"); },
+    pmrules: function (r) { pmOf(r).rules = $("pmrules").value.trim(); },
     pmqa: function (r) { pmOf(r).qa = tick("pmqa"); },
     pmextras: function (r) { pmOf(r).extrasWhenNeeded = tick("pmextras"); },
     pmchat: function (r) { pmOf(r).chatAlone = tick("pmchat"); },
@@ -4015,7 +4044,7 @@ ${LOOK_CSS}
     return api("PUT", "/api/projects/" + from + "/settings", { recipe: recipe }).then(function (s) {
       if (current !== from) return;
       settings = s; planFor = null; $("planbox").hidden = true;
-      showPlan(boxesPlan()); showPmNote(); renderLimiter(); loadProjects().catch(function () {});
+      showPlan(boxesPlan()); showPmNote(); renderLimiter(); renderTools(); loadProjects().catch(function () {});
     });
   }
   // Says how it went right under the box.
@@ -4048,7 +4077,12 @@ ${LOOK_CSS}
       return putSettings(r).then(function () {
         if (current !== from) return;
         done(); undoTo = { id: id, recipe: was }; setNote(id, "Saved.", true);
-      }, function (err) { if (current === from) setNote(id, err.message); });
+      }, function (err) {
+        if (current !== from) return;
+        // You said no to its question: the box goes back to what is saved.
+        if (err.code === "no") { done(); renderSettings(); return setNote(id, ""); }
+        setNote(id, err.message);
+      });
     });
   }
 

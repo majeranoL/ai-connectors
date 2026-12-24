@@ -67,6 +67,8 @@ import {
 } from "./pm.js";
 import type { Turn } from "./conversation.js";
 import { readyForWork } from "./officeai.js";
+import { bestPhase, bestPlanLines, BUILD_IT, moreTools, moreToolsLines, planningModel, strongQa, type MoreTools } from "./best.js";
+import { tickedMcp } from "./mcp.js";
 import { goOnPrompt, ONE_CHAT_REPORT_SCHEMA, ONE_REPORT_SCHEMA, OneChatReport, ONE_TOOLS, OneReport, onePrompt, partOwner, topicsInFiles, worksAsOne } from "./onesession.js";
 import { AGENT_LABEL, agentsUsed, fallbackOrder, solo } from "./solo.js";
 import { BACKUP_WORDS, readyToRun, deskModelFor, deskName, findDesk, isReviewed, membersFor, pickMember, ROLE_WORDS, roleFor, teamDesks, type TeamDesk } from "./team.js";
@@ -606,7 +608,7 @@ export class Runner {
     state: RunState,
     pm: PmState,
     crew: PmCrew,
-    req: { prompt: string; access: "read" | "write"; schema: Record<string, unknown>; tools: string[]; agents: Record<string, SubagentDef>; cap: number | null; parts?: boolean },
+    req: { prompt: string; access: "read" | "write"; schema: Record<string, unknown>; tools: string[]; agents: Record<string, SubagentDef>; cap: number | null; parts?: boolean; more?: MoreTools | null },
   ): Promise<{ outcome: StepOutcome; over: "limit" | "devs" | "fails" | null; watch: SessionWatch }> {
     const settings = pmSettings(state.recipe);
     const agent = crew.pm.agent;
@@ -760,7 +762,8 @@ export class Runner {
     }, settings.countBy);
     const key = sessionKey(agent, crew.pm.worker);
     const resumes = state.sessions[key];
-    const pictures = await this.pictureNote(state, key, resumes, agent, pmModel(crew, settings));
+    const model = this.bossModel(state, crew);
+    const pictures = await this.pictureNote(state, key, resumes, agent, model);
     let outcome: StepOutcome;
     try {
       outcome = await adapter.run({
@@ -770,9 +773,10 @@ export class Runner {
         schema: req.schema,
         sessionId: resumes,
         allowedCommands: req.access === "write" ? this.testCommands(state) : [],
-        model: pmModel(crew, settings),
+        model,
         agents: req.agents,
-        tools: req.tools,
+        tools: [...req.tools, ...(req.more?.tools ?? [])],
+        ...(req.more ? { allow: req.more.allow, mcp: req.more.mcp } : {}),
         light: settings.lightStart,
         short: req.parts === true,
         onLine: (line) => watch.feed(line),
@@ -806,7 +810,7 @@ export class Runner {
     own.steps += 1;
     own.tokens += Math.max(0, (use ? totalOf(use) : said) - subRaw);
     pm.workers[crew.pm.name] = (pm.workers[crew.pm.name] ?? 0) + mine;
-    this.recordUse(state, { name: crew.pm.name, agent, job: req.parts ? "the whole ticket" : pm.stage === "size" ? "sizing" : "build", model: pmModel(crew, settings) ?? null, resumed: !!resumes, use, usd, limits: outcome.limits });
+    this.recordUse(state, { name: crew.pm.name, agent, job: req.parts ? "the whole ticket" : pm.stage === "size" ? "sizing" : "build", model: model ?? null, resumed: !!resumes, use, usd, limits: outcome.limits });
     await this.recordLimits(state, agent, outcome.limits);
     await this.emit(state, { type: "pm.tokens", tokens: pm.tokens, limit: pm.limit });
     return { outcome, over, watch };
@@ -851,16 +855,18 @@ export class Runner {
   private async pmSize(state: RunState, pm: PmState, crew: PmCrew, brain: Brain): Promise<boolean> {
     const settings = pmSettings(state.recipe);
     const stepNo = state.step + 1;
-    await this.emit(state, { type: "step.started", step: stepNo, phase: "plan", role: "author", agent: crew.pm.agent, round: 0, worker: crew.pm.worker, name: crew.pm.name, lead: true, ...this.pmModelOf(crew, settings) });
+    await this.emit(state, { type: "step.started", step: stepNo, phase: "plan", role: "author", agent: crew.pm.agent, round: 0, worker: crew.pm.worker, name: crew.pm.name, lead: true, ...this.pmModelOf(state, crew) });
     const memory = await this.readMemory(state, brain);
     const cap = pm.limit ?? (pm.forced ? limitFor(pm.forced, settings, null) : settings.limits.normal);
+    const more = await this.more(state);
     let formatIssue: string | null = null;
     for (;;) {
       const prompt =
         sizingPrompt({ task: state.task, crew, settings, memory, forced: pm.forced, feedback: null, skills: this.profileFor(state, crew.pm.agent, crew.pm.name)?.skills ?? [] }) +
         (state.writeUp ? `\n\n${WRITE_UP}` : "") +
+        (more ? `\n\n${bestPlanLines(more, null, false)}` : "") +
         (formatIssue ? `\n\nYour last answer didn't match the format asked (${formatIssue}). Answer again in that format.` : "");
-      const { outcome, over } = await this.pmCall(state, pm, crew, { prompt, access: "read", schema: state.writeUp ? CHAT_SIZING_SCHEMA : SIZING_SCHEMA, tools: pmTools(null, false), agents: {}, cap });
+      const { outcome, over } = await this.pmCall(state, pm, crew, { prompt, access: "read", schema: state.writeUp ? CHAT_SIZING_SCHEMA : SIZING_SCHEMA, tools: pmTools(null, false), agents: {}, cap, more });
       if (over === "limit") {
         pm.limit = cap;
         await this.pmAsk(state, pm, "limit", `${crew.pm.name} used the ${formatTokens(cap)}-token limit while still sizing the ticket. Go ahead to give it ${formatTokens(settings.limits.normal)} more, or close the ticket.`);
@@ -885,6 +891,13 @@ export class Runner {
       pm.sizing = { ...parsed.data, estimateTokens: await this.corrected(state, pm, parsed.data.estimateTokens) };
       if (state.writeUp) this.takeWriteUp(state, parsed.data as typeof parsed.data & WriteUp);
       pm.announced = false;
+      if (bestPhase(settings, pm) === "look" && parsed.data.size !== "small") {
+        // More than a small ticket: the strong model plans it, in the same session.
+        pm.deep = true;
+        pm.sizing = null;
+        await this.persist(state);
+        return this.pmSize(state, pm, crew, brain);
+      }
       const size = pm.forced ?? parsed.data.size;
       await this.record(state, PM_PLAN, "author", 0, stepNo, { agent: crew.pm.agent, worker: crew.pm.worker, name: crew.pm.name }, {
         summary: `${SIZE_LABEL[size]} ticket. ${parsed.data.summary}`,
@@ -906,7 +919,10 @@ export class Runner {
     const settings = pmSettings(state.recipe);
     const boss = { agent: crew.pm.agent, worker: crew.pm.worker, name: crew.pm.name };
     // It asked you something, or showed you a big ticket's plan, and you answered.
-    if (pm.stage === "size" && pm.sizing && !(await this.pmDecide(state, pm, crew))) return false;
+    let phase = bestPhase(settings, pm);
+    if (pm.stage === "size" && pm.sizing && phase !== "plan" && !(await this.pmDecide(state, pm, crew))) return false;
+    phase = bestPhase(settings, pm);
+    const more = await this.more(state);
     pm.stage = "work";
     if (!state.worktree) await this.setUpWorktree(state);
     await this.persist(state);
@@ -914,11 +930,13 @@ export class Runner {
     const started = !!state.sessions[sessionKey(boss.agent, boss.worker)];
     const cap = pm.limit ?? limitFor(pm.forced ?? "normal", settings, null);
     // Before your yes, an outsider's ticket gets no way to change anything.
-    const reads = !!state.outside && !pm.planOk;
+    const reads = (!!state.outside && !pm.planOk) || phase === "plan";
     const stepNo = (state.step += 1);
-    await this.emit(state, { type: "step.started", step: stepNo, phase: "build", role: "author", agent: boss.agent, round: 0, worker: boss.worker, name: boss.name, lead: true, ...this.pmModelOf(crew, settings) });
+    await this.emit(state, { type: "step.started", step: stepNo, phase: "build", role: "author", agent: boss.agent, round: 0, worker: boss.worker, name: boss.name, lead: true, ...this.pmModelOf(state, crew) });
     const base = started
-      ? (pm.nextPrompt ? withNote(pm.nextPrompt, pm.note) : goOnPrompt({ planOk: pm.planOk, size: pm.sizing ? pm.forced : null, note: pm.note, ...(pm.planFirst ? { planFirst: true } : {}) }))
+      ? phase === "plan"
+        ? bestPlanLines(more!, pm.note, true)
+        : (pm.nextPrompt ? withNote(pm.nextPrompt, pm.note) : goOnPrompt({ planOk: pm.planOk, size: pm.sizing ? pm.forced : null, note: pm.note, ...(pm.planFirst ? { planFirst: true } : {}) }))
       : onePrompt({
           task: state.task, crew, settings, forced: pm.forced, limit: cap, testCommand: test, note: pm.note,
           about: (name) => state.recipe.team?.members.find((m) => m.name === name)?.about ?? null,
@@ -927,11 +945,12 @@ export class Runner {
           appRunsTests: !!state.recipe.qa?.tests,
           ...(pm.planFirst && !pm.planOk ? { planFirst: true } : {}),
           ...(state.writeUp ? { writeUp: true } : {}),
-        });
+          ...(phase === "look" ? { look: true } : {}),
+        }) + (phase === "plan" ? `\n\n${bestPlanLines(more!, null, true)}` : more ? `\n\n${moreToolsLines(more).join("\n")}` : "");
     let formatIssue: string | null = null;
     for (;;) {
       const prompt = formatIssue ? `${base}\n\nYour last answer didn't match the format asked (${formatIssue}). Answer again in that format.` : base;
-      const { outcome, over } = await this.pmCall(state, pm, crew, { prompt, access: reads ? "read" : "write", schema: state.writeUp ? ONE_CHAT_REPORT_SCHEMA : ONE_REPORT_SCHEMA, tools: reads ? pmTools(null, false) : ONE_TOOLS, agents: {}, cap, parts: true });
+      const { outcome, over } = await this.pmCall(state, pm, crew, { prompt, access: reads ? "read" : "write", schema: state.writeUp ? ONE_CHAT_REPORT_SCHEMA : ONE_REPORT_SCHEMA, tools: reads ? pmTools(null, false) : ONE_TOOLS, agents: {}, cap, parts: true, more });
       if (outcome.kind === "ok" || over) {
         pm.note = null;
         pm.nextPrompt = null;
@@ -965,6 +984,8 @@ export class Runner {
       }
       pm.tries = 0;
       const r = parsed.data;
+      // Planning changes nothing, so a plan is all that can be done.
+      if (phase === "plan" && r.outcome === "done") r.outcome = "big";
       if (state.writeUp) this.takeWriteUp(state, r as typeof r & WriteUp);
       const waits = r.outcome === "ask" || r.outcome === "big";
       if (!waits && r.commit.trim()) pm.commit = r.commit.trim();
@@ -976,9 +997,14 @@ export class Runner {
       // What it touches adds up over the calls, and counts by its files too: QA's check doesn't rest on its own word.
       const touches = [...new Set([...(pm.sizing?.touches ?? []), ...r.touches, ...topicsInFiles(state.baton.filesChanged, settings.alwaysQa)])];
       // Shown its plan first because you want every plan: the size is what it says.
-      const shown = !!pm.planFirst && !pm.planOk;
+      const shown = (!!pm.planFirst && !pm.planOk) || phase === "plan";
       const size: Size = r.outcome === "big" && !shown ? "big" : r.size;
-      pm.sizing = { size, why: r.why, questions: r.outcome === "ask" ? r.questions : [], plan: r.plan, files: r.filesChanged, findings: [], estimateTokens: await this.corrected(state, pm, r.estimateTokens), touches, needs: [], summary: r.summary };
+      pm.sizing = { size, why: r.why, questions: r.outcome === "ask" ? r.questions : [], plan: r.plan, files: r.filesChanged, findings: [], estimateTokens: await this.corrected(state, pm, r.estimateTokens), touches, needs: [], summary: r.summary, feature: r.feature };
+      if (phase === "look" && (r.outcome === "big" || r.size !== "small")) {
+        pm.deep = true;
+        // A stronger look at it comes next, in the same session.
+        if (r.outcome === "big") return true;
+      }
       // Big again after your go-ahead: asking the session once more would only go round.
       if (r.outcome === "stuck" || (r.outcome === "big" && pm.planOk)) {
         await this.pmAsk(state, pm, "stuck", `${boss.name} is stuck: ${r.summary} Go ahead to try again, add a note, or close the ticket.`);
@@ -992,7 +1018,9 @@ export class Runner {
         pm.stage = "size";
         pm.questionsDone = false;
         pm.announced = false;
-        return this.pmDecide(state, pm, crew);
+        const goes = await this.pmDecide(state, pm, crew);
+        if (goes && phase === "plan") pm.nextPrompt = BUILD_IT;
+        return goes;
       }
       const fails = r.outcome === "done" ? forPerson(state, r.forPerson) : null;
       if (fails) {
@@ -1061,7 +1089,9 @@ export class Runner {
       await this.finish(state, "paused", `${crew.pm.name} has ${s.questions.length === 1 ? "a question" : `${s.questions.length} questions`} before the team starts`);
       return false;
     }
-    if ((pm.size === "big" || pm.planFirst) && !pm.planOk) {
+    // At best quality you see what a new feature will be before anyone builds it.
+    const spec = s.feature && bestPhase(settings, pm) === "plan";
+    if ((pm.size === "big" || pm.planFirst || spec) && !pm.planOk) {
       await this.pmAsk(
         state,
         pm,
@@ -1070,6 +1100,7 @@ export class Runner {
       );
       return false;
     }
+    if (bestPhase(settings, pm) === "plan") pm.planOk = true;
     pm.stage = "work";
     return true;
   }
@@ -1102,18 +1133,19 @@ export class Runner {
     const outside = outsideWorkers(crew, size, s, settings);
     // Jobs the PM handed to members on other AIs run first; the PM hears their reports next.
     if ((pm.handoffs?.length || pm.handoffDone?.length) && !(await this.pmHandoffs(state, pm, crew, brain))) return false;
-    const agents = subagentsFor(crew, size, s, settings, profile, test, check);
+    const more = await this.more(state);
+    const agents = subagentsFor(crew, size, s, settings, profile, test, check, more);
     const qaId = crew.qa && agents[crew.qa.id] ? crew.qa.id : null;
     const outsideQaFor = this.pmOutsideQa(state, pm, crew) ? { name: crew.qa!.desk.name, tool: toolName(crew.qa!.desk.agent) } : null;
     const qaRequired = needsQa(size, s, settings) && !!qaId;
     const stepNo = state.step + 1;
-    await this.emit(state, { type: "step.started", step: stepNo, phase: "build", role: "author", agent: crew.pm.agent, round: 0, worker: crew.pm.worker, name: crew.pm.name, lead: true, ...this.pmModelOf(crew, settings) });
+    await this.emit(state, { type: "step.started", step: stepNo, phase: "build", role: "author", agent: crew.pm.agent, round: 0, worker: crew.pm.worker, name: crew.pm.name, lead: true, ...this.pmModelOf(state, crew) });
     let formatIssue: string | null = null;
     for (;;) {
       const base = pm.nextPrompt ? withNote(pm.nextPrompt, pm.note) : workPrompt({ task: state.task, crew, size, sizing: s, settings, agents, limit: pm.limit ?? limitFor(size, settings, s.estimateTokens), qaRequired, testCommand: test, note: pm.note, check, outsideQa: outsideQaFor, outside });
       const prompt = formatIssue ? `${base}\n\nYour last answer didn't match the format asked (${formatIssue}). Answer again in that format.` : base;
       const callsBefore = pm.calls.length;
-      const { outcome, over } = await this.pmCall(state, pm, crew, { prompt, access: "write", schema: PM_REPORT_SCHEMA, tools: pmTools(size, Object.keys(agents).length > 0, pmEdits(size, settings, crew)), agents, cap: pm.limit });
+      const { outcome, over } = await this.pmCall(state, pm, crew, { prompt, access: "write", schema: PM_REPORT_SCHEMA, tools: pmTools(size, Object.keys(agents).length > 0, pmEdits(size, settings, crew)), agents, cap: pm.limit, more });
       // Your note and any nudge were heard once the PM's session ran; a session that never started hears them again.
       if (outcome.kind === "ok" || over) {
         pm.note = null;
@@ -1317,9 +1349,24 @@ export class Runner {
   }
 
   /** The PM's model for its step.started event, when it has one. */
-  private pmModelOf(crew: PmCrew, settings: ReturnType<typeof pmSettings>): { model?: string } {
-    const m = pmModel(crew, settings);
+  private pmModelOf(state: RunState, crew: PmCrew): { model?: string } {
+    const m = this.bossModel(state, crew);
     return m ? { model: m } : {};
+  }
+
+  /** The PM's model now. At best quality the strong one plans, and goes on leading when others build. */
+  private bossModel(state: RunState, crew: PmCrew): string | undefined {
+    const settings = pmSettings(state.recipe);
+    const phase = bestPhase(settings, state.pm!);
+    const strong = phase === "plan" || (phase === "build" && !worksAsOne(state.recipe, crew));
+    return (strong ? planningModel(crew.pm.agent, settings) : null) ?? pmModel(crew, settings);
+  }
+
+  /** What best quality adds to this ticket's sessions, once it's known to be more than a small one. Nothing from outside for a stranger's ticket. */
+  private async more(state: RunState): Promise<MoreTools | null> {
+    const phase = bestPhase(pmSettings(state.recipe), state.pm!);
+    if (phase !== "plan" && phase !== "build") return null;
+    return moreTools(state.outside ? {} : await tickedMcp(this.opts.repoDir, this.opts.home), !state.outside);
   }
 
   /** True when this ticket needs QA's check and QA is on another AI than the PM, so it checks in its own step. */
@@ -1343,8 +1390,9 @@ export class Runner {
     const tool = toolName(qa.agent);
     const one = worksAsOne(state.recipe, crew);
     // A look at the change alone needs no strong model, except on the topics that always get a check.
-    const own = one ? qa.model ?? settings.qaModel : null;
-    const model = !one ? null : sensitiveTopics(pm.sizing!, settings).length && (!own || /haiku/i.test(own)) ? settings.workerModel : (own ?? settings.workerModel);
+    const best = !!settings.best && pm.size !== "small";
+    const own = best ? strongQa(qa.model ?? settings.qaModel, qa.agent, settings) : one ? qa.model ?? settings.qaModel : null;
+    const model = !one ? own : sensitiveTopics(pm.sizing!, settings).length && (!own || /haiku/i.test(own)) ? settings.workerModel : (own ?? settings.workerModel);
     const desk: Desk = { worker: qa.worker, cwd: this.workDir(state), extra: { pages: pagesForQa(state.qa?.pages, capabilitiesOf(this.opts.adapters[qa.agent]).readRepo && canSee(state.recipe, qa.agent, model ?? qa.model)) }, lead: true, name: qa.name, ...(model ? { model } : {}) };
     const shared = { memory: await this.readMemory(state, brain), batonPath: join(this.store.dir(state.id), "baton.md") };
     const stepNo = state.step + 1;
@@ -1628,7 +1676,7 @@ export class Runner {
     if (pm.pageFails > settings.fixRounds) return "done";
     const one = worksAsOne(state.recipe, crew);
     const who = one || pmEdits(pm.size, settings, crew) ? "Fix the page yourself" : "Have the dev fix the page";
-    pm.nextPrompt = `${pagesForBuilder(check, canSee(state.recipe, crew.pm.agent, pmModel(crew, settings)))}\n\n${who}${one ? "" : ", call QA again"}, then answer.`;
+    pm.nextPrompt = `${pagesForBuilder(check, canSee(state.recipe, crew.pm.agent, this.bossModel(state, crew)))}\n\n${who}${one ? "" : ", call QA again"}, then answer.`;
     pm.qaNudged = false;
     pm.stage = "work";
     return "again";

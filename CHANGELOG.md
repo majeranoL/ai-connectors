@@ -12,6 +12,8 @@ The whole office from the app, on any AI you bring.
 
 ### Your team and your offices
 - One agent on a Pro plan: a project works with one agent that plans and builds, and a small check follows. Each worker or office you add asks first and says what it does to your limit. **Agents at work** in Settings lists what you allowed, with **Back to 1 agent**. It holds in the terminal too, as `ai-connectors limits`.
+- **Best quality**, a switch for normal and big tickets: Opus plans, Sonnet builds and checks, any installed skill opens when the work needs it, web search is on, and you tick the connected tools it may use. A new feature asks its questions and shows a short spec before anyone builds. It warns about your limit first, and small tickets stay cheap.
+- **Your rules for the work**: a box in Settings that every ticket's builders read.
 - One main agent per office: the project manager runs the office, and everyone else there works for it on the same AI. Changing the project manager's AI moves the whole office, after you see who moves. It can also work alone, and with a developer on the team, the developer builds normal tickets. Offices that mix AIs keep working, with one button to put each on one agent.
 - A new project starts with no agents, only the brain. Add named agents with a job, skills and a description, and the app suggests the job your team needs next (#6, #8, #10).
 - Offices: several teams in one project, each with its own chat, ticket queue and run slot, working at the same time (#13, #14, #15). The 3D picture draws one room per office (#16), and the chat, tickets, Team page and + Worker each pick an office (#17).

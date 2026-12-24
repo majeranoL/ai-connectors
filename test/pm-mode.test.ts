@@ -63,6 +63,7 @@ function sizing(over: Partial<SizingReport> = {}): SizingReport {
     touches: [],
     needs: [],
     summary: "Change the login screen.",
+    feature: false,
     ...over,
   };
 }

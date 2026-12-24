@@ -944,6 +944,14 @@ export async function limitsCommand(cwd: string, action: string | undefined, wha
   if (now.allowed.workers.length || now.allowed.offices.length || now.allowed.together) print("Back to one agent: ai-connectors limits one");
 }
 
+/** `ai-connectors best`: best quality on normal and big tickets, on or off. */
+export async function bestCommand(cwd: string, to: string | undefined, opts: { yes?: boolean }, print: Print, ask?: AskOptions["ask"]): Promise<void> {
+  const repoDir = await repoDirFor(cwd);
+  if (to !== undefined && to !== "on" && to !== "off") throw new RecipeError(`Say on or off, not "${to}".`);
+  if (to) await editTeam(repoDir, (r) => ((r.pm.best = to === "on"), ""), { yes: opts.yes, ask, print });
+  print(`Best quality is ${(await loadRecipe(repoDir)).pm.best ? "on for normal and big tickets" : "off"}.`);
+}
+
 /** A worker or an office by its name, as the limiter calls them. */
 function allowOf(recipe: Recipe, name: string | undefined): string {
   const key = (name ?? "").trim().toLowerCase();

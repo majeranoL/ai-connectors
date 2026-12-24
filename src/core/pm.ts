@@ -5,6 +5,7 @@
 import { PERSON_ONLY } from "./prompts.js";
 import { z } from "zod";
 import { agentInfo, canEdit, toolName } from "./agents.js";
+import { moreToolsLines, strongQa, type MoreTools } from "./best.js";
 import { splitModel } from "./models.js";
 import type { Recipe } from "./recipe.js";
 import { PmSettings } from "./pmsettings.js";
@@ -46,6 +47,7 @@ export const SizingReport = z.object({
   /** Jobs beyond dev and QA the ticket needs, like "designer" or "devops". Empty when none. */
   needs: z.array(z.string()),
   summary: z.string(),
+  feature: z.boolean().default(false).describe("true when it adds something new that people will use, not a fix or a change to what's there."),
 });
 export type SizingReport = z.infer<typeof SizingReport>;
 
@@ -281,6 +283,11 @@ function oneLine(s: string, max = 200): string {
   return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 }
 
+/** Your own rules for the work, as every builder reads them. */
+export function rulesLines(rules: string): string[] {
+  return rules ? ["The person's rules for this work. Where one names a skill, open that skill with the Skill tool if you have it:", "<rules>", rules, "</rules>"] : [];
+}
+
 /** Two lines every PM-mode session gets, to save tokens: short replies (caveman's idea) and the smallest change (Ponytail's). */
 export const LEAN_LINES = [
   "Keep every reply and report short: plain words, no preamble, no recap.",
@@ -300,7 +307,7 @@ export interface QaCheck {
 const NO_QA_CHECK: QaCheck = { diffOnly: false, appRunsTests: false, base: null };
 
 /** What one crew member's subagent knows about its job. Short: it is loaded every time the subagent starts. */
-function memberPrompt(m: CrewMember, about: string | null, preload: string[], other: string[], testCommand: string | null, check: QaCheck): string {
+function memberPrompt(m: CrewMember, about: string | null, preload: string[], other: string[], testCommand: string | null, check: QaCheck, rules: string, more: MoreTools | null): string {
   const lines = [
     `You are ${m.desk.name}, the ${m.desk.title || JOB_WORDS[m.job]} on this team. The project manager (PM) gives you one job at a time.`,
     "Start from the files and findings the PM gives you. Don't search the whole repository again; open other files only when the job needs them.",
@@ -321,6 +328,8 @@ function memberPrompt(m: CrewMember, about: string | null, preload: string[], ot
     lines.push("End with the files you changed and anything the PM should know, in a few lines.");
   }
   lines.push(...LEAN_LINES);
+  if (more && m.job !== "qa") lines.push(...moreToolsLines(more));
+  if (rules && m.job !== "qa") lines.push(...rulesLines(rules));
   if (about) lines.push(`What you do, in the team's words: ${oneLine(about, 600)}`);
   if (preload.length) lines.push(`Use the skills loaded for you (${preload.join(", ")}) where the job fits them.`);
   if (other.length) lines.push(`Your skills: ${other.join(", ")}.`);
@@ -354,6 +363,8 @@ export function subagentsFor(
   profile: (name: string) => MemberProfile,
   testCommand: string | null,
   check: QaCheck = NO_QA_CHECK,
+  /** What best quality adds, or null without it. */
+  more: MoreTools | null = null,
 ): Record<string, SubagentDef> {
   const out: Record<string, SubagentDef> = {};
   for (const m of workersFor(crew, size, sizing, settings)) {
@@ -361,9 +372,9 @@ export function subagentsFor(
     const p = profile(m.desk.name);
     out[m.id] = {
       description: `${m.desk.name}, ${m.desk.title || JOB_WORDS[m.job]}. ${m.job === "qa" ? "Checks a finished change with fresh eyes." : "Builds what the PM assigns."}`,
-      prompt: memberPrompt(m, p.about, p.preload, p.other, testCommand, check),
-      tools: JOB_TOOLS[m.job],
-      model: subagentModel(m.desk.model, settings.workerModel, m.desk.agent),
+      prompt: memberPrompt(m, p.about, p.preload, p.other, testCommand, check, settings.rules, more),
+      tools: more && m.job !== "qa" ? [...JOB_TOOLS[m.job], ...more.tools, ...more.allow.filter((t) => t.startsWith("mcp__"))] : JOB_TOOLS[m.job],
+      model: subagentModel(more && m.job === "qa" ? strongQa(m.desk.model, m.desk.agent, settings) : m.desk.model, settings.workerModel, m.desk.agent),
       ...(p.preload.length ? { skills: p.preload } : {}),
     };
   }
@@ -422,6 +433,7 @@ export function sizingPrompt(o: {
     "- needs: other jobs it needs, like designer or devops. Empty when none.",
     "- estimateTokens: your honest guess for the whole ticket, every worker included.",
   ];
+  if (s.rules) lines.push("", ...rulesLines(s.rules));
   if (o.feedback) lines.push("", `What the person said: ${o.feedback}`);
   if (o.skills?.length) {
     lines.push("", "<your-skills>", "These skills were given to you for this project. Use a skill when the work fits what it describes.");
@@ -686,6 +698,8 @@ export interface PmState {
   handoffFails?: number;
   /** You answered the PM's questions, or let it go on without answers. */
   questionsDone: boolean;
+  /** At best quality: the first look found more than a small ticket, so the strong model plans it. */
+  deep?: boolean;
   /** You approved a big ticket's plan and estimate. */
   planOk: boolean;
   /** Every size waits for your yes on its plan, not only a big one. */

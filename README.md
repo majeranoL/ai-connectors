@@ -688,6 +688,18 @@ The same settings are under Advanced, one by one. Any other mix of them reads **
 - The limit counts in the terminal too: `ai-connectors limits` shows who works, and `limits allow "Dev"`, `limits together` and `limits one` change it. A worker written into the file by hand rests until you allow it. Your yeses are kept on this computer, not in git.
 - The app asks Claude Code which plan you're on (`claude auth status`, on your computer, no tokens). No answer counts as Pro. When it says something else than Settings, the app asks you which is right. Max and API keys have no such limit. Codex doesn't say its plan, so there Settings decides.
 
+**Best quality.** Off at the start. Turn it on under **How tickets are done** in Settings, or with `ai-connectors best on`, and it says first what it does to your limit. Small tickets stay as they are. A normal or big ticket:
+
+- Starts with a cheap look on Sonnet that picks the size, then a plan on Opus in the same session, a build on Sonnet and a check on Sonnet. With a developer you allowed, the project manager stays on Opus and the developer builds on Sonnet. `pm.bestPlan` picks another model for the plan, and a model set on the Team page is the one that builds.
+- Can open any skill installed for Claude Code, in full, when the work needs it.
+- Can search the web, and open pages on the documentation sites Claude Code trusts by itself.
+- Can use the connected tools (MCP servers) you tick in Settings. The list shows the ones set up for Claude Code for you or for this project, not the connectors on claude.ai or inside plugins. A ticked tool does everything it offers without asking you. When its settings change, it needs a new tick. Ticks stay on this computer.
+- For a new feature, asks its questions first and shows you a short spec. It builds after your yes.
+
+A ticket made from a GitHub issue gets no web and no connected tools, since a stranger wrote it. The ticket pause at 5% stays on.
+
+**Your rules for the work**, in the same place (`pm.rules`), are read by whoever builds, on every ticket. A rule can name a skill, like "Use the tdd skill for new logic"; the skill itself opens at best quality only.
+
 **The usage brake.** Once your 5-hour Claude limit has moved 5% since a ticket started, the ticket's session stops, its work stays on its branch, and the ticket waits for you, on its card in the chat and on the Tickets page. While it works, the ticket shows how far it is, like "3% of its 5% used", or "3% of your 5-hour limit used" with the brake off. **Go on** gives it 5% more and picks the same session up where it stopped. **Stop here** ends the ticket and says where the work is saved. It never goes on by itself, and the next ticket in that office waits for your answer too, since it would use a share of its own (while **Keep working while I'm away** is on, the next one starts). Set the share, or turn it off, under Advanced, **Pause a ticket after it uses** (`usage.pauseTicketAt` in the recipe).
 
 - It reads the percentages Claude Code sends while it works, so it uses no tokens.

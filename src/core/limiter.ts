@@ -1,8 +1,7 @@
 // The Pro limiter: on a small plan a project works with one agent in one office, until you allow more. What you allowed
 // is kept on this computer, beside the project's runs and out of git. The team stays saved whole. The run gets only
 // who may work, so the app, the terminal and a change to the file all meet the same limit.
-import { existsSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { agentInfo } from "./agents.js";
@@ -16,7 +15,7 @@ import { planOf, type PlanName } from "./plans.js";
 import { crewOf } from "./pm.js";
 import { onlyAgent, RecipeError, type Office, type Recipe, type TeamMember } from "./recipe.js";
 import { formatTokens } from "./saving.js";
-import { alive, RunStore, STATE_DIR, type RunState } from "./store.js";
+import { alive, localDir, RunStore, STATE_DIR, type RunState } from "./store.js";
 import type { AgentName } from "./schemas.js";
 
 export const Allowed = z.object({
@@ -45,10 +44,7 @@ export async function loadAllowed(repoDir: string): Promise<Allowed> {
 }
 
 export async function saveAllowed(repoDir: string, allowed: Allowed): Promise<void> {
-  const dir = join(repoDir, STATE_DIR, "local");
-  await mkdir(dir, { recursive: true });
-  const ignore = join(dir, ".gitignore");
-  if (!existsSync(ignore)) await writeFile(ignore, "*\n");
+  await localDir(repoDir);
   await writeAtomic(fileOf(repoDir), JSON.stringify(allowed, null, 2) + "\n");
 }
 
@@ -265,6 +261,27 @@ export function officeAsk(recipe: Recipe, id: string, past: string): Ask {
 export const TOGETHER = "together";
 export function togetherAsk(recipe: Recipe, past: string): Ask {
   return warning({ id: TOGETHER, title: "Let offices work at the same time?", adds: "Now a second office waits until the first is done. At the same time, two sessions use your limit side by side.", recipe, past, yes: "Allow it", no: "Keep taking turns" });
+}
+
+export const BEST = "best";
+/** The warning before normal and big tickets work at best quality. */
+export function bestAsk(recipe: Recipe, past: string): Ask {
+  const pause = ticketBrake(recipe);
+  const codex = agentInfo(mainMember(recipe, mainOffice(recipe).id)?.cli ?? "claude").type === "codex";
+  return {
+    id: BEST,
+    title: "Turn on best quality?",
+    text: `Normal and big tickets get a plan on ${codex ? "Sol" : "Opus"}, a build on ${codex ? "Astra" : "Sonnet"} and a stronger check. They can use your installed skills, the web and the tools you tick. Small tickets stay as they are.`,
+    points: [
+      `${codex ? "Sol" : "Opus"} uses your limit faster than ${codex ? "Astra" : "Sonnet"}, and a plan of its own reads more of your code.`,
+      past,
+      ...(pause ? [`Each ticket still pauses at ${pause}% of your 5-hour limit and asks you.`] : []),
+      "Cheaper: leave it off, and turn it on only for work that needs it.",
+    ],
+    tick: TICK,
+    yes: "Turn it on",
+    no: "Leave it off",
+  };
 }
 
 export const KEEP = "keep-workers";

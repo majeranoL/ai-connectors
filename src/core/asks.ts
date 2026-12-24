@@ -1,6 +1,6 @@
 // Changes to the team that need your yes first. The app and the terminal save through the same check, so neither can
 // go around it: a change that needs a yes is refused with the question, and goes through once its id comes back.
-import { atWork, carryOver, keepAsk, newAtWork, officeAsk, officeId, togetherAsk, workerAsk, workerId, type Allowed, type Limits } from "./limiter.js";
+import { atWork, BEST, bestAsk, carryOver, keepAsk, newAtWork, officeAsk, officeId, togetherAsk, workerAsk, workerId, type Allowed, type Limits } from "./limiter.js";
 import { settleOffices } from "./officeai.js";
 import { planOf } from "./plans.js";
 import { RecipeError, type Recipe } from "./recipe.js";
@@ -46,6 +46,7 @@ export function checkChange(before: Recipe, after: Recipe, allow: readonly strin
       no: "Leave it as it is",
     });
   }
+  if (recipe.pm.best && !before.pm.best && !allow.includes(BEST)) throw new NeedsYes(bestAsk(recipe, now.past));
   const resting = atWork(before, now);
   let allowed = carryOver(before, recipe, now.allowed);
   for (;;) {
