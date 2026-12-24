@@ -2,6 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseClaudeOutput } from "../src/adapters/claude.js";
+import { CodexAdapter } from "../src/adapters/codex.js";
 import { execFileCapture } from "../src/adapters/process.js";
 import type { StepOutcome, StepRequest } from "../src/adapters/types.js";
 import { type Recipe, Recipe as RecipeSchema } from "../src/core/recipe.js";
@@ -278,6 +279,55 @@ describe("Tell it now without a project manager", () => {
     const last = o.calls.lastIndexOf("build");
     expect(o.prompts[last]).toContain("Darker red");
     expect(o.calls.slice(last)).toEqual(["build", "review"]);
+  });
+});
+
+describe("Tell it now on Codex", () => {
+  const CODEX = { members: [{ name: "Mia", title: "Project manager", cli: "codex", roles: ["plan", "answer"] }, { name: "Quinn", title: "QA engineer", cli: "codex", roles: ["review"] }] };
+  const onCodex = (r: Recipe) => void Object.assign(r, RecipeSchema.parse({ only: "codex", team: CODEX, pm: { on: true }, usage: { pauseTicketAt: null } }));
+  const item = (type: string, i: object) => JSON.stringify({ type, item: { id: "item_1", ...i } });
+  const command = { type: "command_execution", command: "/bin/bash -lc 'npm test'" };
+
+  it("shows its steps, lets a command end, and goes on in the same session", async () => {
+    let ended = false;
+    const o = await office([
+      async (req) => { req.onLine!(item("item.started", command)); setTimeout(() => { ended = true; req.onLine!(item("item.completed", command)); }, 200); return untilStopped(req); },
+      (req) => (writes(req), done()),
+      () => ok(review()),
+    ], onCodex);
+    await o.until(() => o.reqs.length === 1);
+    await pause(20);
+    expect(o.engine.live(o.id).tickets["T-1"]!.now).toBe("Running the tests");
+    await o.tell("Darker");
+    const t = await o.end();
+    expect(ended).toBe(true);
+    expect(o.reqs[1]!.sessionId).toBe("one");
+    expect(o.reqs[1]!.prompt).toContain("Darker");
+    expect(o.reqs[1]!.prompt.length).toBeLessThan(700);
+    expect(t.status).toBe("needs-approval");
+  });
+
+  it.each(["no rollout found for thread id one (code -32600)", "thread one already has an active writer (code -32600)"])("starts a new session after: %s", async (said) => {
+    const o = await office([
+      async (req) => { req.onLine!(item("item.started", command)); req.onLine!(item("item.completed", command)); return untilStopped(req); },
+      () => ({ kind: "error", message: `Error: thread/resume: thread/resume failed: ${said}` }),
+      (req) => (writes(req), done()),
+      () => ok(review()),
+    ], onCodex);
+    await o.until(() => o.reqs.length === 1);
+    await pause(20);
+    await o.tell("Darker");
+    const t = await o.end();
+    expect(o.reqs[2]!.sessionId).toBeUndefined();
+    expect(o.reqs[2]!.prompt).toContain("Darker");
+    expect(t.status).toBe("needs-approval");
+    expect(t.history.map((h) => h.note).join()).toContain("couldn't be picked up again");
+  });
+
+  it("can pick up a session that was stopped halfway", async () => {
+    const stdout = [JSON.stringify({ type: "thread.started", thread_id: "t-9" }), JSON.stringify({ type: "turn.started" }), item("item.started", command)].join("\n");
+    const codex = new CodexAdapter({ sessionsDir: tempDir(), exec: async () => ({ code: null, stdout, stderr: "", timedOut: false, aborted: true }) });
+    expect(await codex.run({ prompt: "x", cwd: tempDir(), access: "write", schema: {} })).toMatchObject({ kind: "error", message: "Stopped.", sessionId: "t-9" });
   });
 });
 

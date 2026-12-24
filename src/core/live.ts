@@ -158,8 +158,8 @@ export class LiveWatch {
       if (!done) this.open.set(id, "");
       this.say("", item.type === "command_execution" ? commandWords(item.command) : item.type === "web_search" ? "Searching the web" : "Using a connected tool");
     } else if (item.type === "file_change") {
-      if (done) this.open.delete(id);
-      else this.open.set(id, "");
+      if (done && this.open.has(id)) return this.ended(id);
+      if (!done) this.open.set(id, "");
       const files = item.changes ?? [];
       this.say("", `Editing ${files.length > 1 ? `${files.length} files` : fileName(files[0]?.path)}`);
     } else if (item.type === "collab_tool_call") {

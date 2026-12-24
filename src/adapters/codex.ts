@@ -114,13 +114,14 @@ export class CodexAdapter implements AgentAdapter {
       if (res.spawnError) {
         return { kind: "error", message: `Could not start "${this.command}": ${res.spawnError}. Is the Codex CLI installed?` };
       }
-      if (res.aborted) return { kind: "error", message: "Stopped." };
     if (res.timedOut) return { kind: "error", message: "Codex took too long and was stopped." };
       const outcome = parseCodexOutput(res.stdout, res.stderr, res.code);
       if (!outcome.limits && outcome.sessionId) {
         const limits = await readCodexSessionLimits(this.sessionsDir, outcome.sessionId).catch(() => undefined);
         if (limits) outcome.limits = limits;
       }
+      // Stopped halfway, the session can still be picked up, so what it read and did isn't paid for again.
+      if (res.aborted && outcome.kind !== "ok") return { kind: "error", message: "Stopped.", sessionId: outcome.sessionId, limits: outcome.limits };
       return outcome;
     } finally {
       await rm(dir, { recursive: true, force: true });

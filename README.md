@@ -116,6 +116,7 @@ While a ticket works, its card in the chat, the Tickets page and the desk in the
 - With workers, every one that was busy stops, and the project manager decides what to hand out again.
 - It never approves a plan, keeps, pushes or deploys, whatever you type, and it never goes past the usage pause: there your words wait for **Go on**.
 - If the session can't be picked up again, a new one starts from the work on the branch, and the ticket says so.
+- It works the same with Codex as the main agent. Codex doesn't say which worker does a step, so there the live line speaks of "a helper", and its tokens show once the work ends.
 - It costs about one more message in the same session, and more when tests lead to fixes or QA has to check again. All of it counts toward the ticket's limits.
 
 A ticket waits on you in its own card in the chat. Work with no ticket (started on the command line, or before changes became tickets) and a push or a deploy you open show in one bar just above where you type. One card is open at a time; the others fold to a single line you can click open. **Ctrl+Enter** approves the plan you're reading (or sends the changes you typed to it) and keeps the changes, while you're in that card (click it first). The **Push** box names the remote, the branch and the commits already waiting to go with it, and the **Deploy** box names the command. If the branch moved between your look and your press with a box ticked, nothing is kept, pushed or deployed; if it moved during the keep, the changes are kept and the push waits for you.
