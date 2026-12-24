@@ -23,8 +23,8 @@ const until = async (ok: () => unknown, ms = 15_000) => {
 describe("reading a sign-in from the program's own status", () => {
   it("tells a plan from a key in Claude Code, and keeps nothing else", () => {
     const plan = readSignIn("claude", json({ loggedIn: true, authMethod: "claude.ai", email: "me@example.com", orgId: "o", loginExpiresAt: "2027-01-10T00:00:00Z" }), NOW);
-    expect(plan).toEqual({ state: "in", pays: "plan", ends: "2027-01-10T00:00:00.000Z", envKey: false });
-    expect(readSignIn("claude", json({ loggedIn: true, authMethod: "api_key", apiKeySource: "ANTHROPIC_API_KEY" }), NOW)).toEqual({ state: "in", pays: "key", ends: null, envKey: true });
+    expect(plan).toEqual({ state: "in", pays: "plan", plan: null, ends: "2027-01-10T00:00:00.000Z", envKey: false });
+    expect(readSignIn("claude", json({ loggedIn: true, authMethod: "api_key", apiKeySource: "ANTHROPIC_API_KEY" }), NOW)).toEqual({ state: "in", pays: "key", plan: null, ends: null, envKey: true });
     expect(readSignIn("claude", json({ loggedIn: true, authMethod: "third_party" }), NOW)).toMatchObject({ state: "in", pays: null });
   });
 
@@ -38,7 +38,7 @@ describe("reading a sign-in from the program's own status", () => {
 
   it("reads Codex's words, and drops the piece of the key it prints", () => {
     const key = readSignIn("codex", said({ stderr: "WARNING: x\nAPI key configured - sk-abcde***12345\n" }), NOW);
-    expect(key).toEqual({ state: "in", pays: "key", ends: null, envKey: false });
+    expect(key).toEqual({ state: "in", pays: "key", plan: null, ends: null, envKey: false });
     expect(readSignIn("codex", said({ stderr: "Logged in using ChatGPT\n" }), NOW)).toMatchObject({ state: "in", pays: "plan" });
     expect(readSignIn("codex", said({ code: 1, stderr: "Not logged in\n" }), NOW).state).toBe("out");
     expect(readSignIn("codex", said({ code: 2, stderr: "error: unrecognized subcommand" }), NOW).state).toBe("unknown");
@@ -280,7 +280,7 @@ describe("in the app", () => {
 describe("what the screens say", () => {
   type Any = Record<string, any>;
   const tool = (name: string, signIn: Any | null, more: Any = {}): Any => ({ name, label: name === "claude" ? "Claude Code" : "Codex", maker: "Maker", required: true, ok: !!signIn, version: "1", problem: signIn ? null : "ENOENT", why: "Why.", install: ["install it"], after: "", link: "https://example.com", signIn, ...more });
-  const into = (state: string, more: Any = {}) => ({ state, pays: null, ends: null, envKey: false, ...more });
+  const into = (state: string, more: Any = {}) => ({ state, pays: null, plan: null, ends: null, envKey: false, ...more });
   async function page(tools: Any[], jobs: Any = { claude: null, codex: null }) {
     const s = { tools, jobs };
     const w = await appWindow((method, path) => {

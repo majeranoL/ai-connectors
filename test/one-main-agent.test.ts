@@ -190,6 +190,7 @@ describe("changing it from the terminal and the app", () => {
     expect((await loadRecipe(dir)).team!.members.map((m) => m.cli)).toEqual(["claude", "claude"]);
   });
 
+  // Codex has no plan the app can read, so there Dev needs a yes of its own.
   it("has the app's server ask too, whatever the page sends", async () => {
     const dir = await start(two);
     app = await startApp({ configDir: tempDir(), key: "k" });
@@ -204,7 +205,7 @@ describe("changing it from the terminal and the app", () => {
     const no = await put({ recipe });
     expect(no).toMatchObject({ status: 409, body: { code: "ask", ask: { id: "move:dev:Codex", points: [expect.stringContaining("Dev: ")] } } });
     expect((await loadRecipe(dir)).team!.members[0]!.cli).toBe("claude");
-    const yes = await put({ recipe, allow: [no.body.ask!.id] });
+    const yes = await put({ recipe, allow: [no.body.ask!.id, "worker:Dev"] });
     expect(yes.status).toBe(200);
     expect(yes.body.recipe!.team.members.map((m) => m.cli)).toEqual(["codex", "codex"]);
     expect(yes.body).toMatchObject({ mains: { dev: { name: "Mia", cli: "codex" } }, mixed: [] });

@@ -22,7 +22,7 @@ describe("pressing Pro", () => {
       "Only Claude works here. Ben moves from Codex to Claude.",
       "Mia goes from Opus to Sonnet. Opus stays in the model menus.",
       "Claude's own model, for anyone with none set, becomes Sonnet.",
-      "The project manager runs tickets, in one Claude session for the whole team.",
+      "The project manager runs tickets, in one Claude session.",
       "QA is the only one who checks apart. It uses Haiku when it has no model of its own.",
       "Token saving is on, and agents load only the tools they need.",
       "Limits count tokens weighted by price: 200k for a small ticket, 600k for a normal one.",
@@ -36,9 +36,9 @@ describe("pressing Pro", () => {
     expect(pressPlan(recipe, "pro", []).changes).toEqual([]);
   });
 
-  it("adds the low-usage team to a project with nobody in it", () => {
+  it("adds one agent to a project with nobody in it", () => {
     const { recipe, changes } = pressPlan(defaultRecipe(), "pro", []);
-    expect(changes[1]).toBe("Adds the low-usage team: PM, Frontend, Backend, Designer, QA and DevOps.");
+    expect(changes[1]).toBe("Adds one agent, PM. It plans and builds, and a small check follows.");
     expect(recipe.team!.members.every((m) => m.cli === "claude" && !/opus|fable/.test(m.model ?? ""))).toBe(true);
     expect(oneSessionFor(recipe)).toBe(true);
   });

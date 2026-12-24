@@ -119,13 +119,13 @@ describe("the Team page's notes on what a choice costs", () => {
     expect(await members(false, null)).not.toContain("too long");
   });
 
-  it("list what the low-usage team changes, all that pressing Pro does", async () => {
+  it("list what the one agent changes, all that pressing Pro does", async () => {
     const w = await app({ settings: { skills, skillCap: null, presets: { software: { team: null, suggestions: {} }, softwareLean: { team: null, suggestions: {} } } } });
     await w.go("team");
     await w.click("presetlean");
     expect(w.calls.find((c) => c.path === "/api/projects/shop/plan")!.body).toEqual({ plan: "pro", team: "low-usage" });
-    expect(w.$("presetinfo").innerHTML).toContain("The project manager runs tickets, in one Claude session for the whole team.");
-    expect(w.$("members").innerHTML).toContain('value="Frontend"');
+    expect(w.$("presetinfo").innerHTML).toContain("The project manager runs tickets, in one Claude session.");
+    expect(w.$("members").innerHTML).toContain('value="PM"');
     // Looking at it saves nothing until its button is pressed.
     await w.edit("mergeplans", "pick", "view-team");
     expect(w.calls.some((c) => c.method === "PUT")).toBe(false);

@@ -69,9 +69,9 @@ describe("offices command", () => {
 
   it("keeps --max-rounds for a simple office, and leaves a no-office quick ask to the main office's members", async () => {
     const dir = await withSocial();
-    await teamCommand(dir, "add", ["Mia"], { as: "fullstack", cli: "codex", office: "social" }, () => {});
+    await teamCommand(dir, "add", ["Mia"], { as: "fullstack", cli: "codex", office: "social", yes: true }, () => {});
     // Social is the only office with someone who codes.
-    for (const n of ["Claude", "Codex"]) await teamCommand(dir, "remove", [n], {}, () => {});
+    for (const n of ["Claude", "Codex"]) await teamCommand(dir, "remove", [n], { yes: true }, () => {});
     const codex = new FakeAgent("codex");
     const claude = new FakeAgent("claude");
     await expect(runCommand(dir, "Fix the typo", { quick: true, adapters: { claude, codex } }, () => {})).rejects.toThrow();

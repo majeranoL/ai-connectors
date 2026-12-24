@@ -22,8 +22,9 @@ import { pressPlan } from "../core/planpress.js";
 import { describeEstimate, estimateRun, fitOrder, formatTokens, lean, LEAN, parseTokens, quickByDefault, tokensPerStep } from "../core/saving.js";
 import { AGENT_LABEL, agentsUsed, looksSoloDefault, moveMember, soloNote } from "../core/solo.js";
 import { parseOnly, setOnly } from "../core/useonly.js";
-import { checkChange, NeedsYes } from "../core/asks.js";
-import { mainMember, oneAgentEach, readyForWork } from "../core/officeai.js";
+import { changeAllowed, checkChange, NeedsYes } from "../core/asks.js";
+import { limitsNow, mayWork, onlyOne, planClash, saveAllowed, atWork, workRecipe, type Allowed } from "../core/limiter.js";
+import { mainMember, oneAgentEach } from "../core/officeai.js";
 import { agentSettings, checkModels, hasNoAgents, starterRecipe, onlyAgent, onlyLabelOf, usesOnly, defaultRecipe, loadRecipe, MAX_OFFICES, OFFICE_ID, parseRecipe, RECIPE_FILE, RecipeError, recipeToYaml, type Recipe, type Team, type TeamMember, type TeamRole } from "../core/recipe.js";
 import { memberFromRole, nextRole, ROLE_TEMPLATES, roleTemplate } from "../core/roles.js";
 import { checkOfficeReady, listOffices, ownBranchOffice, mainOffice, officeOfMember, requireOffice, startInOffice, recipeForOffice } from "../core/offices.js";
@@ -383,9 +384,17 @@ export interface RunCommandOptions extends AgentFlags, QuickOptions {
   signal?: AbortSignal;
 }
 
+/** The recipe work starts with: only who may work on this plan, and a clear stop when the office rests or a run is going. */
+async function forWork(repoDir: string, file: string | undefined, office: string | undefined): Promise<Recipe> {
+  const saved = await loadRecipe(repoDir, file);
+  const work = await workRecipe(repoDir, saved);
+  await mayWork(repoDir, saved, work, office);
+  return work.recipe;
+}
+
 export async function runCommand(cwd: string, task: string, opts: RunCommandOptions, print: Print): Promise<RunState> {
   const repoDir = await repoDirFor(cwd);
-  let recipe = readyForWork(await loadRecipe(repoDir, opts.recipe));
+  let recipe = await forWork(repoDir, opts.recipe, opts.office);
   // Check the office first, then plan with only its members, so a quick ask picks from them.
   if (opts.office) requireOffice(recipe, opts.office);
   needAgents(recipe);
@@ -447,7 +456,7 @@ const PROGRESS = new Set(["step.started", "swap", "handoff", "retry", "usage.war
 /** Send one message to the one-AI chat and print the reply. Returns the conversation id. */
 export async function chatCommand(cwd: string, message: string, opts: ChatCommandOptions, print: Print): Promise<{ conversation: string; ok: boolean }> {
   const repoDir = await repoDirFor(cwd);
-  const recipe = readyForWork(await loadRecipe(repoDir, opts.recipe));
+  const recipe = await forWork(repoDir, opts.recipe, opts.office);
   const store = new ConversationStore(repoDir);
   const conversation = opts.conversation ?? (opts.new ? null : (await store.list())[0]?.id ?? null);
   const res = await chatTurn(message, {
@@ -488,6 +497,8 @@ export async function resumeCommand(
     return null;
   }
   const saved = await store.load(runId);
+  const now = await loadRecipe(repoDir).catch(() => saved.recipe);
+  await onlyOne(repoDir, now, await workRecipe(repoDir, now), saved.office);
   const runner = new Runner({
     repoDir,
     adapters: opts.adapters ?? makeAdapters(saved.recipe),
@@ -865,12 +876,14 @@ export interface AskOptions {
   print?: Print;
 }
 
+type Change = { recipe: Recipe; allowed: Allowed };
+
 /** The change as it may be saved, after a yes to every question it raises. */
-async function agreed(before: Recipe, after: Recipe, how: AskOptions): Promise<Recipe> {
+async function agreed(change: (allow: string[]) => Change, how: AskOptions): Promise<Change> {
   const allow: string[] = [];
   for (;;) {
     try {
-      return checkChange(before, after, allow);
+      return change(allow);
     } catch (err) {
       if (!(err instanceof NeedsYes)) throw err;
       const { ask } = err;
@@ -885,9 +898,10 @@ async function agreed(before: Recipe, after: Recipe, how: AskOptions): Promise<R
 /** Write the recipe only if the team still makes a whole, valid recipe. */
 async function editTeam(repoDir: string, change: (r: Recipe) => string, how: AskOptions = {}): Promise<string> {
   const before = await loadRecipe(repoDir);
-  let recipe = structuredClone(before);
-  const said = change(recipe);
-  recipe = await agreed(before, recipe, how);
+  const after = structuredClone(before);
+  const said = change(after);
+  const now = await limitsNow(repoDir);
+  const { recipe, allowed } = await agreed((allow) => checkChange(before, after, allow, now), how);
   let checked: Recipe;
   try {
     checked = parseRecipe(recipeToYaml(recipe));
@@ -895,8 +909,49 @@ async function editTeam(repoDir: string, change: (r: Recipe) => string, how: Ask
     throw new RecipeError(`That would leave the team unable to run: ${(err as Error).message.replace(/^.*?:\s*/s, "").replace(/^- (phases\.\d+|team[.\w]*): /gm, "")}`);
   }
   checkModels(checked, "that change");
+  await saveAllowed(repoDir, allowed);
   await writeFile(join(repoDir, RECIPE_FILE), recipeToYaml(checked));
   return said;
+}
+
+/** `ai-connectors limits`: who works on your plan, and what you allowed on top. */
+export async function limitsCommand(cwd: string, action: string | undefined, what: string | undefined, opts: { yes?: boolean }, print: Print, ask?: AskOptions["ask"]): Promise<void> {
+  const repoDir = await repoDirFor(cwd);
+  const recipe = await loadRecipe(repoDir);
+  const now = await limitsNow(repoDir);
+  const change = action === "allow" ? allowOf(recipe, what) : action === "plan" ? `plan:${what ?? ""}` : action;
+  if (change && change !== "show") {
+    const next = await agreed((allow) => changeAllowed(recipe, change, allow, now), { yes: opts.yes, ask, print });
+    await saveAllowed(repoDir, next.allowed);
+    if (recipeToYaml(next.recipe) !== recipeToYaml(recipe)) await writeFile(join(repoDir, RECIPE_FILE), recipeToYaml(next.recipe));
+    now.allowed = next.allowed;
+  }
+  const work = atWork(recipe, now);
+  const clash = planClash(recipe, now);
+  if (clash) print(`Claude Code says your plan is ${clash.claude}, and Settings says ${clash.settings}. Which is right? ai-connectors limits plan pro, or max.`);
+  const offices = new Set(work.offices);
+  for (const o of listOffices(recipe)) {
+    if (offices.has(o.id)) {
+      print(`${o.name} rests. Let it work: ai-connectors limits allow ${o.id}`);
+      continue;
+    }
+    const here = (recipe.team?.members ?? []).filter((m) => officeOfMember(recipe, m) === o.id).map((m) => m.name);
+    const rests = work.resting.filter((r) => r.office === o.id).map((r) => r.name);
+    if (here.length) print(`${o.name}: ${here.filter((n) => !rests.includes(n)).join(", ")} ${here.length - rests.length === 1 ? "works" : "work"}.${rests.length ? ` Resting: ${rests.join(", ")}.` : ""}`);
+  }
+  if (work.resting.some((r) => !offices.has(r.office))) print('Let one work: ai-connectors limits allow "<name>"');
+  if (work.turns.length > 1) print("Offices take turns. Let them work at the same time: ai-connectors limits together");
+  if (now.allowed.workers.length || now.allowed.offices.length || now.allowed.together) print("Back to one agent: ai-connectors limits one");
+}
+
+/** A worker or an office by its name, as the limiter calls them. */
+function allowOf(recipe: Recipe, name: string | undefined): string {
+  const key = (name ?? "").trim().toLowerCase();
+  const m = recipe.team?.members.find((x) => x.name.toLowerCase() === key);
+  if (m) return `worker:${m.name}`;
+  const o = listOffices(recipe).find((x) => x.id === key || x.name.toLowerCase() === key);
+  if (!o) throw new RecipeError(`There's no worker or office called "${name ?? ""}".`);
+  return `office:${o.id}`;
 }
 
 /** Stop with the list of offices when there is no office with this id. */
@@ -1142,7 +1197,7 @@ export async function teamCommand(
           return `  ${m.name} (${m.title}): ${on.length ? on.join(", ") : "no skills found on this computer"}${missing.length ? `; not on this computer: ${missing.join(", ")}` : ""}`;
         });
         const head = pro
-          ? ["Saved the low-usage software team, with everything pressing Pro in the app sets:", ...pro.changes.map((c) => `  ${c}`)]
+          ? ["Saved one agent for software, with everything pressing Pro in the app sets:", ...pro.changes.map((c) => `  ${c}`)]
           : [`Saved the software team: a project manager, frontend and backend developers, a UI/UX designer, QA and DevOps${r.only ? `, all on ${onlyLabelOf(r)}` : ""}.`];
         return [...head, "Skills each one uses (change them with: ai-connectors team skills <member> <names>):", ...lines].join("\n");
       });
