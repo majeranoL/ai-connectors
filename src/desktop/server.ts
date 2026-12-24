@@ -299,6 +299,10 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
             return send(200, await engine.deploy(id, await readJson(req)));
           case "POST discard":
             return send(200, await engine.discard(id, String((await readJson(req)).run ?? "")));
+          case "GET issues":
+            return send(200, await engine.issues(id));
+          case "GET issue":
+            return send(200, await engine.issue(id, url.searchParams.get("n")));
           case "GET pull":
             return send(200, await engine.pullInfo(id, url.searchParams.get("ticket") ?? ""));
           case "GET pullstate":

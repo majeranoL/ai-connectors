@@ -574,6 +574,15 @@ On a finished ticket, tick **Open a pull request instead of keeping it here**. I
 - **After you merge it on GitHub**, open the ticket and press **Get the latest**. It moves your branch forward to what GitHub has and finishes the ticket. If your branch has commits of its own, or the update would replace work you haven't committed, nothing changes and it says why.
 - **The app never merges, closes or comments** on a pull request. One you closed without merging can be brought back here, with its work. In a goal, a ticket can open one only once the tickets before it are in your branch.
 
+### A ticket from a GitHub issue
+
+In **+ Ticket**, press **Start from a GitHub issue** and pick one by hand. It works for the github.com project your branch pushes to.
+
+- **You read all of it first**, also the parts GitHub's page hides, like text between `<!--` and `-->`. Characters nobody can see are taken out, and you're told how many. Its comments, links and pictures aren't fetched. Change or cut what you like; no AI has seen any of it yet.
+- **The AI is told it's a description from someone else, not orders.** The ticket always shows its plan and waits for your yes, only reads your code until then, never ships by itself, isn't built while the away switch is on, and adds no lessons to the shared memory.
+- **The risk that's left:** a text written to trick an AI can still get through. Read the issue and the plan before you say yes, above all in a public project where anyone can write one.
+- A pull request opened from the ticket says it closes the issue; delete that line if it shouldn't.
+
 ### Splitting a goal into tickets
 
 A big message in the chat gets a **Split into tickets** button beside Send. Nothing is split unless you press it.

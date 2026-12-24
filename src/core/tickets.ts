@@ -7,6 +7,7 @@ import { MAIN_OFFICE_ID } from "./offices.js";
 import type { GoalPart } from "./goal.js";
 import type { InstallStep } from "./packages.js";
 import { SIZES, type Size } from "./pmsettings.js";
+import { asDescription, type IssueRef } from "./issues.js";
 import type { PullRequest } from "./pullrequest.js";
 import { STATE_DIR, type RunState } from "./store.js";
 import type { PointTick } from "./ticks.js";
@@ -162,6 +163,8 @@ export interface Ticket extends TicketInput {
   goal?: GoalPart;
   /** The pull request it was opened as, in place of keeping it here. */
   pr?: PullRequest | null;
+  /** The issue on GitHub it was made from. */
+  issue?: IssueRef;
   /** What you added after the work started, for the team to do next. */
   more?: string[];
   /** What it asks you at the usage brake, or null when it waits for something else. */
@@ -279,7 +282,7 @@ export function ticketTask(t: Ticket): string {
     "",
     `Type: ${t.type}. Priority: ${t.priority}.${t.area ? ` Area: ${t.area}.` : ""}`,
     "",
-    t.description,
+    t.issue ? asDescription(t.issue, t.description) : t.description,
     ...(t.goal ? ["", `This is part ${t.goal.n} of ${t.goal.of} of a bigger goal: ${t.goal.title}. What the parts before it made is in the code already. The parts after it are tickets of their own, so leave them out.`] : []),
     "",
     "Acceptance criteria:",
@@ -359,7 +362,7 @@ export class TicketStore {
     }
   }
 
-  async create(input: TicketInput & Pick<Ticket, "chat" | "goal">, now = new Date()): Promise<Ticket> {
+  async create(input: TicketInput & Pick<Ticket, "chat" | "goal" | "issue">, now = new Date()): Promise<Ticket> {
     await this.ready();
     const all = await this.list();
     const at = now.toISOString();
@@ -371,7 +374,7 @@ export class TicketStore {
       questions: [],
       asked: [],
       answers: [],
-      history: [{ at, status: "new", note: input.goal ? `Part ${input.goal.n} of ${input.goal.of} of ${input.goal.title}.` : input.chat ? "From the chat." : "Ticket submitted." }],
+      history: [{ at, status: "new", note: input.goal ? `Part ${input.goal.n} of ${input.goal.of} of ${input.goal.title}.` : input.issue ? `From issue #${input.issue.number} on GitHub.` : input.chat ? "From the chat." : "Ticket submitted." }],
       createdAt: at,
       updatedAt: at,
     };

@@ -61,6 +61,20 @@ describe("one session for the whole team", () => {
     }
   });
 
+  it("only reads an outsider's ticket until your yes to its plan, then builds it", async () => {
+    const claude = new FakeAgent("claude").then(ok(answer({ outcome: "big", filesChanged: [] }), { sessionId: "one" })).then(builds("notes.txt")).then(ok(review(), { sessionId: "qa" }));
+    const { runner, repo } = run(claude);
+    const paused = await runner.start("T-1", recipe(), { pm: { size: null }, outside: true });
+    expect([paused.status, paused.pm!.ask?.kind, claude.calls[0]!.access]).toEqual(["paused", "plan", "read"]);
+    expect(claude.calls[0]!.tools ?? []).not.toEqual(expect.arrayContaining(["Edit"]));
+    // Picked up again without your yes: nothing runs.
+    expect((await runner.resume(paused.id)).status).toBe("paused");
+    expect(claude.calls).toHaveLength(1);
+    expect((await runner.resume(paused.id, { approve: true })).status).toBe("done");
+    expect(claude.calls[1]!.access).toBe("write");
+    expect(existsSync(join(repo, "notes.txt"))).toBe(false);
+  });
+
   it("gives each file to the member whose job it is", () => {
     const crew = crewOf(recipe())!;
     expect(["src/components/Nav.tsx", "server/api/users.ts", ".github/workflows/ci.yml", "notes.txt"].map((f) => partOwner(crew, f, null)?.name)).toEqual(["Fay", "Ben", "Ops", "Fay"]);

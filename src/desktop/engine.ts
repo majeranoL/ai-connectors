@@ -52,6 +52,7 @@ import { deskModelFor } from "../core/team.js";
 import { DeployError, deployInfo, deploySummary, runDeploy, type DeployInfo, type DeployRecord } from "../core/deploy.js";
 import { firstCommit, firstCommitInfo, StartGitError, type FirstCommitInfo } from "../core/startgit.js";
 import { account, createProject, ghProgram, GitHubError, lookThroughHistory, nameFor, type GitHubAccount, type HistoryLook } from "../core/github.js";
+import { listIssues, readIssue, withoutUnseen, type IssueLine, type IssueRef, type IssueText } from "../core/issues.js";
 import { branchNameFor, openPull, pullText, readPull, repoOf, type PullRequest, type PullState } from "../core/pullrequest.js";
 import { addRemote, commitCount, commitFromReport, gitHelperFor, keptOnto, pushBranch, PushError, pushAs, pushStatus, recentSubjects, remoteUrl, stepForward, viaGh, writeCommitMessage, type PushStatus } from "../core/gitops.js";
 import { waitingOn, type Waiting } from "../office/server.js";
@@ -496,13 +497,19 @@ interface OfficeRef {
   main: boolean;
 }
 
-const AUTOPILOT_OFF = "QA and the project manager signed it off. It waits for your OK.";
-
-/** Where a run's changes went, as far as its record says. */
 function isFinished(run: RunState): run is RunState & { worktree: NonNullable<RunState["worktree"]> } {
   return run.status === "done" && !!run.worktree;
 }
 
+const NOT_ON_GITHUB = "Issues come from projects on github.com only. Publish this one first.";
+
+function asGitHub(err: Error): never {
+  throw new AppError(err.message, err instanceof GitHubError ? 409 : 500);
+}
+
+const AUTOPILOT_OFF = "QA and the project manager signed it off. It waits for your OK.";
+
+/** Where a run's changes went, as far as its record says. */
 function alreadyKept(c: NonNullable<RunState["changes"]>): string {
   return `Its changes were already kept on ${keptAt(c)}.`;
 }
@@ -1629,7 +1636,7 @@ export class AppEngine {
   }
 
   /** Start a run: in the office's own copy of the recipe when the project has offices, as before when it has none. */
-  private begin(runner: Runner, repoDir: string, task: string, recipe: Recipe, office?: string | null, ticket?: { pm: { size: Size | null } | null; points: string[]; stack?: { ticket: string; commit: string } }): Promise<RunState> {
+  private begin(runner: Runner, repoDir: string, task: string, recipe: Recipe, office?: string | null, ticket?: { pm: { size: Size | null } | null; points: string[]; stack?: { ticket: string; commit: string }; outside?: boolean }): Promise<RunState> {
     const extra = ticket ? { ...ticket, ticket: true } : {};
     return office || recipe.offices.length ? startInOffice(runner, repoDir, task, recipe, office, extra) : runner.start(task, recipe, extra);
   }
@@ -2998,8 +3005,23 @@ export class AppEngine {
     if (hasNoAgents(await loadRecipe(p.path).catch(() => defaultRecipe()))) throw new AppError(NO_AGENTS_APP_MESSAGE, 409);
     const pictures = asApp(() => readAttached((raw as { pictures?: unknown } | null)?.pictures));
     let input;
+    // Made from an issue: which one is all it takes from the page beside your own fields, and it can't be shaken off later.
+    const number = (raw as { issue?: unknown } | null)?.issue;
+    let issue: IssueRef | null = null;
+    if (number !== undefined && number !== null) {
+      const repo = await this.issuesAt(p);
+      if (!repo) throw new AppError(NOT_ON_GITHUB, 409);
+      if (!Number.isSafeInteger(number) || (number as number) < 1) throw new AppError("Pick an issue from the list.");
+      issue = { repo, number: number as number };
+    }
     try {
       input = checkTicket(raw);
+      if (issue) {
+        const { title, description, acceptance, area } = input;
+        input = { ...input, issue, title: withoutUnseen(title), description: withoutUnseen(description), acceptance: acceptance.map(withoutUnseen), area: withoutUnseen(area) };
+        const recipe = await loadRecipe(p.path);
+        if ((input.office ? findOffice(recipe, input.office) : mainOffice(recipe))?.flow === "simple") throw new AppError("An issue goes to a development office, where its plan waits for your yes and its changes for your Keep.", 409);
+      }
       if (pictures.length) {
         const recipe = await loadRecipe(p.path);
         const own = recipe.offices.length ? recipeForOffice(recipe, input.office) : recipe;
@@ -3015,6 +3037,29 @@ export class AppEngine {
     // It is in line now, also when the line can't be looked at: the next look starts it.
     await this.pumpTickets(id).catch(() => undefined);
     return (await new TicketStore(p.path).get(t.id)) ?? t;
+  }
+
+  /** Where this project's issues are: the one on github.com that your branch pushes to. */
+  private async issuesAt(p: Project): Promise<string | null> {
+    const { remote } = await pushStatus(p.path);
+    return remote ? repoOf(await remoteUrl(p.path, remote.name)) : null;
+  }
+
+  /** The open issues of this project on GitHub, by title. No AI sees any of it. */
+  async issues(id: string): Promise<{ github: GitHubState; repo: string | null; issues: IssueLine[]; blocked: string | null }> {
+    const p = await this.project(id);
+    const [repo, github] = await Promise.all([this.issuesAt(p), this.github()]);
+    const none = { github, repo, issues: [], blocked: repo ? null : NOT_ON_GITHUB };
+    if (!repo || !github.login) return none;
+    return { ...none, issues: await listIssues(this.opts.exec ?? execFileCapture, repo).catch(asGitHub) };
+  }
+
+  /** One issue in full, for you to read and change before it becomes a ticket. */
+  async issue(id: string, number: unknown): Promise<IssueText> {
+    const p = await this.project(id), n = Number(number), repo = await this.issuesAt(p);
+    if (!Number.isSafeInteger(n) || n < 1) throw new AppError("Pick an issue from the list.");
+    if (!repo) throw new AppError(NOT_ON_GITHUB, 409);
+    return readIssue(this.opts.exec ?? execFileCapture, repo, n).catch(asGitHub);
   }
 
   /** The projects whose packages are being installed. */
@@ -3181,7 +3226,7 @@ export class AppEngine {
         : st.ahead ? `Push your branch first: ${st.ahead} commit${st.ahead === 1 ? "" : "s"} on ${st.branch} ${st.ahead === 1 ? "isn't" : "aren't"} on GitHub yet, and would be in the pull request too.`
           : null;
     const run = t.summary || !t.run ? null : await this.loadRun(p, t.run).catch(() => null);
-    return { ...pullText({ title: t.title, summary: t.summary || (run ? reportOf(run) : ""), acceptance: t.acceptance }), github, repo, base, head: st.head, remote: st.remote?.name ?? null, blocked };
+    return { ...pullText({ title: t.title, summary: t.summary || (run ? reportOf(run) : ""), acceptance: t.acceptance, ...(t.issue && t.issue.repo === repo ? { closes: t.issue.number } : {}) }), github, repo, base, head: st.head, remote: st.remote?.name ?? null, blocked };
   }
 
   /**
@@ -3507,7 +3552,7 @@ export class AppEngine {
       moved = (await store.move(t.id, "needs-approval", "Its work is finished already, so nothing ran again. Look it over, then keep it or throw it away.", { shipWhenFree: false }))!;
     } else {
       const saved = await this.unfinished(p, t);
-      if (saved?.status === "paused" && (saved.brake?.ask || saved.pm?.ask || (t.chat && saved.approval))) {
+      if (saved?.status === "paused" && (saved.brake?.ask || saved.pm?.ask || ((t.chat || t.issue) && saved.approval))) {
         // It waits for your answer: going on without one would be a yes you didn't give.
         moved = (await store.move(t.id, "needs-go-ahead", saved.brake?.ask ?? saved.pm?.ask?.text ?? "The plan is ready. Say go ahead, or what to change.", { brake: saved.brake?.ask ?? null, plan: saved.approval?.plan ?? null }))!;
       } else {
@@ -3645,7 +3690,7 @@ export class AppEngine {
       const holds: TicketStatus[] = away() ? ["needs-install"] : recipe.offices.length ? WAITS_ON_YOU : ["needs-approval", "needs-install"];
       const all = await store.list();
       // What you added to a finished ticket goes first: it is the ticket this office is on.
-      const added = all.find((t) => t.status === "needs-approval" && t.more?.length && t.run && (t.office ?? mainId) === office && !this.taken.has(this.takeKey(id, t.id)));
+      const added = all.find((t) => t.status === "needs-approval" && t.more?.length && t.run && !(away() && t.issue) && (t.office ?? mainId) === office && !this.taken.has(this.takeKey(id, t.id)));
       if (added) return void (await this.doMore(id, p, store, added));
       if (all.some((t) => holds.includes(t.status) && (t.office ?? mainId) === office)) return;
       // A signed-off ticket of another office that waits for the checkout ships before the main office goes on.
@@ -3653,7 +3698,7 @@ export class AppEngine {
       // A run of yours waiting on you in this office (a plan, or changes to keep) goes first too.
       // What a closed or started-over ticket left behind doesn't hold the line.
       if (!away() && (await this.waitingFor(p.path, all, recipe.offices.length ? { id: office, mainId } : undefined, true))) return;
-      const t = nextUp(all.filter((x) => goalReady(x, all, !!away())), office, mainId);
+      const t = nextUp(all.filter((x) => goalReady(x, all, !!away()) && !(away() && x.issue)), office, mainId);
       const a = t && away();
       if (a) {
         const why = await this.awayWhy(p, a);
@@ -3723,6 +3768,8 @@ export class AppEngine {
         if (problem) pmNote = `Project manager mode is on, but ${problem}, so the full team works this ticket.`;
         else pm = { size: t.size ?? null };
       }
+      // An issue's plan waits for your yes, so without a plan before the building there is nothing to say yes to.
+      if (t.issue && !pm && recipe.phases.findIndex((x) => x.kind === "plan") !== 0) throw new Error("a ticket from an issue shows you its plan before anything is built, and this team starts without one. Add a plan step first.");
       if (chat) {
         // Naming a member sends it to them, also in PM mode.
         if (t.chat!.say.replace(/^\/\w+\s+/, "") !== chat.route.text) pm = null;
@@ -3754,7 +3801,7 @@ export class AppEngine {
         async (onEvent, signal) => {
           if ((await store.move(t.id, "planning", note, { more: [] }))?.status === "closed") throw new Error("You closed it.");
           const runner = new Runner({ repoDir: p.path, home: this.opts.home, others: (r: string) => this.othersAt(p, r), ...this.pagesOf(p), awayStopAt: this.awayStopAt(id), adapters: this.adaptersFor(recipe), onEvent, signal });
-          if (!chat) return this.begin(runner, p.path, ticketTask(t), recipe, t.office, { pm, points: t.acceptance, ...(stack ? { stack } : {}) });
+          if (!chat) return this.begin(runner, p.path, ticketTask(t), recipe, t.office, { pm, points: t.acceptance, ...(stack ? { stack } : {}), outside: !!t.issue });
           const task = chatTicketTask(t) + (pm && chat.conversation ? `\n\nEarlier in the chat:\n${chat.conversation}` : "");
           return runner.start(task, recipe, {
             ticket: true,
@@ -3915,8 +3962,8 @@ export class AppEngine {
       return;
     }
     if (saved.status === "paused" && saved.approval) {
-      const waits = !!t.chat && !saved.pm && !saved.approval.questions;
-      const fresh = waits ? [] : unique(saved.baton.openQuestions).filter((q) => !t.asked.includes(q));
+      const waits = !!(t.chat || t.issue) && !saved.pm && !saved.approval.questions;
+      const fresh = waits && t.chat ? [] : unique(saved.baton.openQuestions).filter((q) => !t.asked.includes(q));
       const rounds = t.history.filter((h) => h.status === "needs-info").length;
       if (fresh.length && rounds < MAX_INFO_ROUNDS) {
         await store.move(t.id, "needs-info", `The project manager needs ${fresh.length === 1 ? "one answer" : `${fresh.length} answers`} before the team starts.`, {
@@ -3973,7 +4020,7 @@ export class AppEngine {
       const recipe = await loadRecipe(p.path).catch(() => defaultRecipe());
       // Autopilot doesn't ship a point that isn't met, a page that is still wrong, or a change the app didn't start with.
       const pages = unmet + broken + (pageProblems(saved.qa?.pages).length ? " A page it changed still has a problem." : saved.qa?.pages?.failed ? " The app didn't start with its changes." : "");
-      if (t.priority === "critical" || !recipe.tickets?.autoShip || this.away.has(id) || yours || pages) {
+      if (t.priority === "critical" || t.issue || !recipe.tickets?.autoShip || this.away.has(id) || yours || pages) {
         await store.move(
           t.id,
           "needs-approval",

@@ -25,6 +25,7 @@ async function app(opts: { confirm?: (t: string) => boolean; refuse?: boolean; p
     if (rest === "settings") return { recipe: recipes[id], plans: PLANS, ticketBrake: ticketBrake(recipes[id]), keys: [], roles: [], skills: [], brain: { dir: "", vault: "" }, ...opts.settings };
     if (rest === "plan") return pressPlan(body!.team ? { ...recipes[id], team: null } : recipes[id], body!.plan, []);
     if (rest!.startsWith("chat")) return method === "POST" ? { conversation: "c1" } : { conversations: [], current: null, pending: null, members: [] };
+    if (rest!.startsWith("issue?")) return { number: 12, title: "Dark mode", by: "sam", text: "Add it. <!-- hm -->", acceptance: ["It is dark"], hidden: ["A hidden part."] };
     if (rest === "tickets") return method === "POST" ? { id: "T-1", status: "new" } : { tickets: [], line: [], labels: {}, autoShip: false };
     return {};
   }, { ...(opts.confirm ? { confirm: opts.confirm } : {}), stored: { "aic.project": ids[0] } });
@@ -34,6 +35,21 @@ async function app(opts: { confirm?: (t: string) => boolean; refuse?: boolean; p
 }
 
 describe("what you typed stays with its project", () => {
+  it("never loses the mark that an issue's text came from someone else", async () => {
+    const w = await app();
+    await w.press("tkissues", { "data-issue": "12" });
+    expect([w.$("tktitle").value, w.$("tkdesc").value, w.$("tkacceptance").value]).toEqual(["Dark mode", "Add it. <!-- hm -->", "It is dark"]);
+    expect(w.$("tkissue").innerHTML).toContain("A hidden part.");
+    await w.pick("blog");
+    expect([w.$("tkdesc").value, w.$("tkissue").hidden]).toEqual(["", true]);
+    await w.pick("shop");
+    expect([w.$("tkdesc").value, w.$("tkissue").hidden]).toEqual(["Add it. <!-- hm -->", false]);
+    const posts = () => w.calls.filter((c) => c.method === "POST" && c.path.endsWith("/tickets")).map((c) => c.body.issue);
+    await w.fire("tkform", "submit");
+    await w.fire("tkform", "submit");
+    expect(posts()).toEqual([12, undefined]);
+  });
+
   it("doesn't carry a chat message or a half-written ticket over to another project, and gives them back", async () => {
     const w = await app();
     w.$("message").value = "Delete the old shop page";
