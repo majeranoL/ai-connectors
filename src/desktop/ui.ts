@@ -2217,7 +2217,7 @@ ${LOOK_CSS}
         '<span class="n">' + n + "</span><code>" + (l.k === "add" ? "+" : l.k === "del" ? "-" : " ") + esc(l.code) + "</code></div>" +
         mine.map(function (x) { return '<div class="linenote"><p>' + esc(x.text) + '</p><button type="button" class="link" data-unnote="' + notes.list.indexOf(x) + '" data-id="' + id + '">Remove</button></div>'; }).join("") +
         (notes && notes.at === key ? '<div class="linenote"><textarea data-notetext="' + id + '" maxlength="1000" aria-label="Your comment on line ' + n + '" placeholder="What should change here?">' + esc(notes.draft || "") + '</textarea><div class="row"><button type="button" class="primary" data-noteadd="' + i + '" data-id="' + id + '">Add comment</button><button type="button" data-noteno="1" data-id="' + id + '">Cancel</button></div></div>' : "");
-    }).join("") + (c.truncated ? '<div class="dl gap">Cut short here. The rest is in the ticket\'s copy.</div>' : "") + "</div>";
+    }).join("") + (c.truncated ? '<div class="dl gap">Cut short here; the rest is in the ticket\'s copy.</div>' : "") + "</div>";
   }
   // What sits behind "See what changed": the rest of the report, the files, the branch and the code.
   function changedHtml(c, report, notes, tid) {
