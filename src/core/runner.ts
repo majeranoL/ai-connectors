@@ -49,6 +49,7 @@ import {
   PmReport,
   pmTools,
   qaMissingPrompt,
+  interruptedNote,
   sensitiveTopics,
   SessionWatch,
   SIZE_LABEL,
@@ -143,6 +144,9 @@ const MAX_RETRY_WAIT_MS = 60_000;
 /** Why a run paused when you stopped it. Chat replies say it as "I had to stop: you stopped it." */
 export const STOPPED_REASON = "you stopped it";
 
+/** The reason a signal carries when you stopped the work to tell it something: it goes on right after with your words. */
+export const TOLD = "you told it something";
+
 export interface ResumeOptions {
   /** Extra review rounds for a run that stopped at its round cap. */
   extraRounds?: number;
@@ -158,6 +162,8 @@ export interface ResumeOptions {
   size?: Size;
   /** What you added to the task since: next for a finished run whose changes you haven't kept yet, or along with what is left. */
   more?: string;
+  /** `more` is what you stopped the work for, so whoever changes files hears it before anything is checked. */
+  told?: boolean;
   /** Pictures that came with your answer, by their whole paths. */
   pictures?: string[];
 }
@@ -365,7 +371,8 @@ export class Runner {
     } else if (more) {
       const added = `Added to this ticket since: ${more}`;
       state.task = `${state.task}\n\n${added}`;
-      if (state.pm) options = { ...options, feedback: added };
+      if (options.told && !state.pm) this.toBuilder(state);
+      if (state.pm) options = { ...options, feedback: options.told && state.pm.cut ? interruptedNote(added) : added };
       // A fix step works from its findings, so there it is one of them.
       else if (state.status === "stopped" || state.stage === "fix") state.baton.openFindings.push({ severity: "blocking", file: null, note: added });
     }
@@ -415,6 +422,16 @@ export class Runner {
     }
     await this.persist(state);
     return this.advance(state);
+  }
+
+  /** You told it something while it was checked, or as it went on to the next step: the one who made that work hears it first. */
+  private toBuilder(state: RunState): void {
+    if (state.recipe.phases[state.phaseIndex]) {
+      if (state.stage === "review") state.stage = "fix";
+      return;
+    }
+    state.phaseIndex = Math.max(0, state.recipe.phases.map((p) => p.kind).lastIndexOf("build"));
+    state.stage = "fix";
   }
 
   /** Whether what you added is Fix these: the points QA found broken, and nothing of your own. */
@@ -485,6 +502,15 @@ export class Runner {
     const note = o.feedback?.trim() || null;
     const ask = pm.ask;
     pm.ask = null;
+    const cut = pm.cut;
+    delete pm.cut;
+    if (o.told) {
+      // Work under way for the PM stopped too. The PM decides what to hand out again.
+      for (const h of pm.handoffs ?? []) (pm.handoffDone ??= []).push(`- ${h.to} was stopped before finishing: ${h.job}`);
+      pm.handoffs = [];
+    }
+    // The session has the ticket and the rules already, so it isn't told them again.
+    if (cut && (pm.stage === "size" || pm.stage === "work")) pm.nextPrompt ??= goOnPrompt({ planOk: pm.stage === "work" && pm.planOk, size: null, note: null, ...(pm.planFirst ? { planFirst: true } : {}) });
     if (note && (pm.stage === "check" || pm.stage === "qa" || pm.stage === "browser")) {
       // The tests and QA don't take notes, so the PM hears yours first.
       pm.nextPrompt ??= "The change is built but not checked yet. Do what the person says below, then answer.";
@@ -768,7 +794,7 @@ export class Runner {
     const model = this.bossModel(state, crew);
     const pictures = await this.pictureNote(state, key, resumes, agent, model);
     const live = this.liveOn(state, agent, crew.pm.name, true, (id) => memberOf(crew, id)?.desk.name ?? null);
-    let outcome: StepOutcome;
+    let outcome: StepOutcome, began = false;
     try {
       outcome = await adapter.run({
         prompt: pictures.add(req.prompt),
@@ -784,7 +810,11 @@ export class Runner {
         ...(state.outside ? { web: false } : req.more ? { web: req.more.web } : {}),
         light: settings.lightStart,
         short: req.parts === true,
-        onLine: (line) => (watch.feed(line), live.feed(line)),
+        onLine: (line) => {
+          began ||= /"type":\s*"(?:assistant|item\.)/.test(line);
+          watch.feed(line);
+          live.feed(line);
+        },
         ...this.brakeWatch(state),
         signal: controller.signal,
       });
@@ -798,6 +828,7 @@ export class Runner {
     await chain;
     if (outcome.kind === "ok") pictures.given();
     if (outcome.sessionId) state.sessions[key] = outcome.sessionId;
+    if (this.told && outcome.kind !== "ok" && outcome.sessionId && (began || resumes)) pm.cut = true;
     this.ownUse(state, outcome, resumes);
     // The result has the real count of what the session wrote; a session that was stopped has only what was watched.
     const use = outcome.use ?? (watch.total ? watch.use() : undefined);
@@ -858,6 +889,18 @@ export class Runner {
     return "stop";
   }
 
+  /** Its session is gone: a new one hears the ticket again, with whatever it was to do next, and goes on from the work so far. */
+  private async newSession(state: RunState, pm: PmState, crew: PmCrew, outcome: StepOutcome): Promise<boolean> {
+    const key = sessionKey(crew.pm.agent, crew.pm.worker);
+    if (!state.sessions[key] || !lostSession(outcome)) return false;
+    delete state.sessions[key];
+    const done = pm.commit ? `Done on this ticket's branch so far:\n${pm.commit}` : state.worktree ? "Some work may be on this ticket's branch already. Look at what changed there first." : null;
+    pm.note = [done, pm.nextPrompt, pm.note].filter(Boolean).join("\n\n") || null;
+    pm.nextPrompt = null;
+    await this.emit(state, { type: "session.lost", name: crew.pm.name });
+    return true;
+  }
+
   /** The PM reads the ticket and the code it needs, picks a size, plans, and lists what it has to ask. */
   private async pmSize(state: RunState, pm: PmState, crew: PmCrew, brain: Brain): Promise<boolean> {
     const settings = pmSettings(state.recipe);
@@ -868,7 +911,7 @@ export class Runner {
     const more = await this.more(state);
     let formatIssue: string | null = null;
     for (;;) {
-      const prompt =
+      const prompt = pm.nextPrompt ? withNote(pm.nextPrompt, pm.note) :
         sizingPrompt({ task: state.task, crew, settings, memory, forced: pm.forced, feedback: null, skills: this.profileFor(state, crew.pm.agent, crew.pm.name)?.skills ?? [] }) +
         (state.writeUp ? `\n\n${WRITE_UP}` : "") +
         (more ? `\n\n${bestPlanLines(more, null, false)}` : "") +
@@ -880,9 +923,14 @@ export class Runner {
         return false;
       }
       if (outcome.kind !== "ok") {
+        if (await this.newSession(state, pm, crew, outcome)) {
+          pm.note = null; // the ticket it hears again has your words in it
+          continue;
+        }
         if ((await this.pmTrouble(state, pm, crew, outcome)) === "again") continue;
         return false;
       }
+      if (pm.nextPrompt) pm.nextPrompt = pm.note = null;
       const parsed = (state.writeUp ? ChatSizingReport : SizingReport).safeParse(outcome.output);
       if (!parsed.success) {
         const issue = parsed.error.issues.slice(0, 3).map((i) => `${i.path.join(".") || "answer"}: ${i.message}`).join("; ");
@@ -968,13 +1016,7 @@ export class Runner {
         return false;
       }
       if (outcome.kind !== "ok") {
-        if (started && lostSession(outcome)) {
-          // It hears the ticket again, with whatever it was to do next.
-          delete state.sessions[sessionKey(boss.agent, boss.worker)];
-          pm.note = [pm.commit && `Done on this ticket's branch so far:\n${pm.commit}`, pm.nextPrompt, pm.note].filter(Boolean).join("\n\n") || null;
-          pm.nextPrompt = null;
-          return true;
-        }
+        if (await this.newSession(state, pm, crew, outcome)) return true;
         if ((await this.pmTrouble(state, pm, crew, outcome)) === "again") continue;
         return false;
       }
@@ -1174,6 +1216,7 @@ export class Runner {
         return false;
       }
       if (outcome.kind !== "ok") {
+        if (await this.newSession(state, pm, crew, outcome)) return true;
         if ((await this.pmTrouble(state, pm, crew, outcome)) === "again") continue;
         return false;
       }
@@ -1456,9 +1499,14 @@ export class Runner {
   private async runTests(state: RunState, suites: TestSuite[], timeoutMinutes: number): Promise<CommandResult> {
     const branch = state.worktree?.path;
     if (branch) await linkDependencies(branch, this.opts.repoDir).catch(() => false);
+    // Stop lets them end. When you told it something they run again anyway, so they end now.
+    const end = new AbortController(), onStop = () => void (this.told && end.abort());
+    onStop();
+    this.opts.signal?.addEventListener("abort", onStop, { once: true });
     try {
-      return await runSuites(suites, this.workDir(state), timeoutMinutes * 60_000);
+      return await runSuites(suites, this.workDir(state), timeoutMinutes * 60_000, end.signal);
     } finally {
+      this.opts.signal?.removeEventListener("abort", onStop);
       if (branch) await unlinkDependencies(branch);
     }
   }
@@ -1471,6 +1519,7 @@ export class Runner {
     if (!qa || !command || this.stopped) return this.stopped ? (await this.finish(state, "paused", STOPPED_REASON), "stop") : "done";
     await this.emit(state, { type: "qa.started", what: "tests", command });
     const res = await this.runTests(state, suites, qa.timeoutMinutes);
+    if (this.told) return await this.finish(state, "paused", STOPPED_REASON), "stop";
     state.qa = { tests: { ...res, at: this.now().toISOString() }, page: null, ...(state.qa?.browser ? { browser: state.qa.browser } : {}) };
     const note = testNote(res, qa.timeoutMinutes);
     await this.emit(state, { type: "qa.finished", what: "tests", command, passed: res.missing ? null : res.passed, note, ms: res.ms });
@@ -1872,6 +1921,11 @@ export class Runner {
       } else {
         await this.emit(state, { type: "qa.started", what: "tests", command });
         const res = await this.runTests(state, suites, qa.timeoutMinutes);
+        if (this.told) {
+          state.stage = "fix";
+          await this.finish(state, "paused", STOPPED_REASON);
+          return "stop";
+        }
         result.tests = { ...res, at: at() };
         const note = testNote(res, qa.timeoutMinutes) + (res.missing && !res.suites ? " Check the test command in Settings." : "");
         await this.emit(state, { type: "qa.finished", what: "tests", command, passed: res.missing ? null : res.passed, note, ms: res.ms });
@@ -2289,6 +2343,7 @@ export class Runner {
       if (this.stopped && outcome.kind !== "ok") return { kind: "error", message: STOPPED_REASON };
       if (resumes && lostSession(outcome)) {
         delete state.sessions[key];
+        await this.emit(state, { type: "session.lost", name: desk.name ?? agentLabel(agent, desk.worker) });
         continue;
       }
       await this.recordLimits(state, agent, outcome.limits);
@@ -2986,6 +3041,11 @@ export class Runner {
   /** True once the person has asked the run to stop. */
   private get stopped(): boolean {
     return !!this.opts.signal?.aborted;
+  }
+
+  /** You stopped it to tell it something, so it goes on right after. */
+  private get told(): boolean {
+    return this.stopped && this.opts.signal!.reason === TOLD;
   }
 
   /** Ends every session of this run at once when the usage brake hits. */

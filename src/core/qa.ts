@@ -82,7 +82,7 @@ function ownPath(): NodeJS.ProcessEnv {
  * Run a shell command you set (tests, deploy, start) in a folder and keep the end of its output.
  * CI=1 keeps test runners like Jest and Vitest from waiting in watch mode.
  */
-export function runCommand(command: string, cwd: string, timeoutMs: number, env: Record<string, string> = {}): Promise<CommandResult> {
+export function runCommand(command: string, cwd: string, timeoutMs: number, env: Record<string, string> = {}, signal?: AbortSignal): Promise<CommandResult> {
   const started = Date.now();
   return new Promise((resolve) => {
     let out = "";
@@ -106,10 +106,14 @@ export function runCommand(command: string, cwd: string, timeoutMs: number, env:
       timedOut = true;
       killTree(child.pid);
     }, timeoutMs);
+    const onStop = () => killTree(child.pid);
+    if (signal?.aborted) onStop();
+    signal?.addEventListener("abort", onStop, { once: true });
     const finish = (code: number | null, error?: Error) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
+      signal?.removeEventListener("abort", onStop);
       if (error) out += `\n${error.message}`;
       // 127 is "command not found" in a POSIX shell. cmd.exe gives 9009 in some
       // cases and plain 1 in others, so its message is checked too.
@@ -175,10 +179,11 @@ export function detectTestCommand(dir: string): string | null {
   return suitesCommand(detectSuites(dir));
 }
 
-/** Run every suite, each in its own folder, and put the results together. A failure in one doesn't hide the others. */
-export async function runSuites(suites: readonly TestSuite[], root: string, timeoutMs: number): Promise<CommandResult> {
+/** Run every suite, each in its own folder, and put the results together. A failure in one doesn't hide the others. The signal ends them. */
+export async function runSuites(suites: readonly TestSuite[], root: string, timeoutMs: number, signal?: AbortSignal): Promise<CommandResult> {
   const results: CommandResult[] = [];
-  for (const s of suites) results.push(await runCommand(s.command, join(root, s.dir), timeoutMs));
+  for (const s of suites) if (!results.length || !signal?.aborted) results.push(await runCommand(s.command, join(root, s.dir), timeoutMs, {}, signal));
+  if (results.length < suites.length) suites = suites.slice(0, results.length);
   if (results.length === 1 && !suites[0]!.dir) return results[0]!;
   const failed = results.filter((r) => !r.passed && !r.missing);
   const show = results.map((r, i) => ({ r, dir: suites[i]!.dir })).filter(({ r }) => (failed.length ? failed.includes(r) : !r.passed));

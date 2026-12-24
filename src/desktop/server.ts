@@ -238,7 +238,7 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
           }
           case "POST chat": {
             const b = await readJson(req, MAX_ATTACHED_BODY);
-            return send(200, await engine.chat(id, String(b.message ?? ""), typeof b.conversation === "string" && b.conversation ? b.conversation : null, typeof b.office === "string" && b.office ? b.office : null, b.pictures));
+            return send(200, await engine.chat(id, String(b.message ?? ""), typeof b.conversation === "string" && b.conversation ? b.conversation : null, typeof b.office === "string" && b.office ? b.office : null, b.pictures, b.now === true));
           }
           case "GET checks":
             return send(200, await engine.checks(id));

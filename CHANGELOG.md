@@ -11,6 +11,9 @@ The whole office from the app, on any AI you bring.
 - Connect Claude Code and Codex from the app, with no terminal. **Connect** starts the program's own sign-in, which opens the official page in your browser, and each AI shows whether it's connected, on your plan or on a paid key. **Install** shows the maker's own command and runs it after your OK. The app never reads, keeps or shows a sign-in, a link or a code.
 
 ### Your team and your offices
+- **Tell it now**, a button beside Send while a ticket works: it stops the agent at a good moment, within 10 seconds, and the same session goes on with your words. Tests and QA that were running stop and run again after. It can't approve, keep, push or deploy anything, and at the usage pause your words wait for **Go on**.
+- What you send to a ticket that waits for your go-ahead now goes along with it, instead of after the work.
+- Stopping a ticket also ends the programs its AI had started, on Mac and Linux too.
 - **See what it's doing**: a working ticket shows one live line, like "Editing login.tsx" or "Running the tests", in the chat, on the Tickets page and at the desk in the office. Press it for the last 10 steps. It uses no tokens, isn't saved, and never shows a command, its output or what is in a file.
 - One agent on a Pro plan: a project works with one agent that plans and builds, and a small check follows. Each worker or office you add asks first and says what it does to your limit. **Agents at work** in Settings lists what you allowed, with **Back to 1 agent**. It holds in the terminal too, as `ai-connectors limits`.
 - **Best quality**, a switch for normal and big tickets: Opus plans, Sonnet builds and checks, any installed skill opens when the work needs it, web search is on, and you tick the connected tools it may use. A new feature asks its questions and shows a short spec before anyone builds. It warns about your limit first, and small tickets stay cheap.
