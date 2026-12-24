@@ -276,7 +276,7 @@ export class Runner {
   async start(
     task: string,
     given: Recipe,
-    extra: { conversation?: string | null; office?: string; workDir?: string | null; pm?: { size: Size | null } | null; /** What says the ticket is done, point by point. */ points?: string[]; /** Pictures that came with a question, by their whole paths. */ pictures?: string[]; /** A ticket's run, which the usage brake covers. */ ticket?: boolean; session?: Turn["session"]; routed?: boolean; writeUp?: { planFirst: boolean } } = {},
+    extra: { conversation?: string | null; office?: string; workDir?: string | null; pm?: { size: Size | null } | null; /** What says the ticket is done, point by point. */ points?: string[]; /** Pictures that came with a question, by their whole paths. */ pictures?: string[]; /** A ticket's run, which the usage brake covers. */ ticket?: boolean; session?: Turn["session"]; routed?: boolean; writeUp?: { planFirst: boolean }; /** The work it builds on, when that isn't kept yet. */ stack?: { ticket: string; commit: string } } = {},
   ): Promise<RunState> {
     readyToRun(given);
     const recipe = solo(lean(given));
@@ -322,7 +322,10 @@ export class Runner {
       ...(extra.pictures?.length ? { pictures: extra.pictures } : {}),
       ...(extra.office ? { office: extra.office, workDir: extra.workDir ?? null } : {}),
       budgetStep: recipe.saving?.runTokens ?? null,
+      ...(extra.stack ? { stack: extra.stack } : {}),
     };
+    // From its first step: the plan has to see the work it builds on too.
+    if (extra.stack) await this.setUpWorktree(state);
     if (extra.ticket) startBrake((state.brake = newBrake(ticketBrake(recipe))), state.limits?.claude, at);
     // PM mode is for a development office's tickets, with a team that fits it.
     if (extra.pm && !extra.workDir && recipe.pm?.on) {
@@ -1875,7 +1878,7 @@ export class Runner {
 
   private async setUpWorktree(state: RunState): Promise<void> {
     if (!(await this.canBranch())) return;
-    state.worktree = await createWorktree(this.opts.repoDir, state.id);
+    state.worktree = await createWorktree(this.opts.repoDir, state.id, state.stack?.commit);
   }
 
   /** Usage for one agent right now: plan limits if the CLI reported them, else the recipe budget. */

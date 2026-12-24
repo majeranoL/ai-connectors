@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { dropAttached } from "./attached.js";
 import { inTurn, readShared, writeAtomic } from "./files.js";
 import { MAIN_OFFICE_ID } from "./offices.js";
+import type { GoalPart } from "./goal.js";
 import type { InstallStep } from "./packages.js";
 import { SIZES, type Size } from "./pmsettings.js";
 import { STATE_DIR, type RunState } from "./store.js";
@@ -153,6 +154,8 @@ export interface Ticket extends TicketInput {
   pm?: TicketPm;
   /** Made from a chat message: the conversation it came from, the message as the router reads it, and whether you asked to see the plan first. */
   chat?: { conversation: string; say: string; plan?: boolean };
+  /** One part of a goal that was split: its goal, and its place in it. */
+  goal?: GoalPart;
   /** What you added after the work started, for the team to do next. */
   more?: string[];
   /** What it asks you at the usage brake, or null when it waits for something else. */
@@ -271,6 +274,7 @@ export function ticketTask(t: Ticket): string {
     `Type: ${t.type}. Priority: ${t.priority}.${t.area ? ` Area: ${t.area}.` : ""}`,
     "",
     t.description,
+    ...(t.goal ? ["", `This is part ${t.goal.n} of ${t.goal.of} of a bigger goal: ${t.goal.title}. What the parts before it made is in the code already. The parts after it are tickets of their own, so leave them out.`] : []),
     "",
     "Acceptance criteria:",
     ...t.acceptance.map((a, i) => `${i + 1}. ${a}`),
@@ -349,7 +353,7 @@ export class TicketStore {
     }
   }
 
-  async create(input: TicketInput & Pick<Ticket, "chat">, now = new Date()): Promise<Ticket> {
+  async create(input: TicketInput & Pick<Ticket, "chat" | "goal">, now = new Date()): Promise<Ticket> {
     await this.ready();
     const all = await this.list();
     const at = now.toISOString();
@@ -361,7 +365,7 @@ export class TicketStore {
       questions: [],
       asked: [],
       answers: [],
-      history: [{ at, status: "new", note: input.chat ? "From the chat." : "Ticket submitted." }],
+      history: [{ at, status: "new", note: input.goal ? `Part ${input.goal.n} of ${input.goal.of} of ${input.goal.title}.` : input.chat ? "From the chat." : "Ticket submitted." }],
       createdAt: at,
       updatedAt: at,
     };

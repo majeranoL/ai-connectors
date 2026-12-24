@@ -21,6 +21,7 @@ The whole office from the app, on any AI you bring.
 
 ### Reviewing and shipping
 - **Keep working while I'm away**, a switch on the Tickets page that is off each time the app starts: finished tickets wait for you and the next one starts, each from your main code on a branch of its own. It stops at 50% of your 5-hour limit (you can change that), at your warning level of a weekly limit, after two failures in a row, or after 3 tickets when an AI gives no percentage. Nothing is kept, pushed or deployed, not even with shipping without asking on. The computer stays awake only while a ticket is being worked on.
+- **Split into tickets**: a big message gets this button beside Send. The project manager writes a list of up to 8 small tickets, and you edit, reorder or drop them before one press puts them on the board. Each ticket is built on the one before it, so you keep them in order. Throwing one away asks first about the ones built on it: throw them away too, or build them again without it. A goal costs more tokens than one ticket, since each ticket has its own checks.
 - A finished ticket says when your branch has newer work than it was tested with, and **Bring them up to date and test again** runs your tests on both together.
 - **Comment on a line**: **See what changed** now shows each line with its number. Press **+** on a line, write what's wrong, add as many comments as you like, then send them to the team as one fix on the same ticket. What you haven't sent stays there, also after you close the app.
 

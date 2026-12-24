@@ -59,13 +59,16 @@ const CHANGE_START = new RegExp(`^(?:(?:can|could|would|will) you |please |pls |
 const BIG_HINTS =
   /\b(new feature|from scratch|whole (?:app|project|system|codebase)|entire (?:app|project|system|codebase)|end[- ]to[- ]end|migrate|migration|redesign|rewrite|re-architect|architecture|multi[- ]step|several (?:files|parts|steps)|full (?:feature|system|flow)|authentication system|payment(?:s)? (?:flow|system)|dashboard|integrate with)\b/i;
 
+/** The same guess for the page, which offers to split a big message while you type it. */
+export const LOOKS_BIG = { ask: CHANGE_START.source, words: BIG_HINTS.source, chars: 600, items: 3 };
+
 /** Guess what kind of message this is. The person can always say /ask, /do or /plan. */
 export function classify(text: string): { kind: MessageKind; reason: string } {
   const t = text.trim();
   const lines = t.split("\n").filter((l) => l.trim());
   const listItems = lines.filter((l) => /^\s*(?:[-*]|\d+[.)])\s+/.test(l)).length;
   const asksToDo = CHANGE_START.test(t);
-  if (asksToDo && (BIG_HINTS.test(t) || t.length > 600 || listItems >= 3)) return { kind: "big", reason: "a bigger piece of work" };
+  if (asksToDo && (BIG_HINTS.test(t) || t.length > LOOKS_BIG.chars || listItems >= LOOKS_BIG.items)) return { kind: "big", reason: "a bigger piece of work" };
   if (asksToDo) return { kind: "change", reason: "a change to the code" };
   if (QUESTION_START.test(t) || t.endsWith("?")) return { kind: "question", reason: "a question" };
   // Unclear: answering never edits anything, so it's the safe guess.

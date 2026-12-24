@@ -2,6 +2,8 @@
 // It talks only to the app's own engine on 127.0.0.1, and escapes everything it shows.
 import { LOOK_CSS } from "../office/look.js";
 
+import { LOOKS_BIG } from "../core/router.js";
+
 export const APP_PAGE = String.raw`<!doctype html>
 <html lang="en">
 <head>
@@ -373,6 +375,8 @@ ${LOOK_CSS}
   .behind { margin: 8px 0; font-size: 13px; } .behind button { margin-left: 6px; }
   .away { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center; margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; } .away.on { border-color: var(--accent); }
   .awayon { display: flex; gap: 8px; align-items: center; font-size: 14px; cursor: pointer; } .away input[type=number] { width: 56px; min-height: 0; padding: 4px 6px; } .away p { flex: 1 0 100%; margin: 0; } .away .msg:empty { display: none; }
+  .goalbox h3 { margin: 0 0 4px; } .goalbox ol { margin: 8px 0; padding-left: 22px; } .goalbox li { margin: 0 0 10px; } .goalbox .ghead { display: flex; gap: 6px; } .goalbox .ghead input { flex: 1; min-width: 0; } .goalbox .mv { display: flex; gap: 2px; } .goalbox .mv button { padding: 2px 8px; }
+  .goalbox summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 4px 0; } .goalbox label { display: block; font-size: 13px; margin-top: 6px; } .goalbox textarea { width: 100%; box-sizing: border-box; min-height: 0; }
   .notesbar { margin-top: 10px; font-size: 13px; } .notesbar .row { margin-top: 6px; }
   .ln-add { color: var(--ok); } .ln-del { color: var(--bad); } .review .by, .tk .by { color: var(--muted); }
   /* A ticket's approval box over the office. */
@@ -517,6 +521,7 @@ ${LOOK_CSS}
         <div id="messages" aria-live="polite"></div>
         <div id="needs" class="needs" hidden aria-label="Waiting on you">
           <div id="tkasks" hidden></div>
+          <div id="goalbox" class="review goalbox" hidden></div>
           <div id="plans" class="plans" hidden></div>
           <div id="review" class="review" tabindex="-1" hidden></div>
           <div id="pushcard" class="review" hidden></div>
@@ -531,6 +536,7 @@ ${LOOK_CSS}
             <label for="who">Who handles it</label><select id="who"><option value="">Anyone</option><option value="claude">Claude</option><option value="codex">Codex</option></select>
             <label for="kind">What should happen</label><select id="kind" title="Auto works out whether you want an answer, a change or a big task"><option value="">Auto</option><option value="ask">Just answer, no changes</option><option value="do">Make the change</option><option value="plan">Big task: plan, build and review</option></select></div></details>
             <button type="button" data-addpic="message" title="Up to 3. You can also paste or drag them in">Add a picture</button>
+            <button id="splitgo" type="button" hidden title="An AI writes a list of up to 8 small tickets. You edit it, and nothing starts before your OK.">Split into tickets</button>
             <button id="send" class="primary" type="submit">Send</button>
           </div>
           <div id="chatmsg" class="msg"></div>
@@ -1185,11 +1191,12 @@ ${LOOK_CSS}
     renderPlans(null); renderReview(null, null);
     resumeRun = null; $("resume").hidden = true;
     $("notes").innerHTML = "";
-    closeOfficeTicket(); tkData = null; tkSeen = ""; tkOpen = null; tkUndo = {}; tkChg = {}; ships = {}; tkDiffOpen = {}; tkAll = false;
+    closeOfficeTicket(); tkData = null; tkSeen = ""; tkOpen = null; tkUndo = {}; tkLater = {}; tkChg = {}; ships = {}; tkDiffOpen = {}; tkAll = false;
     $("tkfind").value = "";
     ["tklist", "tkboard"].forEach(function (b) { $(b).innerHTML = ""; }); $("tkbox").hidden = true; say("tkdone", "");
     say("chatmsg", "");
-    trial = null; tryErr = {}; closeTry(); if (id) loadTry();
+    goal = goalEdit = null; goalAt = goalShown = ""; $("goalbox").innerHTML = ""; $("goalbox").hidden = true;
+    trial = null; tryErr = {}; closeTry(); if (id) { loadTry(); loadGoal(); }
   }
   // What to put before a line about a project that isn't the one on screen any more.
   function elsewhere(id, name) { return id === current ? "" : name + ": "; }
@@ -1768,6 +1775,82 @@ ${LOOK_CSS}
     }).catch(function (err) { say("chatmsg", elsewhere(id, name) + err.message); if (id === current) $("send").disabled = false; });
   }
   $("composer").addEventListener("submit", function (e) { e.preventDefault(); send(); });
+
+  // ---- one goal, many tickets: offered on a big message, a list you edit, and one OK for all ----
+  var BIG = ${JSON.stringify(LOOKS_BIG)}, goal = null, goalAt = "", goalShown = "", goalEdit = null;
+  function looksBig(text) {
+    var t = text.trim(), items = t.split("\n").filter(function (l) { return /^\s*(?:[-*]|[0-9]+[.)])\s+/.test(l); }).length;
+    return new RegExp(BIG.ask, "i").test(t) && (new RegExp(BIG.words, "i").test(t) || t.length > BIG.chars || items >= BIG.items);
+  }
+  function paintSplit() { var p = proj(); $("splitgo").hidden = !(p && p.setUp && !p.noAgents && !(goal && (goal.draft || goal.working)) && looksBig($("message").value)); }
+  $("message").addEventListener("input", paintSplit);
+  $("message").addEventListener("focus", paintSplit);
+  function goalKey() { return "aic.goal." + current; }
+  function loadGoal() {
+    var id = current; if (!id || !(proj() || {}).setUp) return;
+    return api("GET", "/api/projects/" + id + "/goal").then(function (g) {
+      if (id !== current) return;
+      goal = g;
+      var at = g.draft ? id + g.draft.at : "";
+      if (at !== goalAt) {
+        goalAt = at; goalEdit = null;
+        if (g.draft) {
+          // What you changed in this very list, kept until you make the tickets.
+          try { var was = JSON.parse(localStorage.getItem(goalKey())); if (was && was.at === g.draft.at) goalEdit = was.list; } catch (e) {}
+          goalEdit = goalEdit || g.draft.tickets.map(function (t) { return { title: t.title, description: t.description, acceptance: t.acceptance.join("\n") }; });
+        }
+      }
+      paintGoal(); paintSplit();
+    }).catch(function () {});
+  }
+  function goalHtml() {
+    if (!goal) return "";
+    if (goal.working) return '<h3>Splitting your goal into tickets...</h3><p class="help">An AI reads the project and writes the list. This can take a minute.</p>';
+    if (goal.failed) return "<h3>No list came back</h3><p class=\"help\">" + esc(goal.failed) + '</p><div class="row"><button type="button" data-goal="drop">Close</button></div>';
+    if (!goalEdit) return "";
+    var n = goalEdit.length;
+    return "<h3>" + esc(goal.draft.title) + '</h3><p class="help">' + (n === 1 ? "One ticket." : n + " tickets, built in this order. Each builds on the one before.") + " Change what you like. Nothing starts before you press the button." + (goal.draft.tokens ? " Writing this list used " + tokWord(goal.draft.tokens) + " tokens." : "") + "</p><ol>" +
+      goalEdit.map(function (t, i) {
+        var b = function (act, word, off) { return '<button type="button" data-goal="' + act + '" data-i="' + i + '" aria-label="' + word + " ticket " + (i + 1) + '" title="' + word + '"' + (off ? " disabled" : "") + ">" + (act === "up" ? "&uarr;" : act === "down" ? "&darr;" : "&times;") + "</button>"; };
+        var f = function (k, tag) { return ' data-part="' + k + '" data-i="' + i + '" aria-label="' + tag + " of ticket " + (i + 1) + '"'; };
+        return '<li><div class="ghead"><input' + f("title", "Title") + ' maxlength="120" value="' + esc(t.title) + '"><span class="mv">' + b("up", "Move up", !i) + b("down", "Move down", i === n - 1) + b("cut", "Remove", n === 1) + "</span></div>" +
+          "<details" + (t.open ? " open" : "") + ' data-gopen="' + i + '"><summary>' + esc(t.description.length > 110 ? t.description.slice(0, 109) + "…" : t.description) + "</summary><label>What to do<textarea rows=\"3\"" + f("description", "What to do") + ">" + esc(t.description) + "</textarea></label><label>Done when, one per line<textarea rows=\"3\"" + f("acceptance", "Done when") + ">" + esc(t.acceptance) + "</textarea></label></details></li>";
+      }).join("") + '</ol><div class="row"><button type="button" class="primary" data-goal="make">Make ' + (n === 1 ? "this ticket" : "these " + n + " tickets") + '</button><button type="button" data-goal="drop">Throw the list away</button></div><div id="goalmsg" class="msg"></div>';
+  }
+  function paintGoal(again) {
+    var h = goalHtml(), sig = goal && (goal.working ? "w" : goal.failed || goalAt);
+    // Typing in it isn't undone by the next look: it is drawn again only when something else changed.
+    if (!again && sig === goalShown) return;
+    goalShown = sig; $("goalbox").innerHTML = h; $("goalbox").hidden = !h; syncNeeds();
+  }
+  function keepGoal() { if (goalEdit) keep(goalKey(), JSON.stringify({ at: goal.draft.at, list: goalEdit })); }
+  $("goalbox").addEventListener("input", function (e) {
+    var k = e.target.getAttribute("data-part"); if (!k || !goalEdit) return;
+    goalEdit[+e.target.getAttribute("data-i")][k] = e.target.value; keepGoal();
+  });
+  $("goalbox").addEventListener("toggle", function (e) { var i = e.target.getAttribute && e.target.getAttribute("data-gopen"); if (i !== null && goalEdit && goalEdit[+i]) goalEdit[+i].open = e.target.open; }, true);
+  $("goalbox").addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-goal]"); if (!b) return;
+    var act = b.getAttribute("data-goal"), i = +b.getAttribute("data-i"), id = current;
+    if (act === "up" || act === "down") { var to = i + (act === "up" ? -1 : 1), t = goalEdit[i]; goalEdit[i] = goalEdit[to]; goalEdit[to] = t; keepGoal(); return paintGoal(true); }
+    if (act === "cut") { goalEdit.splice(i, 1); keepGoal(); return paintGoal(true); }
+    if (act === "drop" && goal.draft && !confirm("Throw this list away? Writing a new one uses tokens again.")) return;
+    b.disabled = true;
+    (act === "drop" ? api("DELETE", "/api/projects/" + id + "/goal") : api("POST", "/api/projects/" + id + "/goal/tickets", { tickets: goalEdit.map(function (t) { return { title: t.title, description: t.description, acceptance: t.acceptance }; }) })).then(function (made) {
+      keep("aic.goal." + id, null);
+      if (id !== current) return loadProjects();
+      if (act === "make") say("chatmsg", made.length === 1 ? made[0].id + " is in." : made[0].id + " to " + made[made.length - 1].id + " are in. " + (tkData && tkData.away && tkData.away.on ? "They build on each other while you're away." : "The next one starts once you keep the one before."), true);
+      return Promise.all([loadGoal(), loadTickets(), loadProjects()]);
+    }).catch(function (err) { b.disabled = false; if (id === current) say("goalmsg", err.message); });
+  });
+  $("splitgo").addEventListener("click", function () {
+    var text = $("message").value.trim(), id = current, was = boxesNow(["message"]); if (!text) return;
+    if (pics.message.length) return say("chatmsg", "A list can't take pictures. Take them off, and add them to a ticket after.");
+    $("splitgo").disabled = true; say("chatmsg", "");
+    api("POST", "/api/projects/" + id + "/goal", { message: text, office: officesOf().length > 1 ? $("toOffice").value || officesOf()[0].id : null }).then(function () {
+      sent(id, was); return id === current ? Promise.all([loadGoal(), loadProjects()]) : null;
+    }).catch(function (err) { if (id === current) say("chatmsg", err.message); }).then(function () { $("splitgo").disabled = false; });
+  });
   $("toOffice").addEventListener("change", function () { setWho(lastMembers); });
   var shownOffices = "";
   function officeBusy(o) { return !!o.running || (!!pending && pendingOffice === o.id); }
@@ -1884,7 +1967,7 @@ ${LOOK_CSS}
   $("chatshow").addEventListener("click", function () { setChat(!chatOpen); keep("aic.chat", chatOpen ? "shown" : "hidden"); });
 
   // ---- the bar above the composer: whatever waits on you, one card open at a time ----
-  var NEEDS = ["review", "plans", "pushcard", "deploycard"], needOpen = null;
+  var NEEDS = ["goalbox", "review", "plans", "pushcard", "deploycard"], needOpen = null;
   function syncNeeds(opened) {
     var shown = NEEDS.map($).filter(function (c) { return !c.hidden; });
     var p = proj(), asks = (p && p.tickets && p.tickets.waiting) || 0, n = shown.length + asks;
@@ -2699,6 +2782,9 @@ ${LOOK_CSS}
     var chg = tkChangesHtml(t), c = tkChg[t.id], st = e.st, read = !t.run || !!(c && (c.c || c.err));
     var stuck = e.stuck = e.err || (st && !(st.branch && st.head) ? st.blocked + " Fix that, then look again." : "");
     var away = '<button data-act="close" data-id="' + id + '">Throw it away</button>';
+    if (tkLater[t.id] && (t.later || []).length) return laterHtml(t);
+    if (t.first) return '<p class="did">' + esc(headline(t.summary || (c && c.c || {}).summary, t.title)) + "</p>" + (tkDone(t) ? tkPointsHtml(t) : "") + tkCheckHtml(t) + chg + '<div class="tkbox ship"><b>Keep ' + esc(t.first) + " first.</b> This is built on it, and here you see only what this ticket added." +
+      '<div class="row">' + tryButton(t.run) + away + msg() + '</div><div class="tryline" role="status">' + tryLine(t.run) + "</div></div>" + notesBar(t) + tkDiffHtml(t);
     var none = tkTest[t.id] ? '<div class="tryline">QA uses this version of your app in a window you don\'t see. About 25k to 45k new tokens on Haiku, 60k at most.</div>' : "";
     return '<p class="did">' + esc(headline(t.summary || (c && c.c || {}).summary, t.title)) + "</p>" + (tkDone(t) ? tkPointsHtml(t) : "") + tkCheckHtml(t) + chg + '<div class="tkbox ship">' + (t.shipsItself ? "<b>It ships on its own once the work in your project folder is done.</b> " : "") +
       (stuck ? '<div class="row"><button data-act="look" data-id="' + id + '">Look again</button>' + away + msg(stuck) + "</div>" :
@@ -2706,8 +2792,16 @@ ${LOOK_CSS}
         keepsWord(st.branch, e) + sendsHtml(e, t.id) +
         '<div class="row"><button class="primary" data-act="approve" data-id="' + id + '"' + (read && !e.busy ? "" : " disabled") + ">Keep</button>" + tryButton(t.run) + (tkTest[t.id] ? "" : away) + testButton(t) + (brokenIn(c && c.c) ? '<button data-act="fixbroken" data-id="' + id + '" title="Sends what QA found broken to the team, and tests only that again">Fix these</button>' : "") + (e.busy ? msg(sendsWord(e), true) : msg(e.note)) + "</div>" + none + '<div class="tryline" role="status">' + tryLine(t.run) + "</div>") + "</div>" + (t.shipsItself ? "" : notesBar(t)) + tkDiffHtml(t);
   }
+  // Later parts of the goal hold this one's code, so they can't stay when it goes.
+  var tkLater = {};
+  function laterHtml(t) {
+    var id = esc(t.id), n = t.later.length, them = t.later.join(", ").replace(/, ([^,]*)$/, " and $1");
+    return '<div class="tkbox ship"><b>' + esc(them) + (n === 1 ? " is" : " are") + " built on " + id + ".</b> " + (n === 1 ? "It holds" : "They hold") + " its code, so " + (n === 1 ? "it goes" : "they go") + " with it." +
+      '<div class="row"><button type="button" data-act="close" data-later="close" data-id="' + id + '">Throw the rest of the goal away too</button><button type="button" data-act="close" data-later="restart" data-id="' + id + '" title="They are built again without it, which uses tokens again">Build ' + (n === 1 ? "it" : "them") + ' again without it</button><button type="button" data-act="laterno" data-id="' + id + '">Not now</button><span class="msg" data-msg="' + id + '"></span></div></div>';
+  }
   // What a ticket asks of you now: its questions, its plan or its changes. The same on the Tickets page and in the chat.
   function tkAsksHtml(t, kept) {
+    if (tkLater[t.id] && (t.later || []).length) return laterHtml(t);
     var h = "", last = t.history[t.history.length - 1] || { note: "" };
     var asker = t.chat ? "The team asks:" : "The project manager asks:";
     if (t.status === "needs-install") {
@@ -2823,7 +2917,7 @@ ${LOOK_CSS}
     $("tklist").innerHTML = h + "</div>";
   }
   function tkTags(t) {
-    return (t.office && officesOf().length > 1 ? '<span class="tag">' + esc((officesOf().filter(function (o) { return o.id === t.office; })[0] || { name: t.office }).name) + "</span>" : "") +
+    return (t.goal ? '<span class="tag" title="' + esc(t.goal.title) + '">Part ' + t.goal.n + " of " + t.goal.of + "</span>" : "") + (t.office && officesOf().length > 1 ? '<span class="tag">' + esc((officesOf().filter(function (o) { return o.id === t.office; })[0] || { name: t.office }).name) + "</span>" : "") +
       (t.priority !== "normal" ? '<span class="pr ' + esc(t.priority) + '">' + esc(t.priority === "critical" ? "Critical" : t.priority === "high" ? "High" : "Low") + "</span>" : "");
   }
   function tkState(t) { return '<span class="st ' + (t.shipsItself ? "st-go" : TK_TONE[t.status] || "") + '">' + esc(t.undo && t.undo.done ? "Undone" : t.shipsItself ? "Waiting to ship" : tkData.labels[t.status] || t.status) + "</span>"; }
@@ -2992,6 +3086,7 @@ ${LOOK_CSS}
     if (act === "testask" || act === "testno") { tkTest[id] = act === "testask"; tkSeen = ""; return paintTickets(); }
     if (act === "test") delete tkTest[id];
     if (act === "undo") return askUndo(id);
+    if (act === "laterno") { delete tkLater[id]; return paintTickets(); }
     if (act === "undono") { delete tkUndo[id]; return paintTickets(); }
     if (act === "look") { delete ships[id]; tkSeen = ""; return paintTickets(); }
     if (act === "run") { show("office"); return; }
@@ -3034,8 +3129,11 @@ ${LOOK_CSS}
       if (held) body.anyway = true;
       ship.busy = true;
     }
-    if (act === "startover" && !confirm("Start " + id + " over? It plans and builds everything again, which uses tokens again. The work it has stays in the ticket's earlier copy.")) return;
-    if (act === "close" && !confirm("Close " + id + "? " + (kept ? tkKept(tk) + " and stay there." :
+    if (act === "close" && tk && (tk.later || []).length && !kept) {
+      if (!b.hasAttribute("data-later")) { tkLater[id] = true; tkSeen = ""; return paintTickets(); }
+      body.later = b.getAttribute("data-later");
+    } else if (act === "startover" && !confirm("Start " + id + " over? It plans and builds everything again, which uses tokens again. The work it has stays in the ticket's earlier copy.")) return;
+    if (act === "close" && !body.later && !confirm("Close " + id + "? " + (kept ? tkKept(tk) + " and stay there." :
       tk && tk.run && (tk.shipsItself || (tkData.checkoutBusy && !(tkData.away && tkData.away.on))) ? "Your project folder is in use, so its changes may stay in the ticket's copy." : "Any changes it made are thrown away."))) return;
     b.disabled = true;
     tkSay(id, act === "catchup" ? "Bringing the changes up to date and testing them. If both sides changed the same lines, a member sorts it out, which can take a few minutes..." : act !== "approve" ? "" : kept ? "Finishing the ticket..." : sendsWord(ships[id]), true);
@@ -3048,7 +3146,7 @@ ${LOOK_CSS}
         if (pid !== current) return;
         if (act === "undogo") delete tkUndo[id];
         // Still waiting after the press: a file held it back, so what it holds is read again.
-        delete ships[id]; delete tkChg[id];
+        delete ships[id]; delete tkChg[id]; delete tkLater[id];
         tkSeen = ""; paintTickets();
       });
     }).catch(function (err) {
@@ -3084,6 +3182,7 @@ ${LOOK_CSS}
   setInterval(function () {
     if (!projects.length || firstrun) return;
     if (trial) loadTry();
+    if (goal && goal.working) loadGoal();
     loadProjects().then(function () { if (current && view === "office") refreshRuns(); if (current && (view === "tickets" || tkOffice || (view === "office" && (chatTickets() || asksHere())))) loadTickets(); }).catch(function () {});
   }, 4000);
 

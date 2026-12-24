@@ -296,6 +296,15 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
             return send(200, await engine.tickets(id));
           case "POST tickets":
             return send(200, await engine.createTicket(id, await readJson(req, MAX_ATTACHED_BODY)));
+          case "GET goal":
+            return send(200, await engine.goal(id));
+          case "POST goal":
+            return send(200, await engine.splitGoal(id, await readJson(req)));
+          case "DELETE goal":
+            return send(200, await engine.dropGoal(id));
+          case "POST goal/*":
+            if (extra !== "tickets") return send(404, { error: "not found" });
+            return send(200, await engine.makeGoal(id, await readJson(req)));
           case "POST away":
             return send(200, await engine.setAway(id, await readJson(req)));
           case "POST tickets/*": {
@@ -305,7 +314,7 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
             const body = await readJson(req);
             if (t[2] === "answer") return send(200, await engine.answerTicket(id, t[1]!, body.answer));
             if (t[2] === "approve") return send(200, await engine.approveTicket(id, t[1]!, body));
-            if (t[2] === "close") return send(200, await engine.closeTicket(id, t[1]!));
+            if (t[2] === "close") return send(200, await engine.closeTicket(id, t[1]!, body.later));
             if (t[2] === "undo") return send(200, await engine.undoTicket(id, t[1]!, body));
             if (t[2] === "stophere") return send(200, await engine.stopHere(id, t[1]!));
             if (t[2] === "startover") return send(200, await engine.startOverTicket(id, t[1]!));

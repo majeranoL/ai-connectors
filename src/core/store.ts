@@ -54,6 +54,8 @@ export interface RunState {
   step: number;
   /** Each desk's CLI session: "claude" and "codex" for desk 1, "claude#2" and so on for the rest. */
   sessions: Partial<Record<string, string>>;
+  /** It starts from another ticket's finished work that you haven't kept yet: which ticket, and the commit of that work. */
+  stack?: { ticket: string; commit: string };
   /** Agents that reported a usage limit during this run. */
   exhausted: AgentName[];
   /** The program driving the run while it's running, so one left "running" by a closed app or a crash can be told apart from one still going. */

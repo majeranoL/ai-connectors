@@ -36,8 +36,8 @@ export async function hasCommits(cwd: string): Promise<boolean> {
  * Give the building agent its own branch and worktree, so it never edits the
  * checkout you are working in. Reviewers read the same worktree.
  */
-export async function createWorktree(repoDir: string, runId: string): Promise<{ path: string; branch: string; base: string }> {
-  const base = await git(repoDir, ["rev-parse", "HEAD"]);
+export async function createWorktree(repoDir: string, runId: string, from = "HEAD"): Promise<{ path: string; branch: string; base: string }> {
+  const base = await git(repoDir, ["rev-parse", "--verify", `${from}^{commit}`]);
   const branch = `ai-connectors/${runId}`;
   const path = join(repoDir, STATE_DIR, "worktrees", runId);
   if (!existsSync(path)) {
@@ -225,6 +225,14 @@ export async function keepChanges(
   }
   await removePartWorktree(repoDir, worktree.path, worktree.branch);
   return { target, commit, files };
+}
+
+/** Commit a finished run's work on its own branch, so another ticket can build on it. Answers with that commit. Your checkout isn't touched. */
+export async function commitWork(repoDir: string, worktree: { path: string }, message: string): Promise<string> {
+  const who = await identity(repoDir);
+  await git(worktree.path, ["add", "-A"]);
+  if (await git(worktree.path, ["diff", "--cached", "--name-only"])) await git(worktree.path, ["-c", `user.name=${who.name}`, "-c", `user.email=${who.email}`, "commit", "--no-verify", "-q", "-m", message]);
+  return git(worktree.path, ["rev-parse", "HEAD"]);
 }
 
 export interface UndoInfo {
