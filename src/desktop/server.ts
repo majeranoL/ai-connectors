@@ -298,7 +298,7 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
             return send(200, await engine.createTicket(id, await readJson(req, MAX_ATTACHED_BODY)));
           case "POST tickets/*": {
             if (extra === "order") return send(200, await engine.orderTickets(id, (await readJson(req)).ids));
-            const t = /^(T-\d+)\/(answer|approve|close|retry|startover|go|stophere|install|test|fixbroken|undo)$/.exec(extra ?? "");
+            const t = /^(T-\d+)\/(answer|approve|close|retry|startover|go|stophere|install|test|fixbroken|undo|comments)$/.exec(extra ?? "");
             if (!t) return send(404, { error: "not found" });
             const body = await readJson(req);
             if (t[2] === "answer") return send(200, await engine.answerTicket(id, t[1]!, body.answer));
@@ -309,6 +309,7 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
             if (t[2] === "startover") return send(200, await engine.startOverTicket(id, t[1]!));
             if (t[2] === "test") return send(200, await engine.testTicket(id, t[1]!));
             if (t[2] === "fixbroken") return send(200, await engine.fixTicket(id, t[1]!));
+            if (t[2] === "comments") return send(200, await engine.commentTicket(id, t[1]!, body.notes));
             if (t[2] === "install") return send(200, await engine.installTicket(id, t[1]!, body));
             if (t[2] === "go") return send(200, await engine.goAheadTicket(id, t[1]!, body));
             return send(200, await engine.retryTicket(id, t[1]!));

@@ -366,6 +366,11 @@ ${LOOK_CSS}
   .review ul.files { list-style: none; margin: 6px 0; padding: 0; font-size: 13px; }
   .review ul.files li { padding: 2px 0; }
   .review .qa { margin: 6px 0; font-size: 13px; } .review .qa.ok { color: var(--ok); } .review .qa.bad { color: var(--bad); }
+  .diff.lines { padding: 0; } .diff.lines .dl { display: flex; min-width: max-content; } .diff.lines .file { position: sticky; left: 0; padding: 6px 8px; font-weight: 600; border-top: 1px solid var(--line); } .diff.lines .file:first-child { border-top: 0; } .diff.lines .gap { padding: 2px 8px; color: var(--muted); }
+  .diff.lines .n { flex: 0 0 44px; text-align: right; padding-right: 8px; color: var(--muted); user-select: none; } .diff.lines code { background: none; padding: 0 8px 0 0; font: inherit; } .diff.lines .l-add code { color: var(--ok); } .diff.lines .l-del code { color: var(--bad); }
+  .diff.lines .dl > button { flex: 0 0 24px; padding: 0; min-height: 0; border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; } .diff.lines .dl:hover > button, .diff.lines .dl > button:focus-visible { background: var(--accent); color: var(--on-fill); }
+  .diff.lines .linenote { position: sticky; left: 0; box-sizing: border-box; width: min(520px, 100%); padding: 8px 10px; margin: 4px 0; border-left: 3px solid var(--accent); background: var(--panel); font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; white-space: normal; } .diff.lines .linenote button { font-family: inherit; } .diff.lines .linenote p { margin: 0 0 4px; overflow-wrap: anywhere; } .diff.lines .linenote textarea { width: 100%; box-sizing: border-box; min-height: 60px; } .diff.lines .linenote .row { margin-top: 6px; }
+  .notesbar { margin-top: 10px; font-size: 13px; } .notesbar .row { margin-top: 6px; }
   .ln-add { color: var(--ok); } .ln-del { color: var(--bad); } .review .by, .tk .by { color: var(--muted); }
   /* A ticket's approval box over the office. */
   #office { grid-row: 1; grid-column: -2; } #chat { grid-row: 1; }
@@ -2178,11 +2183,47 @@ ${LOOK_CSS}
     var line = String(report || "").split("\n").map(function (l) { return plain(l).replace(/^\s*(#+|[-*]|\d+[.)])\s+/, "").replace(/\*\*|__/g, "").trim(); }).filter(Boolean)[0] || "";
     return (/^.*?[.!?](?=\s+[^a-z\s]|\s*$)/.exec(line) || [line])[0] || fallback;
   }
+  // The changes line by line: its file, its number before and now, and what kind of line it is. Counts from each @@ line
+  // say where the lines end, so a removed line that starts with dashes isn't taken for a file's name.
+  function diffLines(diff, cut) {
+    var out = [], file = "", old = 0, now = 0, oldLeft = 0, nowLeft = 0, lines = String(diff || "").split("\n");
+    if (cut) lines.pop();
+    lines.forEach(function (l) {
+      l = l.replace(/\r$/, "");
+      if (oldLeft > 0 || nowLeft > 0) {
+        var c = l.charAt(0), code = l.slice(1);
+        if (c === "+") { out.push({ k: "add", file: file, now: now++, code: code }); nowLeft--; return; }
+        if (c === "-") { out.push({ k: "del", file: file, old: old++, code: code }); oldLeft--; return; }
+        if (c === " " || !l) { out.push({ k: "same", file: file, old: old++, now: now++, code: code }); oldLeft--; nowLeft--; return; }
+      }
+      var m = /^@@ -([0-9]+)(?:,([0-9]+))? [+]([0-9]+)(?:,([0-9]+))? @@/.exec(l);
+      if (m) { old = +m[1]; now = +m[3]; oldLeft = m[2] === undefined ? 1 : +m[2]; nowLeft = m[4] === undefined ? 1 : +m[4]; out.push({ k: "gap", file: file, code: l }); return; }
+      m = /^diff --git "?a[/](.*?)"? "?b[/](.*?)"?$/.exec(l);
+      if (m) { file = m[2]; out.push({ k: "file", file: file, code: file }); }
+      else if (l.indexOf("Binary files ") === 0) out.push({ k: "gap", file: file, code: l });
+    });
+    return out;
+  }
+  // end of diffLines
+  // notes: the comments on this ticket's lines, or null where none can be written.
+  function diffHtml(c, notes, tid) {
+    var id = esc(tid || "");
+    return '<div class="diff lines">' + diffLines(c.diff, c.truncated).map(function (l, i) {
+      if (l.k === "file") return '<div class="dl file">' + esc(l.code) + "</div>";
+      if (l.k === "gap") return '<div class="dl gap">' + esc(l.code.replace(/^@@ -([0-9]+)\S* [+]([0-9]+).*$/, function (_, a, b) { return "Line " + (+b || a); })) + "</div>";
+      var n = l.k === "del" ? l.old : l.now, key = l.file + ":" + (l.k === "del" ? "-" : "") + n;
+      var mine = notes ? notes.list.filter(function (x) { return x.key === key; }) : [];
+      return '<div class="dl l-' + l.k + '">' + (notes ? '<button type="button" data-note="' + i + '" data-id="' + id + '" aria-label="Comment on line ' + n + " of " + esc(l.file) + '" title="Comment on this line">+</button>' : "") +
+        '<span class="n">' + n + "</span><code>" + (l.k === "add" ? "+" : l.k === "del" ? "-" : " ") + esc(l.code) + "</code></div>" +
+        mine.map(function (x) { return '<div class="linenote"><p>' + esc(x.text) + '</p><button type="button" class="link" data-unnote="' + notes.list.indexOf(x) + '" data-id="' + id + '">Remove</button></div>'; }).join("") +
+        (notes && notes.at === key ? '<div class="linenote"><textarea data-notetext="' + id + '" maxlength="1000" aria-label="Your comment on line ' + n + '" placeholder="What should change here?">' + esc(notes.draft || "") + '</textarea><div class="row"><button type="button" class="primary" data-noteadd="' + i + '" data-id="' + id + '">Add comment</button><button type="button" data-noteno="1" data-id="' + id + '">Cancel</button></div></div>' : "");
+    }).join("") + (c.truncated ? '<div class="dl gap">Cut short here. The rest is in the ticket\'s copy.</div>' : "") + "</div>";
+  }
   // What sits behind "See what changed": the rest of the report, the files, the branch and the code.
-  function changedHtml(c, report) {
+  function changedHtml(c, report, notes, tid) {
     return (report && headline(report, "") !== report.trim() ? '<div class="md">' + md(report) + "</div>" : "") + '<ul class="files">' + filesHtml(c) + "</ul>" +
       (c.branch ? '<p class="where">On <code>' + esc(c.branch) + "</code></p>" : "") +
-      (c.diff ? '<div class="diff">' + esc(c.diff + (c.truncated ? "\n… (cut short; the rest is in the ticket's copy)" : "")) + "</div>" : "");
+      (c.diff ? (notes ? '<p class="where">Press + on a line to comment on it. Add as many as you like, then send them together.</p>' : "") + diffHtml(c, notes, tid) : "");
   }
   function changedWord(c) { return "See what changed (" + c.files.length + (c.files.length === 1 ? " file)" : " files)"); }
   // What QA ran on the branch by itself: the tests and the app check.
@@ -2531,7 +2572,44 @@ ${LOOK_CSS}
   }
   function tkDiffHtml(t) {
     var c = (tkChg[t.id] || {}).c;
-    return c ? '<details class="chg" data-tkdiff="' + esc(t.id) + '"' + (tkDiffOpen[t.id] ? " open" : "") + "><summary>" + changedWord(c) + "</summary>" + changedHtml(c, t.summary || c.summary) + "</details>" : "";
+    return c ? '<details class="chg" data-tkdiff="' + esc(t.id) + '"' + (tkDiffOpen[t.id] ? " open" : "") + "><summary>" + changedWord(c) + "</summary>" + changedHtml(c, t.summary || c.summary, t.kept || t.shipsItself ? null : tkNotes(t), t.id) + "</details>" : "";
+  }
+  // Your comments on a ticket's lines, kept on this computer until you send them. They belong to the changes as you saw them.
+  var tkNote = {};
+  function noteStore(id) { return "aic.notes." + tkData.project + "." + id; }
+  function tkNotes(t) {
+    var e = tkNote[t.id];
+    if (!e || e.pid !== tkData.project) {
+      e = { list: [], at: "", draft: "" };
+      try { e = JSON.parse(localStorage.getItem(noteStore(t.id))) || e; } catch (x) {}
+      e.pid = tkData.project; tkNote[t.id] = e;
+    }
+    return e;
+  }
+  function saveNotes(id) { var e = tkNote[id]; keep(noteStore(id), e.list.length || e.draft ? JSON.stringify(e) : null); }
+  function notesBar(t) {
+    var e = tkNotes(t), n = e.list.length; if (!n) return "";
+    return '<div class="notesbar"><b>' + n + (n === 1 ? " comment" : " comments") + ' not sent yet.</b> The team fixes them in one go, which uses about a quarter of a normal ticket\'s tokens.' +
+      '<div class="row"><button type="button" class="primary" data-act="comments" data-id="' + esc(t.id) + '">Send ' + (n === 1 ? "it" : "all " + n) + ' to the team</button></div></div>';
+  }
+  function notePress(e) {
+    var b = e.target.closest("button[data-note], button[data-unnote], button[data-noteadd], button[data-noteno]"); if (!b) return;
+    var id = b.getAttribute("data-id"), t = tkById(id), c = (tkChg[id] || {}).c; if (!t || !c) return;
+    var s = tkNotes(t), i = b.getAttribute("data-note") || b.getAttribute("data-noteadd"), l = i && diffLines(c.diff, c.truncated)[+i];
+    if (l) {
+      var n = l.k === "del" ? l.old : l.now, key = l.file + ":" + (l.k === "del" ? "-" : "") + n;
+      if (b.hasAttribute("data-note")) { if (s.at !== key) s.draft = ""; s.at = key; }
+      else {
+        if (!String(s.draft || "").trim()) return;
+        s.list.push({ key: key, file: l.file, line: n, gone: l.k === "del", code: l.code, text: s.draft.trim() }); s.at = s.draft = "";
+      }
+    } else if (b.hasAttribute("data-unnote")) s.list.splice(+b.getAttribute("data-unnote"), 1);
+    else s.at = s.draft = "";
+    saveNotes(id);
+    var box = document.querySelector(tkRoot() + " .diff.lines"), top = box ? box.scrollTop : 0;
+    tkSeen = ""; paintTickets();
+    box = document.querySelector(tkRoot() + " .diff.lines"); if (box) box.scrollTop = top;
+    var type = document.querySelector(tkRoot() + ' textarea[data-notetext="' + id + '"]'); if (type) type.focus();
   }
   function tkLook(t, note) {
     var pid = tkData.project;
@@ -2587,7 +2665,7 @@ ${LOOK_CSS}
       (stuck ? '<div class="row"><button data-act="look" data-id="' + id + '">Look again</button>' + away + msg(stuck) + "</div>" :
       !st ? '<p class="tknote">Looking at what could go out...</p>' :
         keepsWord(st.branch, e) + sendsHtml(e, t.id) +
-        '<div class="row"><button class="primary" data-act="approve" data-id="' + id + '"' + (read && !e.busy ? "" : " disabled") + ">Keep</button>" + tryButton(t.run) + (tkTest[t.id] ? "" : away) + testButton(t) + (brokenIn(c && c.c) ? '<button data-act="fixbroken" data-id="' + id + '" title="Sends what QA found broken to the team, and tests only that again">Fix these</button>' : "") + (e.busy ? msg(sendsWord(e), true) : msg(e.note)) + "</div>" + none + '<div class="tryline" role="status">' + tryLine(t.run) + "</div>") + "</div>" + tkDiffHtml(t);
+        '<div class="row"><button class="primary" data-act="approve" data-id="' + id + '"' + (read && !e.busy ? "" : " disabled") + ">Keep</button>" + tryButton(t.run) + (tkTest[t.id] ? "" : away) + testButton(t) + (brokenIn(c && c.c) ? '<button data-act="fixbroken" data-id="' + id + '" title="Sends what QA found broken to the team, and tests only that again">Fix these</button>' : "") + (e.busy ? msg(sendsWord(e), true) : msg(e.note)) + "</div>" + none + '<div class="tryline" role="status">' + tryLine(t.run) + "</div>") + "</div>" + (t.shipsItself ? "" : notesBar(t)) + tkDiffHtml(t);
   }
   // What a ticket asks of you now: its questions, its plan or its changes. The same on the Tickets page and in the chat.
   function tkAsksHtml(t, kept) {
@@ -2858,6 +2936,11 @@ ${LOOK_CSS}
       keep("aic.ticks." + tkData.project + "." + id, JSON.stringify(e.target.checked ? done.concat(c) : done));
     });
     $(box).addEventListener("click", tkPress);
+    $(box).addEventListener("click", notePress);
+    $(box).addEventListener("input", function (e) {
+      var id = e.target.getAttribute && e.target.getAttribute("data-notetext"); if (!id || !tkNote[id]) return;
+      tkNote[id].draft = e.target.value; saveNotes(id);
+    });
   });
   function tkPress(e) {
     var b = e.target.closest("button[data-act]"); if (!b) return;
@@ -2881,6 +2964,7 @@ ${LOOK_CSS}
       paintTickets();
     }
     if (act === "catchup") { to = "/catchup"; body.run = tk.run; }
+    if (act === "comments") body.notes = tkNotes(tk).list;
     if (act === "install") body.steps = tk.install;
     if (act === "skipinstall") { to = "/tickets/" + id + "/install"; body.skip = true; }
     if (act === "replan") {
@@ -2903,6 +2987,8 @@ ${LOOK_CSS}
       if (e.detail > 1) return;
       var ship = ships[id], chg = tkChg[id];
       if (!tk || !ship || !ship.st || ship.stuck || ship.busy) return;
+      var unsent = tkNotes(tk).list.length;
+      if (unsent && !confirm("You have " + unsent + (unsent === 1 ? " comment" : " comments") + " you haven't sent to the team. Keep the changes anyway?")) return;
       sendsBody(ship, body);
       var held = keepAnyway(chg && chg.run === tk.run && chg.c ? chg.c.warnings || [] : []);
       if (held === false) return;
@@ -2915,6 +3001,7 @@ ${LOOK_CSS}
     b.disabled = true;
     tkSay(id, act === "catchup" ? "Bringing the changes up to date. If both sides changed the same lines, a member sorts it out, which can take a few minutes..." : act !== "approve" ? "" : kept ? "Finishing the ticket..." : sendsWord(ships[id]), true);
     api("POST", "/api/projects/" + pid + to, body).then(function () {
+      if (act === "comments") { delete tkNote[id]; keep("aic.notes." + pid + "." + id, null); }
       if (pid !== current) return loadProjects();
       tkSeen = "";
       if (trial) loadTry();
