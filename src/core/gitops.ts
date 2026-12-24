@@ -4,12 +4,13 @@ import { promisify } from "node:util";
 import { z } from "zod";
 import type { AgentAdapter } from "../adapters/types.js";
 import type { Recipe } from "./recipe.js";
+import { inTheWay } from "./git.js";
 import { jsonSchemaFor, type AgentName } from "./schemas.js";
 
 const run = promisify(execFile);
 
 async function git(cwd: string, args: string[], timeout = 30_000): Promise<string> {
-  const { stdout } = await run("git", ["-c", "core.longpaths=true", ...args], {
+  const { stdout } = await run("git", ["-c", "core.longpaths=true", "-c", "core.quotepath=off", ...args], {
     cwd,
     maxBuffer: 16 * 1024 * 1024,
     windowsHide: true,
@@ -275,7 +276,7 @@ export async function stepForward(repoDir: string, remote: string, branch: strin
   try {
     await git(repoDir, ["merge", "--ff-only", "--quiet", theirs]);
   } catch (err) {
-    const files = /overwritten by merge:\n((?:\t.*\n)+)/.exec(String((err as { stderr?: string }).stderr))?.[1]?.split("\n").map((f) => f.trim()).filter(Boolean) ?? [];
+    const files = inTheWay(String((err as { stderr?: string }).stderr));
     throw new PushError(`You have work of your own ${files.length ? `in ${files.slice(0, 5).join(", ")}` : "in the way"} that the update would replace, so nothing was changed. Commit it or put it aside first.`);
   }
 }

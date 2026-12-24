@@ -44,7 +44,7 @@ import { AGENTS, type AgentName } from "../core/schemas.js";
 import { RunStore, STATE_DIR, type RunEvent, type RunState } from "../core/store.js";
 import { checkChanges, describeWarnings, type SafetyWarning } from "../core/safety.js";
 import { logFile, logProblem, problemReport } from "../core/applog.js";
-import { abortCatchUp, catchUp, changedFiles, commitWork, movedSince, conflictsLeft, conflictsWithoutMarkers, discardChanges, finishCatchUp, hasCommits, KeepError, KeepRefused, keepChanges, undoInfo, undoKeep, type UndoInfo, runChanges, wouldClash, type RunChanges } from "../core/git.js";
+import { abortCatchUp, catchUp, changedFiles, commitWork, movedSince, conflictsLeft, conflictsWithoutMarkers, discardChanges, dropOpenMerge, finishCatchUp, hasCommits, KeepError, KeepRefused, keepChanges, undoInfo, undoKeep, type UndoInfo, runChanges, shownDiff, wouldClash, type RunChanges } from "../core/git.js";
 import { jsonSchemaFor } from "../core/schemas.js";
 import { WorkReport } from "../core/schemas.js";
 import type { OtherWork } from "../core/prompts.js";
@@ -771,6 +771,7 @@ export class AppEngine {
     for (const runId of await store.ids().catch(() => [] as string[])) {
       const r = await store.load(runId).catch(() => null);
       if (!r) continue;
+      if (r.status === "done" && r.worktree && !r.changes && existsSync(r.worktree.path)) await dropOpenMerge(r.worktree.path).catch((err: Error) => logProblem("open merge", err));
       if (r.status === "running" && !live.has(r.id) && !alive(r.pid)) {
         const fresh = await store.load(r.id).catch(() => null);
         if (fresh?.status !== "running") continue;
@@ -1933,7 +1934,7 @@ export class AppEngine {
   async changes(
     id: string,
     run: string,
-  ): Promise<RunChanges & { branch: string | null; kept: RunState["changes"]; by: Record<string, string[]>; qa: RunState["qa"]; warnings: SafetyWarning[]; clash: boolean | null; behind: boolean; summary: string }> {
+  ): Promise<RunChanges & { truncated: boolean; branch: string | null; kept: RunState["changes"]; by: Record<string, string[]>; qa: RunState["qa"]; warnings: SafetyWarning[]; clash: boolean | null; behind: boolean; summary: string }> {
     const p = await this.project(id);
     const saved = await this.loadRun(p, run);
     const qa = saved.qa ?? null;
@@ -1945,7 +1946,7 @@ export class AppEngine {
       // Would Keep clash with what's on your branch now? Then the card offers to bring the changes up to date first.
       const stacked = !!(await this.keepFirst(p, saved));
       const clash = saved.changes || stacked ? null : await wouldClash(p.path, saved.worktree).catch(() => null);
-      return { ...changes, branch: saved.worktree.branch, kept: saved.changes ?? null, by: await whoChanged(new RunStore(p.path), run, saved), qa, warnings, clash, behind: !saved.changes && !stacked && (await movedSince(p.path, saved.worktree.base).catch(() => false)), summary };
+      return { ...changes, ...shownDiff(changes.diff), branch: saved.worktree.branch, kept: saved.changes ?? null, by: await whoChanged(new RunStore(p.path), run, saved), qa, warnings, clash, behind: !saved.changes && !stacked && (await movedSince(p.path, saved.worktree.base).catch(() => false)), summary };
     } catch (err) {
       throw new AppError(`I couldn't read the changes: ${(err as Error).message}`, 500);
     }
