@@ -10,10 +10,10 @@ import { ticketBrake, brakeUsed } from "./brake.js";
 import { claudeSays, type ClaudeSays } from "./claudeplan.js";
 import { writeAtomic } from "./files.js";
 import { mainMember, readyForWork } from "./officeai.js";
-import { listOffices, mainOffice, officeOfMember } from "./offices.js";
+import { listed, listOffices, mainOffice, officeOfMember } from "./offices.js";
 import { planOf, type PlanName } from "./plans.js";
 import { crewOf } from "./pm.js";
-import { onlyAgent, RecipeError, type Office, type Recipe, type TeamMember } from "./recipe.js";
+import { onlyAgent, RecipeError, STARTING_OFFICES, type Office, type Recipe, type TeamMember } from "./recipe.js";
 import { formatTokens } from "./saving.js";
 import { alive, localDir, RunStore, STATE_DIR, type RunState } from "./store.js";
 import type { AgentName } from "./schemas.js";
@@ -207,8 +207,6 @@ export async function onlyOne(repoDir: string, saved: Recipe, work: AtWork, offi
   if (other) throw new RecipeError(`Another task is running in this project: "${other.task.slice(0, 60)}". On your plan one works at a time. Wait for it to finish, or allow more in Settings, under Agents at work.`);
 }
 
-const list = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}` : (xs[0] ?? ""));
-
 /** What this project's own finished tickets used, in one line. */
 export function pastUse(runs: ReadonlyArray<Pick<RunState, "pm" | "brake" | "status">>): string {
   const done = runs.filter((r) => r.pm && r.pm.tokens > 0 && r.status === "done").slice(0, 5);
@@ -289,7 +287,7 @@ export const KEEP = "keep-workers";
 export function keepAsk(recipe: Recipe, work: AtWork, past: string): Ask {
   const offices = work.offices.map((id) => listOffices(recipe).find((o) => o.id === id)?.name ?? id);
   const who = [...work.resting.map((r) => r.name), ...offices.map((n) => `the ${n} office`)];
-  return warning({ id: KEEP, title: "Keep everyone working?", adds: `${list(who)} would work beside your main agent. Each worker and office starts a context of its own.`, recipe, past, yes: "Keep them working", no: "Go to one agent" });
+  return warning({ id: KEEP, title: "Keep everyone working?", adds: `${listed(who)} would work beside your main agent. Each worker and office starts a context of its own.`, recipe, past, yes: "Keep them working", no: "Go to one agent" });
 }
 
 /**
@@ -302,7 +300,8 @@ export function newAtWork(before: Recipe, after: Recipe, l: Limits): { id: strin
   const asks: { id: string; ask: (past: string) => Ask }[] = [];
   const like = onlyAgent(after) ?? mainMember(before, mainOffice(before).id)?.cli ?? "claude";
   for (const o of listOffices(after)) {
-    const added = !old.has(o.id) && !mainMember(after, o.id) && !l.allowed.offices.includes(o.id) && limits(after, like, l);
+    // The ready-made offices come empty and use nothing, so they ask at their first worker.
+    const added = !old.has(o.id) && !STARTING_OFFICES.some((s) => s.id === o.id) && !mainMember(after, o.id) && !l.allowed.offices.includes(o.id) && limits(after, like, l);
     if (added || (now.offices.includes(o.id) && !was.offices.includes(o.id))) asks.push({ id: officeId(o.id), ask: (past) => officeAsk(after, o.id, past) });
   }
   const renamed = renames(before, after);

@@ -214,6 +214,8 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
             const b = await readJson(req);
             return send(200, await engine.office(id, b.provider, b.allow));
           }
+          case "POST offices":
+            return send(200, await engine.addFive(id, (await readJson(req)).allow));
           case "POST setup":
             return send(200, { lines: await engine.setUp(id) });
           case "GET memory":

@@ -1,7 +1,7 @@
 import { toolName } from "./agents.js";
 import { deskModel, modelLabel } from "./models.js";
 import { leadBuilds } from "./officeai.js";
-import { checkOfficeReady, listOffices, officeNotes, officeOfCopy } from "./offices.js";
+import { checkOfficeReady, listOffices, mainOffice, officeNotes, officeOfCopy, officeOfMember } from "./offices.js";
 import { agentLabel } from "./prompts.js";
 import { agentSettings, hasNoAgents, RecipeError, type Phase, type Recipe, type Team, type TeamRole } from "./recipe.js";
 import type { AgentName, Role } from "./schemas.js";
@@ -232,8 +232,10 @@ export function teamNotes(recipe: Recipe): string[] {
   const team = recipe.team;
   if (!team) return [];
   if (!team.members.length) return ["No AI agents yet, only the shared brain. Add your first agent and give it a job, like a project manager or a front-end developer."];
-  const notes: string[] = [...teamGaps(recipe)];
-  if (!team.members.some((m) => m.roles.includes("review"))) notes.push("Nobody in the team reviews, so steps go unchecked.");
+  // With nobody in the main office, what it needs says it all.
+  const main = mainOffice(recipe), hiring = recipe.offices.length > 0 && !team.members.some((m) => officeOfMember(recipe, m) === main.id);
+  const notes: string[] = hiring ? [] : [...teamGaps(recipe)];
+  if (!hiring && !team.members.some((m) => m.roles.includes("review"))) notes.push("Nobody in the team reviews, so steps go unchecked.");
   if (!team.members.some((m) => m.roles.includes("answer"))) notes.push("Nobody in the team answers questions, so the chat asks the first member with usage left.");
   const planners = membersFor(team, "plan").length;
   if (planners > team.maxAtOnce) notes.push(`${planners} members plan, but at most ${team.maxAtOnce} work at once, so ${planners - team.maxAtOnce} of them sit plans out.`);

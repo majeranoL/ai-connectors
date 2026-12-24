@@ -279,6 +279,15 @@ export const Office = z
   .strict();
 export type Office = z.infer<typeof Office>;
 
+/** The offices a new project opens with, all empty: you hire everyone yourself. The first is the main one. */
+export const STARTING_OFFICES: ReadonlyArray<Pick<Office, "id" | "name" | "purpose" | "flow">> = [
+  { id: "dev", name: "Software", purpose: "Plans, builds and checks your code", flow: "development" },
+  { id: "design", name: "Design", purpose: "Screen ideas, wording and style guides", flow: "simple" },
+  { id: "marketing", name: "Marketing and social media", purpose: "Posts, campaigns and content plans", flow: "simple" },
+  { id: "research", name: "Research", purpose: "Finds, compares and sums up", flow: "simple" },
+  { id: "support", name: "Customer support", purpose: "Replies, help pages and FAQs", flow: "simple" },
+];
+
 /**
  * Your own team: any mix of Claude Code and Codex agents, each with a model and roles.
  * Every member with a role works on that role's steps at the same time.
@@ -520,12 +529,12 @@ export function defaultRecipe(): Recipe {
 }
 
 /**
- * What a new project starts with: no AI agents, only the shared brain. You add each agent yourself,
+ * What a new project starts with: five empty offices and the shared brain, with no AI agents. You add each agent yourself,
  * with its own name, job, skills and the AI that runs it (the app suggests jobs, like a front-end developer).
  * Its plan choice is Pro, the one that uses the fewest tokens, and its project manager runs the tickets.
  */
 export function starterRecipe(): Recipe {
-  return usePlan(Recipe.parse({ phases: defaultPhases(), team: { members: [] }, pm: { on: true } }), "pro");
+  return usePlan(Recipe.parse({ phases: defaultPhases(), team: { members: [] }, offices: STARTING_OFFICES, pm: { on: true } }), "pro");
 }
 
 /** True when the project has a team with nobody in it yet: only the brain. */

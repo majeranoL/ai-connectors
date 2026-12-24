@@ -35,7 +35,7 @@ export async function appWindow(answer: (method: string, path: string, body: Jso
       const d = await answer(init.method, path, body);
       return { ok: true, status: 200, json: async () => structuredClone(d ?? {}) };
     } catch (err) {
-      return { ok: false, status: 400, json: async () => ({ error: (err as Error).message }) };
+      return { ok: false, status: 400, json: async () => ({ error: (err as Error).message, code: (err as { code?: string }).code }) };
     }
   };
   const confirm = (text: string) => { asked.push(text); return opts.confirm ? opts.confirm(text) : true; };

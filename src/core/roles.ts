@@ -32,6 +32,8 @@ export interface RoleTemplate {
   names: string[];
   /** Words in what you type (a title or a name) that point to this job. */
   keywords: string[];
+  /** The ready-made office whose own job this is. */
+  office?: string;
 }
 
 export const ROLE_TEMPLATES: RoleTemplate[] = [
@@ -221,6 +223,62 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
     fits: ["explain", "question", "search"],
     names: ["Buddy", "Milo", "Pip"],
     keywords: ["helper", "assistant", "answer", "questions", "support"],
+  },
+  {
+    id: "visual",
+    title: "Visual designer",
+    summary: "Writes screen ideas, wording and style guides",
+    roles: ["code", "answer"],
+    about:
+      "Turns an idea into something people can look at: screen layouts described or drawn as simple HTML or SVG, color and type choices, wording and style guides. Gives a reason for each choice in a line. Changes no code of the project.",
+    focus: [],
+    skills: ["frontend-design", "brainstorming"],
+    fits: ["design", "visual", "typography", "brand", "style guide", "layout"],
+    names: ["Lumi", "Fresco", "Opal"],
+    keywords: ["visual designer", "graphic designer", "brand designer", "graphic", "brand", "illustrator"],
+    office: "design",
+  },
+  {
+    id: "social",
+    title: "Social media marketer",
+    summary: "Writes posts, campaigns and content plans",
+    roles: ["code", "answer"],
+    about:
+      "Writes posts, captions, campaigns and content calendars in the project's own voice, ready to copy. Says which channel each piece is for, and never makes up numbers, reviews or quotes. Posts nothing itself.",
+    focus: [],
+    skills: ["brainstorming"],
+    fits: ["marketing", "social media", "copywriting", "content", "campaign", "seo"],
+    names: ["Poppy", "Blaze", "Jazz"],
+    keywords: ["social media", "social media marketer", "marketer", "marketing", "content creator", "copywriter", "campaign"],
+    office: "marketing",
+  },
+  {
+    id: "researcher",
+    title: "Researcher",
+    summary: "Finds, compares and sums up",
+    roles: ["code", "answer"],
+    about:
+      "Looks into a question, compares the options and sums up what it found in plain words, the answer first. Says where each fact comes from and what it couldn't check, and never fills a gap with a guess.",
+    focus: [],
+    skills: ["brainstorming"],
+    fits: ["research", "compare", "summary", "analysis", "sources"],
+    names: ["Newton", "Marlow", "Ada"],
+    keywords: ["researcher", "research", "market research", "comparison"],
+    office: "research",
+  },
+  {
+    id: "support",
+    title: "Support writer",
+    summary: "Writes replies, help pages and FAQs",
+    roles: ["code", "answer"],
+    about:
+      "Writes replies to customers, help pages and FAQs in kind, plain words, with the steps in order. Says what still needs a person to decide, like a refund, and promises nothing. Sends nothing itself.",
+    focus: [],
+    skills: [],
+    fits: ["support", "customer", "help center", "faq", "documentation"],
+    names: ["Clover", "Halo", "Bea"],
+    keywords: ["support writer", "customer support", "customer service", "help center", "faq"],
+    office: "support",
   },
 ];
 

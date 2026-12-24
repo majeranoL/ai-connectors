@@ -14,7 +14,7 @@ import { jsonSchemaFor, Tick, type AgentName } from "./schemas.js";
 import { formatTokens } from "./saving.js";
 import { countOf, TokenCounter, totalOf, type ApiUsage, type TokenUse } from "./tokens.js";
 import { membersFor, teamDesks, type TeamDesk } from "./team.js";
-import { listOffices, recipeForOffice } from "./offices.js";
+import { emptyOffice, listOffices, recipeForOffice } from "./offices.js";
 
 import { SIZES, type Size } from "./pmsettings.js";
 export { SIZES, type Size } from "./pmsettings.js";
@@ -160,7 +160,8 @@ export function pmProblem(recipe: Recipe): string | null {
  * Such tickets go to the full team instead. With one office, the office isn't named.
  */
 export function pmProblems(recipe: Recipe): string[] {
-  const offices = listOffices(recipe).filter((o) => o.flow !== "simple");
+  // An empty office says what it needs by itself.
+  const offices = listOffices(recipe).filter((o) => o.flow !== "simple" && !(recipe.offices.length && emptyOffice(recipe, o)));
   const named = recipe.offices.length > 1;
   return offices.flatMap((o) => {
     const problem = pmProblem(recipe.offices.length ? recipeForOffice(recipe, o.id) : recipe);
