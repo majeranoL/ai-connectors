@@ -123,8 +123,8 @@ describe("the line of tickets", () => {
   }, 30_000);
 
   it("waits with a ticket that waits out a usage limit, and goes on one at a time after", async () => {
-    const at = new Date(Date.now() + 2500).toISOString();
-    const o = await open((_r, n) => (n === 1 ? { kind: "limit", message: "You've hit your limit", limits: { at: new Date().toISOString(), windows: [{ name: "five_hour", usedPercent: 100, resetsAt: at, windowMinutes: 300 }] } } : undefined));
+    // The reset counts from the answer: on a slow computer a time picked before it could be over already.
+    const o = await open((_r, n) => (n === 1 ? { kind: "limit", message: "You've hit your limit", limits: { at: new Date().toISOString(), windows: [{ name: "five_hour", usedPercent: 100, resetsAt: new Date(Date.now() + 4000).toISOString(), windowMinutes: 300 }] } } : undefined));
     await o.add(2);
     expect(await o.line()).toEqual(["T-1 in-progress", "T-2 new"]);
     for (let i = 0; i < 100 && (await o.ticket()).status !== "needs-approval"; i++) await new Promise((r) => setTimeout(r, 100));
