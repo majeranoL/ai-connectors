@@ -295,7 +295,7 @@ describe("team command", () => {
     await initCommand(dir, {}, () => {});
     const out: string[] = [];
     const print = (l: string) => out.push(l);
-    await teamCommand(dir, "set", ["Opus planner:claude:opus:plan,review", "Opus coder:claude:opus:code", "Astra:codex:astra:review"], {}, print);
+    await teamCommand(dir, "set", ["Opus planner:claude:opus:plan,review", "Opus coder:claude:opus:code", "Astra:claude:sonnet:review"], {}, print);
     await teamCommand(dir, "backup", ["planning", "astra"], {}, print);
     expect(out.join("\n")).toContain("Astra takes over planning");
     expect(parseRecipe(readFileSync(join(dir, RECIPE_FILE), "utf8")).team!.backups).toEqual({ plan: "Astra" });
@@ -308,11 +308,11 @@ describe("team command", () => {
   it("prints who takes a chat message by name", async () => {
     const dir = tempGitRepo();
     await initCommand(dir, {}, () => {});
-    await teamCommand(dir, "set", ["Opus coder:claude:opus:plan,code,answer", "Astra:codex:astra:review"], {}, () => {});
+    await teamCommand(dir, "set", ["Opus coder:claude:opus:plan,code,answer", "Astra:claude:sonnet:review"], {}, () => {});
     const out: string[] = [];
     const claude = new FakeAgent("claude").then(ok(work({ summary: "It starts in main.ts." })));
     const codex = new FakeAgent("codex");
     await chatCommand(dir, "Where does it start?", { adapters: { claude, codex } }, (l) => out.push(l));
-    expect(out[0]).toContain("> Opus coder (a question; Opus coder answers questions)");
+    expect(out[0]).toContain("> Opus coder (a question; Opus coder is the PM, who answers questions in PM mode)");
   });
 });

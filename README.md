@@ -612,11 +612,11 @@ The ticket is a live card in the chat: how it stands, the tokens it used, its qu
 
 ### Project manager mode: one PM, with subagents
 
-Project manager mode is a different way to work tickets, meant to use far fewer tokens. On a normal ticket the PM builds the change itself, in the session where it already read the code, so only QA starts a second session. Turn it on in Settings, under Advanced, **Project manager mode** (`pm: { on: true }` in the recipe). The PM (your team's lead planner) is then the only main agent: it reads the ticket, picks a size, and calls the devs, QA and anyone else as **Claude Code subagents**, only when the ticket needs them. Each subagent gets the model and skills set on the Team page and only the tools its job needs, and the PM hands it the file names and findings, so nobody searches the code twice.
+Project manager mode is a different way to work tickets, meant to use far fewer tokens. A project manager on its own builds every ticket itself, in the session where it already read the code, so only QA starts a second session. New projects start with it on; in older ones, turn it on in Settings, under Advanced, **Project manager mode** (`pm: { on: true }` in the recipe). The PM (your team's lead planner) is then the only main agent: it reads the ticket, picks a size, and calls the devs, QA and anyone else as **Claude Code subagents**, only when the ticket needs them. Each subagent gets the model and skills set on the Team page and only the tools its job needs, and the PM hands it the file names and findings, so nobody searches the code twice.
 
 | | Small | Normal | Big |
 |---|---|---|---|
-| Who works | the PM alone | the PM builds, 1 QA checks | the PM, up to 2 devs at once, 1 QA |
+| Who works | the PM alone | the PM (or its dev, when it has one) builds, 1 QA checks | the PM, up to 2 devs at once, 1 QA |
 | Waits for your go-ahead | no | no | yes, with the plan and the PM's estimate |
 | Token limit | 500k (300k on Pro) | 4 million (2 million on Pro) | the estimate you approve |
 
@@ -641,7 +641,7 @@ pm:
   limits: { small: 500000, normal: 4000000 }  # a new project starts on the Pro plan: 200000 and 600000, by price
   countBy: tokens         # cost counts each token by its price: one read again from the cache counts a twentieth
   alwaysQa: [logins, payments, deleting data, database changes]
-  pmBuildsNormal: true    # the PM builds normal tickets itself; false has one dev build them
+  pmBuildsNormal: false   # one dev builds normal tickets; true has the PM build them itself, to save tokens
   maxDevs: 2              # devs at once on a big ticket, each on different files
   extrasWhenNeeded: true  # designer and DevOps members only when a ticket needs them
   chatAlone: true         # the PM answers chat questions alone
@@ -654,7 +654,9 @@ pm:
   qaDiffOnly: true        # QA reads the git diff, not whole files, and the app runs the tests after
 ```
 
-Project manager mode needs a team with a PM (the plan role), at least one dev (code) and a QA (review). The PM has to be on an AI that can open files: Claude Code (on any provider) or Codex. With a PM on Claude Code, members on the PM's AI run as subagents inside its session; a PM on Codex has no subagents, so it hands every job off. Members on any other AI work in steps of their own: a dev, designer or DevOps on Codex or on Claude Code with another provider gets the jobs the PM hands off, one after another on the ticket's branch, and the PM goes on with their reports. QA can be on any AI, a plain API key included: it checks the finished change after the tests, from the diff and the test results, and what it finds goes back to the PM for the fix rounds you allow. Each member on another AI starts its own session, which costs more tokens than a subagent but spreads the usage over your plans. A designer or DevOps member is found by job title. Each office still works on one ticket at a time.
+Project manager mode needs one member: a PM (the plan role). Alone, the PM plans and builds every ticket itself in one session. The PM has to be on an AI that can open files: Claude Code (on any provider) or Codex. **One main agent per office:** the PM is the main agent, and its AI is the whole office's AI. Put the PM on another AI and the app shows who moves, and to which model, before it saves; a worker on another AI than its PM isn't added. Offices that mixed AIs before keep working, and **Put each on one agent** on the Team page (or `ai-connectors team one-agent`) changes them. Two offices on Claude use one Claude account, each in a session of its own.
+
+With a PM on Claude Code, members on the PM's AI run as subagents inside its session; a PM on Codex has no subagents, so it hands every job off. In an office that still mixes AIs, members on another AI work in steps of their own: a dev, designer or DevOps on Codex or on Claude Code with another provider gets the jobs the PM hands off, one after another on the ticket's branch, and the PM goes on with their reports. QA can be on any AI, a plain API key included: it checks the finished change after the tests, from the diff and the test results, and what it finds goes back to the PM for the fix rounds you allow. Each member on another AI starts its own session, which costs more tokens than a subagent but spreads the usage over your plans. A designer or DevOps member is found by job title. Each office still works on one ticket at a time.
 
 ## Saving tokens
 

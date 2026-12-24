@@ -1024,7 +1024,7 @@ describe("the plan choice in Settings", () => {
   });
 
   it("says who writes the code while the PM builds normal tickets itself", async () => {
-    const recipe = Recipe.parse({ ...defaultRecipe(), pm: { on: true } });
+    const recipe = Recipe.parse({ ...defaultRecipe(), pm: { on: true, pmBuildsNormal: true } });
     const p = await page({ projects: [project()], settings: { recipe, plans: PLANS, ticketBrake: null, agentList: [], newAgents: [], skills: [], keys: [], providers: [], offices: [], roles: [], desks: [], teamNotes: [], pmProblems: [], pmBuildNotes: ["Pia writes the code."], presets: {}, models: { catalog: {}, efforts: {} } } });
     p.$("nav").fire("click", { target: { closest: () => ({ getAttribute: () => "settings" }), getAttribute: () => "settings" } });
     await p.settle();

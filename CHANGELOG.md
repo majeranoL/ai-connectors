@@ -11,6 +11,7 @@ The whole office from the app, on any AI you bring.
 - Connect Claude Code and Codex from the app, with no terminal. **Connect** starts the program's own sign-in, which opens the official page in your browser, and each AI shows whether it's connected, on your plan or on a paid key. **Install** shows the maker's own command and runs it after your OK. The app never reads, keeps or shows a sign-in, a link or a code.
 
 ### Your team and your offices
+- One main agent per office: the project manager runs the office, and everyone else there works for it on the same AI. Changing the project manager's AI moves the whole office, after you see who moves. It can also work alone, and with a developer on the team, the developer builds normal tickets. Offices that mix AIs keep working, with one button to put each on one agent.
 - A new project starts with no agents, only the brain. Add named agents with a job, skills and a description, and the app suggests the job your team needs next (#6, #8, #10).
 - Offices: several teams in one project, each with its own chat, ticket queue and run slot, working at the same time (#13, #14, #15). The 3D picture draws one room per office (#16), and the chat, tickets, Team page and + Worker each pick an office (#17).
 - A first-run guide: pick the AI, paste the key, set up a suggested team and send a first task, with no terminal (#18).

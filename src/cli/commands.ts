@@ -22,6 +22,8 @@ import { pressPlan } from "../core/planpress.js";
 import { describeEstimate, estimateRun, fitOrder, formatTokens, lean, LEAN, parseTokens, quickByDefault, tokensPerStep } from "../core/saving.js";
 import { AGENT_LABEL, agentsUsed, looksSoloDefault, moveMember, soloNote } from "../core/solo.js";
 import { parseOnly, setOnly } from "../core/useonly.js";
+import { checkChange, NeedsYes } from "../core/asks.js";
+import { mainMember, oneAgentEach, readyForWork } from "../core/officeai.js";
 import { agentSettings, checkModels, hasNoAgents, starterRecipe, onlyAgent, onlyLabelOf, usesOnly, defaultRecipe, loadRecipe, MAX_OFFICES, OFFICE_ID, parseRecipe, RECIPE_FILE, RecipeError, recipeToYaml, type Recipe, type Team, type TeamMember, type TeamRole } from "../core/recipe.js";
 import { memberFromRole, nextRole, ROLE_TEMPLATES, roleTemplate } from "../core/roles.js";
 import { checkOfficeReady, listOffices, ownBranchOffice, mainOffice, officeOfMember, requireOffice, startInOffice, recipeForOffice } from "../core/offices.js";
@@ -383,7 +385,7 @@ export interface RunCommandOptions extends AgentFlags, QuickOptions {
 
 export async function runCommand(cwd: string, task: string, opts: RunCommandOptions, print: Print): Promise<RunState> {
   const repoDir = await repoDirFor(cwd);
-  let recipe = await loadRecipe(repoDir, opts.recipe);
+  let recipe = readyForWork(await loadRecipe(repoDir, opts.recipe));
   // Check the office first, then plan with only its members, so a quick ask picks from them.
   if (opts.office) requireOffice(recipe, opts.office);
   needAgents(recipe);
@@ -445,7 +447,7 @@ const PROGRESS = new Set(["step.started", "swap", "handoff", "retry", "usage.war
 /** Send one message to the one-AI chat and print the reply. Returns the conversation id. */
 export async function chatCommand(cwd: string, message: string, opts: ChatCommandOptions, print: Print): Promise<{ conversation: string; ok: boolean }> {
   const repoDir = await repoDirFor(cwd);
-  const recipe = await loadRecipe(repoDir, opts.recipe);
+  const recipe = readyForWork(await loadRecipe(repoDir, opts.recipe));
   const store = new ConversationStore(repoDir);
   const conversation = opts.conversation ?? (opts.new ? null : (await store.list())[0]?.id ?? null);
   const res = await chatTurn(message, {
@@ -856,10 +858,36 @@ function findMember(team: Team, name: string | undefined): TeamMember {
   return m;
 }
 
+/** How the terminal puts a question before a change: yes answers it already, and without a way to ask, the answer is no. */
+export interface AskOptions {
+  yes?: boolean | undefined;
+  ask?: ((q: string) => Promise<string>) | undefined;
+  print?: Print;
+}
+
+/** The change as it may be saved, after a yes to every question it raises. */
+async function agreed(before: Recipe, after: Recipe, how: AskOptions): Promise<Recipe> {
+  const allow: string[] = [];
+  for (;;) {
+    try {
+      return checkChange(before, after, allow);
+    } catch (err) {
+      if (!(err instanceof NeedsYes)) throw err;
+      const { ask } = err;
+      for (const line of [ask.title, ask.text, ...ask.points.map((p) => `  - ${p}`)]) how.print?.(line);
+      const yes = how.yes || /^\s*y(es)?\s*$/i.test((await how.ask?.(`${ask.yes}? Type yes, or press Enter to stop: `)) ?? "");
+      if (!yes) throw new RecipeError(how.ask ? "Nothing was changed." : `Nothing was changed. ${ask.title} Add --yes to go ahead.`);
+      allow.push(ask.id);
+    }
+  }
+}
+
 /** Write the recipe only if the team still makes a whole, valid recipe. */
-async function editTeam(repoDir: string, change: (r: Recipe) => string): Promise<string> {
-  const recipe = await loadRecipe(repoDir);
+async function editTeam(repoDir: string, change: (r: Recipe) => string, how: AskOptions = {}): Promise<string> {
+  const before = await loadRecipe(repoDir);
+  let recipe = structuredClone(before);
   const said = change(recipe);
+  recipe = await agreed(before, recipe, how);
   let checked: Recipe;
   try {
     checked = parseRecipe(recipeToYaml(recipe));
@@ -881,9 +909,11 @@ export async function officesCommand(
   cwd: string,
   action: string | undefined,
   args: string[],
-  opts: { name?: string; purpose?: string; flow?: string },
+  opts: { name?: string; purpose?: string; flow?: string; yes?: boolean },
   print: Print,
+  ask?: AskOptions["ask"],
 ): Promise<void> {
+  const how: AskOptions = { yes: opts.yes, ask, print };
   const repoDir = await repoDirFor(cwd);
   const show = (r: Recipe) => {
     const width = Math.max(...listOffices(r).map((o) => o.id.length));
@@ -910,7 +940,7 @@ export async function officesCommand(
       const said = await editTeam(repoDir, (r) => {
         addOffice(r, { id, name, flow, purpose: opts.purpose });
         return `Added the ${name} office (${flow === "simple" ? "simple flow" : "development flow"}). Put members in it with: ai-connectors team add "<name>" --as <job> --office ${id}`;
-      });
+      }, how);
       print(said);
       return show(await loadRecipe(repoDir));
     }
@@ -933,9 +963,11 @@ export async function teamCommand(
   cwd: string,
   action: string | undefined,
   args: string[],
-  opts: { cli?: string; model?: string; roles?: string; skills?: string; about?: string; title?: string; as?: string; office?: string },
+  opts: { cli?: string; model?: string; roles?: string; skills?: string; about?: string; title?: string; as?: string; office?: string; yes?: boolean },
   print: Print,
+  ask?: AskOptions["ask"],
 ): Promise<void> {
+  const how: AskOptions = { yes: opts.yes, ask, print };
   const repoDir = await repoDirFor(cwd);
   const show = (r: Recipe) => {
     if (hasNoAgents(r)) {
@@ -964,7 +996,7 @@ export async function teamCommand(
     return r.team;
   };
   const done = async (change: (r: Recipe) => string) => {
-    print(await editTeam(repoDir, change));
+    print(await editTeam(repoDir, change, how));
     show(await loadRecipe(repoDir));
   };
 
@@ -1005,7 +1037,7 @@ export async function teamCommand(
         if (opts.as !== undefined) {
           const job = roleTemplate(opts.as);
           if (!job) throw new RecipeError(`There's no job called "${opts.as}". Pick one of: ${ROLE_TEMPLATES.map((t) => t.id).join(", ")} (see ai-connectors team jobs).`);
-          const cli = opts.cli ? parseAgentId(r, opts.cli) : (onlyAgent(r) ?? "claude");
+          const cli = opts.cli ? parseAgentId(r, opts.cli) : (mainMember(r, opts.office ?? mainOffice(r).id)?.cli ?? onlyAgent(r) ?? "claude");
           const m = memberFromRole(job, { name, cli, model: !opts.model || opts.model === "default" ? null : opts.model }, findSkills(repoDir), team.members.map((x) => x.name));
           if (opts.roles) m.roles = parseRoles(opts.roles);
           if (opts.title) m.title = opts.title.trim().slice(0, 40) || m.title;
@@ -1038,6 +1070,19 @@ export async function teamCommand(
         if (team.leadPlanner === m.name) team.leadPlanner = null;
         team.backups = keepBackups(team.backups, team.members);
         return `Removed ${m.name}.`;
+      });
+    case "ai":
+      return done((r) => {
+        const m = findMember(needTeam(r), args.slice(0, -1).join(" "));
+        const next = moveMember(m, parseAgentId(r, args.at(-1) ?? ""));
+        Object.assign(m, next);
+        return `${m.name} now runs on ${toolName(m.cli)}.`;
+      });
+    case "one-agent":
+      return done((r) => {
+        const { recipe, lines } = oneAgentEach(r);
+        Object.assign(r, recipe);
+        return lines.length ? ["Each office runs on one main agent now:", ...lines.map((l) => `  ${l}`)].join("\n") : "Each office runs on one main agent already.";
       });
     case "model":
       return done((r) => {
@@ -1169,7 +1214,7 @@ export async function teamCommand(
       );
       return;
     default:
-      throw new RecipeError(`Unknown team action "${action}". Use list, set, add, remove, model, roles, lead, merge, max, backup, from-agents or off.`);
+      throw new RecipeError(`Unknown team action "${action}". Use list, set, add, remove, ai, one-agent, model, roles, lead, merge, max, backup, from-agents or off.`);
   }
 }
 

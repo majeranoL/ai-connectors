@@ -76,6 +76,19 @@ const program = new Command()
   .description("Plan with Claude, build with Codex, review with Claude, without being the message bus.")
   .version(pkg.version);
 
+/** Asks one question and waits for the answer. Without a person at the terminal there is nobody to ask. */
+function askInTerminal(): ((q: string) => Promise<string>) | undefined {
+  if (!process.stdin.isTTY) return undefined;
+  return async (q) => {
+    const rl = createInterface({ input: process.stdin, output: process.stdout });
+    try {
+      return await rl.question(q);
+    } finally {
+      rl.close();
+    }
+  };
+}
+
 program
   .command("init")
   .description("Add ai-connectors.yaml, a shared AGENTS.md and the shared brain to this repo")
@@ -234,7 +247,7 @@ program
 program
   .command("team")
   .description("Choose who plans, codes, reviews and answers, and on which CLI and model")
-  .argument("[action]", "list, jobs, set, add, remove, model, roles, title, skills, about, git, lead, merge, max, backup, preset, from-agents or off")
+  .argument("[action]", "list, jobs, set, add, remove, ai, one-agent, model, roles, title, skills, about, git, lead, merge, max, backup, preset, from-agents or off")
   .argument("[args...]", "members as name:cli:model:roles for set; a member's name for the others")
   .option("--cli <cli>", "With add: claude, codex, or an agent the project adds, like ds-pro")
   .option("--as <job>", "With add: start from a job, like frontend, backend, pm, qa or designer (see: ai-connectors team jobs)")
@@ -243,6 +256,7 @@ program
   .option("--skills <names>", "With add: skills this member uses, separated by commas (see `ai-connectors skills`)")
   .option("--about <text>", "With add: what this member does and may do, in your own words")
   .option("--office <id>", "With add: the office the member works in (see: ai-connectors offices list)")
+  .option("--yes", "Say yes to the questions a change asks first")
   .option("--title <title>", 'With add: its job title, like "Frontend developer"; work that fits the job goes to it first')
   .addHelpText(
     "after",
@@ -257,6 +271,8 @@ program
       '  ai-connectors team preset software-lean   (the same jobs on cheaper models, one member per step)',
       '  ai-connectors team preset deepseek   (the whole office on DeepSeek through Claude Code; also kimi, mimo)',
       '  ai-connectors team title "Frontend" "Frontend developer"   (frontend work goes to Frontend first)',
+      '  ai-connectors team ai "Opus planner" codex   (another AI for the project manager moves its whole office)',
+      "  ai-connectors team one-agent   (each office on one main agent and one AI)",
       '  ai-connectors team lead "Opus planner"',
       '  ai-connectors team skills "Opus planner" db-migrations,review-checklist   (see: ai-connectors skills)',
       '  ai-connectors team about "Opus planner" "Plans the database work. Leaves the payment code alone."',
@@ -268,8 +284,8 @@ program
       "  ai-connectors team off",
     ].join("\n"),
   )
-  .action(async (action: string | undefined, args: string[], opts: { cli?: string; model?: string; roles?: string; skills?: string; about?: string; title?: string; as?: string }) => {
-    await teamCommand(process.cwd(), action, args, opts, print);
+  .action(async (action: string | undefined, args: string[], opts: { cli?: string; model?: string; roles?: string; skills?: string; about?: string; title?: string; as?: string; yes?: boolean }) => {
+    await teamCommand(process.cwd(), action, args, opts, print, askInTerminal());
   });
 
 program
@@ -279,10 +295,11 @@ program
   .argument("[id]", "the office's id, like social")
   .option("--name <name>", "With add: the office's name, like \"Social media\"")
   .option("--purpose <text>", "With add: what the office is for")
+  .option("--yes", "Say yes to the questions a change asks first")
   .option("--flow <flow>", "With add: simple (the default: plan if there is a planner, then do it in its own folder) or development")
   .addHelpText("after", '\nExamples:\n  ai-connectors offices list\n  ai-connectors offices add social --name "Social media" --purpose "Posts and replies"\n  ai-connectors team add "Mia" --as fullstack --cli claude --office social\n  ai-connectors run --in social "Write this week\'s post"\n  ai-connectors offices remove social   (its members move to the main office)')
-  .action(async (action: string | undefined, id: string | undefined, opts: { name?: string; purpose?: string; flow?: string }) => {
-    await officesCommand(process.cwd(), action, id ? [id] : [], opts, print);
+  .action(async (action: string | undefined, id: string | undefined, opts: { name?: string; purpose?: string; flow?: string; yes?: boolean }) => {
+    await officesCommand(process.cwd(), action, id ? [id] : [], opts, print, askInTerminal());
   });
 
 program

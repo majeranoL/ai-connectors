@@ -133,8 +133,8 @@ export function crewOf(recipe: Recipe): Crew | null {
 }
 
 /**
- * Why this ticket can't run in PM mode, or null when it can. PM mode needs a team with a PM, at least one dev
- * and a QA, and a PM that can open files (Claude Code or Codex). Members on the PM's AI run as subagents inside its
+ * Why this ticket can't run in PM mode, or null when it can. PM mode needs a PM that can open files (Claude Code or
+ * Codex). Alone, it builds every ticket itself. Members on the PM's AI run as subagents inside its
  * Claude Code session; a PM on Codex has none. Members on any other AI work in
  * steps of their own: QA checks the finished change after the tests, and devs, a designer and DevOps get the jobs the
  * PM hands off. A dev or DevOps has to be on an AI that can change files. Other teams keep the full team's way.
@@ -142,8 +142,6 @@ export function crewOf(recipe: Recipe): Crew | null {
 export function pmProblem(recipe: Recipe): string | null {
   const crew = crewOf(recipe);
   if (!crew) return "project manager mode needs a team with a planner, who acts as the PM";
-  if (!crew.devs.length) return `project manager mode needs a developer besides ${crew.pm.name}: give someone the code role`;
-  if (!crew.qa) return `project manager mode needs a QA besides ${crew.pm.name}: give someone the review role`;
   if (!canEdit(crew.pm.agent)) return `the PM reads the code and builds small tickets, and ${crew.pm.name} is on ${toolName(crew.pm.agent)}, which can't open files; put the PM on Claude Code or Codex`;
   // Anyone may be on another AI: the app runs them in steps of their own. A dev or DevOps there has to be able to change files.
   const cant = [...crew.devs, ...crew.extras].filter((m) => m.job !== "designer" && !canEdit(m.desk.agent));
@@ -172,7 +170,7 @@ export function pmBuildNotes(recipe: Recipe): string[] {
   const offices = recipe.offices.length ? listOffices(recipe).filter((o) => o.flow !== "simple").map((o) => recipeForOffice(recipe, o.id)) : [recipe];
   return offices.flatMap((r) => {
     const crew = crewOf(r);
-    if (!pmSettings(recipe).pmBuildsNormal || !crew || pmProblem(r) || crew.devs.some((d) => d.desk.agent === crew.pm.agent)) return [];
+    if (!pmSettings(recipe).pmBuildsNormal || !crew?.devs.length || pmProblem(r) || crew.devs.some((d) => d.desk.agent === crew.pm.agent)) return [];
     const { pm, devs } = crew;
     const names = devs.map((d) => d.desk.name).join(" and ");
     const tools = [...new Set(devs.map((d) => toolName(d.desk.agent)))].join(" and ");
@@ -372,9 +370,9 @@ export function subagentsFor(
   return out;
 }
 
-/** Whether the PM makes the change itself: on a small ticket, and on a normal one unless a dev builds those. */
-export function pmEdits(size: Size | null, settings: Pick<PmSettings, "pmBuildsNormal">): boolean {
-  return size === "small" || (size === "normal" && settings.pmBuildsNormal);
+/** Whether the PM makes the change itself: on a small ticket, on a normal one unless a dev builds those, and always when it has no dev. */
+export function pmEdits(size: Size | null, settings: Pick<PmSettings, "pmBuildsNormal">, crew: Pick<Crew, "devs">): boolean {
+  return !crew.devs.length || size === "small" || (size === "normal" && settings.pmBuildsNormal);
 }
 
 /** The tools the PM's own session gets: reading, calling its crew, and editing when it builds the ticket itself. */
@@ -408,8 +406,8 @@ export function sizingPrompt(o: {
     "",
     "Sizes:",
     `- small: you make the change alone (a few lines, one or two files). Limit ${formatTokens(s.limits.small)} tokens.`,
-    `- normal: ${s.pmBuildsNormal ? "you build it yourself and QA checks it" : "one dev builds it and QA checks it"}. Limit ${formatTokens(s.limits.normal)} tokens.`,
-    `- big: up to ${s.maxDevs} devs at once, each on different files, then QA. It waits for the person's approval of your plan and estimate first.`,
+    `- normal: ${s.pmBuildsNormal || !o.crew.devs.length ? "you build it yourself" : "one dev builds it"}${o.crew.qa ? " and QA checks it" : ""}. Limit ${formatTokens(s.limits.normal)} tokens.`,
+    `- big: ${o.crew.devs.length ? `up to ${s.maxDevs} devs at once, each on different files` : "several independent parts, which you build yourself"}${o.crew.qa ? ", then QA" : ""}. It waits for the person's approval of your plan and estimate first.`,
     o.forced ? `The person set this ticket's size to ${o.forced}: use it, and say in why if you think it's wrong.` : "Pick the smallest size that does the job well.",
     "",
     "Your team:",
@@ -471,7 +469,7 @@ export function workPrompt(o: {
   ];
   const outside = o.outside ?? [];
   const outDevs = outside.filter((m) => m.job === "dev").map((m) => m.desk.name);
-  if (pmEdits(o.size, s)) lines.push("- Make the change yourself. Keep it small, and don't reread files you already read.");
+  if (pmEdits(o.size, s, o.crew)) lines.push("- Make the change yourself. Keep it small, and don't reread files you already read.");
   else {
     const who: string[] = [];
     if (devs.length) who.push(`${devs.length > 1 ? `your devs (${devs.join(", ")}), up to ${s.maxDevs} at once and only on different files,` : `your dev (${devs[0]})`} with the Agent tool`);
@@ -492,7 +490,7 @@ export function workPrompt(o: {
   if (o.outsideQa) lines.push(`- When the change is built, finish with outcome done. The app then has ${o.outsideQa.name} check it on ${o.outsideQa.tool}, a different AI, and sends you what they find.`);
   if (qa && check.diffOnly) lines.push(`- When you call ${qa}, give it the acceptance criteria and a few lines on what changed; QA reads the diff itself, so don't paste code.`);
   lines.push(
-    `- If QA finds a problem, ${pmEdits(o.size, s) ? "fix it yourself in" : "give the dev"} ${s.fixRounds === 1 ? "one round" : `${s.fixRounds} rounds`} of fixes${s.fixRounds ? "" : " (none: stop)"}, then call QA again. If it still fails, stop with outcome stuck and say what's wrong.`,
+    `- If QA finds a problem, ${pmEdits(o.size, s, o.crew) ? "fix it yourself in" : "give the dev"} ${s.fixRounds === 1 ? "one round" : `${s.fixRounds} rounds`} of fixes${s.fixRounds ? "" : " (none: stop)"}, then call QA again. If it still fails, stop with outcome stuck and say what's wrong.`,
     `- If a worker fails, try it ${s.retries === 1 ? "once more" : `${s.retries} more times`}. If it still fails, stop with outcome stuck.`,
     "- If the ticket turns out bigger than its size, don't add workers: stop with outcome bigger and say why.",
     `- This ticket's token limit is ${formatTokens(o.limit)}${s.countBy === "cost" ? " counted by price (a token read again from the cache counts a twentieth)" : ""}, every worker included. Work lean: don't reread what you already know.`,

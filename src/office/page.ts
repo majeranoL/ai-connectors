@@ -883,13 +883,24 @@ ${OFFICE_SCENE}
     }).catch(function () {});
   }
   // A change to the offices, saved by the app; the answer is the company as it is now.
+  // A change that needs your yes first is asked on the app's page around this one, then sent again.
   function companyCall(method, path, body) {
+    return companySend(method, path, body).catch(function (e) {
+      if (!e || !e.ask || !window.parent.askFirst) throw e;
+      return window.parent.askFirst(e.ask).then(function (yes) {
+        if (!yes) throw new Error("Nothing was changed.");
+        var again = Object.assign({}, body); again.allow = (again.allow || []).concat(e.ask.id);
+        return companyCall(method, path, again);
+      });
+    }).catch(function (e) { $("dsRoomsTip").textContent = String(e && e.message || e); throw e; });
+  }
+  function companySend(method, path, body) {
     return fetch("api/offices" + path, { method: method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined })
-      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j && j.error ? j.error : "Couldn't save that."); return j; }); })
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok) { var e = new Error(j && j.error ? j.error : "Couldn't save that."); e.ask = j && j.ask; throw e; } return j; }); })
       .then(function (c) {
         company = { offices: c.offices, members: c.members }; companyKey = JSON.stringify(company);
         $("dsRoomsTip").textContent = ""; followNow(); return c;
-      }, function (e) { $("dsRoomsTip").textContent = String(e && e.message || e); throw e; });
+      });
   }
   var addSide = "right";
   function pickSide(side) {

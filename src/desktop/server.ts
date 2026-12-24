@@ -180,14 +180,22 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
           case "GET settings":
             return send(200, await engine.settings(id));
           case "PUT settings":
-            return send(200, await engine.saveSettings(id, (await readJson(req)).recipe));
+          {
+            const b = await readJson(req);
+            return send(200, await engine.saveSettings(id, b.recipe, b.allow));
+          }
+          case "POST oneagent":
+            return send(200, await engine.oneAgent(id, (await readJson(req)).allow));
           case "POST plan":
           {
             const b = await readJson(req);
             return send(200, await engine.planPress(id, b.plan, b.team));
           }
           case "POST only":
-            return send(200, await engine.only(id, (await readJson(req)).only ?? null));
+          {
+            const b = await readJson(req);
+            return send(200, await engine.only(id, b.only ?? null, b.allow));
+          }
           case "GET keys":
             return send(200, await engine.keyList(id));
           case "PUT keys/*":
@@ -195,7 +203,10 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
           case "DELETE keys/*":
             return send(200, await engine.removeKey(id, decodeURIComponent(extra!)));
           case "POST office":
-            return send(200, await engine.office(id, (await readJson(req)).provider));
+          {
+            const b = await readJson(req);
+            return send(200, await engine.office(id, b.provider, b.allow));
+          }
           case "POST setup":
             return send(200, { lines: await engine.setUp(id) });
           case "GET memory":
@@ -361,7 +372,7 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
       if (status >= 500) logProblem(`app ${req.method ?? ""} ${(req.url ?? "").split("?")[0]}`, err);
       // A message written for the terminal reads in the app's own words.
       const message = (err as Error).message === NO_AGENTS_MESSAGE ? NO_AGENTS_APP_MESSAGE : (err as Error).message;
-      return send(status, { error: message, ...(err instanceof AppError && err.code ? { code: err.code } : {}) });
+      return send(status, { error: message, ...(err instanceof AppError && err.code ? { code: err.code } : {}), ...(err instanceof AppError && err.ask ? { ask: err.ask } : {}) });
     }
   });
 

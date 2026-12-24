@@ -45,9 +45,10 @@ export const ONE_CHAT_REPORT_SCHEMA = jsonSchemaFor(OneChatReport);
 /** The same tools on every call, for the same reason. */
 export const ONE_TOOLS = ["Read", "Grep", "Glob", "Edit", "Write", "MultiEdit", "Bash"];
 
-/** Whether this team's tickets run in one session: it's on, and everyone who builds is on the PM's Claude Code account. */
+/** Whether this team's tickets run in one session: the PM has nobody to build for it, or it's on and everyone who builds is on the PM's Claude Code account. */
 export function worksAsOne(recipe: Recipe, crew: Crew): boolean {
-  return !!recipe.saving?.oneSession && pmHasSubagents(crew) && [...crew.devs, ...crew.extras].every((m) => inPmSession(crew, m));
+  const builders = [...crew.devs, ...crew.extras];
+  return pmHasSubagents(crew) && (!builders.length || (!!recipe.saving?.oneSession && builders.every((m) => inPmSession(crew, m))));
 }
 
 /** The same for a whole recipe: PM mode is on and its team fits it. */
@@ -95,7 +96,9 @@ export function onePrompt(o: {
   const s = o.settings;
   const builders = [...o.crew.devs, ...o.crew.extras].map((m) => m.desk);
   const lines = [
-    `You are the whole team of this AI office in one session. ${o.crew.pm.name} (project manager) reads the ticket and plans, then you do each builder's part yourself, the way that member would:`,
+    builders.length
+      ? `You are the whole team of this AI office in one session. ${o.crew.pm.name} (project manager) reads the ticket and plans, then you do each builder's part yourself, the way that member would:`
+      : `You are ${o.crew.pm.name}, the one agent of this AI office: you read the ticket, plan it and build it yourself.`,
     ...builders.map((d) => {
       const about = o.about(d.name)?.replace(/\s+/g, " ").trim();
       return `- ${d.name} (${d.title || "developer"})${about ? `: ${about.length > 200 ? `${about.slice(0, 199)}…` : about}` : ""}`;

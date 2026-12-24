@@ -66,6 +66,7 @@ import {
   type SubagentDef,
 } from "./pm.js";
 import type { Turn } from "./conversation.js";
+import { readyForWork } from "./officeai.js";
 import { goOnPrompt, ONE_CHAT_REPORT_SCHEMA, ONE_REPORT_SCHEMA, OneChatReport, ONE_TOOLS, OneReport, onePrompt, partOwner, topicsInFiles, worksAsOne } from "./onesession.js";
 import { AGENT_LABEL, agentsUsed, fallbackOrder, solo } from "./solo.js";
 import { BACKUP_WORDS, readyToRun, deskModelFor, deskName, findDesk, isReviewed, membersFor, pickMember, ROLE_WORDS, roleFor, teamDesks, type TeamDesk } from "./team.js";
@@ -279,7 +280,7 @@ export class Runner {
     extra: { conversation?: string | null; office?: string; workDir?: string | null; pm?: { size: Size | null } | null; /** What says the ticket is done, point by point. */ points?: string[]; /** Pictures that came with a question, by their whole paths. */ pictures?: string[]; /** A ticket's run, which the usage brake covers. */ ticket?: boolean; session?: Turn["session"]; routed?: boolean; writeUp?: { planFirst: boolean }; /** The work it builds on, when that isn't kept yet. */ stack?: { ticket: string; commit: string }; /** Someone outside wrote the task. */ outside?: boolean } = {},
   ): Promise<RunState> {
     readyToRun(given);
-    const recipe = solo(lean(given));
+    const recipe = readyForWork(solo(lean(given)));
     // An office that may not touch the checkout gets a branch for every build step, or doesn't start.
     const ownBranch = ownBranchOffice(recipe, extra.office);
     if (ownBranch && recipe.phases.some((p) => p.kind === "build")) {
@@ -1112,7 +1113,7 @@ export class Runner {
       const base = pm.nextPrompt ? withNote(pm.nextPrompt, pm.note) : workPrompt({ task: state.task, crew, size, sizing: s, settings, agents, limit: pm.limit ?? limitFor(size, settings, s.estimateTokens), qaRequired, testCommand: test, note: pm.note, check, outsideQa: outsideQaFor, outside });
       const prompt = formatIssue ? `${base}\n\nYour last answer didn't match the format asked (${formatIssue}). Answer again in that format.` : base;
       const callsBefore = pm.calls.length;
-      const { outcome, over } = await this.pmCall(state, pm, crew, { prompt, access: "write", schema: PM_REPORT_SCHEMA, tools: pmTools(size, Object.keys(agents).length > 0, pmEdits(size, settings)), agents, cap: pm.limit });
+      const { outcome, over } = await this.pmCall(state, pm, crew, { prompt, access: "write", schema: PM_REPORT_SCHEMA, tools: pmTools(size, Object.keys(agents).length > 0, pmEdits(size, settings, crew)), agents, cap: pm.limit });
       // Your note and any nudge were heard once the PM's session ran; a session that never started hears them again.
       if (outcome.kind === "ok" || over) {
         pm.note = null;
@@ -1381,7 +1382,7 @@ export class Runner {
       return "done";
     }
     pm.qaRounds = (pm.qaRounds ?? 0) + 1;
-    const who = one || pmEdits(pm.size, settings) ? "Fix them yourself" : "Have the dev fix them";
+    const who = one || pmEdits(pm.size, settings, crew) ? "Fix them yourself" : "Have the dev fix them";
     pm.nextPrompt = `${qa.name} checked the change on ${tool} and found problems:\n${blocking.map((f) => `- ${renderFinding(f)}`).join("\n")}\n\n${who}, then answer. The app has ${qa.name} check again after.`;
     pm.qaNudged = false;
     if (pm.qaRounds <= settings.fixRounds) {
@@ -1425,7 +1426,7 @@ export class Runner {
       const tail = res.output.split("\n").slice(-40).join("\n");
       const crew = crewOf(state.recipe);
       const one = !!crew && worksAsOne(state.recipe, crew);
-      const who = one || pmEdits(pm.size, settings) ? "Fix the code yourself" : "Have the dev fix the code";
+      const who = one || !crew || pmEdits(pm.size, settings, crew) ? "Fix the code yourself" : "Have the dev fix the code";
       pm.nextPrompt = `The app ran \`${command}\` on the branch and it failed:\n${tail}\n\n${who} (not the tests)${one ? "" : ", call QA again"}, then answer.`;
       pm.qaNudged = false;
       pm.stage = "work";
@@ -1483,7 +1484,7 @@ export class Runner {
     pm.browserFails = (pm.browserFails ?? 0) + 1;
     if (pm.browserFails > settings.fixRounds) return "done";
     const one = worksAsOne(state.recipe, crew);
-    pm.nextPrompt = `${brokenForBuilder(test)}\n\n${one || pmEdits(pm.size, settings) ? "Fix them yourself" : "Have the dev fix them"}, then answer. The app has ${crew.qa.desk.name} test them again after.`;
+    pm.nextPrompt = `${brokenForBuilder(test)}\n\n${one || pmEdits(pm.size, settings, crew) ? "Fix them yourself" : "Have the dev fix them"}, then answer. The app has ${crew.qa.desk.name} test them again after.`;
     pm.qaNudged = false;
     pm.retest = pointsToRetest(test);
     pm.stage = "work";
@@ -1626,7 +1627,7 @@ export class Runner {
     pm.pageFails = (pm.pageFails ?? 0) + 1;
     if (pm.pageFails > settings.fixRounds) return "done";
     const one = worksAsOne(state.recipe, crew);
-    const who = one || pmEdits(pm.size, settings) ? "Fix the page yourself" : "Have the dev fix the page";
+    const who = one || pmEdits(pm.size, settings, crew) ? "Fix the page yourself" : "Have the dev fix the page";
     pm.nextPrompt = `${pagesForBuilder(check, canSee(state.recipe, crew.pm.agent, pmModel(crew, settings)))}\n\n${who}${one ? "" : ", call QA again"}, then answer.`;
     pm.qaNudged = false;
     pm.stage = "work";
