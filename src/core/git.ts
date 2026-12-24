@@ -8,9 +8,11 @@ import { STATE_DIR } from "./store.js";
 
 const run = promisify(execFile);
 
+/** core.longpaths lets worktrees deep inside .ai-connectors pass Windows' 260-character path limit; core.quotepath=off keeps a name like año.txt as it is. */
+const ALWAYS = ["-c", "core.longpaths=true", "-c", "core.quotepath=off"];
+
 async function git(cwd: string, args: string[]): Promise<string> {
-  // core.longpaths lets worktrees deep inside .ai-connectors pass Windows' 260-character path limit.
-  const { stdout } = await run("git", ["-c", "core.longpaths=true", ...args], { cwd, maxBuffer: 16 * 1024 * 1024, windowsHide: true });
+  const { stdout } = await run("git", [...ALWAYS, ...args], { cwd, maxBuffer: 16 * 1024 * 1024, windowsHide: true });
   return stdout.trim();
 }
 
@@ -95,19 +97,26 @@ export async function removePartWorktree(repoDir: string, path: string, branch: 
 
 export interface RunChanges {
   files: Array<{ path: string; added: number; removed: number; status: "added" | "changed" | "deleted" }>;
-  /** The changes as a unified diff, cut short past a size you can read. */
+  /** The changes as a unified diff, all of it: the key check reads every line. */
   diff: string;
-  truncated: boolean;
   /** The branch the changes would merge into: the one your checkout is on. */
   target: string | null;
 }
 
+/** Whatever your git settings say about how a diff looks, the key check and the screen read this form. */
+const PLAIN_DIFF = ["--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/"];
+
 const MAX_DIFF = 200_000;
+
+/** A diff cut short past a size you can read, for the screen. */
+export function shownDiff(diff: string): { diff: string; truncated: boolean } {
+  return { diff: diff.slice(0, MAX_DIFF), truncated: diff.length > MAX_DIFF };
+}
 
 /** What a run changed in its worktree since its base, new files included. */
 export async function runChanges(worktree: { path: string; base: string }, repoDir: string): Promise<RunChanges> {
   const target = await currentBranch(repoDir);
-  if (!existsSync(worktree.path)) return { files: [], diff: "", truncated: false, target };
+  if (!existsSync(worktree.path)) return { files: [], diff: "", target };
   await git(worktree.path, ["add", "-A"]);
   const numstat = await git(worktree.path, ["diff", "--cached", "--numstat", "--no-renames", worktree.base]);
   const status = await git(worktree.path, ["diff", "--cached", "--name-status", "--no-renames", worktree.base]);
@@ -130,13 +139,12 @@ export async function runChanges(worktree: { path: string; base: string }, repoD
         status: (k === "A" ? "added" : k === "D" ? "deleted" : "changed") as "added" | "changed" | "deleted",
       };
     });
-  const { stdout } = await run("git", ["-c", "core.longpaths=true", "diff", "--cached", "--no-renames", worktree.base], {
+  const { stdout } = await run("git", [...ALWAYS, "diff", "--cached", "--no-renames", ...PLAIN_DIFF, worktree.base], {
     cwd: worktree.path,
     maxBuffer: 64 * 1024 * 1024,
     windowsHide: true,
   });
-  const truncated = stdout.length > MAX_DIFF;
-  return { files, diff: truncated ? stdout.slice(0, MAX_DIFF) : stdout, truncated, target };
+  return { files, diff: stdout, target };
 }
 
 /** The branch a checkout is on, or null when it is on no branch. */
@@ -201,6 +209,8 @@ export async function keepChanges(
   if (await hasOwnWork(repoDir, sharedDirs, existsSync(worktree.path) ? await changedFiles(worktree.path, worktree.base) : [])) throw new KeepRefused("Your project has changes that aren't committed yet. Commit or stash them first, so nothing of yours gets mixed in.");
   const who = await identity(repoDir);
   let files = 0;
+  const waits = () => git(repoDir, ["rev-list", "--count", `${target}..${worktree.branch}`]).then(Number, () => 0);
+  if (!existsSync(worktree.path) && !(await waits())) throw new KeepRefused("The copy with these changes isn't on this computer any more, so there's nothing left to keep. Throw the ticket away, or start it over.");
   if (existsSync(worktree.path)) {
     await git(worktree.path, ["add", "-A"]);
     const staged = await git(worktree.path, ["diff", "--cached", "--name-only"]);
@@ -210,14 +220,16 @@ export async function keepChanges(
   // A run brought up to date has some of its work committed already: count every file it changes against the target.
   const all = await git(repoDir, ["diff", "--name-only", `${target}...${worktree.branch}`]).catch(() => "");
   files = Math.max(files, all.split("\n").filter(Boolean).length);
-  const ahead = await git(repoDir, ["rev-list", "--count", `${target}..${worktree.branch}`]).catch(() => "0");
   let commit: string | null = null;
-  if (Number(ahead) > 0) {
+  if (await waits()) {
     try {
-      await git(repoDir, ["-c", `user.name=${who.name}`, "-c", `user.email=${who.email}`, "merge", "--no-ff", "--no-edit", "-m", message, worktree.branch]);
+      // Like the commit on the run's branch, without the project's own commit hooks: they'd turn back a message they don't know.
+      await git(repoDir, ["-c", `user.name=${who.name}`, "-c", `user.email=${who.email}`, "merge", "--no-verify", "--no-ff", "--no-edit", "-m", message, worktree.branch]);
       commit = await git(repoDir, ["rev-parse", "HEAD"]);
-    } catch {
+    } catch (err) {
+      const clash = await git(repoDir, ["ls-files", "--unmerged"]).catch(() => "");
       await git(repoDir, ["merge", "--abort"]).catch(() => undefined);
+      if (!clash) throw new KeepRefused(notMerged(String((err as { stderr?: string }).stderr || (err as Error).message), target));
       throw new KeepError(
         `The changes clash with what's on ${target} now, so I didn't merge them. They're still on the branch ${worktree.branch}: press Bring them up to date and the member who built them sorts out the clash, or throw them away.`,
       );
@@ -225,6 +237,18 @@ export async function keepChanges(
   }
   await removePartWorktree(repoDir, worktree.path, worktree.branch);
   return { target, commit, files };
+}
+
+/** Why git didn't merge, when no lines clash: bringing the changes up to date wouldn't help. */
+function notMerged(said: string, target: string): string {
+  const files = inTheWay(said);
+  if (files.length) return `These changes bring ${files.slice(0, 5).join(", ")}${files.length > 5 ? ", …" : ""}, and your project has ${files.length === 1 ? "a file with that name" : "files with those names"} that you haven't committed. Commit, move or delete ${files.length === 1 ? "yours" : "them"} first, so nothing of yours is lost.`;
+  return `Git couldn't merge the changes into ${target}, so nothing changed. Git said: ${said.trim().split("\n").slice(0, 3).join(" ")}`;
+}
+
+/** The files of yours that git says a merge would write over. */
+export function inTheWay(said: string): string[] {
+  return /overwritten by merge:\n((?:\t.*\n?)+)/.exec(said)?.[1]?.split("\n").map((f) => f.trim()).filter(Boolean) ?? [];
 }
 
 /** Commit a finished run's work on its own branch, so another ticket can build on it. Answers with that commit. Your checkout isn't touched. */
@@ -256,7 +280,7 @@ export async function undoInfo(repoDir: string, kept: { target: string; commit: 
   const branch = await currentBranch(repoDir);
   if (branch !== target) return no(`This was kept on ${target}, and your project is ${branch ? `on ${branch}` : "on no branch"} now. Switch to ${target} first.`);
   if (!(await git(repoDir, ["merge-base", "--is-ancestor", commit, "HEAD"]).then(() => true, () => false))) return no(`This work isn't in ${target} any more, so there's nothing to undo.`);
-  info.files = (await git(repoDir, ["-c", "core.quotepath=off", "diff", "--name-only", "--no-renames", `${commit}^1`, commit])).split("\n").filter(Boolean);
+  info.files = (await git(repoDir, ["diff", "--name-only", "--no-renames", `${commit}^1`, commit])).split("\n").filter(Boolean);
   info.pushed = !!(await git(repoDir, ["branch", "-r", "--contains", commit]).catch(() => ""));
   // Never touch a merge or an undo of yours that is still open: giving up on ours would throw yours away.
   for (const open of ["MERGE_HEAD", "REVERT_HEAD", "CHERRY_PICK_HEAD"]) {
@@ -362,7 +386,7 @@ export async function wouldClash(repoDir: string, worktree: { path: string }): P
 
 /** Whether your branch changed files since this commit, so work that started there was built and tested without them. The shared memory's own files don't count. */
 export async function movedSince(repoDir: string, base: string): Promise<boolean> {
-  const files = await git(repoDir, ["-c", "core.quotepath=off", "diff", "--name-only", `${base}...HEAD`]);
+  const files = await git(repoDir, ["diff", "--name-only", `${base}...HEAD`]);
   return files.split("\n").some((f) => f && !isSharedMemoryPath(f));
 }
 
@@ -389,7 +413,7 @@ export async function catchUp(repoDir: string, worktree: { path: string; branch:
   await git(worktree.path, ["add", "-A"]);
   if (await git(worktree.path, ["diff", "--cached", "--name-only"])) await git(worktree.path, [...as, "commit", "--no-verify", "-q", "-m", message]);
   try {
-    await git(worktree.path, [...as, "merge", "--no-ff", "--no-edit", "-m", `Bring the changes up to date with ${target}`, base]);
+    await git(worktree.path, [...as, "merge", "--no-verify", "--no-ff", "--no-edit", "-m", `Bring the changes up to date with ${target}`, base]);
     return { target, base, conflicts: [] };
   } catch {
     const conflicts = (await git(worktree.path, ["diff", "--name-only", "--diff-filter=U"]).catch(() => "")).split("\n").filter(Boolean);
@@ -431,6 +455,11 @@ export async function finishCatchUp(repoDir: string, worktreePath: string, targe
   const who = await identity(repoDir);
   await git(worktreePath, ["add", "-A"]);
   await git(worktreePath, ["-c", `user.name=${who.name}`, "-c", `user.email=${who.email}`, "commit", "--no-verify", "-q", "-m", `Bring the changes up to date with ${target}`]);
+}
+
+/** A merge that a closed app or a crash left open in a run's copy: back to the run's own work, which was committed before it. Otherwise Keep would commit git's conflict marks. */
+export async function dropOpenMerge(worktreePath: string): Promise<void> {
+  if (existsSync(resolve(worktreePath, await git(worktreePath, ["rev-parse", "--git-path", "MERGE_HEAD"])))) await git(worktreePath, ["reset", "--hard", "-q", "HEAD"]);
 }
 
 /** Give up on an open merge: the run's branch goes back to where it was. */

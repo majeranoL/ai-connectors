@@ -79,7 +79,8 @@ export async function checkChanges(worktreePath: string, changes: Pick<RunChange
   // Added lines only, file by file, so a key that was there before isn't blamed on this run.
   let file: string | null = null;
   for (const line of changes.diff.split("\n")) {
-    const header = /^\+\+\+ b\/(.+)$/.exec(line);
+    // Git ends a name that has a space in it with a tab, and puts quotes round one with odd characters.
+    const header = /^\+\+\+ "?b\/(.+?)"?\t?$/.exec(line);
     if (header) {
       file = header[1]!;
       continue;
