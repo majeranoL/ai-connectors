@@ -88,6 +88,24 @@ export function approvesPlan(message: string): boolean {
   return words.length > 0 && words.length <= 12 && words.every((w) => APPROVE_WORDS.has(w)) && !/^(?:on|it|please|thanks|thank|you)$/.test(words.join(" "));
 }
 
+const THANKS = String.raw`(?:many )?(?:thanks|thank (?:you|u)|thx|tnx|ty|tysm|salamat)(?: (?:a lot|so much|very much|again|po|team|all|claude|codex))?`;
+const GOOD = "(?:good|great|nice|perfect|fine|awesome|amazing|excellent)";
+const HAPPY = String.raw`ok(?:ay)?|cool|lgtm|[👍👌]|(?:(?:it|this|that|all) )?(?:(?:looks?|sounds?|is) )?(?:all |very |so |really )?${GOOD}(?: to me| now)?|(?:good|great|nice|well) (?:job|work|one|done)|(?:i )?(?:love|like) it|(?:(?:yes|yep|yeah) )?keep (?:it|this|that|them|the changes?)|approved?`;
+const ONLY_THANKS = new RegExp(`^(?:ok(?:ay)? )?${THANKS}$`, "u");
+const ONLY_REPLY = new RegExp(`^(?:${THANKS}|${HAPPY})(?: (?:and )?(?:${THANKS}|${HAPPY}))*$`, "u");
+const ONLY_UNDO = /^(?:(?:no|ok|okay|please|pls|(?:can|could) you) )*(?:undo|revert)(?: (?:it|that|this|(?:the|that|this) (?:last )?(?:change|ticket|one)))?(?: (?:please|pls|thanks))?$/;
+
+/**
+ * A message that is nothing but a short reply, so no AI has to read it: a thank you, being happy with the work, or
+ * "undo that". null for everything else, also when it might ask for something.
+ */
+export function smallReply(message: string): "thanks" | "fine" | "undo" | null {
+  if (message.length > 80 || /[\n/@]/.test(message)) return null;
+  const t = message.toLowerCase().replace(/[\s,.!🙏🎉😊🙂😀\uFE0F]+/gu, " ").replace(/([👍👌])/gu, " $1 ").replace(/ +/g, " ").trim();
+  if (ONLY_UNDO.test(t.replace(/ ?\?$/, ""))) return "undo";
+  return ONLY_THANKS.test(t) ? "thanks" : ONLY_REPLY.test(t) ? "fine" : null;
+}
+
 function tidy(text: string): string {
   const t = text.trim().replace(/\s+/g, " ");
   return t ? t[0]!.toUpperCase() + t.slice(1) : t;
@@ -161,9 +179,9 @@ export async function runToResume(conversation: Conversation, text: string, repo
 }
 
 /** Keep a message that became a ticket, or was added to one, in its conversation. The ticket itself says how it goes. */
-export async function saveTicketTurn(repoDir: string, recipe: Recipe, conversation: Conversation, text: string, ticket: string, reply: string, pictures: string[] = [], now = new Date()): Promise<void> {
+export async function saveTicketTurn(repoDir: string, recipe: Recipe, conversation: Conversation, text: string, ticket: string, reply: string, pictures: string[] = [], aside = false, now = new Date()): Promise<void> {
   const at = now.toISOString();
-  await new ConversationStore(repoDir).add(conversation, [{ at, from: "you", text, ...(pictures.length ? { pictures } : {}) }, { at, from: "ai", text: reply, kind: "change", ticket }]);
+  await new ConversationStore(repoDir).add(conversation, [{ at, from: "you", text, ...(pictures.length ? { pictures } : {}) }, { at, from: "ai", text: reply, kind: "change", ticket, ...(aside ? { aside } : {}) }]);
   await writeConversationNote(new Brain(repoDir, recipe.brain), conversation).catch(() => undefined);
 }
 

@@ -33,6 +33,8 @@ export interface Turn {
   pictures?: string[];
   /** The ticket this message became, or was added to. */
   ticket?: string;
+  /** The app's own answer to a short reply like "thanks". It shows above the ticket's card, where other lines give way to the card. */
+  aside?: boolean;
   /** The CLI session that wrote it and what it had cost and used, so the next question can go on in it. */
   session?: { ids: Partial<Record<string, string>>; usd?: Record<string, number>; use?: Record<string, TokenUse> };
 }
