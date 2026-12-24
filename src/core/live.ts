@@ -34,7 +34,7 @@ interface Line {
 function fileName(path: unknown): string {
   const name = typeof path === "string" ? path.split(/[\\/]/).pop()!.replace(/\s+/g, " ").trim() : "";
   if (!name || riskyText(name) || redact(name) !== name) return "a file";
-  return name.length > 60 ? `${name.slice(0, 57)}...` : name;
+  return name.length > 60 ? `${name.slice(0, 57).replace(/[. ]+$/, "")}...` : name;
 }
 
 const RUNNER = "(?:(?:npm|pnpm|yarn|bun)(?: run)?)";
@@ -53,10 +53,12 @@ const COMMANDS: Array<[RegExp, string]> = [
 /** The kind of a command, never the command itself. */
 export function commandWords(command: unknown): string {
   if (typeof command !== "string") return "Running a command";
+  // Only the start says the kind, and a command can hold a whole file.
+  const start = command.trim().slice(0, 4000);
   // Codex hands each command to a shell.
-  const inner = /^"?[^"]*?(?:bash|zsh|sh|pwsh|powershell)(?:\.exe)?"?\s+(?:-\w+\s+)*?(?:-l?c|-Command)\s+(["']?)([\s\S]*)\1$/i.exec(command.trim())?.[2] ?? command;
+  const inner = /^"?[^"]*?(?:bash|zsh|sh|pwsh|powershell)(?:\.exe)?"?\s+(?:-\w+\s+)*?(?:-l?c|-Command)\s+(["']?)([\s\S]*)\1$/i.exec(start)?.[2] ?? start;
   for (const part of inner.split(/&&|\|\||[;|\n]/)) {
-    const bare = part.trim().replace(/^(?:\w+=\S*\s+)+/, "").replace(/^npx (?:--?\S+ )*/, "");
+    const bare = part.trim().replace(/^["']/, "").replace(/^(?:\w+=\S*\s+)+/, "").replace(/^npx (?:--?\S+ )*/, "");
     const kind = COMMANDS.find(([re]) => re.test(bare));
     if (kind) return kind[1];
   }
