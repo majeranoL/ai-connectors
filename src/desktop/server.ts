@@ -31,6 +31,12 @@ const MAX_BODY = 1_000_000;
 const PAGE_CSP =
   "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'";
 
+/** Fills the page's storage before its own script runs: the address has a new port each start, so the storage starts empty. */
+function withKept(page: string, kept: Record<string, string>): string {
+  const data = JSON.stringify(kept).replace(/</g, "\\u003c");
+  return page.replace("<script>", () => `<script>Object.entries(${data}).forEach(function (e) { localStorage.setItem(e[0], e[1]); });</script>\n<script>`);
+}
+
 function sameKey(a: string | undefined, b: string): boolean {
   if (!a) return false;
   const x = Buffer.from(a);
@@ -106,7 +112,7 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
       if (!sameKey(cookieKey(req), key)) return send(401, "<p>Open ai-connectors from the app, or from the link <code>ai-connectors app</code> printed.</p>");
       if (method !== "GET" && req.headers.origin !== origin) return send(403, { error: "wrong origin" });
 
-      if (method === "GET" && url.pathname === "/") return send(200, withLook(APP_PAGE, engine.look()));
+      if (method === "GET" && url.pathname === "/") return send(200, withKept(withLook(APP_PAGE, engine.look()), engine.kept()));
 
       // The office, one per project, reading that project's runs.
       const office = /^\/p\/([a-f0-9]{12})\/office(\/.*)?$/.exec(url.pathname);
@@ -136,6 +142,8 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
       }
 
       if (url.pathname === "/api/look" && method === "PUT") return send(200, await engine.saveLook((await readJson(req)).look));
+
+      if (url.pathname === "/api/kept" && method === "PUT") return send(200, engine.keepChoices(await readJson(req)));
 
       // The first-run check. ?again=1 re-reads PATH on Windows first.
       if (url.pathname === "/api/update" && method === "GET") return send(200, await engine.update());

@@ -107,6 +107,8 @@ async function page(server: {
   const heard: Array<(e: Json) => void> = [];
   const window: Json = { addEventListener: (type: string, f: (e: Json) => void) => void (type === "message" && heard.push(f)), focus() {} };
   const fetch = async (path: string, init: { method: string; body?: string }) => {
+    // What the page remembers for itself; kept-choices.test.ts covers it.
+    if (path === "/api/kept") return { ok: true, status: 200, json: async () => ({ ok: true }) };
     if (init.method !== "GET") sent.push({ method: init.method, path, body: init.body ? JSON.parse(init.body) : undefined });
     if (init.method !== "GET" && server.post) {
       const r = await server.post(path);

@@ -891,6 +891,20 @@ ${LOOK_CSS}
       return r.json().catch(function () { return {}; }).then(function (d) { if (!r.ok) { var e = new Error(d.error || ("Error " + r.status)); e.code = d.code; throw e; } return d; });
     });
   }
+  // What this page remembers. The app keeps it too, as this storage starts empty each time the app opens.
+  var unkept = null, keeping = false;
+  function keep(name, value) {
+    value = value === null ? null : String(value);
+    if (localStorage.getItem(name) === value) return;
+    if (value === null) localStorage.removeItem(name); else localStorage.setItem(name, value);
+    (unkept = unkept || {})[name] = value;
+    if (!keeping) saveKept();
+  }
+  function saveKept() {
+    if (!unkept) return;
+    var now = unkept; unkept = null; keeping = true;
+    api("PUT", "/api/kept", now).catch(function () {}).then(function () { keeping = false; saveKept(); });
+  }
   function timeOf(iso) { try { var d = new Date(iso); return d.toLocaleDateString([], { month: "short", day: "numeric" }) + " " + d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); } catch (e) { return ""; } }
   function say(id, text, good) { var el = $(id); el.textContent = text || ""; el.className = "msg " + (good ? "good" : text ? "bad" : ""); }
 
@@ -903,7 +917,11 @@ ${LOOK_CSS}
       projects = list;
       var known = function (id) { return !!id && list.some(function (p) { return p.id === id; }); };
       if (!known(current)) wantOffice = null;
-      if (!known(current)) setCurrent(known(localStorage.getItem("aic.project")) ? localStorage.getItem("aic.project") : list.length ? list[0].id : null);
+      if (!known(current)) {
+        // The one you had open last, unless its folder is gone.
+        var last = localStorage.getItem("aic.project"), here = list.filter(function (p) { return p.exists !== false; });
+        setCurrent((here.filter(function (p) { return p.id === last; })[0] || here[0] || list[0] || { id: null }).id);
+      }
       renderProjects();
       lookPush(); loadUsage();
       noticeWaits(list);
@@ -1048,7 +1066,7 @@ ${LOOK_CSS}
     } else if (!firstrun) startStatus();
     if ($("stop")) showStop();
   }
-  $("nohistorylater").addEventListener("click", function () { localStorage.setItem("aic.nohistory." + current, "seen"); $("nohistory").hidden = true; });
+  $("nohistorylater").addEventListener("click", function () { keep("aic.nohistory." + current, "seen"); $("nohistory").hidden = true; });
   // Enter or Space on a row does what a click does.
   function pressRow(e) {
     if ((e.key === "Enter" || e.key === " ") && e.target.getAttribute("role") === "button") { e.preventDefault(); e.target.click(); }
@@ -1164,8 +1182,8 @@ ${LOOK_CSS}
   // False when you'd rather stay and save first.
   function select(id) {
     if (id !== current && unsavedWhere() && !confirm("Leave " + ((proj() || {}).name || "this project") + " without saving your changes on " + unsavedWhere() + "?")) return false;
-    if (firstrun) { firstrun = false; localStorage.setItem("aic.firstrun", "done"); }
-    setCurrent(id); localStorage.setItem("aic.project", id); settings = null; conv = null; newChat = false; pending = null; wantOffice = null;
+    if (firstrun) { firstrun = false; keep("aic.firstrun", "done"); }
+    setCurrent(id); keep("aic.project", id); settings = null; conv = null; newChat = false; pending = null; wantOffice = null;
     officeBig(false, false);
     renderProjects(); $("office").src = "/p/" + encodeURIComponent(id) + "/office/"; show(view);
     return true;
@@ -1187,7 +1205,7 @@ ${LOOK_CSS}
     var p = projects.filter(function (x) { return x.id === id; })[0]; if (!p) return;
     if (!confirm("Remove " + p.name + " from the list? Its files stay where they are.")) return;
     api("DELETE", "/api/projects/" + id).then(function () {
-      if (localStorage.getItem("aic.project") === id) localStorage.removeItem("aic.project");
+      if (localStorage.getItem("aic.project") === id) keep("aic.project", null);
       setCurrent(null);
       return loadProjects().then(function () { if (current) select(current); else { view = "office"; renderProjects(); } });
     }).catch(function (e) { say("addmsg", e.message); });
@@ -1359,14 +1377,14 @@ ${LOOK_CSS}
     var seq = ++finderSeq;
     return api("GET", "/api/folders?path=" + encodeURIComponent(path)).then(function (r) {
       if (seq !== finderSeq) return;
-      var l = r.listing; finderDir = l.path; localStorage.setItem("aic.lastdir", l.path);
+      var l = r.listing; finderDir = l.path; keep("aic.lastdir", l.path);
       $("findpath").textContent = l.path + (l.git ? "  (Git project)" : "");
       $("findup").disabled = !l.parent; $("findup").setAttribute("data-open", l.parent || "");
       $("findhere").disabled = false;
       $("folders").innerHTML = folderRows(l.folders, false); say("findmsg", "");
     }).catch(function (e) {
       if (seq !== finderSeq) return;
-      if (quiet) { localStorage.removeItem("aic.lastdir"); var first = $("places").querySelector("[data-open]"); if (first && first.getAttribute("data-open") !== path) browse(first.getAttribute("data-open")); }
+      if (quiet) { keep("aic.lastdir", null); var first = $("places").querySelector("[data-open]"); if (first && first.getAttribute("data-open") !== path) browse(first.getAttribute("data-open")); }
       else say("findmsg", e.message);
     });
   }
@@ -1447,7 +1465,7 @@ ${LOOK_CSS}
     loadTools(true).catch(function (err) { say("toolsum", err.message); });
   });
   $("toolsdone").addEventListener("click", function () {
-    localStorage.setItem("aic.firstrun", "done"); firstrun = false; renderProjects();
+    keep("aic.firstrun", "done"); firstrun = false; renderProjects();
     if (current) select(current); else $("pick").focus();
   });
 
@@ -1849,7 +1867,7 @@ ${LOOK_CSS}
     $("chatshow").setAttribute("aria-expanded", open ? "true" : "false");
     syncNeeds();
   }
-  $("chatshow").addEventListener("click", function () { setChat(!chatOpen); localStorage.setItem("aic.chat", chatOpen ? "shown" : "hidden"); });
+  $("chatshow").addEventListener("click", function () { setChat(!chatOpen); keep("aic.chat", chatOpen ? "shown" : "hidden"); });
 
   // ---- the bar above the composer: whatever waits on you, one card open at a time ----
   var NEEDS = ["review", "plans", "pushcard", "deploycard"], needOpen = null;
@@ -1892,7 +1910,7 @@ ${LOOK_CSS}
   var draggedWide = false;
   function setChatWidth(px) {
     if (document.body.classList.contains("asking")) { draggedWide = true; document.body.classList.remove("asking"); }
-    if (px) { px = Math.max(280, Math.round(px)); localStorage.setItem("aic.chatw", px); } else localStorage.removeItem("aic.chatw");
+    if (px) { px = Math.max(280, Math.round(px)); keep("aic.chatw", px); } else keep("aic.chatw", null);
     chatWidth();
   }
   function chatWidth() {
@@ -2837,7 +2855,7 @@ ${LOOK_CSS}
     $(box).addEventListener("change", function (e) {
       var id = e.target.getAttribute("data-tick"), t = id && tkById(id); if (!t) return;
       var c = t.checklist[+e.target.getAttribute("data-n")], done = tkTicks(t).filter(function (x) { return x !== c; });
-      localStorage.setItem("aic.ticks." + tkData.project + "." + id, JSON.stringify(e.target.checked ? done.concat(c) : done));
+      keep("aic.ticks." + tkData.project + "." + id, JSON.stringify(e.target.checked ? done.concat(c) : done));
     });
     $(box).addEventListener("click", tkPress);
   });
@@ -4293,7 +4311,7 @@ ${LOOK_CSS}
     if (!u.newer || localStorage.getItem("aic.skipVersion") === u.latest) return;
     $("newversiontext").innerHTML = "<b>ai-connectors " + esc(u.latest) + " is out.</b> You have " + esc(u.current) + '. <a href="' + esc(u.url) + '" target="_blank" rel="noopener">Get it from the releases page</a>.';
     $("newversion").hidden = false;
-    $("newversionlater").onclick = function () { localStorage.setItem("aic.skipVersion", u.latest); $("newversion").hidden = true; };
+    $("newversionlater").onclick = function () { keep("aic.skipVersion", u.latest); $("newversion").hidden = true; };
   }).catch(function () {});
   $("copyreport").addEventListener("click", function () {
     $("copyreport").disabled = true;
