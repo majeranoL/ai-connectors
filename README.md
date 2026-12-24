@@ -110,6 +110,14 @@ Rather not use a terminal? The app does the same things from a window:
 
 While a ticket works, its card in the chat, the Tickets page and the desk in the office show one live line, like "Editing login.tsx", "Running the tests" or "QA: reading the changes". Press it for the last 10 steps with their times. It is read from what Claude Code and Codex print anyway, so it uses no tokens. It shows file names and the kind of command, never the command itself, its output or what is in a file, and it is kept only in memory while the ticket works. An AI that prints nothing until it is done shows only that it is working.
 
+**Tell it now** sits beside **Send** while the conversation's ticket works. **Send** waits until the work so far is done. **Tell it now** interrupts: the edit or command going on gets up to 10 seconds to end, the session stops, and the same session goes on with your words, told to check its last edit first. What it changed stays on the ticket's branch.
+
+- While it plans, your words change the plan. While the tests or QA run, those stop, the builder hears you, and they run again.
+- With workers, every one that was busy stops, and the project manager decides what to hand out again.
+- It never approves a plan, keeps, pushes or deploys, whatever you type, and it never goes past the usage pause: there your words wait for **Go on**.
+- If the session can't be picked up again, a new one starts from the work on the branch, and the ticket says so.
+- It costs about one more message in the same session, and more when tests lead to fixes or QA has to check again. All of it counts toward the ticket's limits.
+
 A ticket waits on you in its own card in the chat. Work with no ticket (started on the command line, or before changes became tickets) and a push or a deploy you open show in one bar just above where you type. One card is open at a time; the others fold to a single line you can click open. **Ctrl+Enter** approves the plan you're reading (or sends the changes you typed to it) and keeps the changes, while you're in that card (click it first). The **Push** box names the remote, the branch and the commits already waiting to go with it, and the **Deploy** box names the command. If the branch moved between your look and your press with a box ticked, nothing is kept, pushed or deployed; if it moved during the keep, the changes are kept and the push waits for you.
 
 When something waits on you, the project in the list on the left says so ("Needs you: approve the plan"), the window's title counts how many projects are waiting, and if you're in another window the app shows a desktop notice and flashes its taskbar button. Pushes you haven't made yet don't count as waiting.

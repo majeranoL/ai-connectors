@@ -39,7 +39,7 @@ import { type Look, LOOKS } from "../office/look.js";
 import { checkOfficeReady, findOffice, listOffices, mainOffice, officeDir, recipeForOffice, requireOffice, startInOffice } from "../core/offices.js";
 import { addOffice, companyOf, officesFromRooms, putInOffice, removeOffice, updateOffice } from "../core/company.js";
 import { ConversationStore, type Conversation } from "../core/conversation.js";
-import { type Browse, type Browsing, Runner, type RunnerOptions } from "../core/runner.js";
+import { TOLD, type Browse, type Browsing, Runner, type RunnerOptions } from "../core/runner.js";
 import { AGENTS, type AgentName } from "../core/schemas.js";
 import { RunStore, STATE_DIR, type RunEvent, type RunState, alive } from "../core/store.js";
 import { checkChanges, describeWarnings, type SafetyWarning } from "../core/safety.js";
@@ -160,6 +160,8 @@ interface Slot {
   last?: string | null;
   /** How much of the 5-hour limit its ticket used, as last heard. */
   limit?: LimitUsed;
+  /** You told the ticket something: it stops at the next good moment and goes on with your words. */
+  told?: boolean;
   /** What it does right now. Only here, never on disk. */
   live?: LiveSteps;
   /** For a chat message: the conversation and the run it goes on with, known before the router and the run have started. */
@@ -281,6 +283,8 @@ export interface EngineOptions {
   platform?: NodeJS.Platform;
   /** The folder the project finder starts from; a stand-in for tests. */
   home?: string;
+  /** How long an edit or a command may take to end once you told the ticket something. A stand-in for tests. */
+  tellGraceMs?: number;
   /** How long after a usage limit resets the app picks a paused task back up. A stand-in for tests. */
   limitGraceMs?: number;
   /** Opens an address in the person's browser. */
@@ -295,6 +299,8 @@ export interface EngineOptions {
 
 /** Wait this long after a limit's reset time before picking a task back up, so the CLI sees the new window. */
 const LIMIT_GRACE_MS = 60_000;
+/** An edit or a command gets this long to end before Tell it now stops the session. */
+const TELL_GRACE_MS = 10_000;
 /** What a run left "running" by a closed app or a crash says once the app finds it. */
 export const INTERRUPTED_REASON = "The app or the computer closed while this task was running. Your work so far is saved, so pick it up to carry on";
 
@@ -2564,7 +2570,7 @@ export class AppEngine {
    * A chat message that asks for a change becomes a ticket, or joins the conversation's own ticket until you keep
    * that one. null: it's a question, something to remember, or an answer to a run that waits the old way.
    */
-  private async chatToTicket(p: Project, text: string, conversation: string | null, office: string | null, pictures: Attached[]): Promise<{ conversation: string; run: null; ticket: string } | null> {
+  private async chatToTicket(p: Project, text: string, conversation: string | null, office: string | null, pictures: Attached[], now = false): Promise<{ conversation: string; run: null; ticket: string } | null> {
     if (rememberRequest(text)) return null;
     const chats = new ConversationStore(p.path);
     const c = conversation ? await chats.load(conversation).catch(() => null) : null;
@@ -2597,6 +2603,16 @@ export class AppEngine {
     const store = new TicketStore(p.path);
     const mine = c ? ((await store.list()).find((t) => t.chat?.conversation === c.id && (t.office ?? mainOffice(recipe).id) === where.id) ?? null) : null;
     const open = mine && !FINISHED.includes(mine.status) && mine.status !== "on-github" && !(await this.keptRun(p, mine)) ? mine : null;
+    if (now) {
+      // Whatever it says, it only reaches the team: your yes to a plan, Keep, Push and Deploy stay on their own buttons.
+      if (!c || !open || !WORKS.includes(open.status)) throw new AppError("That ticket isn't working right now, so there is nothing to interrupt. Press Send instead.", 409);
+      this.refuseTaken(p.id, open.id);
+      const say = r.text || text;
+      if (!(await attach(open.id, () => store.add(open.id, say, `You told it: ${say.length > 300 ? `${say.slice(0, 297)}...` : say}`)))) throw new AppError(`${open.id} just ended. Press Send instead.`, 409);
+      this.lineGoesOn(p.id);
+      this.interrupt(p.id, open.id);
+      return said(c, open.id, `Told ${open.id}. It goes on with your words.`);
+    }
     // Asked with a question mark, it's a question, unless it asks for something ("can you keep the logo?"). The
     // words alone don't say: "When they log in" is a fine answer.
     const asks = r.kind === "question" && /\?\s*$/.test(text) && !/^(?:can|could|would|will) you\b/i.test(text);
@@ -2699,8 +2715,21 @@ export class AppEngine {
     return !!t.run && !!(await new RunStore(p.path).load(t.run).catch(() => null))?.changes?.kept;
   }
 
-  /** Send one chat message. Answers once the router has picked who handles it; the reply lands in the conversation. */
-  async chat(id: string, message: string, conversation?: string | null, office?: string | null, attached?: unknown): Promise<{ conversation: string; run: string | null; ticket?: string }> {
+  /**
+   * Stop a ticket's work to hand it what you said: at once between two steps, or when the edit or command going on ends,
+   * within 10 seconds. ticketAfterRun picks it up again. Work that isn't running hears it when it next goes on.
+   */
+  private interrupt(id: string, ticket: string): void {
+    const slot = this.keysOf(id).filter((k) => this.busy.has(k)).map((k) => this.running.get(k)!).find((s) => s.ticket === ticket);
+    if (!slot || slot.told || slot.stopping) return;
+    slot.told = true;
+    if (!slot.live?.busy) return slot.stop.abort(TOLD);
+    slot.live.add({ who: null, text: "Finishing this step, then it hears you", busy: false, between: true }, new Date().toISOString());
+    setTimeout(() => slot.stop.abort(TOLD), this.opts.tellGraceMs ?? TELL_GRACE_MS).unref?.();
+  }
+
+  /** Send one chat message. `now` interrupts the conversation's ticket with it. Answers once the router has picked who handles it; the reply lands in the conversation. */
+  async chat(id: string, message: string, conversation?: string | null, office?: string | null, attached?: unknown, now = false): Promise<{ conversation: string; run: string | null; ticket?: string }> {
     const pictures = asApp(() => readAttached(attached));
     const text = typeof message === "string" ? message.trim() : "";
     if (!text) throw new AppError(pictures.length ? "Say in a few words what you want with the pictures." : "Type a message first.");
@@ -2708,8 +2737,9 @@ export class AppEngine {
     const p = await this.project(id);
     const plain = "I'm still working on the last message in this project.";
     // One message at a time per conversation, so the second of two joins the ticket the first one made.
-    const asTicket = await inTurn(`${p.path}\u0000chat ${conversation ?? ""}`, () => this.chatToTicket(p, text, conversation ?? null, office ?? null, pictures));
+    const asTicket = await inTurn(`${p.path}\u0000chat ${conversation ?? ""}`, () => this.chatToTicket(p, text, conversation ?? null, office ?? null, pictures, now));
     if (asTicket) return asTicket;
+    if (now) throw new AppError("There is no working ticket in this conversation to interrupt. Press Send instead.", 409);
     const offices = await this.listsOffices(p);
     if (!offices && this.anyBusy(id)) throw new AppError(plain, 409);
     // One conversation, and one run, goes on in one place at a time, whichever office the message is for.
@@ -3446,7 +3476,9 @@ export class AppEngine {
           const moved = await store.move(t.id, change ? "planning" : "in-progress", `${said} The ${change ? "team plans it again" : "team carries on"}.`, { plan: null, brake: null, ...(size ? { size } : {}) });
           if (moved?.status === "closed") throw new Error("You closed it.");
           const { runner } = await this.runnerFor(p, t.run!, onEvent, signal);
-          return runner.resume(t.run!, { ...(change ? {} : { approve: true }), ...(note ? { feedback: note } : {}), ...(size ? { size } : {}) });
+          // What you said while it worked waited for this too.
+          const more = [...(await store.takeMore(t.id)), ...(note ? [note] : [])].join("\n\n");
+          return runner.resume(t.run!, { ...(change ? {} : { approve: true }), ...(more === note ? {} : { more }), ...(note ? { feedback: note } : {}), ...(size ? { size } : {}) });
         },
         { ticket: t.id },
       );
@@ -4133,6 +4165,15 @@ export class AppEngine {
     }
     if (e.type === "live") {
       (slot.live ??= new LiveSteps()).add(e, e.at);
+      if (slot.told && !slot.live.busy) slot.stop.abort(TOLD);
+      return;
+    }
+    if (e.type === "session.lost") {
+      void this.queueTicket(async () => {
+        const p = slot.ticket ? await this.project(id).catch(() => null) : null;
+        const store = p && new TicketStore(p.path), t = store && (await store.get(slot.ticket!));
+        if (t && !FINISHED.includes(t.status)) await store.move(t.id, t.status, `${e.name}'s session couldn't be picked up again, so a new one goes on from the work so far.`);
+      });
       return;
     }
     if (e.type === "run.resumed" && !slot.ticket) {
@@ -4332,22 +4373,23 @@ export class AppEngine {
       await store.move(t.id, t.status, `Waiting for a usage limit to reset. ${forApp(saved.reason) ?? ""}`.trim());
       return;
     }
+    if (saved.status === "paused" && own.told && !own.stopping) return this.doMore(id, p, store, t, own, true);
     const why = forApp(saved.reason || error)?.replace(/\.$/, "");
     await store.move(t.id, "failed", saved.status === "paused" ? `It paused: ${why ?? "the team couldn't finish it"}. Try again goes on from there.` : `It stopped: ${why ?? "the run didn't finish"}.`);
   }
 
   /** Go on with what you added to a ticket, on the branch it already has. */
-  private async doMore(id: string, p: Project, store: TicketStore, t: Ticket, own?: Slot): Promise<void> {
+  private async doMore(id: string, p: Project, store: TicketStore, t: Ticket, own?: Slot, told = false): Promise<void> {
     const saved = await this.loadRun(p, t.run!);
     // Before the ticket moves, so what you added is still on it if this can't be stopped.
     await this.endTrial(saved, true);
-    const more = (await store.get(t.id))?.more ?? [];
     await this.launch(
       id,
       await this.officeOfRun(p, saved),
       async (onEvent, signal) => {
-        if ((await store.move(t.id, "in-progress", "Going on with what you added.", { more: [] }))?.status === "closed") throw new Error("You closed it.");
-        return (await this.runnerFor(p, saved.id, onEvent, signal)).runner.resume(saved.id, { more: more.join("\n\n") });
+        const more = await store.takeMore(t.id);
+        if ((await store.move(t.id, "in-progress", told ? "Going on with your words." : "Going on with what you added."))?.status === "closed") throw new Error("You closed it.");
+        return (await this.runnerFor(p, saved.id, onEvent, signal)).runner.resume(saved.id, { more: more.join("\n\n"), ...(told ? { told } : {}) });
       },
       { ticket: t.id },
       own,

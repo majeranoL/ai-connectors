@@ -213,6 +213,8 @@ interface ClaudeResult {
   subtype?: string;
   is_error?: boolean;
   result?: string;
+  /** Why it failed, when there is no result, like a session that is gone. */
+  errors?: string[];
   session_id?: string;
   total_cost_usd?: number;
   structured_output?: unknown;
@@ -361,7 +363,7 @@ export function parseClaudeOutput(stdout: string, stderr: string, code: number |
 
   const sessionId = parsed.session_id;
   if (parsed.is_error || (parsed.subtype && parsed.subtype !== "success")) {
-    const raw = parsed.result || parsed.subtype || stderr.trim() || "Claude Code reported an error";
+    const raw = parsed.result || parsed.errors?.[0] || parsed.subtype || stderr.trim() || "Claude Code reported an error";
     const message = provider ? withProviderHint(raw, provider.label ?? "the provider") : withSignInHint(raw);
     return looksLikeLimit(message) || looksLikeLimit(stderr) || rejected
       ? { kind: "limit", message, sessionId, limits, use }

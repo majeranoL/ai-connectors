@@ -108,11 +108,27 @@ export const execFileCapture: Exec = (command, args, opts) =>
   });
 
 /**
- * Stop a program and everything it started. On Windows, killing the process leaves the
- * programs it started running, so ask taskkill to end the whole tree.
+ * Stop a program and everything it started. Killing the program alone leaves the programs it
+ * started running, so on Windows ask taskkill to end the whole tree, and elsewhere end each one.
  */
 function stopTree(pid: number | undefined, fallback: () => void): void {
-  if (process.platform !== "win32" || !pid) return fallback();
+  if (!pid) return fallback();
+  if (process.platform !== "win32") {
+    execFile("ps", ["-A", "-o", "pid=,ppid="], (_err, out) => {
+      const rows = String(out ?? "").split("\n").map((l) => l.trim().split(/\s+/).map(Number));
+      const tree = [pid];
+      for (const p of tree) for (const [child, parent] of rows) if (parent === p && child && !tree.includes(child)) tree.push(child);
+      fallback();
+      for (const p of tree.slice(1)) {
+        try {
+          process.kill(p, "SIGTERM");
+        } catch {
+          // Already gone.
+        }
+      }
+    });
+    return;
+  }
   execFile("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true }, (err) => {
     if (err) fallback();
   });

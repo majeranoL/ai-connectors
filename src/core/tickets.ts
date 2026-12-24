@@ -417,17 +417,26 @@ export class TicketStore {
   }
 
   /** Add what you typed to a ticket that isn't finished. Once its work has started, the team does it next. */
-  add(id: string, text: string): Promise<Ticket | null> {
+  add(id: string, text: string, note = "You added to it."): Promise<Ticket | null> {
     return inTurn(join(this.dir, id), async () => {
       const t = await this.get(id);
       if (!t || FINISHED.includes(t.status)) return null;
       t.description += `\n\nThen: ${text}`;
       // Before its first run it is part of the ticket; after that, the team has to hear it as news.
       if (t.run || !["new", "failed", "needs-install"].includes(t.status)) t.more = [...(t.more ?? []), text];
-      t.history.push({ at: new Date().toISOString(), status: t.status, note: "You added to it." });
+      t.history.push({ at: new Date().toISOString(), status: t.status, note });
       t.updatedAt = new Date().toISOString();
       await this.save(t);
       return t;
+    });
+  }
+
+  /** Take what you added since, to hand it to the team. Nothing you add meanwhile gets lost. */
+  takeMore(id: string): Promise<string[]> {
+    return inTurn(join(this.dir, id), async () => {
+      const t = await this.get(id), more = t?.more ?? [];
+      if (t && more.length) await this.save({ ...t, more: [] });
+      return more;
     });
   }
 

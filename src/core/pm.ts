@@ -183,6 +183,11 @@ export function pmBuildNotes(recipe: Recipe): string[] {
   });
 }
 
+/** Your words to a session that was stopped in the middle to hear them. */
+export function interruptedNote(text: string): string {
+  return `${text}\nThe person stopped you in the middle to tell you this. Look at your last edit first, since it may be half done. Then go on with the ticket, with this in mind.`;
+}
+
 /** What the PM or a worker is told next, with what you said when you let the ticket go on. */
 export function withNote(text: string, note: string | null): string {
   return note ? `${text}\n\nFrom the person: ${note}` : text;
@@ -762,6 +767,8 @@ export interface PmState {
   planOk: boolean;
   /** Every size waits for your yes on its plan, not only a big one. */
   planFirst?: boolean;
+  /** Its session was stopped halfway to hear you, so it knows the job already. */
+  cut?: boolean;
   /** What the PM is told next in place of the usual work prompt, like a nudge to call QA. */
   nextPrompt: string | null;
   /** The size was already shown for this plan. */

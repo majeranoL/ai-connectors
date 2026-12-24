@@ -185,11 +185,19 @@ export class LiveSteps {
   private steps: Array<{ at: string; text: string }> = [];
   private between: string | null = null;
   private readonly by = new Map<string, string>();
+  private readonly going = new Set<string>();
+
+  /** An edit or a command is going on somewhere, so stopping now would cut it off. */
+  get busy(): boolean {
+    return this.going.size > 0;
+  }
 
   /** `lead`: who the main agent is, for its desk. */
   add(note: LiveNote & { lead?: string }, at: string): void {
     const text = note.who ? `${note.who}: ${note.text.charAt(0).toLowerCase()}${note.text.slice(1)}` : note.text;
     const desk = note.who ?? note.lead;
+    if (note.busy) this.going.add(note.lead ?? "");
+    else this.going.delete(note.lead ?? "");
     if (desk && (!note.between || !this.by.has(desk))) this.by.set(desk, note.text);
     this.between = note.between ? text : null;
     if (note.between || this.steps.at(-1)?.text === text) return;

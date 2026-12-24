@@ -307,7 +307,7 @@ ${LOOK_CSS}
   .opts > summary::-webkit-details-marker { display: none; }
   .opts > .menu { position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 6; width: 248px; display: grid; gap: 4px; padding: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px var(--shadow); }
   .opts > .menu label { font-size: 13px; } .opts > .menu select + label { margin-top: 8px; }
-  #composer .row { margin-top: 8px; color: var(--muted); }
+  .sendpair { display: flex; gap: 8px; } #composer .row { margin-top: 8px; color: var(--muted); }
   #office { width: 100%; height: 100%; min-height: 360px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
   .note { border: 1px solid var(--line); border-radius: 10px; margin-bottom: 12px; }
   .note summary { padding: 9px 12px; cursor: pointer; display: flex; justify-content: space-between; }
@@ -558,7 +558,8 @@ ${LOOK_CSS}
             <label for="kind">What should happen</label><select id="kind" title="Auto works out whether you want an answer, a change or a big task"><option value="">Auto</option><option value="ask">Just answer, no changes</option><option value="do">Make the change</option><option value="plan">Big task: plan, build and review</option></select></div></details>
             <button type="button" data-addpic="message" title="Up to 3. You can also paste or drag them in">Add a picture</button>
             <button id="splitgo" type="button" hidden title="An AI writes a list of up to 8 small tickets. You edit it, and nothing starts before your OK.">Split into tickets</button>
-            <button id="send" class="primary" type="submit">Send</button>
+            <span class="sendpair"><button id="send" class="primary" type="submit">Send</button>
+            <button id="tellnow" type="button" hidden title="Interrupts the ticket with your message. It goes on in the same session, and tests and QA run again if they had started.">Tell it now</button></span>
           </div>
           <div id="chatmsg" class="msg"></div>
         </form>
@@ -1913,7 +1914,7 @@ ${LOOK_CSS}
         (steps ? '<ul class="steps">' + steps + "</ul>" : "") + '<div class="who">' + esc(pending.reason) + "</div></div>";
     }
     if (!html) html = '<div class="hello">Ask a question or say what to change.' + ((proj() || {}).noHistory ? "" : " You decide what to keep.") + '<br>Say "remember that ..." to save something.</div>';
-    $("send").disabled = !!pending;
+    $("send").disabled = !!pending; paintTell();
     showStop(); paintSteps();
     if (html === shownChat) return;
     // A card that changed doesn't pull you down from what you are reading; a new message does.
@@ -1999,20 +2000,32 @@ ${LOOK_CSS}
   $("convs").addEventListener("change", function () { loadChat($("convs").value); });
   $("newconv").addEventListener("click", function () { newChat = true; conv = null; renderConvs(); renderChat(); $("message").focus(); });
   $("message").addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("composer").requestSubmit ? $("composer").requestSubmit() : send(); } });
-  function send() {
+  // The ticket of this conversation while its team works: it can be told something right away.
+  function toTell() {
+    if (!conv || !tkData || tkData.project !== current) return null;
+    var list = officesOf(), main = list.length ? list[0].id : "", to = list.length > 1 ? $("toOffice").value || main : null;
+    return (tkData.tickets || []).filter(function (t) { return t.chat && t.chat.conversation === conv.id && ["planning", "planned", "in-progress", "in-qa", "pm-review"].indexOf(t.status) >= 0 && (to === null || (t.office || main) === to); })[0] || null;
+  }
+  function paintTell() {
+    var t = toTell(); $("tellnow").hidden = !t;
+    $("send").title = t ? "Waits until " + t.id + "'s work so far is done" : "";
+  }
+  $("tellnow").addEventListener("click", function () { send(true); });
+  $("toOffice").addEventListener("change", paintTell);
+  function send(now) {
     var text = $("message").value.trim(), shots = pics.message.slice(); if (pending) return;
     if (picWait) return say("chatmsg", "Still reading the picture. Send again in a moment.");
     if (!text) return shots.length ? say("chatmsg", "Say in a few words what you want with the picture.") : undefined;
     if (!(proj() || {}).setUp) return say("chatmsg", "Press Set it up above first. Your message stays here.");
     var prefix = ($("who").value ? "@" + $("who").value + " " : "") + ($("kind").value ? "/" + $("kind").value + " " : "");
-    say("chatmsg", ""); $("send").disabled = true; askToNotify();
+    say("chatmsg", ""); $("send").disabled = $("tellnow").disabled = true; askToNotify();
     firstTask = null;
     var office = officesOf().length > 1 ? $("toOffice").value || officesOf()[0].id : null;
     var id = current, name = (proj() || {}).name, was = boxesNow(["message"]);
-    api("POST", "/api/projects/" + id + "/chat", { message: prefix + text, conversation: conv ? conv.id : null, office: office, pictures: shots.length ? shots : undefined }).then(function (d) {
+    api("POST", "/api/projects/" + id + "/chat", { message: prefix + text, conversation: conv ? conv.id : null, office: office, pictures: shots.length ? shots : undefined, now: now === true ? true : undefined }).then(function (d) {
       sent(id, was); picsSent(id, "message", shots);
       return (id === current ? loadChat(d.conversation) : Promise.resolve()).then(loadProjects);
-    }).catch(function (err) { say("chatmsg", elsewhere(id, name) + err.message); if (id === current) $("send").disabled = false; });
+    }).catch(function (err) { say("chatmsg", elsewhere(id, name) + err.message); if (id === current) $("send").disabled = false; }).then(function () { $("tellnow").disabled = false; });
   }
   $("composer").addEventListener("submit", function (e) { e.preventDefault(); send(); });
 
