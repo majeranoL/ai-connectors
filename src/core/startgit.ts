@@ -96,7 +96,7 @@ export async function firstCommitInfo(dir: string, shared: string[] = []): Promi
       const line = folders.get(folder);
       if (line) line.count!++;
       else {
-        const made: FirstFile = { path: folder, ticked: false, why: riskyName(path)!.why, count: 1 };
+        const made: FirstFile = { path: folder, ticked: false, why: `${riskyName(path)!.why} It wasn't looked through for keys.`, count: 1 };
         folders.set(folder, made);
         info.files.push(made);
       }

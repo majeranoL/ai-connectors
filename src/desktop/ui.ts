@@ -874,7 +874,7 @@ ${LOOK_CSS}
         <label for="gitname">Your name</label><input id="gitname" maxlength="100">
         <label for="gitemail">Your email</label><input id="gitemail" maxlength="200" spellcheck="false">
       </div>
-      <p class="help" style="margin-top:8px">Both go into every commit, for anyone who can see the project. To keep your address private, use the one GitHub gives you: on GitHub, Settings, then Emails.</p>
+      <p class="help" style="margin-top:8px">Both go into every commit. To keep yours private, use the address GitHub gives you: Settings, Emails there.</p>
       <div class="row"><button id="gitgo" class="primary" type="submit"></button><span id="gitmsg" class="msg"></span></div>
     </div>
   </form>
