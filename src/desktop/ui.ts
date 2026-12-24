@@ -646,7 +646,7 @@ ${LOOK_CSS}
     <div id="away" class="away">
       <label class="awayon"><input type="checkbox" id="awayon"><b>Keep working while I'm away</b></label>
       <span>Stops at <input id="awayat" type="number" min="1" max="100" value="50" aria-label="Percent of the 5-hour limit where it stops"> % of your 5-hour limit, or after <input id="awaytk" type="number" min="1" max="50" value="3" aria-label="Tickets it starts when an AI gives no percentage"> tickets when an AI doesn't say how much is used.</span>
-      <p id="awaysay" class="help">Finished tickets wait here for you, and the next one starts. Nothing is kept, pushed or deployed. Closing the app or the lid stops it.</p>
+      <p id="awaysay" class="help">Finished tickets wait for you. Nothing is kept, pushed or deployed. Closing the app or the lid stops it.</p>
       <p id="awaymsg" class="msg" role="status"></p>
     </div>
     <div id="tkboard" class="tkboard"></div>
