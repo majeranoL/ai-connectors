@@ -4542,6 +4542,8 @@ ${LOOK_CSS}
   // The list is about the main office, so it steps aside while the chat goes to another one that has someone.
   function showGuide() { var p = proj(); $("noagents").hidden = !hiring() || (!p.noAgents && !!$("toOffice").value); renderGuide(); }
   $("toOffice").addEventListener("change", function () { showGuide(); renderChat(); });
+  // Drawn again only when something changed, so the keyboard stays on the button it was on.
+  function draw(id, html) { if ($(id).innerHTML === "" || $(id).getAttribute("data-key") !== html) { $(id).innerHTML = html; $(id).setAttribute("data-key", html); } }
   function renderGuide() {
     if ($("noagents").hidden) return;
     if (!settings || guide.project !== current) {
@@ -4552,7 +4554,7 @@ ${LOOK_CSS}
     }
     if (!guide.ai && toolsKnown && toolsKnown.alone) guide.ai = toolsKnown.alone;
     var list = guideChoices(), pick = list.filter(function (c) { return c.id === guide.ai; })[0] || null;
-    $("gAI").innerHTML = list.map(function (c) { return '<button type="button" data-ai="' + esc(c.id) + '" aria-pressed="' + (c.id === guide.ai ? "true" : "false") + '"' + (c.off ? ' disabled title="' + esc(c.off) + '"' : "") + ">" + esc(c.label) + "</button>"; }).join("");
+    draw("gAI", list.map(function (c) { return '<button type="button" data-ai="' + esc(c.id) + '" aria-pressed="' + (c.id === guide.ai ? "true" : "false") + '"' + (c.off ? ' disabled title="' + esc(c.off) + '"' : "") + ">" + esc(c.label) + "</button>"; }).join(""));
     var team = (settings.recipe.team || { members: [] }).members, p = proj(), office = p.offices[0] ? p.offices[0].name : "This project";
     var inIt = officeMembers(team, ""), ready = !lacks(inIt, "plan"), small = settings.limiter && settings.limiter.on && !(!team.length && pick && pick.provider);
     $("hirehead").textContent = ready ? office + ": Ready for tickets" : office + ": Needs a project manager";
@@ -4562,14 +4564,14 @@ ${LOOK_CSS}
     if (needsKey) { $("gKeyTitle").textContent = "2. Paste your " + pick.label + " API key"; $("gKey").placeholder = "Your " + pick.label + " API key, kept on this computer"; }
     $("gTeamStep").hidden = !team.length && (!pick || needsKey);
     $("gTeamTitle").textContent = team.length ? "Workers" : (pick && pick.provider ? "3" : "2") + ". Hire for " + office;
-    $("hirelist").innerHTML = HIRE.map(function (h) {
+    draw("hirelist", HIRE.map(function (h) {
       var who = inIt.filter(function (m) { return m.roles.indexOf(h.role) >= 0; })[0];
       return "<li><span>" + esc(h.name) + "</span><small>" + (h.role === "plan" ? (small || lacks(inIt, "code") ? "Needed first. Plans and builds" : "Needed first. Plans the work") : "Optional. " + h.does) + "</small>" +
         (who ? '<span class="act in">' + esc(who.name) + " is in</span>" : '<button type="button" class="act' + (h.role === "plan" ? " primary" : "") + '" data-hirejob="' + h.job + '" aria-label="Add a ' + esc(h.name) + '">Add</button>') + "</li>";
-    }).join("");
+    }).join(""));
     // The rest is offered once the office can take a ticket.
     $("hiremore").hidden = !ready;
-    $("hiremore").innerHTML = [["designer", "Add a designer"], ["devops", "Add DevOps"], ["frontend", "Add another developer"]].map(function (x) { return '<button type="button" data-hirejob="' + x[0] + '">' + x[1] + "</button>"; }).join("");
+    draw("hiremore", [["designer", "Add a designer"], ["devops", "Add DevOps"], ["frontend", "Add another developer"]].map(function (x) { return '<button type="button" data-hirejob="' + x[0] + '">' + x[1] + "</button>"; }).join(""));
     $("hirenote").textContent = small ? "On your plan the project manager works alone, with a small check after. A developer uses more of your limit and asks first." : "";
     $("gReady").hidden = !!team.length;
     $("gTeamHelp").textContent = !pick ? "" : pick.provider
