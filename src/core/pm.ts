@@ -7,6 +7,7 @@ import { z } from "zod";
 import { agentInfo, canEdit, toolName } from "./agents.js";
 import { moreToolsLines, strongQa, type MoreTools } from "./best.js";
 import { splitModel } from "./models.js";
+import { moveModel } from "./solo.js";
 import type { Recipe } from "./recipe.js";
 import { PmSettings } from "./pmsettings.js";
 import { jsonSchemaFor, Tick, type AgentName } from "./schemas.js";
@@ -137,7 +138,7 @@ export function crewOf(recipe: Recipe): Crew | null {
 /**
  * Why this ticket can't run in PM mode, or null when it can. PM mode needs a PM that can open files (Claude Code or
  * Codex). Alone, it builds every ticket itself. Members on the PM's AI run as subagents inside its
- * Claude Code session; a PM on Codex has none. Members on any other AI work in
+ * session. Members on any other AI work in
  * steps of their own: QA checks the finished change after the tests, and devs, a designer and DevOps get the jobs the
  * PM hands off. A dev or DevOps has to be on an AI that can change files. Other teams keep the full team's way.
  */
@@ -187,14 +188,22 @@ export function withNote(text: string, note: string | null): string {
   return note ? `${text}\n\nFrom the person: ${note}` : text;
 }
 
-/** True when the PM runs on Claude Code (on any provider), whose sessions can call the crew as subagents. A PM on Codex hands every job off. */
+/** True when the PM's session can call the crew as subagents: on Claude Code (on any provider) and on Codex. */
 export function pmHasSubagents(crew: Crew): boolean {
-  return agentInfo(crew.pm.agent).type === "claude";
+  return agentInfo(crew.pm.agent).type !== "custom-api";
 }
 
-/** True when this member works inside the PM's own session as a subagent: the PM is on Claude Code and they share its AI. */
+/** True when the office runs on Codex. */
+export function onCodex(crew: Pick<Crew, "pm">): boolean {
+  return agentInfo(crew.pm.agent).type === "codex";
+}
+
+/**
+ * True when this member works inside the PM's own session as a subagent: they share its AI. Not QA on Codex: a subagent
+ * there may write wherever the PM may, so QA checks in a read-only session of its own.
+ */
 export function inPmSession(crew: Crew, m: CrewMember): boolean {
-  return pmHasSubagents(crew) && m.desk.agent === crew.pm.agent;
+  return pmHasSubagents(crew) && m.desk.agent === crew.pm.agent && !(m.job === "qa" && onCodex(crew));
 }
 
 /** True when QA works outside the PM's session, so it checks the finished change in its own step, not as a subagent. */
@@ -263,8 +272,9 @@ export interface MemberProfile {
   other: string[];
 }
 
-/** A model Claude Code takes for a subagent: an alias or a full Claude id; anything else runs on the PM's model. */
+/** The model a subagent runs on. Claude Code takes an alias or a full Claude id; anything else runs on the PM's model. Codex takes the member's as it is, else the closest to the fallback. */
 export function subagentModel(member: string | null, fallback: string, agent: AgentName): string {
+  if (agentInfo(agent).type === "codex") return member ?? moveModel(fallback, "codex") ?? "inherit";
   if (agentInfo(agent).provider) return "inherit";
   const m = splitModel(member).model ?? splitModel(fallback).model;
   if (!m) return "inherit";
@@ -273,8 +283,8 @@ export function subagentModel(member: string | null, fallback: string, agent: Ag
 
 /** The model the PM's own session runs: its member's, else the PM default. */
 export function pmModel(crew: Crew, settings: PmSettings): string | undefined {
-  // The PM-mode models are Claude's; a PM on Codex uses the model set on the Team page, or Codex's own.
-  if (!pmHasSubagents(crew)) return crew.pm.model ?? undefined;
+  // The PM-mode models are Claude's names, so a PM on Codex gets the closest one there.
+  if (onCodex(crew)) return crew.pm.model ?? moveModel(settings.pmModel, "codex") ?? undefined;
   return crew.pm.model ?? settings.pmModel;
 }
 
@@ -484,7 +494,7 @@ export function workPrompt(o: {
   if (pmEdits(o.size, s, o.crew)) lines.push("- Make the change yourself. Keep it small, and don't reread files you already read.");
   else {
     const who: string[] = [];
-    if (devs.length) who.push(`${devs.length > 1 ? `your devs (${devs.join(", ")}), up to ${s.maxDevs} at once and only on different files,` : `your dev (${devs[0]})`} with the Agent tool`);
+    if (devs.length) who.push(`${devs.length > 1 ? `your devs (${devs.join(", ")}), up to ${s.maxDevs} at once and only on different files,` : `your dev (${devs[0]})`} ${onCodex(o.crew) ? "as subagents: spawn one for each job, with its name as the agent type, and start its message with that name" : "with the Agent tool"}`);
     if (outDevs.length) who.push(`${outDevs.join(" and ")} by handing off`);
     lines.push(`- Don't edit files yourself: give the build to ${who.join(", or ") || "your devs"}.`);
     lines.push("- In each job, give the exact files and your findings, so the worker doesn't search the code again.");
@@ -499,7 +509,7 @@ export function workPrompt(o: {
   if (extras.length) lines.push(`- ${extras.join(" and ")} ${extras.length === 1 ? "is" : "are"} here because this ticket needs ${extras.length === 1 ? "that job" : "those jobs"}; call them only for that part.`);
   const check = o.check ?? NO_QA_CHECK;
   if (o.qaRequired && qa) lines.push(`- When the change is built, call ${qa} to check it with fresh eyes. You can't finish without QA's check.`);
-  if (o.outsideQa) lines.push(`- When the change is built, finish with outcome done. The app then has ${o.outsideQa.name} check it on ${o.outsideQa.tool}, a different AI, and sends you what they find.`);
+  if (o.outsideQa) lines.push(`- When the change is built, finish with outcome done. The app then has ${o.outsideQa.name} check it on ${o.outsideQa.tool} in a session of its own, and sends you what they find.`);
   if (qa && check.diffOnly) lines.push(`- When you call ${qa}, give it the acceptance criteria and a few lines on what changed; QA reads the diff itself, so don't paste code.`);
   lines.push(
     `- If QA finds a problem, ${pmEdits(o.size, s, o.crew) ? "fix it yourself in" : "give the dev"} ${s.fixRounds === 1 ? "one round" : `${s.fixRounds} rounds`} of fixes${s.fixRounds ? "" : " (none: stop)"}, then call QA again. If it still fails, stop with outcome stuck and say what's wrong.`,
@@ -517,6 +527,8 @@ export function workPrompt(o: {
         : `- The project's tests: \`${o.testCommand}\`.`,
     );
   }
+  // Codex can leave out what a named agent is set up with, so the PM passes it on with the job.
+  if (onCodex(o.crew) && ids.length) lines.push("", "Put these words in each job you give:", ...ids.map((id) => `<${id}>\n${o.agents[id]!.prompt}\n</${id}>`));
   lines.push("", "Your plan:", o.sizing.plan, "", `Files: ${o.sizing.files.join(", ") || "(none named)"}`);
   if (o.sizing.findings.length) lines.push("Findings:", ...o.sizing.findings.map((f) => `- ${f}`));
   if (o.note) lines.push("", `From the person: ${o.note}`);
@@ -539,8 +551,20 @@ export type WatchEvent =
   /** The PM changed files itself. */
   | { kind: "edited"; files: string[] };
 
+/** One thing a Codex session did, as `codex exec --json` prints it. */
+interface CodexItem {
+  type?: string;
+  tool?: string;
+  status?: string;
+  prompt?: string | null;
+  receiver_thread_ids?: string[];
+  agents_states?: Record<string, { status?: string; message?: string | null } | null>;
+  changes?: Array<{ path?: string }>;
+}
+
 interface StreamMessage {
   type?: string;
+  item?: CodexItem;
   parent_tool_use_id?: string | null;
   message?: {
     id?: string;
@@ -572,6 +596,8 @@ export class SessionWatch {
     private readonly onEvent: (e: WatchEvent) => void = () => undefined,
     /** What a token counts as: one, or its price. */
     private readonly by: PmSettings["countBy"] = "tokens",
+    /** The subagents it may call. Codex doesn't say which one a call is for, so its job's words do. */
+    private readonly ids: string[] = [],
   ) {}
 
   /** What the PM and its subagents used so far. */
@@ -593,6 +619,37 @@ export class SessionWatch {
     return [...this.open.values()].map((o) => o.subagent);
   }
 
+  /** Codex prints what a session does as items. Its tokens come only at the end, for the whole session. */
+  private codexItem(type: string | undefined, item: CodexItem): void {
+    if (type !== "item.completed") return;
+    // While a subagent works, a changed file may be its own.
+    if (item.type === "file_change" && !this.open.size) {
+      const files = (item.changes ?? []).map((c) => c.path).filter((f): f is string => typeof f === "string");
+      if (files.length) this.onEvent({ kind: "edited", files });
+    }
+    if (item.type !== "collab_tool_call") return;
+    if (item.tool === "spawn_agent" && item.status !== "failed") {
+      const said = String(item.prompt ?? "");
+      const busy = this.running();
+      const subagent = this.ids.find((id) => said.includes(id)) ?? this.ids.find((id) => !busy.includes(id)) ?? this.ids[0] ?? "general-purpose";
+      for (const callId of item.receiver_thread_ids ?? []) {
+        if (this.open.has(callId)) continue;
+        this.open.set(callId, { subagent, tokens: 0, raw: 0 });
+        this.calls.push({ callId, subagent, ok: null });
+        this.onEvent({ kind: "assigned", callId, subagent, job: oneLine(said.replace(subagent, "").replace(/^[\s:,.-]+/, ""), 80) });
+      }
+    }
+    for (const [callId, s] of Object.entries(item.agents_states ?? {})) {
+      const open = this.open.get(callId);
+      if (!open || !s || !/^(completed|errored|failed)$/.test(String(s.status))) continue;
+      this.open.delete(callId);
+      const ok = s.status === "completed";
+      const call = this.calls.find((x) => x.callId === callId);
+      if (call) call.ok = ok;
+      this.onEvent({ kind: "reported", callId, subagent: open.subagent, ok, text: oneLine(String(s.message ?? ""), 300), tokens: 0, raw: 0 });
+    }
+  }
+
   feed(line: string): void {
     let m: StreamMessage;
     try {
@@ -601,6 +658,7 @@ export class SessionWatch {
       return;
     }
     if (!m || typeof m !== "object") return;
+    if (m.item) return this.codexItem(m.type, m.item);
     const content = Array.isArray(m.message?.content) ? m.message!.content! : [];
     if (m.type === "assistant") {
       const added = this.counter.feed(m);

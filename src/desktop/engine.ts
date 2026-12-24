@@ -61,7 +61,9 @@ import { changeAllowed, checkChange, NeedsYes, type Ask } from "../core/asks.js"
 import { claudeSays } from "../core/claudeplan.js";
 import { mcpChoices, tickMcp } from "../core/mcp.js";
 import { atWork, limits, limitsNow, loadAllowed, mayWork, officeRests, onlyOne, planClash, saveAllowed, workRecipe, type AtWork } from "../core/limiter.js";
-import { mainMember, notOnOneAgent, oneAgentEach } from "../core/officeai.js";
+import { moveMember } from "../core/solo.js";
+import { crewOf } from "../core/pm.js";
+import { mainMember, notOnOneAgent, moveRun, oneAgentEach, otherAi } from "../core/officeai.js";
 import { type InstallStep, missingPackages } from "../core/packages.js";
 import { type BrowserTest, brokenForBuilder, brokenPoints, EXPECTED_TOKENS, notTested, type OpenHands, serveTools, TEST_TOKENS, type TestPoint, TestSession } from "../core/browsertest.js";
 import { withoutPassword } from "../core/pagegate.js";
@@ -175,6 +177,8 @@ export interface TicketGlance {
 
 /** A ticket as the Tickets page shows it. */
 export type ShownTicket = Ticket & {
+  /** Its AI reached a usage limit: the other AI its office can move to, by name. */
+  moveTo: string | null;
   /** The pictures you sent with it, like "T-12/1.png", until it closes. */
   pictures: string[];
   /** A goal's ticket: the one it is built on, which you have to keep first, and the ones built on it. */
@@ -3165,7 +3169,8 @@ export class AppEngine {
         const on = run?.stack && !run.changes ? all.find((x) => x.id === run.stack!.ticket) : null;
         const first = on && !past.find((r) => r.id === on.run)?.changes?.kept ? on.id : null;
         const later = t.goal && !was?.kept ? builtOn(t, all, (x) => past.find((r) => r.id === x.run)).map((x) => x.id) : [];
-        return { ...t, first, later, held: held(t), limit, undo, saved: saved.get(t.id) ?? [], column: columnOf(t, soon), shipsItself: shipsItself(t, soon), installing: t.status === "needs-install" && this.installing.has(id), goesOn: t.status === "failed" && !!((await this.unfinished(p, t)) ?? (await this.finishedWork(p, t))), kept: changes?.kept ? { target: changes.target, commit: changes.commit } : null, ...(run ? { tokens: tokensOf(run) } : {}), pictures: FINISHED.includes(t.status) ? [] : (await attachedTo(p.path, t.id)).map((f) => `${t.id}/${basename(f)}`) };
+        const moves = run && !slot ? this.moveTo(run) : null;
+        return { ...t, moveTo: moves && labelOf(moves), first, later, held: held(t), limit, undo, saved: saved.get(t.id) ?? [], column: columnOf(t, soon), shipsItself: shipsItself(t, soon), installing: t.status === "needs-install" && this.installing.has(id), goesOn: t.status === "failed" && !!((await this.unfinished(p, t)) ?? (await this.finishedWork(p, t))), kept: changes?.kept ? { target: changes.target, commit: changes.commit } : null, ...(run ? { tokens: tokensOf(run) } : {}), pictures: FINISHED.includes(t.status) ? [] : (await attachedTo(p.path, t.id)).map((f) => `${t.id}/${basename(f)}`) };
       }),
     );
     return { away: this.awayView(id), tickets, line: inLine(all).map((t) => t.id), autoShip: !!recipe.tickets?.autoShip, labels: STATUS_LABEL, checkoutBusy: this.mainBusy(id) };
@@ -3365,6 +3370,44 @@ export class AppEngine {
    * limit it reached, work that turned out bigger, or a worker that kept failing. A note goes to the PM, and
    * a size changes the ticket's size (while it waits on its plan).
    */
+  /** Move a ticket's office to your other AI after its own reached a usage limit, and go on there. The ticket never moves by itself. */
+  async moveTicket(id: string, ticket: string, allow?: unknown): Promise<Ticket> {
+    const p = await this.project(id);
+    const { store, t } = await this.ticketOf(p, ticket);
+    const saved = t.run ? await this.loadRun(p, t.run) : null;
+    const to = saved && this.moveTo(saved);
+    if (!saved || !to) throw new AppError("That ticket isn't waiting for a usage limit any more.", 409);
+    const where = await this.officeOfRun(p, saved);
+    if (this.busyIn(id, where)) throw this.busyError(id, where, "Another task is running in this project. Move the office once it finishes.");
+    this.refuseTaken(p.id, t.id);
+    const recipe = await loadRecipe(p.path);
+    const main = mainMember(recipe, where.id);
+    if (main && main.cli !== to) {
+      recipe.team!.members = recipe.team!.members.map((m) => (m === main ? moveMember(m, to) : m));
+      this.needTools({ ...recipe, only: null, team: { ...recipe.team!, members: recipe.team!.members.map((m) => moveMember(m, to)) } });
+      await this.saveRecipe(p, recipe, "That move", allow);
+    }
+    moveRun(saved, to);
+    await new RunStore(p.path).save(saved);
+    await this.launch(
+      id,
+      where,
+      async (onEvent, signal) => {
+        if ((await store.move(t.id, "in-progress", `You moved the office to ${labelOf(to)}. It goes on there with the work so far.`))?.status === "closed") throw new Error("You closed it.");
+        return (await this.runnerFor(p, saved.id, onEvent, signal)).runner.resume(saved.id, {});
+      },
+      { ticket: t.id },
+    );
+    return (await store.get(t.id))!;
+  }
+
+  /** The AI a run that stopped at a usage limit can move to, or null. */
+  private moveTo(run: RunState): AgentName | null {
+    const main = run.status === "paused" && run.pm && run.exhausted.length ? crewOf(run.recipe)?.pm.agent : null;
+    const to = main ? otherAi(main) : null;
+    return to && run.exhausted.includes(main!) && (!this.toolsSeen || this.toolsSeen.has(to)) ? to : null;
+  }
+
   async goAheadTicket(id: string, ticket: string, raw: unknown): Promise<Ticket> {
     const body = (raw ?? {}) as { note?: unknown; size?: unknown; change?: unknown };
     const note = typeof body.note === "string" ? body.note.trim() : "";

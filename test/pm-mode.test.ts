@@ -254,7 +254,7 @@ describe("PM mode: who works a ticket", () => {
     expect(agents).toEqual({});
     expect(subagentsFor(crew, "small", sizing({ touches: ["Logins"] }), settings, prof, null)).toEqual({});
     const work = workPrompt({ task: "T-1", crew, size: "normal", sizing: sizing(), settings, agents, limit: 4_000_000, qaRequired: false, testCommand: null, note: null, outsideQa: { name: "Quinn", tool: "Codex" } });
-    expect(work).toMatch(/finish with outcome done\. The app then has Quinn check it on Codex, a different AI/);
+    expect(work).toMatch(/finish with outcome done\. The app then has Quinn check it on Codex in a session of its own/);
     expect(work).not.toMatch(/You can't finish without QA's check/);
     // QA on a plain API key works too: it checks from the diff the app hands it.
     const apiQa = Recipe.parse({ agents: { "kimi-api": { provider: "kimi", type: "custom-api" } }, team: { members: TEAM.members.map((m) => (m.name === "Quinn" ? { ...m, agent: "kimi-api" } : m)) }, pm: { on: true } });
@@ -279,16 +279,17 @@ describe("PM mode: who works a ticket", () => {
     expect(work).toMatch(/You can't finish without QA's check/);
   });
 
-  it("lets the PM run on Codex, handing every job off since Codex has no subagents for it", () => {
+  it("lets the PM run on Codex, with its devs as subagents there and QA apart", () => {
     const allCodex = Recipe.parse({ team: { members: TEAM.members.map((m) => ({ ...m, agent: "codex" })) }, pm: { on: true } });
     const crew = crewOf(allCodex)!;
     const settings = PmSettings.parse({ pmBuildsNormal: true });
     const prof = () => ({ about: null, preload: [] as string[], other: [] as string[] });
-    expect(subagentsFor(crew, "big", sizing(), settings, prof, null)).toEqual({});
-    expect(outsideWorkers(crew, "big", sizing(), settings).map((m) => m.desk.name)).toEqual(["Dev", "Rex"]);
+    const devs = subagentsFor(crew, "big", sizing(), settings, prof, null);
+    expect(Object.entries(devs).map(([id, d]) => [id, d.model])).toEqual([["dev-dev", "astra"], ["dev-rex", "astra"]]);
+    expect(outsideWorkers(crew, "big", sizing(), settings)).toEqual([]);
     expect(outsideQa(crew)).toBe(true);
-    // Claude's PM-mode models don't go to Codex.
-    expect(pmModel(crew, settings)).toBeUndefined();
+    // The PM-mode models are Claude's names, so Codex gets the closest.
+    expect(pmModel(crew, settings)).toBe("astra");
     expect(pmModel(crewOf(recipe())!, settings)).toBe("sonnet");
   });
 
@@ -552,7 +553,7 @@ describe("PM mode: running a ticket", () => {
 
     expect(state.status).toBe("done");
     expect(codex.calls).toHaveLength(3);
-    expect(codex.calls[0]!.model).toBeUndefined();
+    expect(codex.calls[0]!.model).toBe("astra");
     expect(codex.calls[1]!.sessionId).toBe("cx-pm");
     expect(codex.calls[1]!.agents).toEqual({});
     expect(codex.calls[1]!.prompt).toMatch(/Make the change yourself/);
@@ -564,8 +565,8 @@ describe("PM mode: running a ticket", () => {
     expect(state.pm!.workers).toMatchObject({ Mia: 13_000, Quinn: 3_000 });
     const started = events.filter((e) => e.type === "step.started") as Array<Extract<RunEvent, { type: "step.started" }>>;
     expect(started.map((e) => [e.name, e.agent, e.model ?? null])).toEqual([
-      ["Mia", "codex", null],
-      ["Mia", "codex", null],
+      ["Mia", "codex", "astra"],
+      ["Mia", "codex", "astra"],
       ["Quinn", "codex", null],
     ]);
   });

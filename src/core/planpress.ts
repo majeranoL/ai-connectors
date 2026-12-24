@@ -39,7 +39,7 @@ export function pressPlan(before: Recipe, plan: PlanName, skills: ReadonlyArray<
     } else r = structuredClone(r);
     if (!r.team?.members.length) {
       const { team } = presetFor(softwareTeamLean(skills), "claude");
-      const one = team.members[0]!;
+      const one = { ...team.members[0]!, about: "Plans each ticket, builds it and answers questions." };
       changes.push(`Adds one agent, ${one.name}. It plans and builds, and a small check follows.`);
       r.team = { ...team, members: [one], leadPlanner: one.name, backups: {} };
     }

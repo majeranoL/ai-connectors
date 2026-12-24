@@ -21,8 +21,8 @@ export interface StepRequest {
   /** Ends the CLI (and everything it started) when the person stops the run. */
   signal?: AbortSignal | undefined;
   /**
-   * PM mode (Claude Code only): the subagents this session may call, by name, as Claude Code's --agents takes
-   * them. Built-in subagents are turned off, so the PM's crew is its only team.
+   * PM mode: the subagents this session may call, by name, as Claude Code's --agents takes
+   * them. Codex gets each as an agent of its own settings, with the prompt and the model. Built-in subagents are turned off, so the PM's crew is its only team.
    */
   agents?: Record<string, { description: string; prompt: string; tools: string[]; model: string; skills?: string[] }> | undefined;
   /** Only these built-in tools are loaded (Claude Code's --tools), in place of the step's usual set. */
@@ -30,6 +30,8 @@ export interface StepRequest {
   /** Tools beyond the step's usual ones that it may use without asking, and the connected tools (MCP servers) it starts with (Claude Code only). */
   allow?: string[] | undefined;
   mcp?: Record<string, unknown> | undefined;
+  /** Whether it may search the web (Codex only, which has a switch for it). Left out: as it's set up. */
+  web?: boolean | undefined;
   /** Only the page tools of a browser test (Claude Code only): no files, no commands, and none of the person's own MCP servers. */
   page?: { url: string; key: string } | undefined;
   /** Start light: skip MCP servers, and load only the built-in tools the step needs. */

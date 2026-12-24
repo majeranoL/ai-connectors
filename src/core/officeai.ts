@@ -6,6 +6,7 @@ import { findOffice, listOffices, mainOffice, officeOfMember } from "./offices.j
 import { usesOnly, type Office, type Recipe, type TeamMember } from "./recipe.js";
 import type { AgentName } from "./schemas.js";
 import { agentsUsed, moveMember } from "./solo.js";
+import type { RunState } from "./store.js";
 
 /** The AI an agent belongs to: Claude, Codex, or the provider it runs on, so DeepSeek's strong and fast agents are one AI. */
 export function aiOf(agent: AgentName): string {
@@ -65,6 +66,32 @@ export function joinMain(recipe: Recipe, office: string): string[] {
     return next;
   });
   return lines;
+}
+
+/** The other of the two AIs an office can move to when its own is at a usage limit. null for one on a provider. */
+export function otherAi(agent: AgentName): AgentName | null {
+  return agent === "claude" ? "codex" : agent === "codex" ? "claude" : null;
+}
+
+/**
+ * A ticket that stopped at a usage limit, moved to another AI with its office. It keeps its branch, plan and size, and
+ * starts new sessions there, so the new ones hear what the old ones knew.
+ */
+export function moveRun(state: RunState, to: AgentName): void {
+  const { recipe, pm } = state;
+  recipe.only = null;
+  if (recipe.team) recipe.team.members = recipe.team.members.map((m) => moveMember(m, to));
+  Object.assign(state, { sessions: {}, exhausted: [], resumeAt: null });
+  if (!pm) return;
+  pm.note = [
+    `Another AI worked on this ticket until its usage limit. What it changed is on this branch: look at it with git diff${state.worktree ? ` ${state.worktree.base}` : ""} before you go on.`,
+    pm.sizing?.plan && `The plan so far:\n${pm.sizing.plan}`,
+    pm.commit && `Done so far:\n${pm.commit}`,
+    pm.nextPrompt,
+    pm.note,
+  ].filter(Boolean).join("\n\n");
+  pm.nextPrompt = null;
+  pm.tries = 0;
 }
 
 /** Every office on one main agent: its workers on the PM's AI, and tickets run by the PM. */
