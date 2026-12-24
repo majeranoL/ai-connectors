@@ -536,6 +536,17 @@ Drag a card within **To do**, or use its arrows, to change what runs next. Criti
 
 **Keep, push and deploy finished tickets without asking** is a switch in Settings, under Advanced, Tests and deploy (`tickets: { autoShip: true }` in the recipe). With it on, a ticket that isn't critical, has nothing left that only you can check and no point marked as failed, is kept, pushed and deployed on its own once QA and the PM sign it off. **Critical tickets always wait for you.** While a ticket waits for your approval, the next one waits too, so nothing is built on a branch that's about to change. Tickets are kept in `.ai-connectors/local/tickets/`, which is never committed.
 
+### Working while you're away
+
+**Keep working while I'm away** on the Tickets page lets the line go on past a ticket that waits for you. It is off each time the app starts, and it needs git in the project.
+
+- **What it does:** a finished ticket, a question, a plan or a ticket at its own usage pause waits under **Needs you**, and the next ticket starts from your main code. It works on one ticket at a time in each office.
+- **What it never does:** keep, push, deploy, install packages or answer for you. Shipping without asking rests while it is on, and tickets that finished meanwhile still wait for you after.
+- **When it stops:** at 50% of your 5-hour limit, or the number you set. Claude Code sends its percentage while it works, so a Claude ticket stops in the middle, with its work saved. Codex's is read between tickets. It also stops when a weekly limit reaches your warning level (`usage.warnAt`, 80%), after two failed tickets in a row, when an AI reaches its limit, and after 3 tickets (or your number) when an AI gives no percentage, as with a paid API key. It stays stopped until you switch it on again.
+- **Your computer** stays awake only while a ticket is being worked on. Closing the lid or the app still stops the work, and the ticket can be picked up again.
+- **When you're back:** press **Keep** on what you like. While a ticket is still running, that waits until it ends and goes before the next one. The other finished tickets then say your branch has newer work, and **Bring them up to date and test again** merges it into the ticket's own branch and runs your tests. That uses an AI only when both changed the same lines.
+- **Tokens:** the switch uses none. Each ticket costs what it always does.
+
 ### Tickets from the chat
 
 In the app, a change you type in the chat becomes a ticket too, and shows on the same board. A question is still just answered, with **Make it a ticket** under the answer in case you meant a change.

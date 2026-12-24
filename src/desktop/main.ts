@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, safeStorage, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, powerSaveBlocker, safeStorage, shell } from "electron";
 import { KeyStore, useKeyCipher } from "../core/keys.js";
 import { logProblem } from "../core/applog.js";
 
@@ -66,8 +66,17 @@ async function main(): Promise<void> {
   }
 
   let server: AppServer;
+  let blocker: number | null = null;
+  // The screen may still go dark; only sleep is held off, and only while a ticket runs without you.
+  const keepAwake = (on: boolean) => {
+    if (on && blocker === null) blocker = powerSaveBlocker.start("prevent-app-suspension");
+    else if (!on && blocker !== null) {
+      powerSaveBlocker.stop(blocker);
+      blocker = null;
+    }
+  };
   try {
-    server = await startApp({ configDir: join(homedir(), ".ai-connectors", "app"), openUrl: (url) => void shell.openExternal(url), takePictures, openHands });
+    server = await startApp({ configDir: join(homedir(), ".ai-connectors", "app"), openUrl: (url) => void shell.openExternal(url), takePictures, openHands, keepAwake });
   } catch (err) {
     dialog.showErrorBox("ai-connectors couldn't start", (err as Error).message);
     app.quit();

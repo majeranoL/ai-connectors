@@ -20,6 +20,8 @@ The whole office from the app, on any AI you bring.
 - The chat says what really happened (**wrote the plan**, **paused**, **couldn't finish**) instead of "changed it" every time, puts a missing Claude Code sign-in in plain words, and shows the plan or Keep card as soon as the work ends. The push card opens after Keep only when there's somewhere to push, and lines that named a setting now have a button that takes you there.
 
 ### Reviewing and shipping
+- **Keep working while I'm away**, a switch on the Tickets page that is off each time the app starts: finished tickets wait for you and the next one starts, each from your main code on a branch of its own. It stops at 50% of your 5-hour limit (you can change that), at your warning level of a weekly limit, after two failures in a row, or after 3 tickets when an AI gives no percentage. Nothing is kept, pushed or deployed, not even with shipping without asking on. The computer stays awake only while a ticket is being worked on.
+- A finished ticket says when your branch has newer work than it was tested with, and **Bring them up to date and test again** runs your tests on both together.
 - **Comment on a line**: **See what changed** now shows each line with its number. Press **+** on a line, write what's wrong, add as many comments as you like, then send them to the team as one fix on the same ticket. What you haven't sent stays there, also after you close the app.
 
 ### Shorter and plainer

@@ -22,6 +22,8 @@ export interface BrakeState {
   window: { from: number; now: number; resetsAt: string | null } | null;
   /** What it asks you while it waits, or null. */
   ask: string | null;
+  /** The percentage of the whole limit where work stopped while you were away, if that is what stopped it. */
+  away?: number;
 }
 
 /** How much of the 5-hour limit a ticket may use before it asks, or null when the brake is off. Left out of the file, it goes by the plan: only Pro works in one session. */
@@ -90,10 +92,12 @@ export function goOnBrake(b: BrakeState): void {
   restBrake(b);
   if (b.step !== null) b.allow = b.before + b.step;
   b.ask = null;
+  delete b.away;
 }
 
 /** What a ticket at the brake tells you. */
 export function brakeText(b: BrakeState): string {
+  if (b.away) return `Your 5-hour limit reached ${b.away}%, where you said to stop while you're away. The work so far is saved.`;
   const span = b.window && !b.before ? `, from ${round(b.window.from)}% to ${round(b.window.now)}%` : "";
   return `This ticket has used ${brakeUsed(b)}% of your 5-hour limit${span}. Your other Claude use in that time counts too. The work so far is saved. Go on gives it ${b.step}% more.`;
 }

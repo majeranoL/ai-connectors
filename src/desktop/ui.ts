@@ -370,6 +370,9 @@ ${LOOK_CSS}
   .diff.lines .n { flex: 0 0 44px; text-align: right; padding-right: 8px; color: var(--muted); user-select: none; } .diff.lines code { background: none; padding: 0 8px 0 0; font: inherit; } .diff.lines .l-add code { color: var(--ok); } .diff.lines .l-del code { color: var(--bad); }
   .diff.lines .dl > button { flex: 0 0 24px; padding: 0; min-height: 0; border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; } .diff.lines .dl:hover > button, .diff.lines .dl > button:focus-visible { background: var(--accent); color: var(--on-fill); }
   .diff.lines .linenote { position: sticky; left: 0; box-sizing: border-box; width: min(520px, 100%); padding: 8px 10px; margin: 4px 0; border-left: 3px solid var(--accent); background: var(--panel); font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; white-space: normal; } .diff.lines .linenote button { font-family: inherit; } .diff.lines .linenote p { margin: 0 0 4px; overflow-wrap: anywhere; } .diff.lines .linenote textarea { width: 100%; box-sizing: border-box; min-height: 60px; } .diff.lines .linenote .row { margin-top: 6px; }
+  .behind { margin: 8px 0; font-size: 13px; } .behind button { margin-left: 6px; }
+  .away { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center; margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; } .away.on { border-color: var(--accent); }
+  .awayon { display: flex; gap: 8px; align-items: center; font-size: 14px; cursor: pointer; } .away input[type=number] { width: 56px; min-height: 0; padding: 4px 6px; } .away p { flex: 1 0 100%; margin: 0; } .away .msg:empty { display: none; }
   .notesbar { margin-top: 10px; font-size: 13px; } .notesbar .row { margin-top: 6px; }
   .ln-add { color: var(--ok); } .ln-del { color: var(--bad); } .review .by, .tk .by { color: var(--muted); }
   /* A ticket's approval box over the office. */
@@ -640,6 +643,12 @@ ${LOOK_CSS}
   <section id="view-tickets" class="view">
     <p class="tabline">Work that's waiting, running or done.</p>
     <div class="tkbar"><button id="tkadd" class="primary" type="button">+ Ticket</button><input id="tkfind" type="search" class="find" placeholder="Find a ticket" title="Looks in the number, the title and the text, closed tickets too" aria-label="Find a ticket" autocomplete="off" spellcheck="false"><p id="tkauto" class="tkauto"></p><span id="tkdone" class="msg" role="status"></span></div>
+    <div id="away" class="away">
+      <label class="awayon"><input type="checkbox" id="awayon"><b>Keep working while I'm away</b></label>
+      <span>Stops at <input id="awayat" type="number" min="1" max="100" value="50" aria-label="Percent of the 5-hour limit where it stops"> % of your 5-hour limit, or after <input id="awaytk" type="number" min="1" max="50" value="3" aria-label="Tickets it starts when an AI gives no percentage"> tickets when an AI doesn't say how much is used.</span>
+      <p id="awaysay" class="help">Finished tickets wait here for you, and the next one starts. Nothing is kept, pushed or deployed. Closing the app or the lid stops it.</p>
+      <p id="awaymsg" class="msg" role="status"></p>
+    </div>
     <div id="tkboard" class="tkboard"></div>
   </section>
 
@@ -2163,7 +2172,7 @@ ${LOOK_CSS}
     if (e.deploy && e.dp.command) body.deploy = e.dp.command;
     return body;
   }
-  function sendsWord(e) { return "Keeping the changes" + (e && e.push ? ", then pushing" : "") + (e && e.deploy ? ", then deploying" : "") + "..."; }
+  function sendsWord(e) { return (tkData && tkData.away && tkData.away.on && tkData.checkoutBusy ? "Waiting for the ticket that is running, then keeping the changes" : "Keeping the changes") + (e && e.push ? ", then pushing" : "") + (e && e.deploy ? ", then deploying" : "") + "..."; }
   ["review", "tklist", "shipbox", "messages"].forEach(function (at) {
     $(at).addEventListener("change", function (e) {
       var what = e.target.getAttribute("data-send"), ship = what && ships[e.target.getAttribute("data-for")];
@@ -2516,7 +2525,10 @@ ${LOOK_CSS}
     return api("GET", "/api/projects/" + id + "/tickets").then(function (d) {
       if (id !== current) return;
       tkData = d; tkData.project = id;
-      $("tkauto").innerHTML = d.autoShip
+      paintAway(d.away);
+      $("tkauto").innerHTML = d.autoShip && d.away && d.away.on
+        ? "Finished tickets wait for you while you're away, also the ones that usually ship without asking."
+        : d.autoShip
         ? "Tickets that QA and the project manager approve are kept, pushed and deployed without asking you. <b>Critical</b> ones and ones from the chat still wait for you. <button type=\"button\" class=\"link\" data-setting=\"autoship\">Change this</button>"
         : "Finished tickets wait for your OK before anything is kept, pushed or deployed. <button type=\"button\" class=\"link\" data-setting=\"autoship\">Change this</button>";
       var nu = tkNew && tkById(tkNew);
@@ -2529,6 +2541,32 @@ ${LOOK_CSS}
       paintTickets();
     }).catch(function (e) { if (id === current) $(tkOffice ? "shipbox" : "tkboard").innerHTML = '<div class="empty">' + esc(e.message) + "</div>"; });
   }
+  // The switch for working while you're away. What it stops at is kept on this computer.
+  function awayKept() { try { return JSON.parse(localStorage.getItem("aic.away")) || {}; } catch (e) { return {}; } }
+  function paintAway(a) {
+    if (!a) return;
+    var set = a.on ? a : awayKept(), typing = document.activeElement;
+    $("awayon").checked = a.on; $("away").classList.toggle("on", a.on);
+    if (typing !== $("awayat")) $("awayat").value = set.at || a.at;
+    if (typing !== $("awaytk")) $("awaytk").value = set.tickets || a.tickets;
+    if (a.ended) say("awaymsg", "It stopped. " + a.ended + " Switch it on again to go on.");
+    else if ($("awaymsg").textContent.indexOf("It stopped.") === 0) say("awaymsg", "");
+  }
+  function sendAway() {
+    var id = current, on = $("awayon").checked;
+    if (on) askToNotify();
+    api("POST", "/api/projects/" + id + "/away", { on: on, at: $("awayat").value, tickets: $("awaytk").value }).then(function (a) {
+      if (id !== current) return;
+      say("awaymsg", ""); paintAway(a); tkSeen = ""; return loadTickets();
+    }).catch(function (e) { if (id === current) { if (tkData) paintAway(tkData.away); say("awaymsg", e.message); } });
+  }
+  $("awayon").addEventListener("change", sendAway);
+  ["awayat", "awaytk"].forEach(function (k) {
+    $(k).addEventListener("change", function () {
+      keep("aic.away", JSON.stringify({ at: $("awayat").value, tickets: $("awaytk").value }));
+      if ($("awayon").checked) sendAway();
+    });
+  });
   function tkWaits(t) { return t.status === "needs-install" || t.status === "needs-info" || t.status === "needs-go-ahead" || (t.status === "needs-approval" && !t.shipsItself); }
   function tokWord(n) { return n >= 1000000 ? (Math.round(n / 100000) / 10) + "m" : n >= 1000 ? Math.round(n / 1000) + "k" : String(n || 0); }
   // PM mode: the ticket's size, the PM's estimate, and its running token total against its limit.
@@ -2567,7 +2605,8 @@ ${LOOK_CSS}
       (w.length ? '<div class="safety"><b>Look at ' + (w.length === 1 ? "this file" : "these files") + " before you keep it:</b><ul>" +
         w.map(function (x) { return "<li><code>" + esc(x.path) + "</code> " + esc(x.why) + "</li>"; }).join("") + "</ul></div>" : "") +
       (c.clash ? '<div class="clash"><b>These changes clash with what\'s on <code>' + esc(c.target) + "</code> now.</b> Bring them up to date first. Your own files aren't touched." +
-        '<div class="row" style="margin-top:6px"><button data-act="catchup" data-id="' + esc(t.id) + '">Bring them up to date</button></div></div>' : "") +
+        '<div class="row" style="margin-top:6px"><button data-act="catchup" data-id="' + esc(t.id) + '">Bring them up to date</button></div></div>' :
+        c.behind ? '<div class="behind"><b>' + esc(c.target) + "</b> has newer work than these changes were tested with. " + '<button data-act="catchup" data-id="' + esc(t.id) + '">Bring them up to date and test again</button></div>' : "") +
       qaHtml(c.qa, t.run) + "</div>";
   }
   function tkDiffHtml(t) {
@@ -2997,9 +3036,9 @@ ${LOOK_CSS}
     }
     if (act === "startover" && !confirm("Start " + id + " over? It plans and builds everything again, which uses tokens again. The work it has stays in the ticket's earlier copy.")) return;
     if (act === "close" && !confirm("Close " + id + "? " + (kept ? tkKept(tk) + " and stay there." :
-      tk && tk.run && (tk.shipsItself || tkData.checkoutBusy) ? "Your project folder is in use, so its changes may stay in the ticket's copy." : "Any changes it made are thrown away."))) return;
+      tk && tk.run && (tk.shipsItself || (tkData.checkoutBusy && !(tkData.away && tkData.away.on))) ? "Your project folder is in use, so its changes may stay in the ticket's copy." : "Any changes it made are thrown away."))) return;
     b.disabled = true;
-    tkSay(id, act === "catchup" ? "Bringing the changes up to date. If both sides changed the same lines, a member sorts it out, which can take a few minutes..." : act !== "approve" ? "" : kept ? "Finishing the ticket..." : sendsWord(ships[id]), true);
+    tkSay(id, act === "catchup" ? "Bringing the changes up to date and testing them. If both sides changed the same lines, a member sorts it out, which can take a few minutes..." : act !== "approve" ? "" : kept ? "Finishing the ticket..." : sendsWord(ships[id]), true);
     api("POST", "/api/projects/" + pid + to, body).then(function () {
       if (act === "comments") { delete tkNote[id]; keep("aic.notes." + pid + "." + id, null); }
       if (pid !== current) return loadProjects();
