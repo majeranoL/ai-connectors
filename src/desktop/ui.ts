@@ -1064,7 +1064,7 @@ ${LOOK_CSS}
   var pushSeen = "", pushAt = 0;
   function lookPush() {
     var p = proj(), id = current; if (!p || !p.setUp || view !== "office" || firstrun) return;
-    var now = JSON.stringify([id, p.running, p.waiting, p.tickets]);
+    var now = JSON.stringify([id, p.running, p.waiting, p.tickets, p.noHistory]);
     if (now === pushSeen && Date.now() - pushAt < 15000) return;
     pushSeen = now; pushAt = Date.now();
     return api("GET", "/api/projects/" + id + "/push").then(function (st) { if (id === current) { $("pushopen").hidden = !(st.remote && st.ahead && !st.blocked); $("pubopen").hidden = !(!st.remote && st.branch && st.head); } }).catch(function () {});
@@ -1339,6 +1339,7 @@ ${LOOK_CSS}
       if (id === current) { if ($(k).value === was[k]) $(k).value = ""; }
       else if (typed[id] && typed[id][i] === was[k]) typed[id][i] = "";
     });
+    paintSplit();
   }
   // Another project on screen: nothing drawn for the one before may stay, as two projects can have the same
   // ticket ids, branch and deploy command. Answers still on their way check for themselves that they aren't late.

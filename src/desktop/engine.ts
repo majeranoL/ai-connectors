@@ -1,6 +1,6 @@
 import { agentInfo, labelOf, registerAgents, toolName } from "../core/agents.js";
 import { forApp } from "../core/appwords.js";
-import { inTurn } from "../core/files.js";
+import { inTurn, writeAtomic } from "../core/files.js";
 import { checkForUpdate, type UpdateInfo } from "../core/update.js";
 import { roleChoices } from "../core/roles.js";
 import { PROVIDER_PRESETS, resolveProvider } from "../core/providers.js";
@@ -8,7 +8,7 @@ import { KeyError, KeyStore } from "../core/keys.js";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { homedir, uptime } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { execFileCapture, type Exec } from "../adapters/process.js";
 import type { Adapters, AgentAdapter } from "../adapters/types.js";
@@ -69,7 +69,7 @@ import { pmBuildNotes, pmProblem, pmProblems, SIZES, usesPm, type PmState, type 
 import { type Away, AWAY_AT, AWAY_TICKETS, AwayError, awayStop, newAway } from "../core/away.js";
 import { builtOn, goalReady, type GoalDraft, loadDraft, MAX_PARTS, openBefore, readSplit, saveDraft, SPLIT_SCHEMA, splitPrompt } from "../core/goal.js";
 import { lineNotesForBuilder, readLineNotes } from "../core/linenotes.js";
-import { answersFor, chatTicket, chatTicketTask, checkTicket, type Column, columnOf, FINISHED, type TicketPm, inLine, leftBehind, mayGoOn, MAX_INFO_ROUNDS, nextUp, shipsItself, STATUS_LABEL, TicketError, ticketFor, ticketLabel, TicketStore, ticketTask, WAITS_ON_YOU, type Ticket, type TicketStatus } from "../core/tickets.js";
+import { answersFor, chatTicket, chatTicketTask, checkTicket, type Column, columnOf, FINISHED, type TicketPm, inLine, leftBehind, mayGoOn, MAX_INFO_ROUNDS, nextUp, shipsItself, STATUS_LABEL, TicketError, ticketFor, ticketOfRun, ticketLabel, TicketStore, ticketTask, WAITS_ON_YOU, type Ticket, type TicketStatus } from "../core/tickets.js";
 
 /** What a run used so far, over everyone who worked on it. */
 function tokensOf(run: RunState): number {
@@ -276,8 +276,10 @@ const LIMIT_GRACE_MS = 60_000;
 export const INTERRUPTED_REASON = "The app or the computer closed while this task was running. Your work so far is saved, so pick it up to carry on";
 
 /** True when a program with this id is still running on this computer. */
-function alive(pid: number | undefined): boolean {
+function alive(pid: number | undefined, savedAt: string): boolean {
   if (!pid) return false;
+  // Since the computer started again, that number belongs to another program.
+  if (Date.parse(savedAt) < Date.now() - uptime() * 1000) return false;
   if (pid === process.pid) return true;
   try {
     process.kill(pid, 0);
@@ -772,7 +774,7 @@ export class AppEngine {
       const r = await store.load(runId).catch(() => null);
       if (!r) continue;
       if (r.status === "done" && r.worktree && !r.changes && existsSync(r.worktree.path)) await dropOpenMerge(r.worktree.path).catch((err: Error) => logProblem("open merge", err));
-      if (r.status === "running" && !live.has(r.id) && !alive(r.pid)) {
+      if (r.status === "running" && !live.has(r.id) && !alive(r.pid, r.updatedAt)) {
         const fresh = await store.load(r.id).catch(() => null);
         if (fresh?.status !== "running") continue;
         fresh.status = "paused";
@@ -784,12 +786,27 @@ export class AppEngine {
         this.wakeAt(p.id, r.id, r.resumeAt);
       }
     }
-    // A finished ticket whose browser test was cut off waits for you again.
+    // Tickets whose work was cut off wait for you again. The ones this app worked on itself are moved on by their run.
+    const own = new Set(this.keysOf(p.id).map((k) => this.running.get(k)?.ticket));
     const tickets = new TicketStore(p.path);
     for (const t of await tickets.list().catch(() => [] as Ticket[])) {
-      if (t.status !== "in-qa" || !t.run || live.has(t.run)) continue;
-      const r = await store.load(t.run).catch(() => null);
-      if (r?.status === "done" && r.worktree && !r.changes) await tickets.move(t.id, "needs-approval", "The app closed while QA was testing it. The changes are ready, and you can test it again.").catch(() => undefined);
+      if (!WORKS.includes(t.status) || own.has(t.id) || (t.run && live.has(t.run))) continue;
+      // Cut off before the ticket knew its run: the run made since it left the line.
+      const since = t.history.filter((h) => h.status === "new").at(-1)?.at ?? t.createdAt;
+      const r = t.run ? await store.load(t.run).catch(() => null) : ((await store.list().catch(() => [] as RunState[])).find((x) => ticketOfRun(x) === t.id && x.createdAt >= since) ?? null);
+      // Another program still works on it, or it goes on by itself once a limit resets.
+      if (r?.status === "running" || (r?.status === "paused" && r.resumeAt)) continue;
+      const done = r?.status === "done" && r.worktree && !r.changes;
+      await tickets
+        .move(
+          t.id,
+          done ? "needs-approval" : "failed",
+          done
+            ? t.status === "in-qa" ? "The app closed while QA was testing it. The changes are ready, and you can test it again." : "The app closed just as the team finished. Look it over, then keep it or throw it away."
+            : `The app or the computer closed while the team worked on it. ${r ? "What it made so far is saved, and Try again goes on from there." : "Try again starts it."}`,
+          { run: r?.id ?? null, shipWhenFree: false, ...(done ? { summary: reportOf(r) } : {}) },
+        )
+        .catch(() => undefined);
     }
   }
 
@@ -845,6 +862,7 @@ export class AppEngine {
    */
   async stopAll(timeoutMs = 8_000): Promise<void> {
     this.closing = true;
+    this.quit.abort();
     for (const a of this.away.values()) a.at = null;
     this.away.clear();
     this.wakeLock();
@@ -859,9 +877,12 @@ export class AppEngine {
       slot.stop.abort();
       ids.add(k.split("\u0000")[0]!);
     }
+    // A keep or an update of your files that is under way gets to its end.
+    const until = Date.now() + timeoutMs;
+    const held = async () => { while (this.held.size && Date.now() < until) await new Promise((r) => setTimeout(r, 50)); };
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([
-      Promise.all([trial, ...[...ids].map((id) => this.settle(id).catch(() => undefined))]),
+      Promise.all([trial, held(), ...[...ids].map((id) => this.settle(id).catch(() => undefined))]),
       new Promise((r) => (timer = setTimeout(r, timeoutMs))),
     ]);
     if (timer) clearTimeout(timer);
@@ -941,7 +962,7 @@ export class AppEngine {
 
   private async save(projects: Project[]): Promise<void> {
     await mkdir(this.opts.configDir, { recursive: true });
-    await writeFile(this.listFile, JSON.stringify({ projects }, null, 2) + "\n");
+    await writeAtomic(this.listFile, JSON.stringify({ projects }, null, 2) + "\n");
   }
 
   async projects(): Promise<
@@ -1658,7 +1679,7 @@ export class AppEngine {
     const where = await this.officeOfRun(p, saved);
     if (this.busyIn(id, where)) throw this.busyError(where, "A task is already running in this project.");
     return this.launch(id, where, (onEvent, signal) =>
-      new Runner({ repoDir: p.path, home: this.opts.home, others: (r: string) => this.othersAt(p, r), ...this.pagesOf(p), adapters: this.adaptersFor(saved.recipe), onEvent, signal }).resume(target, { extraRounds, pick }),
+      new Runner({ repoDir: p.path, home: this.opts.home, others: (r: string) => this.othersAt(p, r), ...this.pagesOf(p), awayStopAt: this.awayStopAt(id), adapters: this.adaptersFor(saved.recipe), onEvent, signal }).resume(target, { extraRounds, pick }),
     );
   }
 
@@ -1682,7 +1703,7 @@ export class AppEngine {
       return { run: res.run ?? run, conversation: res.conversation };
     }
     const res = await this.launch(id, where, (onEvent, signal) =>
-      new Runner({ repoDir: p.path, home: this.opts.home, others: (r: string) => this.othersAt(p, r), ...this.pagesOf(p), adapters: this.adaptersFor(saved.recipe), onEvent, signal }).resume(run, text ? { feedback: text } : { approve: true }),
+      new Runner({ repoDir: p.path, home: this.opts.home, others: (r: string) => this.othersAt(p, r), ...this.pagesOf(p), awayStopAt: this.awayStopAt(id), adapters: this.adaptersFor(saved.recipe), onEvent, signal }).resume(run, text ? { feedback: text } : { approve: true }),
     );
     return { run: res.run, conversation: null };
   }
@@ -1998,7 +2019,7 @@ export class AppEngine {
         const adapter = this.adaptersFor(saved.recipe)[coder.agent];
         const prompt = catchUpPrompt(saved.task, res.target, res.conflicts, saved.baton.plan ?? null);
         const outcome = adapter
-          ? await adapter.run({ prompt, cwd: wt.path, access: "write", schema: CATCH_UP_SCHEMA, model: deskModelFor(saved.recipe, coder.agent, 1) }).catch((e: Error) => ({ kind: "error" as const, message: e.message }))
+          ? await adapter.run({ prompt, cwd: wt.path, access: "write", schema: CATCH_UP_SCHEMA, model: deskModelFor(saved.recipe, coder.agent, 1), signal: this.quit.signal }).catch((e: Error) => ({ kind: "error" as const, message: e.message }))
           : { kind: "error" as const, message: `${coder.name} isn't set up` };
         const left = await conflictsLeft(wt.path, res.conflicts);
         if (outcome.kind !== "ok" || left.length) {
@@ -2704,10 +2725,14 @@ export class AppEngine {
   private away = new Map<string, Away>();
   /** Why it stopped by itself, until you switch it on again. */
   private awayEnded = new Map<string, string>();
+  /** Projects where it stopped by itself and you haven't pressed anything since: no ticket starts there. */
+  private resting = new Set<string>();
   /** Your presses that wait for the running ticket, by project: nothing new starts before them. */
   private queued = new Map<string, number>();
   /** Projects where no ticket starts for a moment, while part of a goal is thrown away. */
   private still = new Set<string>();
+  /** Set off when the app closes: it ends the AIs that work outside a run, like one sorting out a clash. */
+  private readonly quit = new AbortController();
   private closing = false;
   private awake = false;
 
@@ -2721,6 +2746,7 @@ export class AppEngine {
       if (was) was.at = null;
       this.away.delete(id);
       this.awayEnded.delete(id);
+      this.here(id);
     } else {
       if (!(await this.hasHistory(p.path))) throw new AppError("This needs git: without it the team changes your files directly, and each ticket would build on work you haven't seen.", 409);
       let next: Away;
@@ -2734,6 +2760,7 @@ export class AppEngine {
         const why = await this.awayWhy(p, next);
         if (why) throw new AppError(why, 409);
         this.away.set(id, next);
+        this.here(id);
       }
       this.awayEnded.delete(id);
       for (const k of this.busy.keys()) if (k.startsWith(this.slotKey(id, ""))) this.running.get(k)!.away = true;
@@ -2758,7 +2785,13 @@ export class AppEngine {
   private endAway(id: string, why: string): void {
     if (!this.away.delete(id)) return;
     this.awayEnded.set(id, why);
+    this.resting.add(id);
     this.wakeLock();
+  }
+
+  /** You pressed something in this project, so you are here: its line goes on the usual way. */
+  here(id: string): void {
+    this.resting.delete(id);
   }
 
   /** For a run: where the 5-hour limit stops it, as long as it goes on without you. */
@@ -3354,7 +3387,7 @@ export class AppEngine {
     if (!saved.worktree || !brokenPoints(saved.qa?.browser).length) throw new AppError("QA found nothing broken in the browser.", 409);
     const where = await this.officeOfRun(p, saved);
     if (this.busyIn(id, where)) throw this.busyError(where, "Another task is running in this project. Send these once that finishes.");
-    await store.move(t.id, t.status, "You sent what QA found broken back to the team.", { more: [brokenForBuilder(saved.qa!.browser!)], shipWhenFree: false });
+    await store.move(t.id, t.status, "You sent what QA found broken back to the team.", { more: [...(t.more ?? []), brokenForBuilder(saved.qa!.browser!)], shipWhenFree: false });
     await this.doMore(id, p, store, (await store.get(t.id))!);
     return (await store.get(t.id))!;
   }
@@ -3687,13 +3720,19 @@ export class AppEngine {
     // While you're away, what waits for you holds nobody up: each ticket has a branch of its own.
     const away = () => this.away.get(id);
     while (free()) {
-      if (this.still.has(id) || (office === mainId && this.queued.has(id))) return;
+      if (this.still.has(id) || this.resting.has(id) || (office === mainId && this.queued.has(id))) return;
       const holds: TicketStatus[] = away() ? ["needs-install"] : recipe.offices.length ? WAITS_ON_YOU : ["needs-approval", "needs-install"];
       const all = await store.list();
       // What you added to a finished ticket goes first: it is the ticket this office is on.
       const added = all.find((t) => t.status === "needs-approval" && t.more?.length && t.run && !(away() && t.issue) && (t.office ?? mainId) === office && !this.taken.has(this.takeKey(id, t.id)));
       if (added) return void (await this.doMore(id, p, store, added));
       if (all.some((t) => holds.includes(t.status) && (t.office ?? mainId) === office)) return;
+      // So does one that waits out a usage limit: the next would meet the same limit, and then both would go on by themselves.
+      for (const t of all) {
+        if (!WORKS.includes(t.status) || !t.run || (t.office ?? mainId) !== office) continue;
+        const run = await new RunStore(p.path).load(t.run).catch(() => null);
+        if (run?.status === "paused" && run.resumeAt) return;
+      }
       // A signed-off ticket of another office that waits for the checkout ships before the main office goes on.
       if (!away() && office === mainId && all.some((t) => t.status === "needs-approval" && t.shipWhenFree)) return;
       // A run of yours waiting on you in this office (a plan, or changes to keep) goes first too.
@@ -3703,11 +3742,7 @@ export class AppEngine {
       const a = t && away();
       if (a) {
         const why = await this.awayWhy(p, a);
-        // Back to how it is while you're here: the next look holds the line where something waits for you.
-        if (why) {
-          this.endAway(id, why);
-          continue;
-        }
+        if (why) return this.endAway(id, why);
         a.started++;
       }
       // A ticket that couldn't start is out of line now, so the next one can go.
