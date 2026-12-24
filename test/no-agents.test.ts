@@ -140,13 +140,13 @@ describe("the command line", () => {
     expect(out.join("\n")).toContain("Front-end developer");
 
     await teamCommand(dir, "add", ["Pixel"], { as: "frontend", cli: "claude" }, print);
-    await teamCommand(dir, "add", [], { as: "backend", cli: "codex", model: "astra" }, print);
+    await teamCommand(dir, "add", [], { as: "backend", model: "sonnet" }, print);
     await expect(teamCommand(dir, "add", ["X"], { as: "astronaut" }, print)).rejects.toThrow(/no job called "astronaut"/);
     await expect(teamCommand(dir, "add", ["X"], { as: "qa", cli: "nobody" }, print)).rejects.toThrow(/Say which AI runs it/);
     let r = await loadRecipe(dir);
     expect(r.team?.members).toMatchObject([
       { name: "Pixel", title: "Front-end developer", cli: "claude", roles: ["code", "answer"] },
-      { name: "Atlas", title: "Back-end developer", cli: "codex", model: "astra" },
+      { name: "Atlas", title: "Back-end developer", cli: "claude", model: "sonnet" },
     ]);
     expect(r.team!.members[0]!.about).toContain("user interface");
 
@@ -171,10 +171,10 @@ describe("the command line", () => {
     const dir = tempGitRepo();
     await initCommand(dir, {}, () => {});
     await teamCommand(dir, "add", ["Sage"], { as: "pm", cli: "claude" }, () => {});
-    await teamCommand(dir, "add", ["Echo"], { as: "fullstack", cli: "codex" }, () => {});
+    await teamCommand(dir, "add", ["Echo"], { as: "fullstack" }, () => {});
     await teamCommand(dir, "add", ["Hawk"], { as: "reviewer", cli: "claude" }, () => {});
-    const claude = new FakeAgent("claude").then(ok(work({ plan: "Plan" })), ok(review()), ok(review()));
-    const codex = new FakeAgent("codex").then(ok(work({ summary: "Built it" })));
+    const claude = new FakeAgent("claude").then(ok(work({ plan: "Plan" })), ok(review()), ok(work({ summary: "Built it" })), ok(review()));
+    const codex = new FakeAgent("codex");
     const out: string[] = [];
     const state = await runCommand(dir, "Add a thing", { adapters: { claude, codex }, full: true }, (l) => out.push(l));
     expect(state.status).toBe("done");

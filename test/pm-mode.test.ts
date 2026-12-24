@@ -48,7 +48,7 @@ const TEAM = {
 };
 
 function recipe(extra: Record<string, unknown> = {}): Recipe {
-  return Recipe.parse({ team: TEAM, pm: { on: true }, ...extra });
+  return Recipe.parse({ team: TEAM, pm: { on: true, pmBuildsNormal: true }, ...extra });
 }
 
 function sizing(over: Partial<SizingReport> = {}): SizingReport {
@@ -121,11 +121,12 @@ describe("PM mode: who works a ticket", () => {
   });
 
   it("says why a team doesn't fit PM mode, so it keeps the full team's way", () => {
-    expect(pmProblem(Recipe.parse({ team: { members: [TEAM.members[0], TEAM.members[3]] } }))).toMatch(/needs a developer/);
-    expect(pmProblem(Recipe.parse({ team: { members: [TEAM.members[0], TEAM.members[1]] } }))).toMatch(/needs a QA/);
+    // The PM needs nobody else: alone, or without a QA, it still runs tickets.
+    expect(pmProblem(Recipe.parse({ team: { members: [TEAM.members[0]] } }))).toBeNull();
+    expect(pmProblem(Recipe.parse({ team: { members: [TEAM.members[0], TEAM.members[1]] } }))).toBeNull();
     // Said before any ticket runs, on the Team page and next to the PM mode switch.
-    expect(pmProblems(Recipe.parse({ team: { members: [TEAM.members[0], TEAM.members[1]] } }))).toEqual([
-      expect.stringMatching(/^Project manager mode can't run the tickets: project manager mode needs a QA .*\. Until then the full team works them\.$/),
+    expect(pmProblems(Recipe.parse({ team: { members: [TEAM.members[1], TEAM.members[3]] } }))).toEqual([
+      expect.stringMatching(/^Project manager mode can't run the tickets: project manager mode needs a team with a planner.*\. Until then the full team works them\.$/),
     ]);
     expect(pmProblems(recipe())).toEqual([]);
     const codex = Recipe.parse({ team: { members: [TEAM.members[0], { ...TEAM.members[1], agent: "codex" }, TEAM.members[3]] } });
@@ -140,7 +141,7 @@ describe("PM mode: who works a ticket", () => {
   it("gives each size its subagents: small alone, normal only QA (the PM builds), big up to two devs", () => {
     const r = recipe();
     const crew = crewOf(r)!;
-    const settings = PmSettings.parse({});
+    const settings = PmSettings.parse({ pmBuildsNormal: true });
     const prof = () => ({ about: null, preload: [] as string[], other: [] as string[] });
     expect(Object.keys(subagentsFor(crew, "small", sizing(), settings, prof, null))).toEqual([]);
     // Logins always get QA, even on a small ticket.
@@ -148,13 +149,13 @@ describe("PM mode: who works a ticket", () => {
     expect(needsQa("small", { touches: ["database changes"] }, settings)).toBe(true);
     expect(needsQa("small", { touches: [] }, settings)).toBe(false);
     expect(Object.keys(subagentsFor(crew, "normal", sizing(), settings, prof, "npm test"))).toEqual(["qa-quinn"]);
-    expect(pmEdits("normal", settings)).toBe(true);
-    expect(pmEdits("big", settings)).toBe(false);
-    expect(pmTools("normal", true, pmEdits("normal", settings))).toContain("Edit");
+    expect(pmEdits("normal", settings, crew)).toBe(true);
+    expect(pmEdits("big", settings, crew)).toBe(false);
+    expect(pmTools("normal", true, pmEdits("normal", settings, crew))).toContain("Edit");
     // With pmBuildsNormal off, one dev builds normal tickets and the PM doesn't edit.
     const devBuilds = { ...settings, pmBuildsNormal: false };
     expect(Object.keys(subagentsFor(crew, "normal", sizing(), devBuilds, prof, "npm test"))).toEqual(["dev-dev", "qa-quinn"]);
-    expect(pmEdits("normal", devBuilds)).toBe(false);
+    expect(pmEdits("normal", devBuilds, crew)).toBe(false);
     const big = subagentsFor(crew, "big", sizing({ needs: ["designer"] }), settings, prof, "npm test");
     expect(Object.keys(big)).toEqual(["dev-dev", "dev-rex", "designer-ada", "qa-quinn"]);
     // Each gets only its job's tools, and none can call another subagent.
@@ -173,7 +174,7 @@ describe("PM mode: who works a ticket", () => {
 
   it("has QA check from the diff and leave the tests to the app, unless you turn that off", () => {
     const crew = crewOf(recipe())!;
-    const settings = PmSettings.parse({});
+    const settings = PmSettings.parse({ pmBuildsNormal: true });
     expect(settings.qaDiffOnly).toBe(true);
     const prof = () => ({ about: null, preload: [] as string[], other: [] as string[] });
     const check = { diffOnly: true, appRunsTests: true, base: "abc123" };
@@ -245,7 +246,7 @@ describe("PM mode: who works a ticket", () => {
     const crew = crewOf(mixed)!;
     expect(outsideQa(crew)).toBe(true);
     expect(outsideQa(crewOf(recipe())!)).toBe(false);
-    const settings = PmSettings.parse({});
+    const settings = PmSettings.parse({ pmBuildsNormal: true });
     const prof = () => ({ about: null, preload: [] as string[], other: [] as string[] });
     // QA isn't a subagent then, even on a small ticket that touches logins.
     const agents = subagentsFor(crew, "normal", sizing(), settings, prof, "npm test");
@@ -263,7 +264,7 @@ describe("PM mode: who works a ticket", () => {
     const mixed = Recipe.parse({ team: { members: TEAM.members.map((m) => (m.name === "Rex" ? { ...m, agent: "codex" } : m)) }, pm: { on: true } });
     expect(pmProblem(mixed)).toBeNull();
     const crew = crewOf(mixed)!;
-    const settings = PmSettings.parse({});
+    const settings = PmSettings.parse({ pmBuildsNormal: true });
     const prof = () => ({ about: null, preload: [] as string[], other: [] as string[] });
     const agents = subagentsFor(crew, "big", sizing(), settings, prof, "npm test");
     expect(Object.keys(agents)).toEqual(["dev-dev", "qa-quinn"]);
@@ -280,7 +281,7 @@ describe("PM mode: who works a ticket", () => {
   it("lets the PM run on Codex, handing every job off since Codex has no subagents for it", () => {
     const allCodex = Recipe.parse({ team: { members: TEAM.members.map((m) => ({ ...m, agent: "codex" })) }, pm: { on: true } });
     const crew = crewOf(allCodex)!;
-    const settings = PmSettings.parse({});
+    const settings = PmSettings.parse({ pmBuildsNormal: true });
     const prof = () => ({ about: null, preload: [] as string[], other: [] as string[] });
     expect(subagentsFor(crew, "big", sizing(), settings, prof, null)).toEqual({});
     expect(outsideWorkers(crew, "big", sizing(), settings).map((m) => m.desk.name)).toEqual(["Dev", "Rex"]);
@@ -291,7 +292,7 @@ describe("PM mode: who works a ticket", () => {
   });
 
   it("starts with the plan's limits, and a big ticket's limit is the estimate you approve", () => {
-    const s = PmSettings.parse({});
+    const s = PmSettings.parse({ pmBuildsNormal: true });
     expect(limitFor("small", s, null)).toBe(500_000);
     expect(limitFor("normal", s, 9_000_000)).toBe(4_000_000);
     expect(limitFor("big", s, 8_000_000)).toBe(10_000_000);
@@ -409,7 +410,7 @@ describe("PM mode: running a ticket", () => {
   it("has QA on another AI check the finished change after the app's tests, and sends its problems back to the PM", async () => {
     const repo = tempGitRepo();
     const mixed = (extra: Record<string, unknown> = {}) =>
-      Recipe.parse({ team: { members: TEAM.members.map((m) => (m.name === "Quinn" ? { ...m, agent: "codex" } : m)) }, pm: { on: true }, test: 'node -e "process.exit(0)"', ...extra });
+      Recipe.parse({ team: { members: TEAM.members.map((m) => (m.name === "Quinn" ? { ...m, agent: "codex" } : m)) }, pm: { on: true, pmBuildsNormal: true }, test: 'node -e "process.exit(0)"', ...extra });
     const review = (findings: Array<{ severity: "blocking" | "minor"; file: string | null; note: string }>) => ok({ summary: findings.length ? "Problems found." : "Looks right.", findings, lessons: [] }, { tokens: 7_000 });
     const pm = new FakeAgent("claude")
       .then(ok(sizing(), { sessionId: "pm-1" }))
@@ -546,7 +547,7 @@ describe("PM mode: running a ticket", () => {
       .then(ok({ summary: "Looks right.", findings: [], lessons: [] }, { sessionId: "cx-qa", tokens: 3_000 }));
     const events: RunEvent[] = [];
     const runner = new Runner({ repoDir: repo, adapters: { claude: new FakeAgent("claude"), codex }, onEvent: (e) => events.push(e), retryWaitsMs: [0, 0] });
-    const state = await runner.start("T-1 · Notes", Recipe.parse({ team, pm: { on: true } }), { pm: { size: null } });
+    const state = await runner.start("T-1 · Notes", Recipe.parse({ team, pm: { on: true, pmBuildsNormal: true } }), { pm: { size: null } });
 
     expect(state.status).toBe("done");
     expect(codex.calls).toHaveLength(3);
@@ -760,8 +761,8 @@ describe("PM mode: running a ticket", () => {
   });
 
   it("refuses PM mode for a team it doesn't fit", async () => {
-    const r = Recipe.parse({ team: { members: [TEAM.members[0], TEAM.members[1]] }, pm: { on: true } });
-    await expect(runnerFor(tempGitRepo(), new FakeAgent("claude")).runner.start("x", r, { pm: { size: null } })).rejects.toThrow(/needs a QA/);
+    const r = Recipe.parse({ team: { members: [TEAM.members[1], TEAM.members[3]] }, pm: { on: true } });
+    await expect(runnerFor(tempGitRepo(), new FakeAgent("claude")).runner.start("x", r, { pm: { size: null } })).rejects.toThrow(/Nobody in the team plans yet/);
   });
 });
 
@@ -796,7 +797,7 @@ async function appProject(pm: FakeAgent, team: unknown = TEAM, on = true) {
   const dir = tempGitRepo();
   await initCommand(dir, { classic: true }, () => {});
   const recipe = await loadRecipe(dir);
-  writeFileSync(join(dir, RECIPE_FILE), recipeToYaml(Recipe.parse({ ...JSON.parse(JSON.stringify(recipe)), team, pm: { on } })));
+  writeFileSync(join(dir, RECIPE_FILE), recipeToYaml(Recipe.parse({ ...JSON.parse(JSON.stringify(recipe)), team, pm: { on, pmBuildsNormal: true } })));
   execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@e.com", "add", "-A"], { cwd: dir });
   execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@e.com", "commit", "-qm", "setup"], { cwd: dir });
   const p = await app.engine.addProject(dir);
@@ -850,13 +851,14 @@ describe("PM mode in the app", () => {
     for (let i = 0; i < 10; i++) {
       pm.then((req) => ok(isSizing(req) ? sizing() : { summary: "plan", plan: "1. x", parts: null, decisions: [], filesChanged: [], tests: { command: null, passed: null }, openQuestions: [], next: "go", lessons: [] }));
     }
-    app = await startApp({ configDir: tempDir(), key: "k", adapters: () => ({ claude: pm, codex }) });
+    app = await startApp({ configDir: tempDir(), key: "k", adapters: () => ({ claude: pm, codex, "kimi-api": pm }) });
     const { id } = await (async () => {
       const dir = tempGitRepo();
       await initCommand(dir, { classic: true }, () => {});
       const recipe = await loadRecipe(dir);
-      const team = { members: [TEAM.members[0], TEAM.members[1]] };
-      writeFileSync(join(dir, RECIPE_FILE), recipeToYaml(Recipe.parse({ ...JSON.parse(JSON.stringify(recipe)), team, pm: { on: true } })));
+      const team = { members: [{ ...TEAM.members[0], agent: "kimi-api" }, TEAM.members[1]] };
+      const plain = JSON.parse(JSON.stringify(recipe));
+      writeFileSync(join(dir, RECIPE_FILE), recipeToYaml(Recipe.parse({ ...plain, agents: { ...plain.agents, "kimi-api": { provider: "kimi", type: "custom-api" } }, team, pm: { on: true } })));
       execFileSync("git", ["add", "-A"], { cwd: dir });
       execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@e.com", "commit", "-qm", "setup"], { cwd: dir });
       return { dir, id: (await app!.engine.addProject(dir)).id };
@@ -913,7 +915,7 @@ describe("PM mode: the skills you tick on the Team page", () => {
         return ok(report());
       });
     const runner = new Runner({ repoDir: tempGitRepo(), home: home(), adapters: { claude: pm, codex: new FakeAgent("codex") } });
-    const state = await runner.start("T-9", Recipe.parse({ team, pm: { on: true } }), { pm: { size: null } });
+    const state = await runner.start("T-9", Recipe.parse({ team, pm: { on: true, pmBuildsNormal: true } }), { pm: { size: null } });
     expect(state.status).toBe("done");
     const qa = Object.values(pm.calls[1]!.agents!).find((a) => a.description.startsWith("Quinn"))!;
     expect(qa.skills).toEqual(["superpowers:brainstorming"]);

@@ -337,6 +337,7 @@ ${LOOK_CSS}
   #toolsbtn:hover { color: var(--ink); }
   .modal { position: fixed; inset: 0; background: var(--veil); display: flex; align-items: flex-start; justify-content: center; padding: 6vh 16px; z-index: 10; }
   .modal[hidden] { display: none; }
+  #askbox { z-index: 20; } #askbox .sheet { width: min(520px, 100%); overflow: auto; } #askbox .sheet h2 { flex: none; } #askbox p, #askbox ul { margin: 0; } #askbox ul { padding-left: 20px; display: grid; gap: 6px; } .asktick { display: flex; gap: 8px; align-items: flex-start; } .asktick[hidden] { display: none; } .asktick input { flex: none; margin-top: 3px; }
   #quickadd .sheet, #tknew .sheet, #gitbox .sheet, #pubbox .sheet { overflow: auto; }
   #quickadd .rolecard[aria-pressed="true"] { border-color: var(--sky); background: var(--tint); }
   #quickadd .qafoot { position: sticky; bottom: -16px; display: grid; gap: 10px; margin: 0 -16px -16px; padding: 12px 16px 16px; background: var(--panel); border-top: 1px solid var(--line); }
@@ -582,6 +583,7 @@ ${LOOK_CSS}
         </div>
         <div class="row" id="officerow" style="margin-top:8px"></div>
       </details>
+      <div id="oneagent" class="banner" hidden><div id="oneagenttext" style="flex:1"></div><button id="oneagentgo" type="button">Put each on one agent</button></div>
       <ul id="teamnotes" class="help"></ul>
     </div>
     <details id="team-advanced" class="advanced">
@@ -927,6 +929,15 @@ ${LOOK_CSS}
     </form>
   </div>
 </div>
+<div id="askbox" class="modal" hidden role="alertdialog" aria-modal="true" aria-labelledby="askhead" aria-describedby="asktext">
+  <div class="sheet">
+    <h2 id="askhead"></h2>
+    <p id="asktext"></p>
+    <ul id="askpoints"></ul>
+    <label id="asktick" class="asktick"><input id="askticked" type="checkbox"> <span id="askticktext"></span></label>
+    <div class="row"><button id="askno" type="button"></button><button id="askyes" type="button" class="primary"></button></div>
+  </div>
+</div>
 <div id="quickadd" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="qatitle">
   <div class="sheet">
     <div class="row"><h2 id="qatitle">Add a worker</h2><button id="qaclose" type="button" aria-label="Close">Close</button></div>
@@ -949,11 +960,40 @@ ${LOOK_CSS}
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
   function esc(v) { return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+  // A change that needs your yes comes back with its question. A yes sends the same change again, and the server checks it again.
   function api(method, path, body) {
+    return callApi(method, path, body).catch(function (e) {
+      if (e.code !== "ask" || !e.ask) throw e;
+      return askFirst(e.ask).then(function (yes) {
+        if (!yes) { var no = new Error("Nothing was changed."); no.code = "no"; throw no; }
+        var again = JSON.parse(JSON.stringify(body || {})); again.allow = (again.allow || []).concat(e.ask.id);
+        return api(method, path, again);
+      });
+    });
+  }
+  var answer = null;
+  function askFirst(ask) {
+    if (answer) answer(false);
+    var back = document.activeElement;
+    $("askhead").textContent = ask.title; $("asktext").textContent = ask.text;
+    $("askpoints").innerHTML = (ask.points || []).map(function (p) { return "<li>" + esc(p) + "</li>"; }).join(""); $("askpoints").hidden = !(ask.points || []).length;
+    $("askticked").checked = false; $("asktick").hidden = !ask.tick; $("askticktext").textContent = ask.tick || "";
+    $("askyes").textContent = ask.yes; $("askyes").disabled = !!ask.tick; $("askno").textContent = ask.no;
+    $("askbox").hidden = false; (ask.tick ? $("askticked") : $("askno")).focus();
+    return new Promise(function (done) {
+      answer = function (yes) { answer = null; $("askbox").hidden = true; if (back && back.focus) back.focus(); done(yes); };
+    });
+  }
+  $("askticked").addEventListener("change", function () { $("askyes").disabled = !$("askticked").checked; });
+  $("askyes").addEventListener("click", function () { if (answer && !$("askyes").disabled) answer(true); });
+  $("askno").addEventListener("click", function () { if (answer) answer(false); });
+  // The office page saves its own changes, and asks here.
+  window.askFirst = askFirst;
+  function callApi(method, path, body) {
     var init = { method: method, headers: {} };
     if (body !== undefined) { init.headers["content-type"] = "application/json"; init.body = JSON.stringify(body); }
     return fetch(path, init).then(function (r) {
-      return r.json().catch(function () { return {}; }).then(function (d) { if (!r.ok) { var e = new Error(d.error || ("Error " + r.status)); e.code = d.code; throw e; } return d; });
+      return r.json().catch(function () { return {}; }).then(function (d) { if (!r.ok) { var e = new Error(d.error || ("Error " + r.status)); e.code = d.code; e.ask = d.ask; throw e; } return d; });
     });
   }
   // What this page remembers. The app keeps it too, as this storage starts empty each time the app opens.
@@ -1676,6 +1716,7 @@ ${LOOK_CSS}
     if (!$("trybox").hidden) closeTry();
     else if (!$("gitbox").hidden) closeGit();
     else if (!$("pubbox").hidden) closePub();
+    else if (answer) answer(false);
     else if (!$("quickadd").hidden) closeQuickAdd();
     else if (!$("tknew").hidden) closeTicketForm();
     else if (!$("tkbox").hidden) closeTicket();
@@ -3958,11 +3999,20 @@ ${LOOK_CSS}
   // Agents a member can run on: the project's own, then the ones your providers offer (added when you save).
   function newAgents() { return (settings && settings.newAgents) || []; }
   function memberAgentById(id) { return agentById(id) || newAgents().filter(function (a) { return a.id === id; })[0] || null; }
-  function agentOptions(cli) {
-    var own = agentList().map(function (a) {
+  // An office works on its main agent's AI, so the others there pick only from that one. "" is a worker with no office picked.
+  function aiOf(a) { return a ? a.provider || a.type : ""; }
+  function mainOf(office) { var first = teamOffices()[0]; return ((settings && settings.mains) || {})[office || (first ? first.id : "dev")] || null; }
+  function sameAi(cli, m) {
+    var main = m && mainOf(m.office); if (!main || main.name === m.name) return function () { return true; };
+    var ai = aiOf(memberAgentById(main.cli));
+    return function (a) { return a.id === cli || aiOf(a) === ai; };
+  }
+  function agentOptions(cli, m) {
+    var ok = sameAi(cli, m);
+    var own = agentList().filter(ok).map(function (a) {
       return '<option value="' + esc(a.id) + '"' + (cli === a.id ? " selected" : "") + ">" + esc(cliLabel(a)) + "</option>";
     }).join("");
-    var extra = newAgents();
+    var extra = newAgents().filter(ok);
     if (!extra.length) return own;
     return own + '<optgroup label="From your AI providers">' + extra.map(function (a) {
       return '<option value="' + esc(a.id) + '"' + (cli === a.id ? " selected" : "") + ">" + esc(cliLabel(a) + (a.keyReady ? "" : ", add its key in Settings")) + "</option>";
@@ -3998,7 +4048,7 @@ ${LOOK_CSS}
     return '<tr class="memhead"><td colspan="8"><button type="button" data-line aria-expanded="' + !!open + '">' + lineHtml(m) + "</button></td></tr>" +
       '<tr data-i="' + i + '"' + (open ? "" : " hidden") + (m.office ? ' data-office="' + esc(m.office) + '"' : "") + ">" +
       '<td><input data-k="name" value="' + esc(m.name) + '" placeholder="Give it a name, like Nova" aria-label="Agent name"></td>' +
-      '<td><select data-k="cli" aria-label="AI that runs it">' + agentOptions(cli) + "</select></td>" +
+      '<td><select data-k="cli" aria-label="AI that runs it">' + agentOptions(cli, m) + "</select></td>" +
       '<td data-k="modelcell">' + pickerHtml(cli, m.model, "member-model-" + i, "Default model", "Model for " + (m.name || "this member")) + pmModelNote(m) + "</td>" +
       ROLES.map(function (r) { return '<td class="role" data-label="' + { plan: "Plans", code: "Builds", review: "Checks", answer: "Answers" }[r] + '"><input type="checkbox" data-role="' + r + '"' + (m.roles.indexOf(r) >= 0 ? " checked" : "") + ' aria-label="' + r + '"></td>'; }).join("") +
       '<td><button type="button" data-drop>Remove</button></td></tr>' +
@@ -4113,7 +4163,19 @@ ${LOOK_CSS}
     renderOffices();
     if (!fresh) teamSeen = teamShown();
   }
-  function showTeamNotes(fresh) { $("teamnotes").innerHTML = (fresh ? [] : settings.teamNotes || []).map(function (n) { return "<li>" + esc(n) + "</li>"; }).join(""); }
+  $("oneagentgo").addEventListener("click", function () {
+    var from = current;
+    inTurn(function () { if (current === from) return api("POST", "/api/projects/" + from + "/oneagent", {}); }).then(function (s) {
+      if (!s || current !== from) return;
+      forgetTeam(); settings = s; renderAgents(); renderSettings(); renderTeam(); teamSay("Each office runs on one main agent now.", true);
+      return loadProjects();
+    }).catch(function (err) { teamSay(err.message); });
+  });
+  function showTeamNotes(fresh) {
+    var mixed = (!fresh && settings.mixed) || [];
+    $("oneagent").hidden = !mixed.length;
+    $("oneagenttext").textContent = mixed.join(" and ") + (mixed.length === 1 ? " doesn't" : " don't") + " run on one main agent yet. The project manager can run the office, with the others working for it on the same AI.";
+    $("teamnotes").innerHTML = (fresh ? [] : settings.teamNotes || []).map(function (n) { return "<li>" + esc(n) + "</li>"; }).join(""); }
   // ---- the team saves itself: a tick or a menu right away, a box when you leave it ----
   // teamSeen: the team on the page when it was last the saved one.
   var teamSeen = "";
@@ -4137,13 +4199,20 @@ ${LOOK_CSS}
     return putSettings(recipe).then(function () {
       if (current !== from) return;
       done(); undoTo = { id: "team", recipe: was };
+      // A PM on another AI took the office along, so the page shows the team as it was saved.
+      if (recipe.team && settings.recipe.team && JSON.stringify(recipe.team.members.map(function (m) { return [m.name, m.cli]; })) !== JSON.stringify(settings.recipe.team.members.map(function (m) { return [m.name, m.cli]; }))) { forgetTeam(); renderTeam(); }
       // The office seats a changed team right away.
       try { $("office").contentWindow.postMessage({ type: "ai-connectors:team" }, location.origin); } catch (e) {}
       teamChanged(); showTeamNotes();
       $("noteam").hidden = !!settings.recipe.team; $("teamoff").hidden = !settings.recipe.team;
       teamSay(said + (busy ? " The ticket that's running keeps the team it started with. This counts from the next one." : ""), true);
       return true;
-    }, function (err) { if (current === from) teamSay(err.message); });
+    }, function (err) {
+      if (current !== from) return;
+      // You said no: the page goes back to the team as it is saved.
+      if (err.code === "no" && !presetShown) { forgetTeam(); renderTeam(); }
+      teamSay(err.message);
+    });
   }
   // A ready-made team you're looking at waits for its button, and an agent without a name for its name.
   function saveTeam(said) {
@@ -4235,13 +4304,15 @@ ${LOOK_CSS}
     $("members").querySelectorAll("tr[data-i]").forEach(function (tr) { n = Math.max(n, Number(tr.getAttribute("data-i")) + 1); });
     return n;
   }
+  // A new worker starts on its office's AI.
+  function startCli(office) { var main = mainOf(office); return (main && main.cli) || (settings && settings.onlyAgent) || "claude"; }
   function addAgentRow(r) {
     var n = nextRow();
     var taken = readMembers().map(function (m) { return m.name; });
     var m = r
-      ? { name: freeName(r, taken), title: r.title, focus: (r.focus || []).slice(), cli: (settings && settings.onlyAgent) || "claude", model: null, roles: r.roles.slice(),
+      ? { name: freeName(r, taken), title: r.title, focus: (r.focus || []).slice(), cli: startCli(), model: null, roles: r.roles.slice(),
           skills: (r.skills || []).filter(function (k) { return k.ticked; }).map(function (k) { return k.name; }), about: r.about, git: !!r.git }
-      : { name: "", title: null, focus: [], cli: (settings && settings.onlyAgent) || "claude", model: null, roles: [], skills: [], about: null };
+      : { name: "", title: null, focus: [], cli: startCli(), model: null, roles: [], skills: [], about: null };
     $("members").insertAdjacentHTML("beforeend", memberRow(m, n, true));
     $("emptyteam").hidden = true; teamTouched();
     var row = $("members").querySelector('tr[data-i="' + n + '"]');
@@ -4257,7 +4328,7 @@ ${LOOK_CSS}
   function guideChoices() {
     // With only one of them on this computer, the other choices wait until you install it.
     var alone = toolsKnown && toolsKnown.alone, no = alone === "claude" ? "Codex" : "Claude Code";
-    var out = [{ id: "both", label: "Claude Code and Codex" }, { id: "claude", label: "Claude Code only" }, { id: "codex", label: "Codex only" }].map(function (c) {
+    var out = [{ id: "claude", label: "Claude Code" }, { id: "codex", label: "Codex" }].map(function (c) {
       if (alone && c.id !== alone) { c.off = no + " isn't on this computer"; }
       return c;
     }).sort(function (a, b) { return (a.off ? 1 : 0) - (b.off ? 1 : 0); });
@@ -4282,7 +4353,7 @@ ${LOOK_CSS}
     $("gTeamTitle").textContent = (pick && pick.provider ? "3" : "2") + ". Take the suggested team";
     $("gTeamHelp").textContent = !pick ? "" : pick.provider
       ? "The whole office on " + pick.label + ": a project manager, developers, a designer, QA and DevOps on " + pick.provider.strong + " and " + pick.provider.fast + "."
-      : "A project manager who plans, a developer who builds and a reviewer who checks" + (pick.id === "both" ? ": planning and checks on Claude Code, building on Codex." : ", all on " + pick.label.replace(" only", "") + ".");
+      : "A project manager who plans, a developer who builds and a reviewer who checks, all on " + pick.label + ".";
   }
   $("gAI").addEventListener("click", function (e) {
     var b = e.target.closest("button[data-ai]"); if (!b) return;
@@ -4302,9 +4373,8 @@ ${LOOK_CSS}
     var taken = [];
     return ["pm", "fullstack", "reviewer"].map(function (id) {
       var r = roleById(id); if (!r) return null;
-      var cli = ai === "both" ? (id === "fullstack" ? "codex" : "claude") : ai;
       var name = freeName(r, taken); taken.push(name);
-      return { name: name, title: r.title, focus: (r.focus || []).slice(), cli: cli, model: null, roles: r.roles.slice(),
+      return { name: name, title: r.title, focus: (r.focus || []).slice(), cli: ai, model: null, roles: r.roles.slice(),
         skills: (r.skills || []).filter(function (k) { return k.ticked; }).map(function (k) { return k.name; }), about: r.about, git: !!r.git };
     }).filter(Boolean);
   }
@@ -4334,8 +4404,8 @@ ${LOOK_CSS}
       }).catch(function (err) { say("gMsg", err.message); }).then(done);
       return;
     }
-    // One AI only, or both again, first; then the three members on it.
-    api("POST", "/api/projects/" + current + "/only", { only: pick.id === "both" ? null : pick.id }).then(function (s) {
+    // That AI only, first; then the three members on it.
+    api("POST", "/api/projects/" + current + "/only", { only: pick.id }).then(function (s) {
       settings = s;
       var t = settings.recipe.team || {};
       var r = recipeWithTeam(starterMembers(pick.id), { leadPlanner: null, mergePlans: t.mergePlans || "auto", maxAtOnce: t.maxAtOnce || 4, backups: {} });
@@ -4491,6 +4561,7 @@ ${LOOK_CSS}
   }
   // The jobs, with the one that office needs next first: each office plans, builds and checks on its own.
   function showQuickJobs() {
+    $("qacli").innerHTML = agentOptions(startCli($("qaoffice").value), { name: "", office: $("qaoffice").value });
     var office = teamOffices().length > 1 ? $("qaoffice").value : "", inIt = officeMembers(qa.members, office);
     var o = teamOffices().filter(function (x, i) { return (i ? x.id : "") === office; })[0];
     // A simple office works without a plan step, so it needs no planner: the next job skips the project manager.
@@ -4503,7 +4574,7 @@ ${LOOK_CSS}
   }
   function showQuickAdd() {
     qa.members = quickMembers();
-    $("qacli").innerHTML = agentOptions((settings && settings.onlyAgent) || "claude");
+
     // Which office the new worker joins: the one the chat is sending to, else the main office.
     $("qaoffice").innerHTML = officeOptions(teamOffices(), $("toOffice").value);
     $("qaoffice").hidden = $("qaofficelbl").hidden = teamOffices().length < 2;

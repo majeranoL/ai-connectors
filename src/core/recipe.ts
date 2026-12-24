@@ -522,10 +522,10 @@ export function defaultRecipe(): Recipe {
 /**
  * What a new project starts with: no AI agents, only the shared brain. You add each agent yourself,
  * with its own name, job, skills and the AI that runs it (the app suggests jobs, like a front-end developer).
- * Its plan choice is Pro, the one that uses the fewest tokens.
+ * Its plan choice is Pro, the one that uses the fewest tokens, and its project manager runs the tickets.
  */
 export function starterRecipe(): Recipe {
-  return usePlan(Recipe.parse({ phases: defaultPhases(), team: { members: [] } }), "pro");
+  return usePlan(Recipe.parse({ phases: defaultPhases(), team: { members: [] }, pm: { on: true } }), "pro");
 }
 
 /** True when the project has a team with nobody in it yet: only the brain. */

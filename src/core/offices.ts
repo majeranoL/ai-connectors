@@ -1,3 +1,4 @@
+import { leadBuilds } from "./officeai.js";
 import type { Size } from "./pm.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -113,7 +114,7 @@ export function officeNotes(recipe: Recipe): string[] {
   for (const o of listOffices(recipe)) {
     const mine = members.filter((m) => officeOfMember(recipe, m) === o.id);
     if (!mine.length) notes.push(`${o.name} has nobody yet.`);
-    else if (!mine.some((m) => m.roles.includes("code"))) notes.push(`Nobody in ${o.name} does the work yet. Give someone the Writes code role.`);
+    else if (!mine.some((m) => m.roles.includes("code")) && !leadBuilds(recipe, o.id)) notes.push(`Nobody in ${o.name} does the work yet. Give someone the Writes code role.`);
     // A development office plans first, so its tickets can't start without someone who plans.
     else if (o.flow === "development" && !mine.some((m) => m.roles.includes("plan"))) notes.push(`Nobody in ${o.name} plans yet, so its tickets can't start. Add a project manager there.`);
   }

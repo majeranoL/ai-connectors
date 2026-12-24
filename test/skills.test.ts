@@ -174,7 +174,7 @@ describe("skills", () => {
     expect(said[0]).toBe("db-migrations  (this project's Claude Code skills): Use for schema changes");
 
     await initCommand(repo, {}, () => {});
-    await teamCommand(repo, "set", ["Coder:codex:default:code,review", "Helper:claude:default:plan"], {}, () => {});
+    await teamCommand(repo, "set", ["Coder:claude:default:code,review", "Helper:claude:default:plan"], {}, () => {});
     await teamCommand(repo, "add", ["Planner"], { cli: "claude", roles: "plan,review", skills: "db-migrations", about: "Plans only." }, () => {});
     said.length = 0;
     await teamCommand(repo, "skills", ["Coder", "db-migrations,nope"], {}, print);

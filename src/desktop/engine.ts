@@ -36,7 +36,7 @@ import { approvesPlan, chatContext, chatTurn, CONTINUE, rememberRequest, runToRe
 import { recipeForRoute, route, type Route } from "../core/router.js";
 import { newestLimits, UsageStore } from "../core/usage.js";
 import { type Look, LOOKS } from "../office/look.js";
-import { checkOfficeReady, findOffice, mainOffice, officeDir, recipeForOffice, requireOffice, startInOffice } from "../core/offices.js";
+import { checkOfficeReady, findOffice, listOffices, mainOffice, officeDir, recipeForOffice, requireOffice, startInOffice } from "../core/offices.js";
 import { addOffice, companyOf, officesFromRooms, putInOffice, removeOffice, updateOffice } from "../core/company.js";
 import { ConversationStore, type Conversation } from "../core/conversation.js";
 import { type Browse, type Browsing, Runner, type RunnerOptions } from "../core/runner.js";
@@ -57,6 +57,8 @@ import { branchNameFor, openPull, pullText, readPull, repoOf, type PullRequest, 
 import { addRemote, commitCount, commitFromReport, gitHelperFor, keptOnto, pushBranch, PushError, pushAs, pushStatus, recentSubjects, remoteUrl, stepForward, viaGh, writeCommitMessage, type PushStatus } from "../core/gitops.js";
 import { waitingOn, type Waiting } from "../office/server.js";
 import { oneSessionFor } from "../core/onesession.js";
+import { checkChange, NeedsYes, type Ask } from "../core/asks.js";
+import { mainMember, notOnOneAgent, oneAgentEach, readyForWork } from "../core/officeai.js";
 import { type InstallStep, missingPackages } from "../core/packages.js";
 import { type BrowserTest, brokenForBuilder, brokenPoints, EXPECTED_TOKENS, notTested, type OpenHands, serveTools, TEST_TOKENS, type TestPoint, TestSession } from "../core/browsertest.js";
 import { withoutPassword } from "../core/pagegate.js";
@@ -99,10 +101,15 @@ export class AppError extends Error {
     readonly status = 400,
     /** A word the app's page can act on, like "clash" for changes that need bringing up to date. */
     readonly code?: string,
+    /** The question to put to the person first. Their yes sends its id back. */
+    readonly ask?: Ask,
   ) {
     super(message);
   }
 }
+
+/** The ids of what the person said yes to, as the page sends them. */
+const yeses = (allow: unknown): string[] => (Array.isArray(allow) ? allow.filter((x): x is string => typeof x === "string") : []);
 
 export interface Project {
   id: string;
@@ -1142,12 +1149,15 @@ export class AppEngine {
   }
 
   /** Checks a changed recipe like Save does, then writes it and the brain's Team.md. */
-  private async saveRecipe(p: Project, recipe: Recipe, what: string): Promise<Recipe> {
+  private async saveRecipe(p: Project, recipe: Recipe, what: string, allow?: unknown): Promise<Recipe> {
     let checked: Recipe;
     try {
-      checked = parseRecipe(recipeToYaml(recipe));
+      // A saved file that can't be read has nothing to compare with.
+      const before = await loadRecipe(p.path).catch(() => recipe);
+      checked = parseRecipe(recipeToYaml(checkChange(before, recipe, yeses(allow))));
       checkModels(checked, what);
     } catch (err) {
+      if (err instanceof NeedsYes) throw new AppError(err.message, 409, "ask", err.ask);
       throw new AppError((err as Error).message);
     }
     await writeFile(join(p.path, RECIPE_FILE), recipeToYaml(checked));
@@ -1182,7 +1192,7 @@ export class AppEngine {
       if (err instanceof RecipeError) throw new AppError(err.message);
       throw err;
     }
-    const saved = await this.saveRecipe(p, recipe, "That change");
+    const saved = await this.saveRecipe(p, recipe, "That change", b.allow);
     return { ...companyOf(saved), added };
   }
 
@@ -1221,6 +1231,9 @@ export class AppEngine {
       // Who writes the code when the PM is on another AI than the devs; shown the same way.
       pmBuildNotes: recipe.team ? pmBuildNotes(recipe) : [],
       fromAgents: teamFromAgents(recipe),
+      // Each office's main agent, whose AI everyone there works on, and the offices that aren't set up that way yet.
+      mains: Object.fromEntries(listOffices(recipe).flatMap((o) => { const m = mainMember(recipe, o.id); return m ? [[o.id, { name: m.name, cli: m.cli }]] : []; })),
+      mixed: recipe.team?.members.length ? notOnOneAgent(recipe).map((o) => o.name) : [],
       // What each plan choice sets.
       plans: PLANS,
       // The usage brake as it counts now, also when the file leaves it to the plan.
@@ -1230,7 +1243,7 @@ export class AppEngine {
       // Characters of a skill that go into a prompt. Subagents load theirs whole, so then there's no such limit.
       skillCap: recipe.pm?.on && !recipe.saving?.oneSession ? null : recipe.saving?.on ? LEAN.skillEach : SKILL_BUDGET,
       // Ready-made teams, with the skills found here ticked. Nothing is saved until you press Save.
-      presets: { software: presetFor(softwareTeam(skills), onlyAgent(recipe)), softwareLean: presetFor(softwareTeamLean(skills), onlyAgent(recipe)) },
+      presets: { software: presetFor(softwareTeam(skills), onlyAgent(recipe) ?? "claude"), softwareLean: presetFor(softwareTeamLean(skills), onlyAgent(recipe) ?? "claude") },
       models: modelMenus(withNew),
       // Every agent a member or step can run on: Claude, Codex and any the project adds (like ds-pro).
       agentList: agentChoices(recipe),
@@ -1307,22 +1320,18 @@ export class AppEngine {
   }
 
   /** The whole office on one provider, like `ai-connectors team preset deepseek`. Saved straight away. */
-  async office(id: string, raw: unknown) {
+  async office(id: string, raw: unknown, allow?: unknown) {
     const p = await this.project(id);
     const current = await loadRecipe(p.path);
     const pick = typeof raw === "string" ? officeProviders(current.providers).find((k) => k === raw.toLowerCase()) : undefined;
     if (!pick) throw new AppError(`Pick a provider that can run the whole office: ${officeProviders(current.providers).join(", ")}.`);
     let lines: string[];
-    let checked: Recipe;
     try {
       lines = applyProviderOffice(current, pick, safeSkills(p.path, this.opts.home)).lines;
-      checked = parseRecipe(recipeToYaml(current));
-      checkModels(checked, "That team");
     } catch (err) {
       throw new AppError((err as Error).message);
     }
-    await writeFile(join(p.path, RECIPE_FILE), recipeToYaml(checked));
-    await new Brain(p.path, checked.brain).writeTeam(checked).catch(() => undefined);
+    await this.saveRecipe(p, current, "That team", allow);
     const settings = await this.settings(id);
     const row = settings.keys.find((k) => k.id === pick);
     if (row && !row.saved && !row.fromEnv) lines.push(`Add your ${row.label} key under Settings, Advanced, AI keys, before you send a task.`);
@@ -1339,7 +1348,7 @@ export class AppEngine {
   }
 
   /** Use one AI only ("claude" or "codex"), or both again (null). Team members move with the closest model. */
-  async only(id: string, raw: unknown) {
+  async only(id: string, raw: unknown, allow?: unknown) {
     const p = await this.project(id);
     const current = await loadRecipe(p.path);
     // claude, codex, null for both, or a provider or agent the project adds, like deepseek.
@@ -1353,26 +1362,33 @@ export class AppEngine {
       throw new AppError((err as Error).message);
     }
     const { recipe, moved } = change;
-    await writeFile(join(p.path, RECIPE_FILE), recipeToYaml(recipe));
-    await new Brain(p.path, recipe.brain).writeTeam(recipe).catch(() => undefined);
+    await this.saveRecipe(p, recipe, "That choice", allow);
     return { ...(await this.settings(id)), moved, onlyNote: pick ? soloNote(pick) : null };
   }
 
   /** Check a whole recipe from the settings screens and write it to ai-connectors.yaml. */
-  async saveSettings(id: string, raw: unknown) {
+  async saveSettings(id: string, raw: unknown, allow?: unknown) {
     const p = await this.project(id);
-    const parsed = Recipe.safeParse(raw);
+    // Saving looks at which AI each office is on, so an office may leave the only one there was.
+    const only = raw && typeof raw === "object" ? (raw as { only?: string | null }).only : null;
+    const parsed = Recipe.safeParse(only ? { ...(raw as object), only: null } : raw);
+    if (parsed.success && only) parsed.data.only = only;
     if (!parsed.success) {
       throw new AppError(parsed.error.issues.map((i) => `${i.path.join(".") || "settings"}: ${i.message}`).join("\n"));
     }
-    try {
-      checkModels(parsed.data, "This setup");
-    } catch (err) {
-      throw new AppError((err as Error).message);
+    await this.saveRecipe(p, parsed.data, "This setup", allow);
+    return this.settings(id);
+  }
+
+  /** Every office on one main agent: its workers move to the project manager's AI, once you've seen who moves. */
+  async oneAgent(id: string, allow?: unknown) {
+    const p = await this.project(id);
+    const { recipe, lines } = oneAgentEach(await loadRecipe(p.path));
+    if (!yeses(allow).includes("one-agent")) {
+      const ask: Ask = { id: "one-agent", title: "Put each office on one main agent?", text: "The project manager runs the office, and the others work for it on the same AI. This changes:", points: lines, tick: null, yes: "Change it", no: "Leave it as it is" };
+      throw new AppError(ask.title, 409, "ask", ask);
     }
-    await writeFile(join(p.path, RECIPE_FILE), recipeToYaml(parsed.data));
-    // Who does what goes into the vault too, so it sits beside the memory.
-    await new Brain(p.path, parsed.data.brain).writeTeam(parsed.data).catch(() => undefined);
+    await this.saveRecipe(p, recipe, "That change", allow);
     return this.settings(id);
   }
 
@@ -1638,7 +1654,7 @@ export class AppEngine {
     let recipe: Recipe;
     let where: OfficeRef;
     try {
-      recipe = await loadRecipe(p.path);
+      recipe = readyForWork(await loadRecipe(p.path));
       where = this.officeIn(recipe, opts.office);
     } catch (err) {
       throw new AppError((err as Error).message);
@@ -2622,7 +2638,7 @@ export class AppEngine {
     let recipe: Recipe;
     let where: OfficeRef;
     try {
-      recipe = await loadRecipe(p.path);
+      recipe = readyForWork(await loadRecipe(p.path));
       recipe.approvePlan ??= true;
       where = ownOffice ?? this.officeIn(recipe, office);
     } catch (err) {
@@ -2919,7 +2935,7 @@ export class AppEngine {
     const office = typeof b.office === "string" && b.office ? b.office : null;
     let recipe: Recipe, where: OfficeRef, r: Route;
     try {
-      recipe = await loadRecipe(p.path);
+      recipe = readyForWork(await loadRecipe(p.path));
       where = this.officeIn(recipe, office);
       if (recipe.offices.length) recipe = recipeForOffice(recipe, office);
       if (hasNoAgents(recipe)) throw new Error(NO_AGENTS_APP_MESSAGE);
@@ -3831,7 +3847,7 @@ export class AppEngine {
     let pmNote: string | null = null;
     let chat: { route: Route; planFirst: boolean; conversation: string; office: string | null; workDir: string | null } | null = null;
     try {
-      recipe = await loadRecipe(p.path);
+      recipe = readyForWork(await loadRecipe(p.path));
       where = this.officeIn(recipe, t.office);
       const simple = (t.office ? findOffice(recipe, t.office) : mainOffice(recipe))?.flow === "simple";
       // Only the ticket's office takes part (and an office that was removed since fails the ticket, below).
