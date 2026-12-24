@@ -96,6 +96,19 @@ describe("connecting", () => {
     expect(connected).toEqual([]);
   });
 
+  it("signs in to GitHub only in a window of its own, and says nothing of what its status prints", async () => {
+    let signedIn = false;
+    const { c, opened, connected } = rig(async () => said(signedIn ? { stdout: "- Token: gho_secret" } : { code: 1, stderr: "You are not logged into any GitHub hosts." }));
+    expect(() => c.signIn("github", "plan")).toThrow(/can't sign in that way/);
+    c.signIn("github", "own");
+    await until(() => opened.length);
+    expect(opened[0]).toContain("'auth' 'login' '--hostname' 'github.com'");
+    expect(JSON.stringify(c.github())).not.toContain("secret");
+    signedIn = true;
+    await until(() => !c.github());
+    expect(connected).toEqual(["github"]);
+  });
+
   it("stops on Cancel and after its time, and takes one sign-in at a time", async () => {
     const waits: Exec = (_, __, o) => new Promise((done) => {
       if (o.timeoutMs) setTimeout(() => done(said({ code: null, timedOut: true })), o.timeoutMs);

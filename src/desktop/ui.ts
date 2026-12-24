@@ -227,7 +227,8 @@ ${LOOK_CSS}
   .guide .gpick { display: flex; flex-wrap: wrap; gap: 6px; } .guide .gpick button[aria-pressed="true"] { outline: 2px solid var(--accent); }
   .guide form { display: flex; gap: 6px; flex-wrap: wrap; } .guide input[type=password] { flex: 1; min-width: 220px; }
   .banner { background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 10px; padding: 10px 14px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
-  #gitbox .sheet > * { flex: none; }
+  #gitbox .sheet > *, #pubbox .sheet > * { flex: none; }
+  .pubwho { display: grid; gap: 8px; margin: 12px 0; } .pubwho label { display: flex; gap: 8px; align-items: flex-start; } .pubwho input { margin: 3px 0 0; flex: none; } .pubwho .help { display: block; margin: 0; }
   .gitfiles { list-style: none; margin: 6px 0 14px; padding: 6px 10px; max-height: 210px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; }
   .gitfiles li { padding: 3px 0; } .gitfiles label { display: flex; gap: 8px; align-items: flex-start; } .gitfiles input { margin: 3px 0 0; flex: none; }
   .gitfiles code { overflow-wrap: anywhere; } .gitfiles .help { display: block; margin: 0; } .gitfiles code .help { display: inline; }
@@ -333,7 +334,7 @@ ${LOOK_CSS}
   #toolsbtn:hover { color: var(--ink); }
   .modal { position: fixed; inset: 0; background: var(--veil); display: flex; align-items: flex-start; justify-content: center; padding: 6vh 16px; z-index: 10; }
   .modal[hidden] { display: none; }
-  #quickadd .sheet, #tknew .sheet, #gitbox .sheet { overflow: auto; }
+  #quickadd .sheet, #tknew .sheet, #gitbox .sheet, #pubbox .sheet { overflow: auto; }
   #quickadd .rolecard[aria-pressed="true"] { border-color: var(--sky); background: var(--tint); }
   #quickadd .qafoot { position: sticky; bottom: -16px; display: grid; gap: 10px; margin: 0 -16px -16px; padding: 12px 16px 16px; background: var(--panel); border-top: 1px solid var(--line); }
   #quickadd .qafoot select { max-width: 240px; }
@@ -511,6 +512,7 @@ ${LOOK_CSS}
       </ol>
       <div class="shipbar">
         <button id="gitopen" type="button" hidden data-gitstart title="See which files the first commit would hold. Nothing is made until you press the button there.">Start git</button>
+        <button id="pubopen" type="button" hidden title="See what would go to GitHub first. It's private unless you choose public.">Publish to GitHub</button>
         <button id="pushopen" type="button" hidden title="See what would be pushed. Nothing is pushed until you press Push.">Push to GitHub</button>
         <button id="deployopen" type="button" hidden title="See what Deploy would run. Nothing runs until you press Deploy.">Deploy</button>
       </div>
@@ -879,6 +881,21 @@ ${LOOK_CSS}
     </div>
   </form>
 </div>
+<div id="pubbox" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="pubhead">
+  <form id="pubform" class="sheet" autocomplete="off">
+    <div class="row"><h2 id="pubhead">Publish to GitHub</h2><button id="pubclose" type="button">Close</button></div>
+    <div id="pubghub"></div>
+    <div id="pubwhat" hidden>
+      <div id="pubfound"></div>
+      <div class="grid"><label for="pubname">Name on GitHub</label><input id="pubname" maxlength="100" spellcheck="false"></div>
+      <div class="pubwho" role="radiogroup" aria-label="Who can see it">
+        <label><input type="radio" name="pubsee" id="pubprivate" checked><span><b>Private</b><span class="help">Only you, and people you add on GitHub.</span></span></label>
+        <label><input type="radio" name="pubsee" id="pubpublic"><span><b>Public</b><span class="help" id="pubpublichelp"></span></span></label>
+      </div>
+      <div class="row"><button id="pubgo" class="primary" type="submit"></button><span id="pubmsg" class="msg"></span></div>
+    </div>
+  </form>
+</div>
 <div id="tknew" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="tknewtitle">
   <div class="sheet">
     <div class="row"><h2 id="tknewtitle">New ticket</h2><button id="tknewclose" type="button">Close</button></div>
@@ -1044,7 +1061,7 @@ ${LOOK_CSS}
     var now = JSON.stringify([id, p.running, p.waiting, p.tickets]);
     if (now === pushSeen && Date.now() - pushAt < 15000) return;
     pushSeen = now; pushAt = Date.now();
-    return api("GET", "/api/projects/" + id + "/push").then(function (st) { if (id === current) $("pushopen").hidden = !(st.remote && st.ahead && !st.blocked); }).catch(function () {});
+    return api("GET", "/api/projects/" + id + "/push").then(function (st) { if (id === current) { $("pushopen").hidden = !(st.remote && st.ahead && !st.blocked); $("pubopen").hidden = !(!st.remote && st.branch && st.head); } }).catch(function () {});
   }
   function askToNotify() {
     if (typeof Notification !== "undefined" && Notification.permission === "default" && Notification.requestPermission) {
@@ -1148,6 +1165,78 @@ ${LOOK_CSS}
       say("chatmsg", "Git is on. The first commit holds " + r.files.toLocaleString() + (r.files === 1 ? " file" : " files") + ". New work now waits for Keep.", true);
       return loadProjects();
     }).catch(function (err) { if (gitAsk !== mine) return say("chatmsg", err.message); say("gitmsg", err.message); paintGitGo(); });
+  });
+  // ---- GitHub's own tool: is it here, who is signed in, and the way there. Shown wherever GitHub is needed. ----
+  // The app never sees the sign-in: it opens a window of GitHub's own tool and waits.
+  function hubHtml(g, asks) {
+    var j = g.job, cmd = "<code>" + esc((j && j.command) || g.install.command) + "</code>", busy = j && j.state === "working";
+    var note = j && j.state === "failed" ? '<p class="msg bad">' + esc(j.note) + "</p>" + (j.output ? "<pre>" + esc(j.output) + "</pre>" : "") + '<p class="help">You can also run it in a terminal: ' + cmd + "</p>" : "";
+    if (busy && j.kind === "install") return '<p class="help">Installing GitHub\'s own tool: ' + cmd + "</p>";
+    if (busy) return '<p class="help">A window of GitHub\'s own tool is open. It shows a code and opens GitHub in your browser, where you type it.</p><div class="row"><button type="button" data-hub="cancel">Stop waiting</button></div>';
+    if (g.login) return "";
+    if (g.problem) return '<p class="help">' + esc(g.problem) + '</p><div class="row"><button type="button" data-hub="again">Try again</button></div>';
+    if (!g.here) {
+      var byHand = /^sudo /.test(g.install.command);
+      return "<p>This needs GitHub's own tool, named gh. It keeps your sign-in, so the app never sees it.</p>" + note +
+        (byHand ? '<p class="help">Run this in a terminal, then press Check again: ' + cmd + "</p>" : asks ? '<p class="help">This runs the installer from ' + esc(g.install.maker) + ", under their terms: " + cmd + "</p>" : "") +
+        '<div class="row">' + (byHand ? "" : asks ? '<button type="button" class="primary" data-hub="install">OK, install it</button>' : '<button type="button" class="primary" data-hub="ask">Install it</button>') +
+        '<button type="button" data-hub="again">Check again</button></div>';
+    }
+    return "<p>Sign in to GitHub in its own window. The app never sees your sign-in.</p>" + note + '<div class="row"><button type="button" class="primary" data-hub="window">Sign in to GitHub</button><button type="button" data-hub="again">Check again</button></div>';
+  }
+  var hubAsk = false;
+  /** A press in that part. "again" looks once more; after anything else it waits for how it ends. */
+  function hubPress(e, paint, again) {
+    var b = e.target.closest("[data-hub]"); if (!b) return;
+    var act = b.getAttribute("data-hub");
+    if (act === "ask") { hubAsk = true; return paint(); }
+    hubAsk = false; b.disabled = true;
+    if (act === "again") return again();
+    api("POST", "/api/connect", { ai: "github", "do": act }).then(again).catch(function (err) { b.disabled = false; say("chatmsg", err.message); again(); });
+  }
+
+  // ---- publishing: only ever on your press, private unless you choose public ----
+  var pub = null;
+  function closePub() { $("pubbox").hidden = true; pub = null; }
+  function openPub() {
+    pub = { id: current, st: null };
+    $("pubghub").innerHTML = '<p class="help">Looking through every commit for keys…</p>'; $("pubwhat").hidden = true; say("pubmsg", ""); $("pubprivate").checked = true; $("pubpublic").checked = false; $("pubname").value = "";
+    $("pubbox").hidden = false; $("pubclose").focus(); loadPub();
+  }
+  function loadPub() {
+    var mine = pub; if (!mine) return;
+    return api("GET", "/api/projects/" + mine.id + "/publish").then(function (st) {
+      if (pub !== mine) return;
+      mine.st = st; paintPub();
+      if (st.github.job && st.github.job.state === "working") setTimeout(function () { if (pub === mine) loadPub(); }, 2000);
+    }).catch(function (err) { if (pub === mine) $("pubghub").innerHTML = '<p class="help">' + esc(err.message) + "</p>"; });
+  }
+  function paintPub() {
+    var st = pub.st, hub = st.blocked ? '<p class="help">' + esc(st.blocked) + "</p>" : hubHtml(st.github, hubAsk);
+    $("pubwhat").hidden = !!hub;
+    $("pubghub").innerHTML = hub || '<p class="help">This makes a project on GitHub as <b>' + esc(st.github.login) + "</b> and sends your branch <code>" + esc(st.branch) + "</code>: " + st.commits.toLocaleString() + (st.commits === 1 ? " commit" : " commits") + ", with every version of every file in them.</p>";
+    if (hub) return;
+    var bad = st.found.length;
+    $("pubfound").innerHTML = bad ? "<h3>Looks like passwords or keys</h3><ul class=\"gitfiles\">" + st.found.slice(0, 100).map(function (f) { return "<li><code>" + esc(f.path) + '</code><span class="help">' + esc(f.why) + "</span></li>"; }).join("") + (bad > 100 ? "<li>and " + (bad - 100) + " more</li>" : "") + '</ul><p class="help">They stay in earlier commits even when the file is gone now. Change those keys to be safe.</p>' : "";
+    $("pubpublic").disabled = !!bad; if (bad) { $("pubprivate").checked = true; $("pubpublic").checked = false; }
+    $("pubpublichelp").textContent = bad ? "Not offered, because of what's listed above." : "Everyone can see it and its whole history. The key check catches common kinds, not all." + (st.records ? " The team's shared memory or chats are in it too." : "");
+    if (!$("pubname").value) $("pubname").value = st.name;
+    paintPubGo();
+  }
+  function paintPubGo() { $("pubgo").textContent = $("pubpublic").checked ? "Publish for everyone to see" : "Publish as private"; }
+  $("pubopen").addEventListener("click", function () { if (current) openPub(); });
+  $("pubclose").addEventListener("click", closePub);
+  $("pubghub").addEventListener("click", function (e) { hubPress(e, paintPub, loadPub); });
+  $("pubprivate").addEventListener("change", paintPubGo); $("pubpublic").addEventListener("change", paintPubGo);
+  $("pubform").addEventListener("submit", function (e) {
+    e.preventDefault(); if (!pub || !pub.st || $("pubwhat").hidden || $("pubgo").disabled) return;
+    var mine = pub, name = (proj() || {}).name;
+    $("pubgo").disabled = true; say("pubmsg", "Publishing…", true);
+    api("POST", "/api/projects/" + mine.id + "/publish", { name: $("pubname").value.trim(), "public": $("pubpublic").checked, head: mine.st.head }).then(function (r) {
+      if (pub === mine) closePub();
+      pushSeen = ""; lookPush();
+      say("chatmsg", elsewhere(mine.id, name) + (r.problem || "Published as " + (r["public"] ? "public" : "private") + " at " + r.url), !r.problem);
+    }).catch(function (err) { if (pub === mine) say("pubmsg", err.message); else say("chatmsg", elsewhere(mine.id, name) + err.message); }).then(function () { $("pubgo").disabled = false; });
   });
   $("nohistorylater").addEventListener("click", function () { keep("aic.nohistory." + current, "seen"); $("nohistory").hidden = true; });
   // Enter or Space on a row does what a click does.
@@ -1259,7 +1348,7 @@ ${LOOK_CSS}
     ["tklist", "tkboard"].forEach(function (b) { $(b).innerHTML = ""; }); $("tkbox").hidden = true; say("tkdone", "");
     say("chatmsg", "");
     goal = goalEdit = null; goalAt = goalShown = ""; $("goalbox").innerHTML = ""; $("goalbox").hidden = true;
-    trial = null; tryErr = {}; closeTry(); closeGit(); if (id) { loadTry(); loadGoal(); }
+    trial = null; tryErr = {}; closeTry(); closeGit(); closePub(); if (id) { loadTry(); loadGoal(); }
   }
   // What to put before a line about a project that isn't the one on screen any more.
   function elsewhere(id, name) { return id === current ? "" : name + ": "; }
@@ -1573,6 +1662,7 @@ ${LOOK_CSS}
     if (e.key !== "Escape") return;
     if (!$("trybox").hidden) closeTry();
     else if (!$("gitbox").hidden) closeGit();
+    else if (!$("pubbox").hidden) closePub();
     else if (!$("quickadd").hidden) closeQuickAdd();
     else if (!$("tknew").hidden) closeTicketForm();
     else if (!$("tkbox").hidden) closeTicket();

@@ -36,7 +36,7 @@ export interface FindToolsOptions {
   platform?: NodeJS.Platform;
 }
 
-const STEPS: Record<ToolStatus["name"], (p: NodeJS.Platform) => Omit<ToolStatus, "ok" | "version" | "problem" | "name">> = {
+const STEPS: Record<ToolStatus["name"] | "github", (p: NodeJS.Platform) => Omit<ToolStatus, "ok" | "version" | "problem" | "name">> = {
   claude: (p) => ({
     label: "Claude Code",
     maker: "Anthropic",
@@ -61,6 +61,15 @@ const STEPS: Record<ToolStatus["name"], (p: NodeJS.Platform) => Omit<ToolStatus,
     after: "Open a new terminal, run codex once and choose Sign in with ChatGPT.",
     link: "https://github.com/openai/codex",
   }),
+  github: (p) => ({
+    label: "GitHub CLI",
+    maker: "GitHub",
+    required: false,
+    why: "Publishes a project, opens pull requests and reads issues, with your own GitHub account.",
+    install: p === "win32" ? ["winget install --id GitHub.cli -e --source winget"] : p === "darwin" ? ["brew install gh"] : ["sudo apt install gh"],
+    after: "Run gh auth login to sign in.",
+    link: "https://cli.github.com",
+  }),
   git: (p) => ({
     label: "Git",
     maker: "the Git project",
@@ -78,7 +87,7 @@ const STEPS: Record<ToolStatus["name"], (p: NodeJS.Platform) => Omit<ToolStatus,
 };
 
 /** How to install a tool on this kind of computer, and what to do after. */
-export function installSteps(name: ToolStatus["name"], platform: NodeJS.Platform = process.platform) {
+export function installSteps(name: ToolStatus["name"] | "github", platform: NodeJS.Platform = process.platform) {
   return STEPS[name](platform);
 }
 
