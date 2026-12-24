@@ -269,6 +269,12 @@ ${LOOK_CSS}
   .design .games label { display: flex; gap: 5px; align-items: center; }
   .design .warn { color: var(--amber); }
   .lbl.sign.room { background: var(--sign-room); }
+  .lbl.sign .hire { display: flex; gap: 6px; align-items: center; justify-content: center; margin: 2px 0 1px; }
+  .lbl.sign:not(.room) .hire { flex-wrap: wrap; max-width: 160px; margin-inline: auto; }
+  .lbl.sign:not(.room) .hire small { flex-basis: 100%; }
+  .lbl.sign .hire button { pointer-events: auto; cursor: pointer; font: inherit; font-size: 11px; font-weight: 600; letter-spacing: 0; padding: 3px 8px; border: 0; border-radius: 4px; background: var(--sign-ink); color: var(--sign); }
+  .lbl.sign .hire button:hover { filter: brightness(1.15); }
+  .lbl.sign .hire button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .lbl.sign.room.break { background: var(--sign-break); color: var(--break-ink); }
   .lbl.sign.room.break small { color: var(--amber); }
   .lbl.agent .brk { margin-top: 3px; font-size: 11px; font-weight: 600; color: var(--amber); white-space: normal; }
@@ -609,7 +615,7 @@ ${OFFICE_SCENE}
     }
     scene = window.OfficeScene.mount($("stage"), {
       onPick: function (id) { openDesk(id === deskId ? null : id); },
-      design: design, onDesign: saveDesign, onSelect: showPicked
+      design: design, onDesign: saveDesign, onSelect: showPicked, onHire: hire
     });
     paintStage();
     buildDesignPanel();
@@ -866,8 +872,21 @@ ${OFFICE_SCENE}
   // Offices are made in the app, which saves them; the office you open from the terminal only shows them.
   function canAdd() { return inApp || !officeMode(); }
   function setD(d) { return scene.setDesign(window.OfficeScene.followOffices(d, company)); }
+  // What an office that needs someone says on its sign. Only the app can hire, so elsewhere it has no button.
+  var NEEDS = { pm: ["Needs a project manager", "Add a project manager"], worker: ["No workers yet", "Add a worker"] };
+  function showHiring() {
+    var out = {};
+    if (officeMode()) company.offices.forEach(function (o, i) {
+      var n = NEEDS[o.needs]; if (n) out[i ? o.id : "main"] = { text: n[0], jobs: inApp ? [{ id: "", name: n[1] }] : [] };
+    });
+    scene.hiring(out);
+  }
+  function hire(office, job) {
+    try { window.parent.postMessage({ type: "ai-connectors:add-worker", office: office === "main" ? "" : office, job: job }, location.origin); } catch (e) {}
+  }
   function followNow() {
     if (!scene || !designLoaded) return;
+    showHiring();
     var before = JSON.stringify(scene.design()), d = setD(scene.design());
     if (JSON.stringify(d) !== before) saveDesign(d);
     syncRoomLimit();

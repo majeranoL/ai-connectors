@@ -349,7 +349,7 @@ ${LOOK_CSS}
   #quickadd .rolecard[aria-pressed="true"] { border-color: var(--sky); background: var(--tint); }
   #quickadd .qafoot { position: sticky; bottom: -16px; display: grid; gap: 10px; margin: 0 -16px -16px; padding: 12px 16px 16px; background: var(--panel); border-top: 1px solid var(--line); }
   #quickadd .qafoot select { max-width: 240px; }
-  #quickadd .qarow { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  #quickadd .qarow, #quickadd .qarow > span { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .sheet { width: min(760px, 100%); max-height: 86vh; display: flex; flex-direction: column; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
   .sheet h2 { flex: 1; margin: 0; font-size: 16px; }
   #findq { width: 100%; }
@@ -582,6 +582,8 @@ ${LOOK_CSS}
       <div><table class="team"><tbody id="members"></tbody></table></div>
       <div class="row" style="margin-top:10px">
         <button id="addmember" type="button" class="primary">Add an AI agent</button>
+        <button id="addfive" type="button" hidden>Add the five offices</button>
+        <span id="addfivesay" class="help" hidden></span>
       </div>
       <details id="presets" class="advanced">
         <summary>Start with a ready-made team</summary>
@@ -976,9 +978,9 @@ ${LOOK_CSS}
     <div id="qajobs" class="rolegrid"></div>
     <div class="qafoot">
     <div class="qarow">
-      <label for="qaname">Name</label><input id="qaname" maxlength="40" autocomplete="off">
-      <label for="qacli">Runs on</label><select id="qacli"></select>
-      <label for="qaoffice" id="qaofficelbl" hidden>Works in</label><select id="qaoffice" hidden></select>
+      <span><label for="qaname">Name</label><input id="qaname" maxlength="40" autocomplete="off"></span>
+      <span><label for="qacli">Runs on</label><select id="qacli"></select></span>
+      <span><label for="qaoffice" id="qaofficelbl" hidden>Works in</label><select id="qaoffice" hidden></select></span>
     </div>
     <div class="row"><button id="qaadd" class="primary" type="button">Add</button><button id="qacancel" type="button">Cancel</button></div>
     <div class="help">Every worker starts a context of its own, so more workers use more tokens.</div>
@@ -1742,7 +1744,7 @@ ${LOOK_CSS}
   // The office's + Worker button asks for the quick-add popup.
   window.addEventListener("message", function (e) {
     if (e.origin !== location.origin || e.source !== $("office").contentWindow || !e.data || e.data.type !== "ai-connectors:add-worker") return;
-    openQuickAdd();
+    openQuickAdd(e.data.office, e.data.job);
   });
   document.addEventListener("keydown", function (e) {
     if (e.key !== "Escape") return;
@@ -1935,13 +1937,15 @@ ${LOOK_CSS}
     b.disabled = true;
     chatSay("/do " + conv.turns[Number(b.getAttribute("data-make"))].text.replace(/(^|\s)\/ask\b\s*/i, "$1").trim(), function () { b.disabled = false; });
   });
+  // An office with nobody in it took no work: the form for the worker it needs opens, and what you typed stays.
+  function hireFirst(err, office) { if (err.code === "hire") openQuickAdd(office); }
   // Say something in this conversation from a button.
   function chatSay(text, failed) {
     var id = current, office = officesOf().length > 1 ? $("toOffice").value || officesOf()[0].id : null;
     say("chatmsg", "");
     api("POST", "/api/projects/" + id + "/chat", { message: text, conversation: conv.id, office: office }).then(function (d) {
       return (id === current ? loadChat(d.conversation) : Promise.resolve()).then(loadProjects);
-    }).catch(function (err) { say("chatmsg", err.message); failed(); });
+    }).catch(function (err) { say("chatmsg", err.message); failed(); hireFirst(err, office); });
   }
   var whoKey = "", lastMembers = null;
   function setWho(members) {
@@ -2025,7 +2029,7 @@ ${LOOK_CSS}
     api("POST", "/api/projects/" + id + "/chat", { message: prefix + text, conversation: conv ? conv.id : null, office: office, pictures: shots.length ? shots : undefined, now: now === true ? true : undefined }).then(function (d) {
       sent(id, was); picsSent(id, "message", shots);
       return (id === current ? loadChat(d.conversation) : Promise.resolve()).then(loadProjects);
-    }).catch(function (err) { say("chatmsg", elsewhere(id, name) + err.message); if (id === current) $("send").disabled = false; }).then(function () { $("tellnow").disabled = false; });
+    }).catch(function (err) { say("chatmsg", elsewhere(id, name) + err.message); if (id === current) { $("send").disabled = false; hireFirst(err, office); } }).then(function () { $("tellnow").disabled = false; });
   }
   $("composer").addEventListener("submit", function (e) { e.preventDefault(); send(); });
 
@@ -2100,9 +2104,10 @@ ${LOOK_CSS}
     var text = $("message").value.trim(), id = current, was = boxesNow(["message"]); if (!text) return;
     if (pics.message.length) return say("chatmsg", "A list can't take pictures. Take them off, and add them to a ticket after.");
     $("splitgo").disabled = true; say("chatmsg", "");
-    api("POST", "/api/projects/" + id + "/goal", { message: text, office: officesOf().length > 1 ? $("toOffice").value || officesOf()[0].id : null }).then(function () {
+    var office = officesOf().length > 1 ? $("toOffice").value || officesOf()[0].id : null;
+    api("POST", "/api/projects/" + id + "/goal", { message: text, office: office }).then(function () {
       sent(id, was); return id === current ? Promise.all([loadGoal(), loadProjects()]) : null;
-    }).catch(function (err) { if (id === current) say("chatmsg", err.message); }).then(function () { $("splitgo").disabled = false; });
+    }).catch(function (err) { if (id === current) { say("chatmsg", err.message); hireFirst(err, office); } }).then(function () { $("splitgo").disabled = false; });
   });
   $("toOffice").addEventListener("change", function () { setWho(lastMembers); });
   var shownOffices = "";
@@ -3583,7 +3588,7 @@ ${LOOK_CSS}
       say("tkdone", t.id + " is in. " + (t.status === "new" ? "It starts once the work before it is done." : "The project manager is on it."), true);
       tkSeen = "";
       return Promise.all([loadTickets(), loadProjects()]);
-    }).catch(function (err) { say("tkmsg", err.message); $("tkmsg").scrollIntoView({ block: "nearest" }); }).then(function () { $("tksubmit").disabled = false; });
+    }).catch(function (err) { say("tkmsg", err.message); $("tkmsg").scrollIntoView({ block: "nearest" }); hireFirst(err, body.office || ""); }).then(function () { $("tksubmit").disabled = false; });
   });
 
   // Look every 4 seconds on any page, so the title and the sidebar say when something waits on you.
@@ -4322,7 +4327,19 @@ ${LOOK_CSS}
       return loadProjects();
     }).catch(function (err) { teamSay(err.message); });
   });
+  $("addfive").addEventListener("click", function () {
+    var from = current;
+    $("addfive").disabled = true;
+    inTurn(function () { if (current === from) return api("POST", "/api/projects/" + from + "/offices", {}); }).then(function (s) {
+      if (!s || current !== from) return;
+      settings = s; renderAgents(); renderSettings(); renderTeam(); teamSay(s.lines.join(" "), true);
+      return loadProjects();
+    }).catch(function (err) { teamSay(err.message); }).then(function () { $("addfive").disabled = false; });
+  });
   function showTeamNotes(fresh) {
+    var lacks = (!fresh && settings.missingOffices) || [];
+    $("addfive").hidden = $("addfivesay").hidden = !lacks.length;
+    $("addfivesay").textContent = lacks.length ? "Adds " + lacks.join(", ") + ", with nobody in them. Your workers stay where they are." : "";
     // Who rests on a small plan says so on its line, which only the saved team knows.
     var lines = $("members").querySelectorAll("[data-line]");
     if (!fresh) readMembers().forEach(function (m, i) { if (lines[i]) lines[i].innerHTML = lineHtml(m); });
@@ -4439,7 +4456,7 @@ ${LOOK_CSS}
     return '<button type="button" class="rolecard' + (suggested ? " sugg" : "") + '" data-role-id="' + esc(r.id) + '">' +
       (suggested ? '<span class="tagline">Suggested next</span>' : "") +
       "<b>" + esc(r.title) + "</b><small>" + esc(r.summary) + "</small>" +
-      '<span class="rs">' + esc(r.roles.map(function (x) { return ROLE_WORD[x] || x; }).join(", ")) + (sk.length ? " · skills: " + esc(sk.join(", ")) : "") + "</span></button>";
+      '<span class="rs">' + esc(r.roles.map(function (x) { return x === "code" && r.office ? "does the work" : ROLE_WORD[x] || x; }).join(", ")) + (sk.length ? " · skills: " + esc(sk.join(", ")) : "") + "</span></button>";
   }
   var ROLE_WORD = { plan: "plans", code: "builds", review: "checks", answer: "answers questions" };
   function openRolePick() {
@@ -4458,8 +4475,8 @@ ${LOOK_CSS}
     $("members").querySelectorAll("tr[data-i]").forEach(function (tr) { n = Math.max(n, Number(tr.getAttribute("data-i")) + 1); });
     return n;
   }
-  // A new worker starts on its office's AI.
-  function startCli(office) { var main = mainOf(office); return (main && main.cli) || (settings && settings.onlyAgent) || "claude"; }
+  // A new worker starts on its office's AI, and the first one in an office on the main office's.
+  function startCli(office) { var main = mainOf(office) || mainOf(); return (main && main.cli) || (settings && settings.onlyAgent) || "claude"; }
   function addAgentRow(r) {
     var n = nextRow();
     var taken = readMembers().map(function (m) { return m.name; });
@@ -4722,34 +4739,38 @@ ${LOOK_CSS}
     var o = teamOffices().filter(function (x, i) { return (i ? x.id : "") === office; })[0];
     // A simple office works without a plan step, so it needs no planner: the next job skips the project manager.
     var simple = !!o && o.flow === "simple";
-    var next = nextRoleId(simple ? inIt.concat([{ roles: ["plan"], title: "" }]) : inIt), sugg = roleById(next);
+    // A ready-made office has a job of its own.
+    var own = o && roles().filter(function (r) { return r.office === o.id; })[0];
+    var next = own ? own.id : nextRoleId(simple ? inIt.concat([{ roles: ["plan"], title: "" }]) : inIt), sugg = roleById(next);
     $("qajobs").innerHTML = (sugg ? roleCard(sugg, true) : "") + roles().filter(function (r) { return r.id !== next; }).map(function (r) { return roleCard(r, false); }).join("");
     var noPlan = teamOffices().length > 1 && !simple && !inIt.some(function (m) { return m.roles.indexOf("plan") >= 0; });
     say("qamsg", noPlan ? (o ? o.name : "This office") + " has nobody who plans yet, so its tickets can't start. Add a project manager first." : "");
     return sugg;
   }
-  function showQuickAdd() {
+  function showQuickAdd(office, job) {
     qa.members = quickMembers();
 
-    // Which office the new worker joins: the one the chat is sending to, else the main office.
-    $("qaoffice").innerHTML = officeOptions(teamOffices(), $("toOffice").value);
+    // Which office the new worker joins: the one you pressed, or the one the chat is sending to, else the main office.
+    var first = teamOffices()[0], to = office === undefined || office === null ? $("toOffice").value : first && office === first.id ? "" : office;
+    $("qaoffice").innerHTML = officeOptions(teamOffices(), to);
+    $("qaoffice").value = to;
     $("qaoffice").hidden = $("qaofficelbl").hidden = teamOffices().length < 2;
     var sugg = showQuickJobs();
     qa.guess = ""; $("qaname").value = "";
-    quickPickRole(sugg ? sugg.id : null);
+    quickPickRole(job || (sugg ? sugg.id : null));
     $("qanote").hidden = !!settings.recipe.team;
     $("qaadd").disabled = false;
     $("quickadd").hidden = false;
     $("quickadd").querySelector(".sheet").scrollTop = 0;
     $("qaname").focus({ preventScroll: true }); $("qaname").select();
   }
-  function openQuickAdd() {
+  function openQuickAdd(office, job) {
     if (!current) return;
     // Always fresh, so the save below never writes back a stale recipe.
     api("GET", "/api/projects/" + current + "/settings").then(function (s) {
       settings = s;
       renderAgents(); renderSettings(); renderTeam();
-      showQuickAdd();
+      showQuickAdd(office, job);
     }).catch(function (err) {
       $("quickadd").hidden = false; $("qaadd").disabled = true;
       say("qamsg", err.message);

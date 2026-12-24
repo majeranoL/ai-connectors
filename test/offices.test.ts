@@ -127,7 +127,7 @@ describe("recipeForOffice", () => {
     const r = two([member("Mia", { roles: ["review"] })]);
     expect(teamNotes(r).join(" ")).toMatch(/Nobody in Social media does the work yet\. Give someone the Writes code role\./);
     const empty = two([]);
-    expect(officeNotes(empty)).toEqual(["Social media has nobody yet."]);
+    expect(officeNotes(empty)).toEqual(["Nobody works in Social media yet. Empty offices use no tokens."]);
     expect(teamNotes(parse({ team: { members: [member("A")] } })).join(" ")).not.toMatch(/Nobody in Development/);
     // A second development office with a writer but nobody to plan: its tickets can't start.
     const docs = parse({ offices: [dev, { id: "docs", name: "Docs", flow: "development" }], team: { members: [member("PM", { roles: ["plan", "code"] }), member("Quill", { office: "docs" })] } });
