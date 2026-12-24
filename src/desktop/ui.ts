@@ -228,8 +228,15 @@ ${LOOK_CSS}
   #memwhere .warn { color: var(--warn); }
   .plans { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; max-height: 45vh; overflow: auto; }
   .plans h3 { font-size: 14px; margin: 0 0 8px; }
-  .guide { display: block; } .guide .gstep { margin-top: 10px; } .guide .gstep > b { display: block; margin-bottom: 6px; }
-  .guide .gpick { display: flex; flex-wrap: wrap; gap: 6px; } .guide .gpick button[aria-pressed="true"] { outline: 2px solid var(--accent); }
+  .guide { flex: 1 1 auto; overflow: auto; padding: 12px 14px; border-bottom: 1px solid var(--line); background: var(--floor); }
+  .guide #hirenote, .guide #gReady { margin-top: 8px; }
+  .guide .ghead { display: flex; gap: 10px; align-items: baseline; } .guide .ghead > b { flex: 1; font-size: 15px; }
+  .guide .gstep { margin-top: 12px; } .guide .gstep > b { display: block; margin-bottom: 6px; font-size: 13.5px; }
+  .guide .gpick { display: flex; flex-wrap: wrap; gap: 6px; } .guide .gpick button { padding: 5px 10px; font-size: 13px; } .guide .gpick button[aria-pressed="true"] { outline: 2px solid var(--accent); }
+  .hirelist { list-style: none; margin: 0 0 8px; padding: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+  .hirelist li { display: grid; grid-template-columns: 1fr auto; gap: 0 10px; align-items: center; padding: 8px 10px; } .hirelist li + li { border-top: 1px solid var(--line); }
+  .hirelist small { grid-column: 1; color: var(--muted); font-size: 12px; } .hirelist .act { grid-column: 2; grid-row: 1 / span 2; }
+  .hirelist .act.in { color: var(--ok); font-size: 13px; }
   .guide form { display: flex; gap: 6px; flex-wrap: wrap; } .guide input[type=password] { flex: 1; min-width: 220px; }
   .banner { background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 10px; padding: 10px 14px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
   #gitbox .sheet > *, #pubbox .sheet > * { flex: none; }
@@ -274,6 +281,7 @@ ${LOOK_CSS}
   .oline { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 3px 0; }
   .oline.bad { color: var(--bad); }
   .oline button { padding: 3px 10px; }
+  #noagents:not([hidden]) + #messages { min-height: 130px; } #noagents:not([hidden]) + #messages:empty { display: none; }
   #messages { flex: 1; overflow: auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
   .bubble { max-width: 88%; padding: 10px 13px; border-radius: 12px; white-space: normal; overflow-wrap: anywhere; }
   .bubble.you { align-self: flex-end; background: var(--you); border-bottom-right-radius: 4px; white-space: pre-wrap; }
@@ -480,7 +488,7 @@ ${LOOK_CSS}
     <ol>
       <li id="st-tools"><span class="num">1</span><div><b>Claude Code or Codex</b><div id="st-toolsmsg" class="help">Checking this computer...</div><div id="st-ais" class="ais"></div></div><button id="st-toolsbtn" type="button" hidden>How to install</button></li>
       <li><span class="num">2</span><div><b>Pick your project folder</b><div class="help">Search by name or browse. Pick your own project, not ai-connectors itself.</div></div><button id="st-pick" class="primary" type="button">Choose a folder</button></li>
-      <li><span class="num">3</span><div><b>Set up your team</b><div class="help">Pick the AI and take the suggested team. Change it any time on the Team page.</div></div></li>
+      <li><span class="num">3</span><div><b>Set up your team</b><div class="help">Pick the AI, then hire a project manager. Change it any time on the Team page.</div></div></li>
       <li><span class="num">4</span><div><b>Say what to build</b><div class="help">Type it in the chat. It becomes a ticket, and you keep what changed or throw it away.</div></div></li>
     </ol>
   </div>
@@ -499,16 +507,6 @@ ${LOOK_CSS}
       <div style="flex:1"><b>The team changes your files directly here.</b> This folder has no git history, so there's no Keep or Throw away step. Starting git gets you both.</div>
       <button type="button" class="primary" data-gitstart>Start git</button>
       <button id="nohistorylater" type="button">Got it</button>
-    </div>
-    <div id="noagents" class="banner guide" hidden>
-      <div><b>Set up your team.</b> Memory already works: say "remember that ..." in the chat.</div>
-      <div class="gstep"><b>1. Which AI does the work?</b><div class="gpick" id="gAI" role="group" aria-label="Which AI does the work"></div></div>
-      <div class="gstep" id="gKeyStep" hidden><b id="gKeyTitle">Paste your API key</b>
-        <form id="gKeyForm" autocomplete="off"><input type="password" id="gKey" spellcheck="false" aria-label="API key"><button type="submit">Save key</button></form>
-        <div class="help" id="gKeySay"></div></div>
-      <div class="gstep" id="gTeamStep" hidden><b id="gTeamTitle">2. Take the suggested team</b><div class="help" id="gTeamHelp"></div>
-        <div class="row"><button id="gTeam" class="primary" type="button">Use this team</button><button id="noagents-add" type="button">Pick agents myself</button></div></div>
-      <div class="msg" id="gMsg"></div>
     </div>
     <div id="setup" class="banner" hidden>
       <div style="flex:1">This project isn't set up yet. Setup adds <code>ai-connectors.yaml</code>, the memory, <code>AGENTS.md</code> and <code>CLAUDE.md</code>.</div>
@@ -538,6 +536,19 @@ ${LOOK_CSS}
           <button id="stop" type="button" class="stop" hidden>Stop</button>
         </div>
         <div id="offices" hidden></div>
+        <div id="noagents" class="guide" hidden>
+          <div class="ghead"><b id="hirehead" role="status"></b><button id="hireclose" class="link" type="button" hidden>Close</button></div>
+          <div class="gstep" id="gAIStep"><b>1. Which AI does the work?</b><div class="gpick" id="gAI" role="group" aria-label="Which AI does the work"></div></div>
+          <div class="gstep" id="gKeyStep" hidden><b id="gKeyTitle">Paste your API key</b>
+            <form id="gKeyForm" autocomplete="off"><input type="password" id="gKey" spellcheck="false" aria-label="API key"><button type="submit">Save key</button></form>
+            <div class="help" id="gKeySay"></div></div>
+          <div class="gstep" id="gTeamStep" hidden><b id="gTeamTitle">2. Hire for this office</b>
+            <ul id="hirelist" class="hirelist"></ul>
+            <div id="hiremore" class="gpick" hidden></div>
+            <div class="help" id="hirenote"></div>
+            <div id="gReady" class="help"><button id="gTeam" class="link" type="button">Or use the ready-made team</button> <span id="gTeamHelp"></span></div></div>
+          <div class="msg" id="gMsg"></div>
+        </div>
         <div id="messages" aria-live="polite"></div>
         <div id="needs" class="needs" hidden aria-label="Waiting on you">
           <div id="tkasks" hidden></div>
@@ -1151,6 +1162,8 @@ ${LOOK_CSS}
       try { Notification.requestPermission(); } catch (e) {}
     }
   }
+  // The hiring list shows while a project has nobody, and there until its office takes tickets and you close it.
+  function hiring() { var p = proj(); return !!p && p.setUp && !p.isApp && localStorage.getItem("aic.hire." + p.id) === "on"; }
   function proj() { return projects.filter(function (p) { return p.id === current; })[0] || null; }
   // ---- offices in the app's menus: the chat, the ticket form, the Team page and + Worker ----
   // The project's offices, main first; empty when it has none, and then no office menu shows.
@@ -1200,7 +1213,7 @@ ${LOOK_CSS}
     renderKeep((p && !firstrun && p.keep) || []);
     if (p) {
       $("pname").textContent = p.name; $("ppath").textContent = p.path; $("ppath").title = p.path; $("setpath").textContent = p.path;
-      $("deployopen").hidden = !p.deploys; $("setup").hidden = p.setUp; $("isapp").hidden = !p.isApp; $("noagents").hidden = !p.noAgents || p.isApp || !p.setUp; renderGuide();
+      $("deployopen").hidden = !p.deploys; $("setup").hidden = p.setUp; $("isapp").hidden = !p.isApp; if (p.noAgents && p.setUp && !p.isApp) keep("aic.hire." + p.id, "on"); showGuide();
       $("gitopen").hidden = !p.noHistory || p.isApp;
       $("nohistory").hidden = !p.noHistory || p.noAgents || p.isApp || !!localStorage.getItem("aic.nohistory." + p.id);
       // Right after the first-run guide, the box suggests a first task until you send one.
@@ -1426,6 +1439,8 @@ ${LOOK_CSS}
     keepTyped(current, id);
     forgetUnsaved();
     current = id;
+    // Every new project has offices with the same names, so a pick in one is no pick in the next.
+    $("toOffice").value = $("tkoffice").value = ""; syncOfficeMenus();
     ["pushcard", "deploycard"].forEach(function (c) { $(c).hidden = true; $(c).innerHTML = ""; });
     pushShown = null; deployShown = null; $("pushopen").hidden = true; pushSeen = ""; $("planuse").innerHTML = "";
     renderPlans(null); renderReview(null, null);
@@ -1813,7 +1828,7 @@ ${LOOK_CSS}
     if (v === "tickets") loadTickets();
     if (v === "settings") loadTools(false).catch(function () {});
     lookPush(); loadUsage();
-    if (v === "office") { shownChat = ""; refreshRuns(); loadChat(conv && conv.id); }
+    if (v === "office") { shownChat = null; refreshRuns(); loadChat(conv && conv.id); }
   }
 
   // ---- chat ----
@@ -1894,7 +1909,7 @@ ${LOOK_CSS}
     if (t.status && t.status !== "done") return "couldn't finish";
     return KIND[t.kind] || "answered";
   }
-  var shownChat = "", shownTurns = "";
+  var shownChat = null, shownTurns = "";
   function renderChat() {
     var turns = conv ? conv.turns : [], kept = tkTyped("#messages"), at = {};
     turns.forEach(function (t, i) { if (t.ticket) at[t.ticket] = i; });
@@ -1915,7 +1930,8 @@ ${LOOK_CSS}
       html += '<div class="bubble ai pending"><div class="now">' + (pending.stopping ? "Stopping..." : doer + " is working on it" + (checker ? ", then " + esc(checker) + " checks it" : "") + "...") + "</div>" +
         (steps ? '<ul class="steps">' + steps + "</ul>" : "") + '<div class="who">' + esc(pending.reason) + "</div></div>";
     }
-    if (!html) html = '<div class="hello">Ask a question or say what to change.' + ((proj() || {}).noHistory ? "" : " You decide what to keep.") + '<br>Say "remember that ..." to save something.</div>';
+    // The hiring list has the room to itself until there is something to read.
+    if (!html && $("noagents").hidden) html = '<div class="hello">Ask a question or say what to change.' + ((proj() || {}).noHistory ? "" : " You decide what to keep.") + '<br>Say "remember that ..." to save something.</div>';
     $("send").disabled = !!pending; paintTell();
     showStop(); paintSteps();
     if (html === shownChat) return;
@@ -1938,6 +1954,11 @@ ${LOOK_CSS}
     chatSay("/do " + conv.turns[Number(b.getAttribute("data-make"))].text.replace(/(^|\s)\/ask\b\s*/i, "$1").trim(), function () { b.disabled = false; });
   });
   // An office with nobody in it took no work: the form for the worker it needs opens, and what you typed stays.
+  // While you're hiring, the main office needs its project manager before it takes work.
+  function pmFirst(office, msg) {
+    var p = proj(), list = officesOf(); if (!hiring() || p.needs !== "pm" || p.noAgents || (office && list.length && office !== list[0].id)) return false;
+    say(msg, (list.length ? list[0].name : "This project") + " needs a project manager first. No AI started."); openQuickAdd("", "pm"); return true;
+  }
   function hireFirst(err, office) { if (err.code === "hire") openQuickAdd(office); }
   // Say something in this conversation from a button.
   function chatSay(text, failed) {
@@ -2022,12 +2043,15 @@ ${LOOK_CSS}
     if (!text) return shots.length ? say("chatmsg", "Say in a few words what you want with the picture.") : undefined;
     if (!(proj() || {}).setUp) return say("chatmsg", "Press Set it up above first. Your message stays here.");
     var prefix = ($("who").value ? "@" + $("who").value + " " : "") + ($("kind").value ? "/" + $("kind").value + " " : "");
+    var office = officesOf().length > 1 ? $("toOffice").value || officesOf()[0].id : null;
+    // A note for the shared memory needs nobody.
+    if (!/^(?:please\s+)?(?:always\s+)?(?:\/?remember|\/?forget|\/rule|note|keep in mind|undo|make it a rule|add a rule)\b/i.test(text) && pmFirst(office, "chatmsg")) return;
     say("chatmsg", ""); $("send").disabled = $("tellnow").disabled = true; askToNotify();
     firstTask = null;
-    var office = officesOf().length > 1 ? $("toOffice").value || officesOf()[0].id : null;
     var id = current, name = (proj() || {}).name, was = boxesNow(["message"]);
     api("POST", "/api/projects/" + id + "/chat", { message: prefix + text, conversation: conv ? conv.id : null, office: office, pictures: shots.length ? shots : undefined, now: now === true ? true : undefined }).then(function (d) {
       sent(id, was); picsSent(id, "message", shots);
+      if (d.ticket) keep("aic.hire." + id, null);
       return (id === current ? loadChat(d.conversation) : Promise.resolve()).then(loadProjects);
     }).catch(function (err) { say("chatmsg", elsewhere(id, name) + err.message); if (id === current) { $("send").disabled = false; hireFirst(err, office); } }).then(function () { $("tellnow").disabled = false; });
   }
@@ -2103,8 +2127,9 @@ ${LOOK_CSS}
   $("splitgo").addEventListener("click", function () {
     var text = $("message").value.trim(), id = current, was = boxesNow(["message"]); if (!text) return;
     if (pics.message.length) return say("chatmsg", "A list can't take pictures. Take them off, and add them to a ticket after.");
-    $("splitgo").disabled = true; say("chatmsg", "");
     var office = officesOf().length > 1 ? $("toOffice").value || officesOf()[0].id : null;
+    if (pmFirst(office, "chatmsg")) return;
+    $("splitgo").disabled = true; say("chatmsg", "");
     api("POST", "/api/projects/" + id + "/goal", { message: text, office: office }).then(function () {
       sent(id, was); return id === current ? Promise.all([loadGoal(), loadProjects()]) : null;
     }).catch(function (err) { if (id === current) { say("chatmsg", err.message); hireFirst(err, office); } }).then(function () { $("splitgo").disabled = false; });
@@ -3571,6 +3596,7 @@ ${LOOK_CSS}
   $("tkform").addEventListener("submit", function (e) {
     e.preventDefault();
     if (picWait) return say("tkmsg", "Still reading the picture. Submit again in a moment.");
+    if (pmFirst($("tkoffice").value, "tkmsg")) return;
     askToNotify();
     var body = { title: $("tktitle").value, type: $("tktype").value, priority: $("tkpriority").value, area: $("tkarea").value, description: $("tkdesc").value, acceptance: $("tkacceptance").value };
     if (tkIssue) body.issue = tkIssue;
@@ -4339,7 +4365,7 @@ ${LOOK_CSS}
   function showTeamNotes(fresh) {
     var lacks = (!fresh && settings.missingOffices) || [];
     $("addfive").hidden = $("addfivesay").hidden = !lacks.length;
-    $("addfivesay").textContent = lacks.length ? "Adds " + lacks.join(", ") + ", with nobody in them. Your workers stay where they are." : "";
+    $("addfivesay").textContent = lacks.length ? "Adds " + wordList(lacks) + ", with nobody in them. Your workers stay where they are." : "";
     // Who rests on a small plan says so on its line, which only the saved team knows.
     var lines = $("members").querySelectorAll("[data-line]");
     if (!fresh) readMembers().forEach(function (m, i) { if (lines[i]) lines[i].innerHTML = lineHtml(m); });
@@ -4460,7 +4486,7 @@ ${LOOK_CSS}
   }
   var ROLE_WORD = { plan: "plans", code: "builds", review: "checks", answer: "answers questions" };
   function openRolePick() {
-    var members = readMembers(), next = nextRoleId(members), list = roles();
+    var members = readMembers(), next = nextRoleId(members), list = jobsFor(roles(), officeMembers(members, ""), true);
     var sugg = roleById(next);
     $("rolepick").innerHTML = "<h3>What should the new agent do?</h3>" +
       '<div class="help">Pick a job; its roles and skills are filled in.</div>' +
@@ -4476,7 +4502,14 @@ ${LOOK_CSS}
     return n;
   }
   // A new worker starts on its office's AI, and the first one in an office on the main office's.
-  function startCli(office) { var main = mainOf(office) || mainOf(); return (main && main.cli) || (settings && settings.onlyAgent) || "claude"; }
+  function startCli(office) {
+    var main = mainOf(office) || mainOf(), pick = settings && settings.noAgents && guide.project === current ? guide.ai : null;
+    // The AI you picked first. A provider runs through its first agent that can change files.
+    var by = pick && newAgents().filter(function (a) { return a.provider === pick && a.type !== "custom-api"; })[0];
+    if (by) return by.id;
+    if (pick === "claude" || pick === "codex") return pick;
+    return (main && main.cli) || (settings && settings.onlyAgent) || "claude";
+  }
   function addAgentRow(r) {
     var n = nextRow();
     var taken = readMembers().map(function (m) { return m.name; });
@@ -4506,6 +4539,11 @@ ${LOOK_CSS}
     ((settings && settings.offices) || []).forEach(function (o) { out.push({ id: o.id, label: o.label, provider: o }); });
     return out;
   }
+  // The list is about the main office, so it steps aside while the chat goes to another one that has someone.
+  function showGuide() { var p = proj(); $("noagents").hidden = !hiring() || (!p.noAgents && !!$("toOffice").value); renderGuide(); }
+  $("toOffice").addEventListener("change", function () { showGuide(); renderChat(); });
+  // Drawn again only when something changed, so the keyboard stays on the button it was on.
+  function draw(id, html) { if ($(id).innerHTML === "" || $(id).getAttribute("data-key") !== html) { $(id).innerHTML = html; $(id).setAttribute("data-key", html); } }
   function renderGuide() {
     if ($("noagents").hidden) return;
     if (!settings || guide.project !== current) {
@@ -4516,27 +4554,48 @@ ${LOOK_CSS}
     }
     if (!guide.ai && toolsKnown && toolsKnown.alone) guide.ai = toolsKnown.alone;
     var list = guideChoices(), pick = list.filter(function (c) { return c.id === guide.ai; })[0] || null;
-    $("gAI").innerHTML = list.map(function (c) { return '<button type="button" data-ai="' + esc(c.id) + '" aria-pressed="' + (c.id === guide.ai ? "true" : "false") + '"' + (c.off ? ' disabled title="' + esc(c.off) + '"' : "") + ">" + esc(c.label) + "</button>"; }).join("");
-    var needsKey = !!(pick && pick.provider && !pick.provider.keyReady);
+    draw("gAI", list.map(function (c) { return '<button type="button" data-ai="' + esc(c.id) + '" aria-pressed="' + (c.id === guide.ai ? "true" : "false") + '"' + (c.off ? ' disabled title="' + esc(c.off) + '"' : "") + ">" + esc(c.label) + "</button>"; }).join(""));
+    var team = (settings.recipe.team || { members: [] }).members, p = proj(), office = p.offices[0] ? p.offices[0].name : "This project";
+    var inIt = officeMembers(team, ""), ready = !lacks(inIt, "plan"), small = settings.limiter && settings.limiter.on && !(!team.length && pick && pick.provider);
+    $("hirehead").textContent = ready ? office + ": Ready for tickets" : office + ": Needs a project manager";
+    $("hireclose").hidden = !ready; $("gAIStep").hidden = !!team.length;
+    var needsKey = !team.length && !!(pick && pick.provider && !pick.provider.keyReady);
     $("gKeyStep").hidden = !needsKey;
     if (needsKey) { $("gKeyTitle").textContent = "2. Paste your " + pick.label + " API key"; $("gKey").placeholder = "Your " + pick.label + " API key, kept on this computer"; }
-    $("gTeamStep").hidden = !pick || needsKey;
-    $("gTeamTitle").textContent = (pick && pick.provider ? "3" : "2") + ". Take the suggested team";
+    $("gTeamStep").hidden = !team.length && (!pick || needsKey);
+    $("gTeamTitle").textContent = team.length ? "Workers" : (pick && pick.provider ? "3" : "2") + ". Hire for " + office;
+    draw("hirelist", HIRE.map(function (h) {
+      var who = inIt.filter(function (m) { return m.roles.indexOf(h.role) >= 0; })[0];
+      return "<li><span>" + esc(h.name) + "</span><small>" + (h.role === "plan" ? (small || lacks(inIt, "code") ? "Needed first. Plans and builds" : "Needed first. Plans the work") : "Optional. " + h.does) + "</small>" +
+        (who ? '<span class="act in">' + esc(who.name) + " is in</span>" : '<button type="button" class="act' + (h.role === "plan" ? " primary" : "") + '" data-hirejob="' + h.job + '" aria-label="Add a ' + esc(h.name) + '">Add</button>') + "</li>";
+    }).join(""));
+    // The rest is offered once the office can take a ticket.
+    $("hiremore").hidden = !ready;
+    draw("hiremore", [["designer", "Add a designer"], ["devops", "Add DevOps"], ["frontend", "Add another developer"]].map(function (x) { return '<button type="button" data-hirejob="' + x[0] + '">' + x[1] + "</button>"; }).join(""));
+    $("hirenote").textContent = small ? "On your plan the project manager works alone, with a small check after. A developer uses more of your limit and asks first." : "";
+    $("gReady").hidden = !!team.length;
     $("gTeamHelp").textContent = !pick ? "" : pick.provider
-      ? "The whole office on " + pick.label + ": a project manager, developers, a designer, QA and DevOps on " + pick.provider.strong + " and " + pick.provider.fast + "."
-      : "A project manager who plans, a developer who builds and a reviewer who checks, all on " + pick.label + ".";
+      ? "A project manager, developers, a designer, QA and DevOps, all on " + pick.label + "."
+      : small ? "One project manager on " + pick.label + ", who builds too." : "A project manager, a developer and a reviewer, all on " + pick.label + ".";
   }
+  // What the main office is hired for, the needed one first.
+  var HIRE = [{ role: "plan", job: "pm", name: "Project manager" }, { role: "code", job: "fullstack", name: "Developer", does: "Builds features" }, { role: "review", job: "qa", name: "QA", does: "Checks the work" }];
+  function lacks(members, role) { return !members.some(function (m) { return m.roles.indexOf(role) >= 0; }); }
+  $("noagents").addEventListener("click", function (e) { var b = e.target.closest("[data-hirejob]"); if (b) openQuickAdd("", b.getAttribute("data-hirejob")); });
+  $("hireclose").addEventListener("click", function () { keep("aic.hire." + current, null); renderProjects(); renderChat(); });
+  // Until there is a project manager, the main office is offered only the first three jobs.
+  function jobsFor(list, inIt, main) { return hiring() && main && lacks(inIt, "plan") ? list.filter(function (r) { return HIRE.some(function (h) { return h.job === r.id; }); }) : list; }
   $("gAI").addEventListener("click", function (e) {
     var b = e.target.closest("button[data-ai]"); if (!b) return;
     guide.ai = b.getAttribute("data-ai"); say("gMsg", ""); renderGuide();
-    var f = $("gKeyStep").hidden ? $("gTeam") : $("gKey"); if (f) f.focus();
+    var f = $("gKeyStep").hidden ? $("hirelist").querySelector("button") : $("gKey"); if (f) f.focus();
   });
   $("gKeyForm").addEventListener("submit", function (e) {
     e.preventDefault();
     var key = $("gKey").value.trim(); if (!key) return say("gMsg", "Paste the key first.");
     api("PUT", "/api/projects/" + current + "/keys/" + encodeURIComponent(guide.ai), { key: key }).then(function () {
       $("gKey").value = ""; $("gKeySay").textContent = "";
-      return api("GET", "/api/projects/" + current + "/settings").then(function (s) { settings = s; renderGuide(); say("gMsg", "Key saved on this computer.", true); $("gTeam").focus(); });
+      return api("GET", "/api/projects/" + current + "/settings").then(function (s) { settings = s; renderGuide(); say("gMsg", "Key saved on this computer.", true); });
     }).catch(function (err) { say("gMsg", err.message); });
   });
   // Three members the app suggests first, on the AI you picked: someone to plan, someone to build, someone to check.
@@ -4585,7 +4644,6 @@ ${LOOK_CSS}
       return save(r, "gMsg").then(function (ok) { if (ok) teamReady((r.team.members.length === 1 ? "Your agent is ready: " : "Your team is ready: ") + r.team.members.map(function (m) { return m.name; }).join(", ") + "."); });
     }).catch(function (err) { say("gMsg", err.message); }).then(done);
   });
-  $("noagents-add").addEventListener("click", function () { show("team"); setTimeout(function () { if (settings) openRolePick(); }, 400); });
   $("rolepick").addEventListener("click", function (e) {
     if (e.target.id === "rolecancel") return closeRolePick();
     var b = e.target.closest("[data-role-id]");
@@ -4742,8 +4800,8 @@ ${LOOK_CSS}
     // A ready-made office has a job of its own.
     var own = o && roles().filter(function (r) { return r.office === o.id; })[0];
     var next = own ? own.id : nextRoleId(simple ? inIt.concat([{ roles: ["plan"], title: "" }]) : inIt), sugg = roleById(next);
-    $("qajobs").innerHTML = (sugg ? roleCard(sugg, true) : "") + roles().filter(function (r) { return r.id !== next; }).map(function (r) { return roleCard(r, false); }).join("");
-    var noPlan = teamOffices().length > 1 && !simple && !inIt.some(function (m) { return m.roles.indexOf("plan") >= 0; });
+    $("qajobs").innerHTML = (sugg ? roleCard(sugg, true) : "") + jobsFor(roles(), inIt, !office).filter(function (r) { return r.id !== next; }).map(function (r) { return roleCard(r, false); }).join("");
+    var noPlan = teamOffices().length > 1 && !simple && !hiring() && !inIt.some(function (m) { return m.roles.indexOf("plan") >= 0; });
     say("qamsg", noPlan ? (o ? o.name : "This office") + " has nobody who plans yet, so its tickets can't start. Add a project manager first." : "");
     return sugg;
   }
@@ -4807,6 +4865,12 @@ ${LOOK_CSS}
         // A team you're still changing on the Team page gets the new worker too, so saving it keeps them.
         if (unsavedTeam) $("members").insertAdjacentHTML("beforeend", memberRow(m, nextRow()));
         closeQuickAdd();
+        // What you typed before there was anyone waits in the box.
+        var at = teamOffices().length ? officeName(m.office) : "", waits = $("message").value.trim(), can = (proj() || {}).needs !== "pm" || !!m.office;
+        // With nothing typed yet, the chat turns to the office you just hired for.
+        if (!waits && officesOf().length > 1) { $("toOffice").value = m.office || ""; setWho(lastMembers); showGuide(); renderChat(); }
+        if ($("tknew").hidden) say("chatmsg", name + " joined " + (at || "the team") + "." + (!can ? "" : waits ? " Your message is still here: press Send." : hiring() && !m.office ? " Say what to build, like: Add a contact page." : ""), true);
+        else say("tkmsg", name + " joined " + (at || "the team") + ". Press Submit ticket again.", true);
         officeBig(false, false);
         $("office").src = $("office").src;
       } else $("qaadd").disabled = false;

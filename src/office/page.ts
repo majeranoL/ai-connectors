@@ -273,6 +273,7 @@ ${LOOK_CSS}
   .lbl.sign:not(.room) .hire { flex-wrap: wrap; max-width: 160px; margin-inline: auto; }
   .lbl.sign:not(.room) .hire small { flex-basis: 100%; }
   .lbl.sign .hire button { pointer-events: auto; cursor: pointer; font: inherit; font-size: 11px; font-weight: 600; letter-spacing: 0; padding: 3px 8px; border: 0; border-radius: 4px; background: var(--sign-ink); color: var(--sign); }
+  .lbl.sign .hire button.opt { background: transparent; color: var(--sign-ink); box-shadow: inset 0 0 0 1px var(--sign-ink); }
   .lbl.sign .hire button:hover { filter: brightness(1.15); }
   .lbl.sign .hire button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .lbl.sign.room.break { background: var(--sign-break); color: var(--break-ink); }
@@ -875,10 +876,15 @@ ${OFFICE_SCENE}
   // What an office that needs someone says on its sign. Only the app can hire, so elsewhere it has no button.
   var NEEDS = { pm: ["Needs a project manager", "Add a project manager"], worker: ["No workers yet", "Add a worker"] };
   function showHiring() {
-    var out = {};
+    var out = {}, main = officeMode() ? company.offices[0].id : "", inIt = (companyTeam || []).filter(function (m) { return (m.office || main) === main; });
     if (officeMode()) company.offices.forEach(function (o, i) {
-      var n = NEEDS[o.needs]; if (n) out[i ? o.id : "main"] = { text: n[0], jobs: inApp ? [{ id: "", name: n[1] }] : [] };
+      var n = NEEDS[o.needs]; if (n) out[i ? o.id : "main"] = { text: n[0], jobs: inApp ? [{ id: o.needs === "pm" ? "pm" : "", name: n[1] }] : [] };
     });
+    // The main office can take a developer and QA too, and says so once it takes tickets, until the first run.
+    if (out.main && inApp) [["code", "fullstack", "Developer"], ["review", "qa", "QA"]].forEach(function (x) {
+      if (!inIt.some(function (m) { return m.roles.indexOf(x[0]) >= 0; })) out.main.jobs.push({ id: x[1], name: x[2], optional: true });
+    });
+    if (main && !out.main && inIt.length && !latest) out.main = { text: "Ready for tickets", jobs: [] };
     scene.hiring(out);
   }
   function hire(office, job) {
@@ -1856,7 +1862,8 @@ ${OFFICE_SCENE}
       return Promise.all([fetch("api/runs/" + encodeURIComponent(id)).then(function (r) { return r.ok ? r.json() : null; }), refreshOthers(id)]).then(function (got) {
         var d = got[0];
         if (!d) return;
-        latest = d;
+        var first = !latest; latest = d;
+        if (first) showHiring();
         if (!rp.on) render(d);
       });
     }).catch(function () {}).then(function () { setTimeout(tick, 1500); });

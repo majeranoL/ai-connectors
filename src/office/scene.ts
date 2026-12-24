@@ -2113,7 +2113,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     var signKey = null, hiring = {};
     function hireRow(office, need) {
       return '<span class="hire"><small>' + esc(need.text) + "</small>" + need.jobs.map(function (j) {
-        return '<button type="button" data-hire="' + esc(office) + '" data-job="' + esc(j.id) + '">' + esc(j.name) + "</button>";
+        return '<button type="button" data-hire="' + esc(office) + '" data-job="' + esc(j.id) + '"' + (j.optional ? ' class="opt" title="Optional"' : "") + ">" + esc(j.name) + "</button>";
       }).join("") + "</span>";
     }
     layer.addEventListener("click", function (e) {
