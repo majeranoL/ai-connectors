@@ -12,3 +12,12 @@ export function usePlan(recipe: Recipe, plan: PlanName): Recipe {
   const { saving: on, lightStart, oneSession, pmModel, workerModel, qaModel, countBy, small, normal, pauseTicketAt } = PLANS[plan];
   return { ...recipe, usage: { ...recipe.usage, pauseTicketAt }, saving: { ...recipe.saving, on, lightStart, oneSession }, pm: { ...recipe.pm, pmModel, workerModel, qaModel, countBy, limits: { small, normal } } };
 }
+
+/** Which plan choice the recipe's settings come to, or null for a mix of your own. The Settings page works it out the same way. */
+export function planOf(recipe: Recipe): PlanName | null {
+  const { saving, pm, usage } = recipe;
+  const fits = (p: (typeof PLANS)[PlanName]) =>
+    saving.on === p.saving && saving.lightStart === p.lightStart && saving.oneSession === p.oneSession && pm.pmModel === p.pmModel && pm.workerModel === p.workerModel &&
+    pm.qaModel === p.qaModel && pm.countBy === p.countBy && pm.limits.small === p.small && pm.limits.normal === p.normal && (usage.pauseTicketAt ?? p.pauseTicketAt) === p.pauseTicketAt;
+  return (Object.keys(PLANS) as PlanName[]).find((k) => fits(PLANS[k])) ?? null;
+}

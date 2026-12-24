@@ -433,7 +433,7 @@ ai-connectors agents only claude    # or: Settings > Which AI does the work > On
 ```
 
 - **Reviews still happen.** The checker is Claude too, but each review starts its own session, so it hasn't seen the work being written.
-- **Teams move over.** Members on Codex move to the closest Claude model at the same effort (Astra and Terra become Sonnet, Sol becomes Opus, Luna becomes Haiku), and the software team presets follow the setting. The low-usage team on Claude is Opus for planning, Sonnet for building and Haiku for reviews and tests.
+- **Teams move over.** Members on Codex move to the closest Claude model at the same effort (Astra and Terra become Sonnet, Sol becomes Opus, Luna becomes Haiku), and the software team presets follow the setting.
 - **Limits.** When Claude hits a usage limit, the run pauses until the limit resets, since there's no Codex to hand the work to.
 - **Setup notices.** `ai-connectors init` and the app write a Claude-only recipe when Claude Code is the only one on the computer, the first-run check calls Codex optional, and `ai-connectors doctor` skips it. A run that needs a missing Codex stops before it starts and says how to switch.
 
@@ -660,14 +660,14 @@ With a PM on Claude Code, members on the PM's AI run as subagents inside its ses
 
 ## Saving tokens
 
-More agents use more tokens, but only the members that work on a step spend any. On a small plan like Claude Pro, pick **Pro** in Settings, or turn token saving on with `ai-connectors saving on` or the low-usage team preset.
+More agents use more tokens, but only the members that work on a step spend any. On a small plan like Claude Pro, pick **Pro** in Settings, or turn token saving on with `ai-connectors saving on` or the one-agent preset.
 
 **Your plan**, at the top of Settings, sets everything together. A press shows what it changes in this project, and nothing is saved until you press Save.
 
 | | Pro | Max |
 |---|---|---|
 | Token saving and light start | on | off |
-| Who works a ticket | one Claude session for the whole team, QA apart | a session for each member who works on it |
+| Who works a ticket | one agent, with a small check apart | a session for each member who works on it |
 | The PM's model in project manager mode | Sonnet | Opus |
 | Everyone else's model in project manager mode | Sonnet | Sonnet |
 | QA's model, checking apart | Haiku | as everyone else |
@@ -675,9 +675,18 @@ More agents use more tokens, but only the members that work on a step spend any.
 | Token limit, normal ticket | 600k, by price | 4 million, every token |
 | Usage brake | a ticket asks at 5% of your 5-hour limit | off |
 
-Pressing Pro also makes Claude the only AI, turns project manager mode on, sets up the low-usage team if there's nobody yet, moves members on Opus or Fable to Sonnet and the ones who only check to Haiku, and drops the plan you approve before a small change in the chat (you still look over every change before it's kept). Max leaves those as they are. A model you set on the Team page afterwards wins, so Opus is one menu away.
+Pressing Pro also makes Claude the only AI, turns project manager mode on, adds one agent if there's nobody yet, moves members on Opus or Fable to Sonnet and the ones who only check to Haiku, and drops the plan you approve before a small change in the chat (you still look over every change before it's kept). Max leaves those as they are. A model you set on the Team page afterwards wins, so Opus is one menu away.
 
 The same settings are under Advanced, one by one. Any other mix of them reads **My own**. A new project starts with Pro's settings in the table (`init --classic` keeps the older defaults), and a project from before keeps its own until you press a plan. A project that already worked in one session, as Pro does, gets the usage brake without a new press.
+
+**Agents at work.** On a Pro plan a project works with one agent in one office. It plans and builds, the app runs your tests, and a small check on Haiku follows on normal and big tickets, and on small ones about logins, payments, deleting data or the database (turn it off under **Agents at work** in Settings, or with `pm.qa: false`).
+
+- Each worker or office you add asks first. It says what it adds, that all of them share the same 5-hour and weekly limits, what your last tickets used, and the cheaper choice. Nothing is added until you tick **I understand this uses more of my limit** and press **Add anyway**.
+- Settings lists what you allowed. **Back to 1 agent** undoes it: the others stay saved, but rest.
+- A second office waits for the first to finish, until you let offices work at the same time.
+- A project that had more workers asks once whether they keep working.
+- The limit counts in the terminal too: `ai-connectors limits` shows who works, and `limits allow "Dev"`, `limits together` and `limits one` change it. A worker written into the file by hand rests until you allow it. Your yeses are kept on this computer, not in git.
+- The app asks Claude Code which plan you're on (`claude auth status`, on your computer, no tokens). No answer counts as Pro. When it says something else than Settings, the app asks you which is right. Max and API keys have no such limit. Codex doesn't say its plan, so there Settings decides.
 
 **The usage brake.** Once your 5-hour Claude limit has moved 5% since a ticket started, the ticket's session stops, its work stays on its branch, and the ticket waits for you, on its card in the chat and on the Tickets page. While it works, the ticket shows how far it is, like "3% of its 5% used", or "3% of your 5-hour limit used" with the brake off. **Go on** gives it 5% more and picks the same session up where it stopped. **Stop here** ends the ticket and says where the work is saved. It never goes on by itself, and the next ticket in that office waits for your answer too, since it would use a share of its own (while **Keep working while I'm away** is on, the next one starts). Set the share, or turn it off, under Advanced, **Pause a ticket after it uses** (`usage.pauseTicketAt` in the recipe).
 
@@ -699,16 +708,7 @@ With token saving on, every run:
 
 **A budget per run.** `ai-connectors saving budget 300k` (or `--budget 300k` on one run) shows what the run will likely use when it starts, from the average step of your own earlier runs with the same light start and one session settings, and pauses it before a step that would likely pass the budget. Picking it up in the app gives it the same budget again; `resume <run> --budget 600k` sets a new one. Token counts are what the CLIs report, cache reads included, so check one real run before you pick a number.
 
-**The low-usage software team.** `ai-connectors team preset software-lean`, or **Use the low-usage team** on the Team page, sets up the same six jobs as the software team on cheaper Claude models. It also sets everything pressing **Pro** sets, Claude as the only AI included, and the Team page lists that before you save:
-
-| Member | Model | Does |
-| --- | --- | --- |
-| PM | Claude Sonnet, medium effort | Plans, and works for the whole team in one session |
-| Frontend | Claude Sonnet, medium | Codes the interface, answers questions |
-| Backend | Claude Sonnet, medium | Codes the server side, answers questions |
-| Designer | Claude Haiku, low | Reviews screens |
-| QA | Claude Haiku, low | Reviews changes, in a session apart |
-| DevOps | Claude Haiku, low | Reviews CI and builds, writes commit messages |
+**One agent for software.** `ai-connectors team preset software-lean`, or **Use one agent (Claude Pro)** on the Team page, sets up one project manager on Sonnet that plans and builds, with a small check on Haiku after. It also sets everything pressing **Pro** sets, Claude as the only AI included, and the Team page lists that before you save.
 
 Each member gets one skill for its job, when it's installed. Short replies are built in, so nobody needs the caveman skill for them.
 

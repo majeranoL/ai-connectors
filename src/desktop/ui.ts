@@ -209,7 +209,7 @@ ${LOOK_CSS}
   table.team tr.memhead { padding: 0; border-top: 1px solid var(--line); } table.team tr.memhead td { flex: 1 1 100%; }
   table.team tr.memmore { padding: 0 0 16px; } table.team tr.memmore td { flex: 1 1 100%; }
   [data-line] { display: flex; flex-wrap: wrap; gap: 0 12px; align-items: baseline; width: 100%; border: 0; border-radius: 0; padding: 12px 24px 12px 4px; background: transparent; text-align: left; position: relative; overflow-wrap: anywhere; }
-  [data-line]:hover { background: var(--panel2); } [data-line] small { color: var(--muted); font-size: 12.5px; margin-left: auto; }
+  [data-line]:hover { background: var(--panel2); } [data-line] i { font-style: normal; color: var(--muted); font-size: 12.5px; } [data-line] small { color: var(--muted); font-size: 12.5px; margin-left: auto; }
   [data-line]::after { content: ""; position: absolute; right: 8px; top: 16px; width: 6px; height: 6px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
   [data-line][aria-expanded=true]::after { top: 19px; transform: rotate(225deg); }
   .msg { white-space: pre-wrap; margin-top: 10px; font-size: 13px; }
@@ -235,6 +235,8 @@ ${LOOK_CSS}
   .gitfiles { list-style: none; margin: 6px 0 14px; padding: 6px 10px; max-height: 210px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; }
   .gitfiles li { padding: 3px 0; } .gitfiles label { display: flex; gap: 8px; align-items: flex-start; } .gitfiles input { margin: 3px 0 0; flex: none; }
   .gitfiles code { overflow-wrap: anywhere; } .gitfiles .help { display: block; margin: 0; } .gitfiles code .help { display: inline; }
+  .limitkeep { margin: 12px 18px 0; }
+  .limitlist { list-style: none; margin: 0; padding: 0; } .limitlist li { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 8px 0; border-top: 1px solid var(--line); }
   .banner.bad { background: var(--bad-wash); border-color: var(--bad-line); }
   .start { margin: auto; max-width: 620px; padding: 40px 24px; }
   .start h2 { margin: 0 0 6px; font-size: 22px; }
@@ -256,7 +258,7 @@ ${LOOK_CSS}
   #chatdrag:hover::before, #chatdrag:focus-visible::before, body.dragging #chatdrag::before { background: var(--muted); }
   body.dragging { user-select: none; cursor: col-resize; } body.dragging #office { pointer-events: none; }
   /* The office at full size: everything else steps aside until you press Shrink or Escape. */
-  body.officebig aside, body.officebig nav, body.officebig #view-office > .banner, body.officebig .flow, body.officebig #chat, body.officebig #chatdrag { display: none !important; }
+  body.officebig aside, body.officebig nav, body.officebig .limitkeep, body.officebig #view-office > .banner, body.officebig .flow, body.officebig #chat, body.officebig #chatdrag { display: none !important; }
   body.officebig #view-office.on { padding: 8px; }
   body.officebig .work { grid-template-columns: minmax(0, 1fr) !important; }
   body.officebig #office { min-height: 0; }
@@ -451,6 +453,7 @@ ${LOOK_CSS}
     <button data-view="settings">Settings</button>
     <div id="planuse" class="planuse"></div>
   </nav>
+  <div id="limitkeep" class="banner limitkeep" role="status" hidden><div id="limitkeeptext" style="flex:1;min-width:220px"></div><button id="limitkeepall" type="button">Keep everyone working</button><button id="limitkeepone" class="primary" type="button">Go to one agent</button></div>
   <section id="firstrun" hidden>
     <h2>Before you start</h2>
     <p class="help">Uses the Claude Code and Codex programs on this computer, signed in to your own plan.<span class="q" tabindex="0" role="img" aria-label="Help: Nothing is sent to Claude or Codex during the version check." data-tip="Nothing is sent to Claude or Codex during the version check.">?</span></p>
@@ -579,7 +582,7 @@ ${LOOK_CSS}
         <div class="row">
           <button id="fromagents" type="button">Start from my current agents</button>
           <button id="presetsoftware" type="button">Use the software team</button>
-          <button id="presetlean" type="button">Use the low-usage team (Claude Pro)</button>
+          <button id="presetlean" type="button">Use one agent (Claude Pro)</button>
         </div>
         <div class="row" id="officerow" style="margin-top:8px"></div>
       </details>
@@ -680,7 +683,7 @@ ${LOOK_CSS}
       <h2 id="planh">Your plan</h2>
       <p class="help">How the team uses your plan. A press shows what it changes before anything is saved.</p>
       <div id="planpick" class="planpick" role="group" aria-labelledby="planh">
-        <button id="plan-pro" type="button" data-plan="pro" aria-pressed="false"><b>Pro</b><span>One Claude session does the whole team's work on Sonnet, and QA checks it on Haiku.</span></button>
+        <button id="plan-pro" type="button" data-plan="pro" aria-pressed="false"><b>Pro</b><span>One agent plans and builds on Sonnet, and a small check on Haiku follows.</span></button>
         <button id="plan-max" type="button" data-plan="max" aria-pressed="false"><b>Max</b><span>Each member in a session of its own, the project manager on Opus, the others on Sonnet.</span></button>
         <button id="plan-own" type="button" data-plan="own" aria-pressed="false"><b>My own</b><span>Your own choices, under Advanced.</span></button>
       </div>
@@ -691,6 +694,15 @@ ${LOOK_CSS}
       </div>
       <p class="help plannote">Models and ticket limits count in project manager mode. A model set on the Team page wins.</p>
       <div id="planmsg" class="msg" role="status"></div>
+    </div>
+    <div class="card" id="limitcard">
+      <h2>Agents at work</h2>
+      <p class="help" id="limitline"></p>
+      <div id="limitclash" class="banner" style="margin:0 0 10px" hidden><div id="limitclashtext" style="flex:1;min-width:220px"></div><button type="button" data-limit="plan:pro">I'm on Pro</button><button type="button" data-limit="plan:max">I'm on Max</button></div>
+      <ul id="limitlist" class="limitlist"></ul>
+      <label style="display:flex;gap:8px;align-items:center;margin-top:12px"><input id="pmqa" type="checkbox"> Check normal and big tickets once they're built, and small ones about logins, payments, deleting or the database</label>
+      <label id="limitturns" style="display:flex;gap:8px;align-items:center;margin-top:12px"><input id="limittogether" type="checkbox"> Let offices work at the same time</label>
+      <div class="row" style="margin-top:12px"><button id="limitone" type="button" data-limit="one">Back to 1 agent</button><span id="limitmsg" class="msg" role="status"></span></div>
     </div>
     <div class="card">
       <h2>Your AIs</h2>
@@ -950,6 +962,7 @@ ${LOOK_CSS}
       <label for="qaoffice" id="qaofficelbl" hidden>Works in</label><select id="qaoffice" hidden></select>
     </div>
     <div class="row"><button id="qaadd" class="primary" type="button">Add</button><button id="qacancel" type="button">Cancel</button></div>
+    <div class="help">Every worker starts a context of its own, so more workers use more tokens.</div>
     <div id="qanote" class="help" hidden>This turns on the team: Claude and Codex join as members.</div>
     <div id="qamsg" class="msg"></div>
     </div>
@@ -1163,6 +1176,7 @@ ${LOOK_CSS}
     $("firstrun").hidden = !firstrun;
     $("nav").hidden = !p || firstrun; $("none").hidden = !!p || firstrun;
     document.querySelectorAll(".view").forEach(function (v) { v.classList.toggle("on", !!p && !firstrun && v.id === "view-" + view); });
+    renderKeep((p && !firstrun && p.keep) || []);
     if (p) {
       $("pname").textContent = p.name; $("ppath").textContent = p.path; $("ppath").title = p.path; $("setpath").textContent = p.path;
       $("deployopen").hidden = !p.deploys; $("setup").hidden = p.setUp; $("isapp").hidden = !p.isApp; $("noagents").hidden = !p.noAgents || p.isApp || !p.setUp; renderGuide();
@@ -3757,8 +3771,52 @@ ${LOOK_CSS}
       '<td><input data-k="worktree" type="checkbox"' + (p.worktree ? " checked" : "") + ' aria-label="Works in its own copy"></td>' +
       '<td><button type="button" data-remove>Remove</button></td></tr>';
   }
+  // Who works on this plan, what you allowed on top, and what the app has to ask about it.
+  function renderLimiter() {
+    var l = settings && settings.limiter; if (!l) return;
+    $("limitline").textContent = !l.on
+      ? "Everyone on the Team page works. Each worker starts a context of its own, so more workers use more of your limit."
+      : "Your plan starts with one agent that plans and builds. Letting more work uses more of your limit, so the app asks you first.";
+    $("limitclash").hidden = !l.clash;
+    if (l.clash) $("limitclashtext").textContent = "Claude Code says you're on " + cap(l.clash.claude) + ", but this project is set to " + cap(l.clash.settings) + ". Which is right? Until you say, one agent works.";
+    var row = function (text, button) { return "<li><span>" + text + "</span>" + (button || "") + "</li>"; };
+    var let_ = function (change, name) { return '<button type="button" data-limit="' + esc(change) + '" aria-label="Let ' + esc(name) + ' work">Let it work</button>'; };
+    $("limitlist").innerHTML = l.on ? l.allowed.workers.map(function (n) { return row("<b>" + esc(n) + "</b> works too. You allowed it."); }).concat(
+      l.allowed.offices.map(function (o) { return row("<b>" + esc(o.name) + "</b> works as another office. You allowed it."); }),
+      l.resting.map(function (n) { return row("<b>" + esc(n) + "</b> rests", let_("worker:" + n, n)); }),
+      l.offices.map(function (o) { return row("The <b>" + esc(o.name) + "</b> office rests", let_("office:" + o.id, o.name)); })).join("") : "";
+    $("limitturns").hidden = !l.on || !(l.two || l.allowed.together);
+    if (!unsaved.limittogether) $("limittogether").checked = l.allowed.together;
+    $("limitone").hidden = !l.on || !(l.allowed.workers.length || l.allowed.offices.length || l.allowed.together);
+  }
+  // Once, in a project that had more workers than a small plan starts with.
+  function renderKeep(who) {
+    $("limitkeep").hidden = !who.length;
+    if (who.length) $("limitkeeptext").textContent = "Your plan works with one agent now, to save your limit. " + cap(wordList(who)) + (who.length === 1 ? " stays saved but rests." : " stay saved but rest.");
+  }
+  function cap(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
+  function wordList(xs) { return xs.length > 1 ? xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1] : xs[0] || ""; }
+  function changeLimit(change, said) {
+    var from = current;
+    return inTurn(function () { if (current === from) return api("POST", "/api/projects/" + from + "/limiter", { change: change }); }).then(function (s) {
+      if (!s || current !== from) return;
+      settings = s; renderSettings(); renderTeam();
+      say("limitmsg", said || "Saved.", true);
+      try { $("office").contentWindow.postMessage({ type: "ai-connectors:team" }, location.origin); } catch (e) {}
+      return loadProjects();
+    }).catch(function (err) { if (current !== from) return; renderLimiter(); say("limitmsg", err.message); });
+  }
+  $("limitcard").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-limit]"); if (!b) return;
+    var c = b.getAttribute("data-limit");
+    changeLimit(c, c === "one" ? "One agent works now. Everyone else stays saved." : "");
+  });
+  $("limittogether").addEventListener("change", function () { changeLimit($("limittogether").checked ? "together" : "turns"); });
+  $("limitkeepall").addEventListener("click", function () { changeLimit("keep"); });
+  $("limitkeepone").addEventListener("click", function () { changeLimit("one"); });
   function renderSettings() {
     var r = settings.recipe;
+    renderLimiter();
     // A plan's changes were worked out from the settings as they were.
     planFor = null; $("planbox").hidden = true;
     renderKeys();
@@ -3779,7 +3837,7 @@ ${LOOK_CSS}
     renderOnlyPick(r);
     var pm = r.pm || pmStart();
     $("pmon").checked = !!pm.on; $("pmsmall").value = tokWord(pm.limits.small); $("pmnormal").value = tokWord(pm.limits.normal); $("pmcount").value = pm.countBy || "tokens";
-    $("pmalways").value = (pm.alwaysQa || []).join(", "); $("pmdevs").value = pm.maxDevs; $("pmbuilds").checked = pm.pmBuildsNormal !== false; $("pmextras").checked = pm.extrasWhenNeeded !== false;
+    $("pmalways").value = (pm.alwaysQa || []).join(", "); $("pmdevs").value = pm.maxDevs; $("pmbuilds").checked = pm.pmBuildsNormal !== false; $("pmqa").checked = pm.qa !== false; $("pmextras").checked = pm.extrasWhenNeeded !== false;
     $("pmchat").checked = pm.chatAlone !== false; $("pmretries").value = pm.retries; $("pmfixes").value = pm.fixRounds;
     $("pmmodel").value = pm.pmModel || ""; $("pmworkermodel").value = pm.workerModel || ""; $("pmqamodel").value = pm.qaModel || ""; $("pmlight").checked = pm.lightStart !== false; $("pmdiff").checked = pm.qaDiffOnly !== false;
     var sv = r.saving || { on: false, runTokens: null };
@@ -3915,6 +3973,7 @@ ${LOOK_CSS}
     pmalways: function (r) { pmOf(r).alwaysQa = $("pmalways").value.split(",").map(function (x) { return x.trim(); }).filter(Boolean); },
     pmdevs: function (r) { pmOf(r).maxDevs = whole("pmdevs", 1, 4); },
     pmbuilds: function (r) { pmOf(r).pmBuildsNormal = tick("pmbuilds"); },
+    pmqa: function (r) { pmOf(r).qa = tick("pmqa"); },
     pmextras: function (r) { pmOf(r).extrasWhenNeeded = tick("pmextras"); },
     pmchat: function (r) { pmOf(r).chatAlone = tick("pmchat"); },
     pmretries: function (r) { pmOf(r).retries = whole("pmretries", 0, 3); },
@@ -3956,7 +4015,7 @@ ${LOOK_CSS}
     return api("PUT", "/api/projects/" + from + "/settings", { recipe: recipe }).then(function (s) {
       if (current !== from) return;
       settings = s; planFor = null; $("planbox").hidden = true;
-      showPlan(boxesPlan()); showPmNote(); loadProjects().catch(function () {});
+      showPlan(boxesPlan()); showPmNote(); renderLimiter(); loadProjects().catch(function () {});
     });
   }
   // Says how it went right under the box.
@@ -4038,7 +4097,8 @@ ${LOOK_CSS}
   }
   function lineHtml(m) {
     var a = memberAgentById(m.cli), office = teamOffices().length > 1 && officeName(m.office);
-    return "<b>" + esc(m.name || "New agent") + "</b><span>" + esc(jobOf(m)) + "</span><small>" + esc([a ? cliLabel(a) : m.cli, modelWord(m.cli, m.model), office].filter(Boolean).join(", ")) + "</small>";
+    var rests = settings.limiter && settings.limiter.resting.indexOf(m.name) >= 0;
+    return "<b>" + esc(m.name || "New agent") + "</b><span>" + esc(jobOf(m)) + "</span>" + (rests ? "<i>rests</i>" : "") + "<small>" + esc([a ? cliLabel(a) : m.cli, modelWord(m.cli, m.model), office].filter(Boolean).join(", ")) + "</small>";
   }
   function officeName(id) { return (teamOffices().filter(function (o) { return o.id === id; })[0] || teamOffices()[0]).name; }
   function memberRow(m, i, open) {
@@ -4172,6 +4232,9 @@ ${LOOK_CSS}
     }).catch(function (err) { teamSay(err.message); });
   });
   function showTeamNotes(fresh) {
+    // Who rests on a small plan says so on its line, which only the saved team knows.
+    var lines = $("members").querySelectorAll("[data-line]");
+    if (!fresh) readMembers().forEach(function (m, i) { if (lines[i]) lines[i].innerHTML = lineHtml(m); });
     var mixed = (!fresh && settings.mixed) || [];
     $("oneagent").hidden = !mixed.length;
     $("oneagenttext").textContent = mixed.join(" and ") + (mixed.length === 1 ? " doesn't" : " don't") + " run on one main agent yet. The project manager can run the office, with the others working for it on the same AI.";
@@ -4371,7 +4434,8 @@ ${LOOK_CSS}
   // Three members the app suggests first, on the AI you picked: someone to plan, someone to build, someone to check.
   function starterMembers(ai) {
     var taken = [];
-    return ["pm", "fullstack", "reviewer"].map(function (id) {
+    // A small plan starts with one agent, and a small check that needs no worker of its own.
+    return (settings.limiter && settings.limiter.on ? ["pm"] : ["pm", "fullstack", "reviewer"]).map(function (id) {
       var r = roleById(id); if (!r) return null;
       var name = freeName(r, taken); taken.push(name);
       return { name: name, title: r.title, focus: (r.focus || []).slice(), cli: ai, model: null, roles: r.roles.slice(),
@@ -4409,7 +4473,7 @@ ${LOOK_CSS}
       settings = s;
       var t = settings.recipe.team || {};
       var r = recipeWithTeam(starterMembers(pick.id), { leadPlanner: null, mergePlans: t.mergePlans || "auto", maxAtOnce: t.maxAtOnce || 4, backups: {} });
-      return save(r, "gMsg").then(function (ok) { if (ok) teamReady("Your team is ready: " + r.team.members.map(function (m) { return m.name; }).join(", ") + "."); });
+      return save(r, "gMsg").then(function (ok) { if (ok) teamReady((r.team.members.length === 1 ? "Your agent is ready: " : "Your team is ready: ") + r.team.members.map(function (m) { return m.name; }).join(", ") + "."); });
     }).catch(function (err) { say("gMsg", err.message); }).then(done);
   });
   $("noagents-add").addEventListener("click", function () { show("team"); setTimeout(function () { if (settings) openRolePick(); }, 400); });
@@ -4470,9 +4534,9 @@ ${LOOK_CSS}
       return "<li><b>" + esc(m.name) + '</b><span class="job">' + esc(m.title || "") + "</span>" + (sg || '<span class="sg off">no skills suggested</span>') + "</li>";
     }).join("");
     var intro = isLean
-      ? "Six agents on Claude: Sonnet plans and builds, Haiku checks. Using it also does what pressing Pro in Settings does."
+      ? "One agent on Sonnet plans and builds, and a small check on Haiku follows. Using it also does what pressing Pro in Settings does."
       : "Six agents, each with a job. Work goes to the one whose job fits.";
-    return "<h3>" + (isLean ? "Low-usage software team" : "Software team") + ", not saved yet</h3>" +
+    return "<h3>" + (isLean ? "One agent for software" : "Software team") + ", not saved yet</h3>" +
       '<div class="help">' + intro + ' Ticked skills are on this computer. Untick any you don\'t want first.</div>' +
       "<ul>" + rows + "</ul>" +
       ((changes || []).length ? "<b>Using it changes this too:</b><ul>" + changes.map(function (c) { return "<li>" + esc(c) + "</li>"; }).join("") + "</ul>" : "") +

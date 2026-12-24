@@ -30,6 +30,8 @@ export const PmSettings = z
     countBy: z.enum(["tokens", "cost"]).default("tokens"),
     /** Work on these always gets a QA check, even on a small ticket (point 1). Empty turns it off. */
     alwaysQa: z.array(z.string().trim().min(1).max(40)).max(12).default(() => [...ALWAYS_QA]),
+    /** QA checks normal and big tickets, and small ones on the topics above. false: nobody checks but the app's tests and you. */
+    qa: z.boolean().default(true),
     /** true: the PM builds normal tickets itself even when it has a dev, to save tokens. false: one dev builds them. */
     pmBuildsNormal: z.boolean().default(false),
     /** The most devs that work at the same time on a big ticket, each on different files (point 4). */

@@ -11,6 +11,7 @@ import {
   agentsCommand,
   needOffice,
   officesCommand,
+  limitsCommand,
   teamCommand,
   chatCommand,
   doctorCommand,
@@ -300,6 +301,17 @@ program
   .addHelpText("after", '\nExamples:\n  ai-connectors offices list\n  ai-connectors offices add social --name "Social media" --purpose "Posts and replies"\n  ai-connectors team add "Mia" --as fullstack --cli claude --office social\n  ai-connectors run --in social "Write this week\'s post"\n  ai-connectors offices remove social   (its members move to the main office)')
   .action(async (action: string | undefined, id: string | undefined, opts: { name?: string; purpose?: string; flow?: string; yes?: boolean }) => {
     await officesCommand(process.cwd(), action, id ? [id] : [], opts, print, askInTerminal());
+  });
+
+program
+  .command("limits")
+  .description("Who works on your plan: one agent on Pro, and the workers and offices you allowed on top")
+  .argument("[action]", "show, allow, together, turns, one, keep or plan")
+  .argument("[what]", "with allow: a worker or an office; with plan: pro or max")
+  .option("--yes", "Say yes to the warning")
+  .addHelpText("after", '\nExamples:\n  ai-connectors limits\n  ai-connectors limits allow "Dev"\n  ai-connectors limits together   (offices may work at the same time)\n  ai-connectors limits one        (back to one agent)')
+  .action(async (action: string | undefined, what: string | undefined, opts: { yes?: boolean }) => {
+    await limitsCommand(process.cwd(), action, what, opts, print, askInTerminal());
   });
 
 program

@@ -21,11 +21,16 @@ export interface SignIn {
   state: "in" | "out" | "ended" | "unknown";
   /** Your plan, or an API key that's paid per use. Null when the program doesn't say. */
   pays: "plan" | "key" | null;
+  /** Which Claude plan, when Claude Code says. It can keep showing the old one for a while after an upgrade. */
+  plan: ClaudePlan | null;
   /** When it ends at the latest, if the program knows. */
   ends: string | null;
   /** ANTHROPIC_API_KEY is set, which Claude Code uses before any sign-in. */
   envKey: boolean;
 }
+
+const CLAUDE_PLANS = ["free", "pro", "max", "team", "enterprise"] as const;
+export type ClaudePlan = (typeof CLAUDE_PLANS)[number];
 
 export type Way = "plan" | "key" | "company" | "own";
 const WAYS: Record<Program, Partial<Record<Way, string[]>>> = {
@@ -39,7 +44,7 @@ const STATUS: Record<Program, string[]> = { claude: ["auth", "status"], codex: [
 
 /** What a status says, and only that: the email and the piece of an API key they also print go no further. */
 export function readSignIn(ai: Program, r: ExecResult, now = new Date()): SignIn {
-  const as = (state: SignIn["state"], more: Partial<SignIn> = {}): SignIn => ({ state, pays: null, ends: null, envKey: false, ...more });
+  const as = (state: SignIn["state"], more: Partial<SignIn> = {}): SignIn => ({ state, pays: null, plan: null, ends: null, envKey: false, ...more });
   if (r.spawnError || r.timedOut) return as("unknown");
   // What it prints can hold a piece of the token, so only its answer counts.
   if (ai === "github") return as(r.code === 0 ? "in" : /not logged in/i.test(`${r.stdout}\n${r.stderr}`) ? "out" : "unknown");
@@ -50,7 +55,7 @@ export function readSignIn(ai: Program, r: ExecResult, now = new Date()): SignIn
     if (r.code !== 0) return as("unknown");
     return as("in", { pays: /^logged in using chatgpt/im.test(said) ? "plan" : /^(?:api key configured|logged in using an api key)/im.test(said) ? "key" : null });
   }
-  let s: { loggedIn?: unknown; authMethod?: unknown; apiKeySource?: unknown; loginExpiresAt?: unknown } | null;
+  let s: { loggedIn?: unknown; authMethod?: unknown; apiKeySource?: unknown; loginExpiresAt?: unknown; subscriptionType?: unknown } | null;
   try {
     s = JSON.parse(r.stdout);
   } catch {
@@ -62,6 +67,8 @@ export function readSignIn(ai: Program, r: ExecResult, now = new Date()): SignIn
   const at = plan && typeof s.loginExpiresAt === "string" ? Date.parse(s.loginExpiresAt) : NaN;
   return as(at <= now.getTime() ? "ended" : "in", {
     pays: plan ? "plan" : s.authMethod === "api_key" || s.authMethod === "api_key_helper" ? "key" : null,
+    // Only a plan's name that is known: whatever else stands there goes no further.
+    plan: plan ? (CLAUDE_PLANS.find((p) => String(s!.subscriptionType).toLowerCase() === p) ?? null) : null,
     ends: Number.isNaN(at) ? null : new Date(at).toISOString(),
     envKey: s.apiKeySource === "ANTHROPIC_API_KEY",
   });

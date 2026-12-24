@@ -24,7 +24,7 @@ const list = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} a
 
 /**
  * What pressing a plan does. Pro is for someone whose only AI is Claude on a Pro plan, so it goes all the way: only
- * Claude, a small team if there's nobody yet, Sonnet where Opus was, PM mode in one session, and no plan to approve
+ * Claude, one agent if there's nobody yet, Sonnet where Opus was, PM mode in one session, and no plan to approve
  * before a small change. Max sets its own settings and leaves the team alone. Nothing is saved here.
  */
 export function pressPlan(before: Recipe, plan: PlanName, skills: ReadonlyArray<{ name: string; description: string }>): { recipe: Recipe; changes: string[] } {
@@ -38,9 +38,10 @@ export function pressPlan(before: Recipe, plan: PlanName, skills: ReadonlyArray<
       r = setOnly(r, "claude").recipe;
     } else r = structuredClone(r);
     if (!r.team?.members.length) {
-      const team = presetFor(softwareTeamLean(skills), "claude").team;
-      changes.push(`Adds the low-usage team: ${list(team.members.map((m) => m.name))}.`);
-      r.team = team;
+      const { team } = presetFor(softwareTeamLean(skills), "claude");
+      const one = team.members[0]!;
+      changes.push(`Adds one agent, ${one.name}. It plans and builds, and a small check follows.`);
+      r.team = { ...team, members: [one], leadPlanner: one.name, backups: {} };
     }
     // A check reads only the change, so a small model does.
     const checks = r.team!.members.filter((m) => m.roles.every((x) => x === "review") && !/haiku/i.test(m.model ?? ""));
@@ -63,7 +64,7 @@ export function pressPlan(before: Recipe, plan: PlanName, skills: ReadonlyArray<
   if (plan === "pro") {
     pm.on = true;
     const problems = pmProblems(r);
-    if (!before.pm.on || !before.saving.oneSession) changes.push(...(problems.length ? problems : ["The project manager runs tickets, in one Claude session for the whole team."]));
+    if (!before.pm.on || !before.saving.oneSession) changes.push(...(problems.length ? problems : ["The project manager runs tickets, in one Claude session."]));
     if (was.qaModel !== pm.qaModel) changes.push(`QA is the only one who checks apart. It uses ${capital(pm.qaModel!)} when it has no model of its own.`);
     if (r.approvePlan) changes.push("Small changes in the chat start without a plan to approve. You still look over every change before it's kept.");
     r.approvePlan = false;

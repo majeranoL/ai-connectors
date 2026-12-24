@@ -74,7 +74,7 @@ describe("looking through every commit for keys", () => {
 
 it("reads GitHub's sign-in, and drops the token it can print", () => {
   const said = (r: Partial<ExecResult>): ExecResult => ({ code: 0, stdout: "", stderr: "", timedOut: false, ...r });
-  expect(readSignIn("github", said({ stdout: "Logged in\n - Token: gho_x" }))).toEqual({ state: "in", pays: null, ends: null, envKey: false });
+  expect(readSignIn("github", said({ stdout: "Logged in\n - Token: gho_x" }))).toEqual({ state: "in", pays: null, plan: null, ends: null, envKey: false });
   expect(readSignIn("github", said({ code: 1, stderr: "You are not logged into any GitHub hosts." })).state).toBe("out");
   expect(readSignIn("github", said({ code: null, spawnError: "ENOENT" })).state).toBe("unknown");
 });

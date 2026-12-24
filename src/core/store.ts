@@ -1,3 +1,4 @@
+import { uptime } from "node:os";
 import type { BrakeState, LimitUsed } from "./brake.js";
 import type { QaResult } from "./qa.js";
 import type { PmState, Size } from "./pm.js";
@@ -362,5 +363,20 @@ export class RunStore {
     SEEN.set(path, { mtimeMs: info.mtimeMs, size: info.size, state: structuredClone(state) });
     if (SEEN.size > MAX_SEEN) SEEN.delete(SEEN.keys().next().value!);
     return state;
+  }
+}
+
+/** True when a program with this id is still running on this computer. */
+export function alive(pid: number | undefined, savedAt: string): boolean {
+  if (!pid) return false;
+  // Since the computer started again, that number belongs to another program.
+  if (Date.parse(savedAt) < Date.now() - uptime() * 1000) return false;
+  if (pid === process.pid) return true;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    // EPERM: it's there, it just belongs to someone else.
+    return (err as NodeJS.ErrnoException).code === "EPERM";
   }
 }

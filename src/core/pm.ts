@@ -220,7 +220,7 @@ export function sensitiveTopics(sizing: Pick<SizingReport, "touches">, settings:
 
 /** Whether QA has to check this ticket before the PM may finish. */
 export function needsQa(size: Size, sizing: Pick<SizingReport, "touches">, settings: PmSettings): boolean {
-  return size !== "small" || sensitiveTopics(sizing, settings).length > 0;
+  return settings.qa && (size !== "small" || sensitiveTopics(sizing, settings).length > 0);
 }
 
 /** Built-in tools only: no MCP servers and nothing else to load. */
