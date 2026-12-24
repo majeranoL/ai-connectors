@@ -234,6 +234,11 @@ describe("the app's page", () => {
     expect(w.$("message").value).toBe("Add a contact page");
     expect(w.$("chatmsg").textContent).toBe("Software needs a project manager first. No AI started.");
     expect(w.$("qaname").value).toBe("Sage");
+    // While the chat goes to another office, the list isn't in the way.
+    w.$("toOffice").value = "research"; await w.fire("toOffice", "change");
+    expect(w.$("noagents").hidden).toBe(true);
+    w.$("toOffice").value = ""; await w.fire("toOffice", "change");
+    expect(w.$("noagents").hidden).toBe(false);
     // Something to remember needs nobody, and the other offices don't wait for Software.
     w.$("message").value = "remember that we use tabs";
     await w.fire("composer", "submit");

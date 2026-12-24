@@ -1213,7 +1213,7 @@ ${LOOK_CSS}
     renderKeep((p && !firstrun && p.keep) || []);
     if (p) {
       $("pname").textContent = p.name; $("ppath").textContent = p.path; $("ppath").title = p.path; $("setpath").textContent = p.path;
-      $("deployopen").hidden = !p.deploys; $("setup").hidden = p.setUp; $("isapp").hidden = !p.isApp; if (p.noAgents && p.setUp && !p.isApp) keep("aic.hire." + p.id, "on"); $("noagents").hidden = !hiring(); renderGuide();
+      $("deployopen").hidden = !p.deploys; $("setup").hidden = p.setUp; $("isapp").hidden = !p.isApp; if (p.noAgents && p.setUp && !p.isApp) keep("aic.hire." + p.id, "on"); showGuide();
       $("gitopen").hidden = !p.noHistory || p.isApp;
       $("nohistory").hidden = !p.noHistory || p.noAgents || p.isApp || !!localStorage.getItem("aic.nohistory." + p.id);
       // Right after the first-run guide, the box suggests a first task until you send one.
@@ -1931,7 +1931,7 @@ ${LOOK_CSS}
         (steps ? '<ul class="steps">' + steps + "</ul>" : "") + '<div class="who">' + esc(pending.reason) + "</div></div>";
     }
     // The hiring list has the room to itself until there is something to read.
-    if (!html && !hiring()) html = '<div class="hello">Ask a question or say what to change.' + ((proj() || {}).noHistory ? "" : " You decide what to keep.") + '<br>Say "remember that ..." to save something.</div>';
+    if (!html && $("noagents").hidden) html = '<div class="hello">Ask a question or say what to change.' + ((proj() || {}).noHistory ? "" : " You decide what to keep.") + '<br>Say "remember that ..." to save something.</div>';
     $("send").disabled = !!pending; paintTell();
     showStop(); paintSteps();
     if (html === shownChat) return;
@@ -4539,6 +4539,9 @@ ${LOOK_CSS}
     ((settings && settings.offices) || []).forEach(function (o) { out.push({ id: o.id, label: o.label, provider: o }); });
     return out;
   }
+  // The list is about the main office, so it steps aside while the chat goes to another one that has someone.
+  function showGuide() { var p = proj(); $("noagents").hidden = !hiring() || (!p.noAgents && !!$("toOffice").value); renderGuide(); }
+  $("toOffice").addEventListener("change", function () { showGuide(); renderChat(); });
   function renderGuide() {
     if ($("noagents").hidden) return;
     if (!settings || guide.project !== current) {
@@ -4862,6 +4865,8 @@ ${LOOK_CSS}
         closeQuickAdd();
         // What you typed before there was anyone waits in the box.
         var at = teamOffices().length ? officeName(m.office) : "", waits = $("message").value.trim(), can = (proj() || {}).needs !== "pm" || !!m.office;
+        // With nothing typed yet, the chat turns to the office you just hired for.
+        if (!waits && officesOf().length > 1) { $("toOffice").value = m.office || ""; setWho(lastMembers); showGuide(); renderChat(); }
         if ($("tknew").hidden) say("chatmsg", name + " joined " + (at || "the team") + "." + (!can ? "" : waits ? " Your message is still here: press Send." : hiring() && !m.office ? " Say what to build, like: Add a contact page." : ""), true);
         else say("tkmsg", name + " joined " + (at || "the team") + ". Press Submit ticket again.", true);
         officeBig(false, false);
