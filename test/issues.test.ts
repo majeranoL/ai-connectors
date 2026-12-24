@@ -93,7 +93,12 @@ describe("a ticket from an issue", () => {
       expect(r.prompt.split("\n").filter((l) => l.includes("</issue>"))).toEqual(r.prompt.split("\n").filter((l) => l === "<issue>").map(() => "</issue>"));
       expect(r.prompt).not.toMatch(/[\u200b\u{e0000}-\u{e007f}]/u);
     }
-    // Trying again is no yes either.
+    // Picking the run up again, by a press or after a restart, is no yes to its plan.
+    const run = (await o.ticket()).run!;
+    await o.engine.resume(o.id, run).catch(() => undefined);
+    await o.engine.settle(o.id);
+    expect(o.reqs.every((r) => r.access === "read")).toBe(true);
+    expect((await o.ticket()).status).toBe("needs-go-ahead");
     await o.engine.goAheadTicket(o.id, "T-1", {});
     await o.engine.settle(o.id);
     // Signed off, and still not shipped by itself.

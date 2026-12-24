@@ -346,6 +346,8 @@ export class Runner {
 
   async resume(id: string, options: ResumeOptions = {}): Promise<RunState> {
     const state = await this.store.load(id);
+    // An outsider's ticket goes on from its plan only with your yes, or your words on it. A plain pick-up is neither.
+    if (state.outside && (state.approval || state.pm?.ask?.kind === "plan") && !options.approve && !options.feedback?.trim()) return state;
     this.hold = new AbortController();
     // At the usage brake, a note that comes with your yes is something you add to the ticket. In PM mode the PM hears it.
     const more = options.more?.trim() || (state.brake?.ask && !state.pm ? options.feedback?.trim() : undefined);
