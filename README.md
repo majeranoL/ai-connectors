@@ -547,6 +547,15 @@ Drag a card within **To do**, or use its arrows, to change what runs next. Criti
 - **When you're back:** press **Keep** on what you like. While a ticket is still running, that waits until it ends and goes before the next one. The other finished tickets then say your branch has newer work, and **Bring them up to date and test again** merges it into the ticket's own branch and runs your tests. That uses an AI only when both changed the same lines.
 - **Tokens:** the switch uses none. Each ticket costs what it always does.
 
+### Splitting a goal into tickets
+
+A big message in the chat gets a **Split into tickets** button beside Send. Nothing is split unless you press it.
+
+- **The list:** the project manager reads your code and writes up to 8 small tickets in order, with a "done when" list each. Edit the words, move tickets up or down, or drop some. Nothing starts before you press **Make these tickets**; the list stays there until you do, also after you close the app.
+- **Each builds on the one before.** While ticket 1 waits for you, ticket 2 is built on ticket 1's branch (with the away switch on), and its diff shows only what ticket 2 added. **Keep** goes in order: ticket 2 offers it only once ticket 1 is in your branch.
+- **Throwing one away** asks what to do with the tickets built on it, since they hold its code: throw them away too, or build them again without it. If you change a ticket after later ones were built on it, git brings the two together when you keep the later one.
+- **Tokens:** a goal in five tickets has five builds and up to five checks, so it usually costs more than one big ticket. In return each step is small enough to look over, and one that goes wrong costs only itself. Writing the list shows what it used.
+
 ### Tickets from the chat
 
 In the app, a change you type in the chat becomes a ticket too, and shows on the same board. A question is still just answered, with **Make it a ticket** under the answer in case you meant a change.
