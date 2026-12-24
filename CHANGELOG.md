@@ -12,6 +12,7 @@ The whole office from the app, on any AI you bring.
 
 ### Your team and your offices
 - **Tell it now**, a button beside Send while a ticket works: it stops the agent at a good moment, within 10 seconds, and the same session goes on with your words. Tests and QA that were running stop and run again after. It can't approve, keep, push or deploy anything, and at the usage pause your words wait for **Go on**.
+- Codex has the same live line and the same button. A Codex session that you stopped is now picked up where it was, instead of starting over.
 - What you send to a ticket that waits for your go-ahead now goes along with it, instead of after the work.
 - Stopping a ticket also ends the programs its AI had started, on Mac and Linux too.
 - **See what it's doing**: a working ticket shows one live line, like "Editing login.tsx" or "Running the tests", in the chat, on the Tickets page and at the desk in the office. Press it for the last 10 steps. It uses no tokens, isn't saved, and never shows a command, its output or what is in a file.

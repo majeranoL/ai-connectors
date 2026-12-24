@@ -235,8 +235,8 @@ const pointsToRetest = (t: BrowserTest): number[] => t.points.flatMap((p, i) => 
 /** What a session that the usage brake stopped, or never let start, says. */
 const HELD = "Stopped at the usage brake.";
 
-/** Claude Code no longer has the session it was asked to go on with, so the step starts over in a new one. */
-const lostSession = (o: StepOutcome): boolean => o.kind === "error" && /no conversation found/i.test(o.message);
+/** Claude Code or Codex can't go on with the session it was asked for, so the step starts over in a new one. */
+const lostSession = (o: StepOutcome): boolean => o.kind === "error" && /no conversation found|no rollout found|already has an active writer/i.test(o.message);
 
 /** "a.ts, b.ts and c.ts", or the first few and how many more. */
 function listed(files: readonly string[]): string {
