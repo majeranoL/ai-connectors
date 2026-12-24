@@ -107,7 +107,7 @@ ${LOOK_CSS}
   .tk .tkbox textarea { min-height: 56px; box-sizing: border-box; }
   #tkform .grid { grid-template-columns: 110px minmax(0, 1fr); }
   #tkform .grid input, #tkform .grid select { width: 100%; }
-  #tkbox .sheet { padding: 0; border: 0; overflow: hidden; } #tkbox .tk { margin: 0; overflow: auto; } #tkbox .tk > .head { cursor: default; position: sticky; top: 0; background: var(--panel); z-index: 1; } #tkbox .ttl { white-space: normal; }
+  #tkbox .sheet { padding: 0; border: 0; overflow: hidden; } #tkbox .tk { margin: 0; overflow: auto; overflow-wrap: anywhere; } #tkbox .tk > .head { cursor: default; position: sticky; top: 0; background: var(--panel); z-index: 1; } #tkbox .ttl { white-space: normal; }
   .tk .installing { margin: 8px 0 0; color: var(--muted); } .mine { margin: 12px 0; } .mine .sends { margin-bottom: 0; }
   .tk ol.points { margin-bottom: 12px; } .points li { margin: 4px 0; overflow-wrap: anywhere; } .points li > span { display: block; font-size: 12.5px; color: var(--muted); } .points li > .ok { color: var(--ok); } .points li > .bad { color: var(--bad); } .points .sends { margin: 0; }
   /* What goes with Keep, beside it on every ticket and in the chat: each a box to tick. */
@@ -1064,7 +1064,7 @@ ${LOOK_CSS}
   var pushSeen = "", pushAt = 0;
   function lookPush() {
     var p = proj(), id = current; if (!p || !p.setUp || view !== "office" || firstrun) return;
-    var now = JSON.stringify([id, p.running, p.waiting, p.tickets]);
+    var now = JSON.stringify([id, p.running, p.waiting, p.tickets, p.noHistory]);
     if (now === pushSeen && Date.now() - pushAt < 15000) return;
     pushSeen = now; pushAt = Date.now();
     return api("GET", "/api/projects/" + id + "/push").then(function (st) { if (id === current) { $("pushopen").hidden = !(st.remote && st.ahead && !st.blocked); $("pubopen").hidden = !(!st.remote && st.branch && st.head); } }).catch(function () {});
@@ -1339,6 +1339,7 @@ ${LOOK_CSS}
       if (id === current) { if ($(k).value === was[k]) $(k).value = ""; }
       else if (typed[id] && typed[id][i] === was[k]) typed[id][i] = "";
     });
+    paintSplit();
   }
   // Another project on screen: nothing drawn for the one before may stay, as two projects can have the same
   // ticket ids, branch and deploy command. Answers still on their way check for themselves that they aren't late.

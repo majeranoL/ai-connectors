@@ -168,6 +168,8 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
       const m = /^\/api\/projects\/([a-f0-9]{12})(?:\/([a-z]+)(?:\/(.+))?)?$/.exec(url.pathname);
       if (m) {
         const [, id, what, extra] = m as unknown as [string, string, string | undefined, string | undefined];
+        // The window only looks by itself. Anything else is a press of yours.
+        if (method !== "GET") engine.here(id);
         // Memory notes always end in .md, so "search" and "undo" can't be a note's name.
         const named = what === "memory" && (extra === "search" || extra === "undo");
         const route = `${method} ${what ?? ""}${extra ? (named ? `/${extra}` : "/*") : ""}`;
