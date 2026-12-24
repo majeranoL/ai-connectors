@@ -352,6 +352,12 @@ export async function wouldClash(repoDir: string, worktree: { path: string }): P
   }
 }
 
+/** Whether your branch changed files since this commit, so work that started there was built and tested without them. The shared memory's own files don't count. */
+export async function movedSince(repoDir: string, base: string): Promise<boolean> {
+  const files = await git(repoDir, ["-c", "core.quotepath=off", "diff", "--name-only", `${base}...HEAD`]);
+  return files.split("\n").some((f) => f && !isSharedMemoryPath(f));
+}
+
 export interface CatchUp {
   /** Your branch, and the commit of it that the run now sits on. */
   target: string;

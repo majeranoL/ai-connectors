@@ -108,6 +108,8 @@ export interface RunnerOptions {
   pages?: (state: RunState, asked: string[], stopped: () => boolean) => Promise<PageCheck>;
   /** Runs a ticket's app and lends QA the tools to use it. The app passes it in, for the same reason. */
   browse?: Browse;
+  /** The percentage of the 5-hour limit where a ticket stops while you're away, or null when you aren't. */
+  awayStopAt?: () => number | null;
   /** How long to wait before each new try after a passing problem (a dropped connection, a busy server). For tests. */
   retryWaitsMs?: number[];
 }
@@ -1575,6 +1577,18 @@ export class Runner {
     return state;
   }
 
+  /** Run the project's tests again on finished work that was brought up to date. No tokens, and nothing is fixed: you see how they went. */
+  async retest(id: string): Promise<RunState> {
+    const state = await this.store.load(id);
+    const qa = state.recipe.qa;
+    const suites = qa?.tests && state.worktree ? this.testSuites(state) : [];
+    if (!qa || !suites.length) return state;
+    const res = await this.runTests(state, suites, qa.timeoutMinutes);
+    state.qa = { ...(state.qa ?? { page: null }), tests: { ...res, at: this.now().toISOString() } };
+    await this.persist(state);
+    return state;
+  }
+
   /**
    * The app opens the pages the ticket changed and takes pictures (no tokens). A page that scrolls sideways on a phone or
    * doesn't open goes back to the builder, for the fix rounds the settings allow; after that it goes on, and you see it.
@@ -2930,6 +2944,11 @@ export class Runner {
     return {
       onLimits: (reading) => {
         readBrake(brake, reading);
+        const most = this.opts.awayStopAt?.();
+        if (most && brake.window && brake.window.now >= most) {
+          brake.away = most;
+          this.hold.abort();
+        }
         const now = limitUsed(brake);
         if (now) this.opts.onEvent?.({ at: this.now().toISOString(), run: state.id, type: "limit.used", ...now });
         this.heldBack(state);

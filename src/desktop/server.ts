@@ -296,6 +296,8 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
             return send(200, await engine.tickets(id));
           case "POST tickets":
             return send(200, await engine.createTicket(id, await readJson(req, MAX_ATTACHED_BODY)));
+          case "POST away":
+            return send(200, await engine.setAway(id, await readJson(req)));
           case "POST tickets/*": {
             if (extra === "order") return send(200, await engine.orderTickets(id, (await readJson(req)).ids));
             const t = /^(T-\d+)\/(answer|approve|close|retry|startover|go|stophere|install|test|fixbroken|undo|comments)$/.exec(extra ?? "");
