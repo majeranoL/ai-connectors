@@ -163,7 +163,7 @@ export async function pushStatus(repoDir: string): Promise<PushStatus> {
   const remotes = (await git(repoDir, ["remote"]).catch(() => "")).split("\n").filter(Boolean);
   const tracking = await git(repoDir, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]).catch(() => null);
   const name = tracking ? tracking.split("/")[0]! : remotes.includes("origin") ? "origin" : (remotes[0] ?? null);
-  if (!name) return { ...empty, blocked: "This project isn't on GitHub yet. Publish it once, for example with GitHub Desktop or git remote add origin <its address>, and you can push from here." };
+  if (!name) return { ...empty, blocked: "This project isn't on GitHub yet. Press Publish to GitHub on the Office page first." };
   const url = await git(repoDir, ["remote", "get-url", "--push", name]).catch(() => "");
   const upstream = tracking ?? `${name}/${branch}`;
   const known = await git(repoDir, ["rev-parse", "--verify", "--quiet", `refs/remotes/${upstream}`]).catch(() => null);
@@ -188,11 +188,14 @@ export async function pushStatus(repoDir: string): Promise<PushStatus> {
   };
 }
 
+/** Lets git ask GitHub's own tool for the sign-in, after (or, with `only`, in place of) the ways it already has. Git talks to it directly: the app sees nothing. */
+export const viaGh = (only = false) => [...(only ? ["-c", "credential.https://github.com.helper="] : []), "-c", "credential.https://github.com.helper=!gh auth git-credential"];
+
 /**
  * Push your branch, exactly as you confirmed it: the same remote, branch and newest commit.
  * Never forces, and never runs on its own: the app and the CLI call it only after you say yes.
  */
-export async function pushBranch(repoDir: string, confirmed: { remote: string; branch: string; head: string }): Promise<{ pushed: number; to: string; output: string }> {
+export async function pushBranch(repoDir: string, confirmed: { remote: string; branch: string; head: string }, more: string[] = []): Promise<{ pushed: number; to: string; output: string }> {
   const now = await pushStatus(repoDir);
   if (now.blocked) throw new PushError(now.blocked);
   if (now.remote?.name !== confirmed.remote || now.branch !== confirmed.branch || now.head !== confirmed.head) {
@@ -200,7 +203,7 @@ export async function pushBranch(repoDir: string, confirmed: { remote: string; b
   }
   const setUpstream = now.upstream && (await git(repoDir, ["rev-parse", "--abbrev-ref", "@{u}"]).catch(() => null)) ? [] : ["--set-upstream"];
   try {
-    const { stderr, stdout } = await run("git", ["push", "--porcelain", ...setUpstream, confirmed.remote, `HEAD:refs/heads/${confirmed.branch}`], {
+    const { stderr, stdout } = await run("git", [...more, "push", "--porcelain", ...setUpstream, confirmed.remote, `HEAD:refs/heads/${confirmed.branch}`], {
       cwd: repoDir,
       windowsHide: true,
       timeout: 180_000,
@@ -218,8 +221,18 @@ export function pushHint(text: string): string {
   const said = safeUrl(text.trim().split("\n").slice(-6).join("\n")).replace(/(https?:\/\/)[^@\s/]+@/g, "$1");
   let hint = "";
   if (/rejected|non-fast-forward|fetch first/i.test(text)) hint = "GitHub has commits you don't have yet. Pull them first (git pull), then push again. I never force a push.";
+  else if (/without `workflow` scope/i.test(text)) hint = "GitHub wants an extra permission for files in .github/workflows. In a terminal, run gh auth refresh -s workflow, then push again.";
   else if (/authentication|could not read username|permission denied|403|terminal prompts disabled/i.test(text))
     hint = "Git couldn't sign in to GitHub. Push once from a terminal (git push) so Git saves your sign-in, then try again here.";
   else if (/could not resolve host|unable to access|timed out/i.test(text)) hint = "Git couldn't reach GitHub. Check your internet connection and try again.";
   return hint ? `${hint}\n\nGit said:\n${said}` : `The push didn't go through. Git said:\n${said}`;
+}
+
+/** How many commits lead up to this one. */
+export async function commitCount(repoDir: string, head: string): Promise<number> {
+  return Number(await git(repoDir, ["rev-list", "--count", head]));
+}
+
+export async function addRemote(repoDir: string, name: string, url: string): Promise<void> {
+  await git(repoDir, ["remote", "add", name, url]);
 }

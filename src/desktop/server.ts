@@ -151,6 +151,7 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
       if (url.pathname === "/api/tools" && method === "GET") return send(200, await engine.tools(url.searchParams.get("again") === "1"));
 
       // Signing in to Claude Code or Codex, and installing them, with their makers' own programs.
+      if (url.pathname === "/api/github" && method === "GET") return send(200, await engine.github());
       if (url.pathname === "/api/connect") {
         if (method === "GET") return send(200, engine.connecting());
         if (method === "POST") return send(200, await engine.connect(await readJson(req)));
@@ -284,6 +285,10 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
             return send(200, await engine.gitStart(id));
           case "POST git":
             return send(200, await engine.startGit(id, await readJson(req, MAX_ATTACHED_BODY)));
+          case "GET publish":
+            return send(200, await engine.publishInfo(id));
+          case "POST publish":
+            return send(200, await engine.publish(id, await readJson(req)));
           case "GET push":
             return send(200, await engine.pushInfo(id));
           case "POST push":

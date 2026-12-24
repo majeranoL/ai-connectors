@@ -13,6 +13,8 @@ import { installSteps } from "./tools.js";
 
 export const CONNECTABLE = ["claude", "codex"] as const;
 export type Connectable = (typeof CONNECTABLE)[number];
+/** GitHub's own tool signs in and installs the same way, though no AI runs on it. */
+export type Program = Connectable | "github";
 
 export interface SignIn {
   /** ended: it ran out, or a ticket was refused because of it. unknown: the program is too old, or didn't answer. */
@@ -26,17 +28,21 @@ export interface SignIn {
 }
 
 export type Way = "plan" | "key" | "company" | "own";
-const WAYS: Record<Connectable, Partial<Record<Way, string[]>>> = {
+const WAYS: Record<Program, Partial<Record<Way, string[]>>> = {
   claude: { plan: ["auth", "login"], key: ["auth", "login", "--console"], company: ["auth", "login", "--sso"] },
   // Codex asks for an API key or a code from another device on its own first screen.
   codex: { plan: ["login"], own: [] },
+  // It shows a code to type on GitHub, so it only works in a window of its own.
+  github: { own: ["auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web"] },
 };
-const STATUS: Record<Connectable, string[]> = { claude: ["auth", "status"], codex: ["login", "status"] };
+const STATUS: Record<Program, string[]> = { claude: ["auth", "status"], codex: ["login", "status"], github: ["auth", "status", "--hostname", "github.com"] };
 
 /** What a status says, and only that: the email and the piece of an API key they also print go no further. */
-export function readSignIn(ai: Connectable, r: ExecResult, now = new Date()): SignIn {
+export function readSignIn(ai: Program, r: ExecResult, now = new Date()): SignIn {
   const as = (state: SignIn["state"], more: Partial<SignIn> = {}): SignIn => ({ state, pays: null, ends: null, envKey: false, ...more });
   if (r.spawnError || r.timedOut) return as("unknown");
+  // What it prints can hold a piece of the token, so only its answer counts.
+  if (ai === "github") return as(r.code === 0 ? "in" : /not logged in/i.test(`${r.stdout}\n${r.stderr}`) ? "out" : "unknown");
   if (ai === "codex") {
     // Codex writes it as a sentence, on standard error.
     const said = `${r.stdout}\n${r.stderr}`;
@@ -62,7 +68,7 @@ export function readSignIn(ai: Connectable, r: ExecResult, now = new Date()): Si
 }
 
 /** Ask the program itself. It reads this computer only: nothing goes to an AI. */
-export async function checkSignIn(ai: Connectable, program: string, exec: Exec): Promise<SignIn> {
+export async function checkSignIn(ai: Program, program: string, exec: Exec): Promise<SignIn> {
   return readSignIn(ai, await exec(program, STATUS[ai], { cwd: homedir(), timeoutMs: 15_000 }));
 }
 
@@ -92,24 +98,24 @@ export interface ConnectOptions {
   /** The app's own folder for the script a window runs. */
   dir: string;
   exec: Exec;
-  program: (ai: Connectable) => string;
-  onConnected: (ai: Connectable) => void;
+  program: (ai: Program) => string;
+  onConnected: (ai: Program) => void;
   /** Looks for the program again after its installer ran. */
-  afterInstall: (ai: Connectable) => Promise<boolean>;
+  afterInstall: (ai: Program) => Promise<boolean>;
   platform?: NodeJS.Platform;
   openWindow?: OpenWindow;
   waitMs?: number;
   pollMs?: number;
 }
 
-const LABEL: Record<Connectable, string> = { claude: "Claude Code", codex: "Codex" };
+const LABEL: Record<Program, string> = { claude: "Claude Code", codex: "Codex", github: "GitHub" };
 const SIGN_IN_MS = 10 * 60_000;
 const INSTALL_MS = 15 * 60_000;
 
 export class ConnectError extends Error {}
 
 export class Connect {
-  private readonly now = new Map<Connectable, { job: ConnectJob; stop: AbortController }>();
+  private readonly now = new Map<Program, { job: ConnectJob; stop: AbortController }>();
   private readonly platform: NodeJS.Platform;
 
   constructor(private readonly o: ConnectOptions) {
@@ -120,20 +126,24 @@ export class Connect {
     return { claude: this.now.get("claude")?.job ?? null, codex: this.now.get("codex")?.job ?? null };
   }
 
+  github(): ConnectJob | null {
+    return this.now.get("github")?.job ?? null;
+  }
+
   /** Start the program's own sign-in. It opens the official page in the browser itself. */
-  signIn(ai: Connectable, way: Way, inWindow = false): void {
+  signIn(ai: Program, way: Way, inWindow = false): void {
     const args = Object.hasOwn(WAYS[ai], way) ? WAYS[ai][way] : undefined;
     if (!args) throw new ConnectError(`${LABEL[ai]} can't sign in that way.`);
     const window = inWindow || way === "own";
     const before = this.now.get(ai);
     if (before?.job.state === "working" && !(window && before.job.kind === "sign-in" && !before.job.window)) throw this.already(ai);
     before?.stop.abort();
-    const command = [ai, ...args].join(" ");
+    const command = [ai === "github" ? "gh" : ai, ...args].join(" ");
     this.begin(ai, { kind: "sign-in", state: "working", way, window, note: null, command, output: "" }, (stop) => (window ? this.inWindow(ai, args, stop) : this.hidden(ai, args, stop)));
   }
 
   /** Run the maker's own installer: the command the person was shown, from the app's fixed list. */
-  install(ai: Connectable): void {
+  install(ai: Program): void {
     if (this.now.get(ai)?.job.state === "working") throw this.already(ai);
     const command = installSteps(ai, this.platform).install[0]!;
     this.begin(ai, { kind: "install", state: "working", way: "plan", window: false, note: null, command, output: "" }, async (stop) => {
@@ -155,7 +165,7 @@ export class Connect {
   }
 
   /** Stop waiting. Whatever the person was signed in with before stays. */
-  cancel(ai: Connectable): void {
+  cancel(ai: Program): void {
     const n = this.now.get(ai);
     if (!n || (n.job.kind === "install" && n.job.state === "working")) return;
     n.stop.abort();
@@ -168,11 +178,11 @@ export class Connect {
     this.now.clear();
   }
 
-  private already(ai: Connectable): ConnectError {
+  private already(ai: Program): ConnectError {
     return new ConnectError(`${LABEL[ai]} is already being connected or installed.`);
   }
 
-  private begin(ai: Connectable, job: ConnectJob, go: (stop: AbortSignal) => Promise<{ note: string; output?: string } | null>): void {
+  private begin(ai: Program, job: ConnectJob, go: (stop: AbortSignal) => Promise<{ note: string; output?: string } | null>): void {
     const mine = { job, stop: new AbortController() };
     this.now.set(ai, mine);
     void go(mine.stop.signal)
@@ -188,13 +198,13 @@ export class Connect {
       });
   }
 
-  private async hidden(ai: Connectable, args: string[], stop: AbortSignal): Promise<{ note: string } | null> {
+  private async hidden(ai: Program, args: string[], stop: AbortSignal): Promise<{ note: string } | null> {
     const r = await this.o.exec(this.o.program(ai), args, { cwd: homedir(), timeoutMs: this.o.waitMs ?? SIGN_IN_MS, signal: stop });
     if (!r.spawnError && !r.timedOut && r.code === 0) return null;
     return { note: r.timedOut ? "The sign-in took too long, so it was stopped. Nothing changed." : `The sign-in didn't finish. Nothing changed. Try again, or sign in from ${LABEL[ai]}'s own window.` };
   }
 
-  private async inWindow(ai: Connectable, args: string[], stop: AbortSignal): Promise<{ note: string } | null> {
+  private async inWindow(ai: Program, args: string[], stop: AbortSignal): Promise<{ note: string } | null> {
     const program = this.o.program(ai);
     const check = () => checkSignIn(ai, program, this.o.exec);
     const wasIn = (await check()).state === "in";

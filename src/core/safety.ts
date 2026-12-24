@@ -39,14 +39,14 @@ const SECRET_LINES: Array<[RegExp, string]> = [
 ];
 
 /** What a file's name alone says against it. `folder` is set when it's one of many in a folder that never belongs in git. */
-export function riskyName(path: string): { why: string; folder: string | null } | null {
+export function riskyName(path: string): { why: string; folder: string | null; secret: boolean } | null {
   const p = path.replace(/\\/g, "/");
   const secret = SECRET_FILES.find(([re]) => re.test(p));
-  if (secret) return { why: `This looks like ${secret[1]}.`, folder: null };
+  if (secret) return { why: `This looks like ${secret[1]}.`, folder: null, secret: true };
   const junk = NEVER_IN_GIT.find(([re]) => re.test(p));
   if (!junk) return null;
   const m = junk[0].exec(p)!;
-  return { why: `This is part of ${junk[1]}.`, folder: m[0].endsWith("/") ? p.slice(0, m.index + m[0].length) : null };
+  return { why: `This is part of ${junk[1]}.`, folder: m[0].endsWith("/") ? p.slice(0, m.index + m[0].length) : null, secret: false };
 }
 
 /** What a text holds that looks like a key, or null. Never the key itself. */

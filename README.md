@@ -556,6 +556,15 @@ A folder without git has no Keep or Throw it away step, and no tickets on branch
 - **Your name and email** go into every commit. If git knows none, you're asked, and what you write counts for this project only. GitHub gives you an address that keeps yours private, under Settings, then Emails there.
 - Nothing leaves your computer, no AI is asked, and it uses no tokens.
 
+### Publishing to GitHub
+
+A project with commits and no place to push to shows **Publish to GitHub** on the Office page. It makes a new project on your GitHub account and pushes your branch.
+
+- **Private unless you choose public.** The app never changes a project that exists on GitHub, and asks GitHub whether the new one is private before it sends anything.
+- **Every commit is looked through first**, on your computer: each version of each file, file names and commit messages. If something looks like a password or a key, you see where, and public isn't offered. It catches common kinds, not all.
+- **Your sign-in** is kept by GitHub's own tool, `gh`. **Install** shows its command and asks first (on Linux you run it yourself), and **Sign in to GitHub** opens the tool's own window, where it shows a code to type on GitHub. The app never sees your sign-in, and only github.com is supported.
+- It uses no tokens. After this, **Push to GitHub** sends new commits as before.
+
 ### Splitting a goal into tickets
 
 A big message in the chat gets a **Split into tickets** button beside Send. Nothing is split unless you press it.

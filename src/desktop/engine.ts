@@ -27,8 +27,8 @@ import { pressPlan } from "../core/planpress.js";
 import { formatTokens, lean, LEAN, quickByDefault } from "../core/saving.js";
 import { describeDisagreement } from "../core/memory.js";
 import { FolderError, folderPlaces, listFolder, searchFolders, type FolderEntry, type FolderListing, type FolderPlace } from "../core/folders.js";
-import { Connect, CONNECTABLE, type Connectable, ConnectError, type ConnectJob, signedOutOf, type Way } from "../core/connect.js";
-import { findTools, freshWindowsPath, type ToolStatus } from "../core/tools.js";
+import { Connect, CONNECTABLE, type Connectable, ConnectError, type ConnectJob, type Program, signedOutOf, type Way } from "../core/connect.js";
+import { findTools, installSteps, freshWindowsPath, type ToolStatus } from "../core/tools.js";
 import { checkModels, defaultRecipe, hasNoAgents, loadRecipe, OFFICE_ID, onlyAgent, parseRecipe, LocalUrl, Recipe, RECIPE_FILE, RecipeError, recipeToYaml } from "../core/recipe.js";
 import { type Attached, AttachedError, attachedTo, copyAttached, readAttached, readPicture, saveAttached, sweepAttached, unsaveAttached } from "../core/attached.js";
 import { checkSeers, forSeers, routeSeen } from "../core/seers.js";
@@ -51,7 +51,8 @@ import type { OtherWork } from "../core/prompts.js";
 import { deskModelFor } from "../core/team.js";
 import { DeployError, deployInfo, deploySummary, runDeploy, type DeployInfo, type DeployRecord } from "../core/deploy.js";
 import { firstCommit, firstCommitInfo, StartGitError, type FirstCommitInfo } from "../core/startgit.js";
-import { commitFromReport, gitHelperFor, keptOnto, pushBranch, PushError, pushStatus, recentSubjects, writeCommitMessage, type PushStatus } from "../core/gitops.js";
+import { account, createProject, ghProgram, GitHubError, lookThroughHistory, nameFor, type GitHubAccount, type HistoryLook } from "../core/github.js";
+import { addRemote, commitCount, commitFromReport, gitHelperFor, keptOnto, pushBranch, PushError, pushStatus, recentSubjects, viaGh, writeCommitMessage, type PushStatus } from "../core/gitops.js";
 import { waitingOn, type Waiting } from "../office/server.js";
 import { oneSessionFor } from "../core/onesession.js";
 import { type InstallStep, missingPackages } from "../core/packages.js";
@@ -309,6 +310,20 @@ const NEEDS_PACKAGES = "This project's packages aren't installed, so its tests c
 const MEMORY_FILE = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,80}\.md$/;
 const MAX_TASK = 4000;
 const MAX_NOTE = 200_000;
+
+export interface GitHubState extends GitHubAccount {
+  install: { command: string; maker: string; link: string };
+  job: ConnectJob | null;
+}
+
+export interface PublishInfo extends HistoryLook {
+  github: GitHubState;
+  name: string;
+  branch: string | null;
+  head: string | null;
+  commits: number;
+  blocked: string | null;
+}
 
 /**
  * The programs a project's agents run through: Claude Code for Claude and any agent on a provider's
@@ -1519,9 +1534,12 @@ export class AppEngine {
       dir: join(this.opts.configDir, "sign-in"),
       exec: this.opts.exec ?? execFileCapture,
       ...(this.opts.platform ? { platform: this.opts.platform } : {}),
-      program: (ai) => this.adaptersFor(defaultRecipe())[ai].program ?? ai,
-      onConnected: (ai) => void this.refused.delete(ai),
-      afterInstall: async (ai) => (await this.tools(true, false)).tools.some((t) => t.name === ai && t.ok),
+      program: (ai) => (ai === "github" ? ghProgram() : (this.adaptersFor(defaultRecipe())[ai].program ?? ai)),
+      onConnected: (ai) => void (ai !== "github" && this.refused.delete(ai)),
+      afterInstall: async (ai) => {
+        const { tools } = await this.tools(true, false);
+        return ai === "github" ? (await account(this.opts.exec ?? execFileCapture)).here : tools.some((t) => t.name === ai && t.ok);
+      },
     }));
   }
 
@@ -1532,14 +1550,14 @@ export class AppEngine {
 
   /** A press on Connect, Install or Cancel. It names an AI and an act; which command that is stays in the app. */
   async connect(body: Record<string, unknown>): Promise<Record<Connectable, ConnectJob | null>> {
-    const ai = CONNECTABLE.find((a) => a === body.ai);
+    const ai: Program | undefined = body.ai === "github" ? "github" : CONNECTABLE.find((a) => a === body.ai);
     if (!ai) throw new AppError("Pick Claude Code or Codex.");
     const act = body.do;
     try {
       if (act === "cancel") this.connector.cancel(ai);
       else if (act === "sign-in" || act === "window") {
-        await this.notWorking(ai);
-        this.connector.signIn(ai, (body.way === undefined ? "plan" : String(body.way)) as Way, act === "window");
+        if (ai !== "github") await this.notWorking(ai);
+        this.connector.signIn(ai, (ai === "github" ? "own" : body.way === undefined ? "plan" : String(body.way)) as Way, act === "window");
       } else if (act === "install") this.connector.install(ai);
       else throw new AppError("That isn't something to do with a sign-in.");
     } catch (err) {
@@ -2090,6 +2108,66 @@ export class AppEngine {
     });
   }
 
+  /** GitHub's own tool on this computer: whether it's here, who is signed in, and how to get it. */
+  async github(): Promise<GitHubState> {
+    const steps = installSteps("github", this.opts.platform ?? process.platform);
+    return { ...(await account(this.opts.exec ?? execFileCapture)), install: { command: steps.install[0]!, maker: steps.maker, link: steps.link }, job: this.connector.github() };
+  }
+
+  /** The look through a project's commits, kept for the commit it ended at. */
+  private pasts = new Map<string, { head: string; look: HistoryLook }>();
+
+  private async lookThrough(p: Project, head: string): Promise<HistoryLook> {
+    const had = this.pasts.get(p.id);
+    if (had?.head === head) return had.look;
+    const look = await lookThroughHistory(p.path, head);
+    this.pasts.set(p.id, { head, look });
+    return look;
+  }
+
+  /** What publishing this project would send, and what stands in the way of making it public. It changes nothing. */
+  async publishInfo(id: string): Promise<PublishInfo> {
+    const p = await this.project(id);
+    const [st, github] = await Promise.all([pushStatus(p.path), this.github()]);
+    const info: PublishInfo = { github, name: nameFor(basename(p.path)), branch: st.branch, head: st.head, commits: st.ahead, found: [], records: false, blocked: null };
+    if (st.remote) return { ...info, blocked: `This project already has a place to go: ${st.remote.url}. Use Push to GitHub.` };
+    if (!st.head) return { ...info, blocked: "This project has no commits yet. Press Start git on the Office page first." };
+    if (!st.branch) return { ...info, blocked: st.blocked };
+    info.commits = await commitCount(p.path, st.head);
+    return github.login ? { ...info, ...(await this.lookThrough(p, st.head)) } : info;
+  }
+
+  /**
+   * Make the project on GitHub and push your branch. Only ever called from your press on the box that showed what goes.
+   * Private unless `public` was chosen there, and it never changes a project that exists.
+   */
+  async publish(id: string, picked: unknown): Promise<{ url: string; public: boolean; pushed: number; problem: string | null }> {
+    const p = await this.project(id);
+    const o = (picked ?? {}) as { name?: unknown; public?: unknown; head?: unknown };
+    const isPublic = o.public === true;
+    return this.withCheckout(id, async () => {
+      const st = await pushStatus(p.path);
+      if (st.remote) throw new AppError("This project already has a place to go. Use Push to GitHub.", 409);
+      if (!st.branch || !st.head) throw new AppError(st.blocked ?? "There's nothing to publish yet.", 409);
+      if (o.head !== st.head) throw new AppError("Your branch changed since you looked. Look again first.", 409);
+      const exec = this.opts.exec ?? execFileCapture;
+      const { login } = await account(exec);
+      if (!login) throw new AppError("Sign in to GitHub first.", 409);
+      if (isPublic && (await this.lookThrough(p, st.head)).found.length) throw new AppError("Something in this project's commits looks like a password or a key, so it can only be private.", 409);
+      const made = await createProject(exec, login, String(o.name ?? "").trim(), isPublic).catch((err: Error) => { throw new AppError(err.message, err instanceof GitHubError ? 409 : 500); });
+      await addRemote(p.path, "origin", made.push);
+      const res = { url: made.url, public: isPublic, pushed: 0, problem: null };
+      try {
+        const { pushed } = await pushBranch(p.path, { remote: "origin", branch: st.branch, head: st.head }, viaGh(true));
+        const recipe = await loadRecipe(p.path).catch(() => defaultRecipe());
+        await new Brain(p.path, recipe.brain).logNote(`Published to ${made.url} (${isPublic ? "public" : "private"})`).catch(() => undefined);
+        return { ...res, pushed };
+      } catch (err) {
+        return { ...res, problem: `The project is on GitHub, but your commits aren't there yet. Press Push to GitHub to try again. ${(err as Error).message}` };
+      }
+    });
+  }
+
   /** What a push would send to GitHub (or any remote), and where. It changes nothing. */
   async pushInfo(id: string): Promise<PushStatus> {
     const p = await this.project(id);
@@ -2112,7 +2190,7 @@ export class AppEngine {
       throw new AppError("Say which remote, branch and commit to push.", 400);
     }
     try {
-      const res = await pushBranch(p.path, { remote: c.remote, branch: c.branch, head: c.head });
+      const res = await pushBranch(p.path, { remote: c.remote, branch: c.branch, head: c.head }, viaGh());
       const recipe = await loadRecipe(p.path).catch(() => defaultRecipe());
       await new Brain(p.path, recipe.brain).logNote(`Pushed ${res.pushed} commit${res.pushed === 1 ? "" : "s"} to ${res.to}`).catch(() => undefined);
       return { pushed: res.pushed, to: res.to };
