@@ -6,7 +6,7 @@ import { roleChoices } from "../core/roles.js";
 import { PROVIDER_PRESETS, resolveProvider } from "../core/providers.js";
 import { KeyError, KeyStore } from "../core/keys.js";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -79,6 +79,9 @@ function firstLineOf(text: string): string {
   const line = text.split("\n").map((l) => l.trim()).find(Boolean) ?? "changes";
   return line.length > 72 ? line.slice(0, 71) + "…" : line;
 }
+
+/** The names the app's page keeps things under. */
+const KEPT_NAME = /^aic\.[\w.-]+$/;
 
 /** A problem to show the person, with the HTTP status the server should answer with. */
 export class AppError extends Error {
@@ -837,6 +840,33 @@ export class AppEngine {
     await mkdir(this.opts.configDir, { recursive: true });
     await writeFile(this.lookFile, JSON.stringify({ look }) + "\n");
     return { look: look as Look };
+  }
+
+  private get keptFile(): string {
+    return join(this.opts.configDir, "kept.json");
+  }
+
+  /** What the app's page remembers, like the chat's width and the last project. Kept here for the same reason as the look. */
+  kept(): Record<string, string> {
+    try {
+      const all = JSON.parse(readFileSync(this.keptFile, "utf8")) as Record<string, unknown>;
+      return Object.fromEntries(Object.entries(all).filter((e): e is [string, string] => KEPT_NAME.test(e[0]) && typeof e[1] === "string"));
+    } catch {
+      return {};
+    }
+  }
+
+  /** Change some of it; null takes one out. Written in one go, so a save just before the app closes isn't cut off. */
+  keepChoices(changes: Record<string, unknown>): { ok: true } {
+    const all = this.kept();
+    for (const [name, value] of Object.entries(changes)) {
+      if (!KEPT_NAME.test(name) || (value !== null && typeof value !== "string")) throw new AppError("The app doesn't keep that.");
+      if (value === null) delete all[name];
+      else all[name] = value;
+    }
+    mkdirSync(this.opts.configDir, { recursive: true });
+    writeFileSync(this.keptFile, JSON.stringify(all) + "\n");
+    return { ok: true };
   }
 
   /** The newest plan reading for Claude Code and Codex in any project: they sign in once on this computer, so a limit is the same everywhere. */

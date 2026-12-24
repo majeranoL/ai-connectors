@@ -16,7 +16,7 @@ export async function appWindow(answer: (method: string, path: string, body: Jso
     const el: Json = {
       id, tagName: "DIV", type: "text", innerHTML: "", textContent: "", value: "", checked: false, className: "", title: "", hidden: false, disabled: false, open: false, style: { setProperty() {}, removeProperty() {} }, dataset: {}, attrs,
       classList: { add: (c: string) => void classes.add(c), remove: (c: string) => void classes.delete(c), contains: (c: string) => classes.has(c), toggle: (c: string, to = !classes.has(c)) => (to ? classes.add(c) : classes.delete(c), to) },
-      setAttribute: (k: string, v: string) => void (attrs[k] = v), getAttribute: (k: string) => attrs[k] ?? null, hasAttribute: (k: string) => k in attrs, removeAttribute: (k: string) => void delete attrs[k],
+      setAttribute: (k: string, v: string) => void (attrs[k] = v), getAttribute: (k: string) => attrs[k] ?? null, getBoundingClientRect: () => ({ left: 0, width: 400 }), hasAttribute: (k: string) => k in attrs, removeAttribute: (k: string) => void delete attrs[k],
       insertAdjacentElement() {}, insertAdjacentHTML: (_: string, h: string) => void (el.innerHTML += h), contains: () => false, querySelector: () => null, querySelectorAll: () => [], closest: (q: string) => (q === "#" + id ? el : null),
       focus() { document.activeElement = el; }, blur() {}, select() {}, scrollIntoView() {}, remove() {},
     };
