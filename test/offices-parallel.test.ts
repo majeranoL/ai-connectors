@@ -383,12 +383,13 @@ describe("one ticket queue per office", () => {
     const done = await getTicket(dir, t.id);
     // Put it back to where the project manager asks: its plan waits, with a question.
     const saved = await load(dir, done.run!);
-    await new RunStore(dir).save({ ...saved, status: "paused", approval: { phase: "work" } as never, reason: null });
+    await new RunStore(dir).save({ ...saved, status: "paused", approval: { phase: "work", planPhase: 0 } as never, reason: null });
     await new TicketStore(dir).move(t.id, "needs-info", "Needs one answer.", { questions: ["Which brand?"] });
     expect((await run(id, "dev")).status).toBe(200);
     await gates.dev.waiting;
     gates.social = new Gate();
     await app!.engine.answerTicket(id, t.id, "The blue one");
+    await gates.social.waiting;
     // While its own office is busy the next answer is turned back.
     await new TicketStore(dir).move(t.id, "needs-info", "Needs one answer.", { questions: ["Which brand?"] });
     await expect(app!.engine.answerTicket(id, t.id, "Again")).rejects.toThrow("Social media is already working on a task. Wait for it to finish first.");
