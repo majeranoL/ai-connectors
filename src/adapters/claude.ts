@@ -25,6 +25,8 @@ import {
 const READ_TOOLS = ["Read", "Grep", "Glob", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git status:*)", "Bash(git show:*)"];
 const LIGHT_TOOLS = ["Read", "Grep", "Glob", "Bash"];
 const EDIT_TOOLS = ["Edit", "Write", "MultiEdit", "NotebookEdit"];
+/** A skill can bring permissions of its own, like one that commits and pushes. Nothing leaves the ticket's branch without the person, so a denial goes before those. */
+const NEVER_WITH_SKILLS = ["git push", "gh", "npm publish", "pnpm publish", "yarn publish"].map((c) => `Bash(${c}:*)`);
 const SUBAGENT_TOOL = "Agent";
 /** The instruction passed on the command line; the real prompt arrives on standard input. */
 export const PIPED_INSTRUCTION = "Follow the instructions in the piped input above.";
@@ -97,8 +99,8 @@ export class ClaudeAdapter implements AgentAdapter {
     return resolveModel(this.name, req.model ?? this.settings.model) ?? this.provider?.models[0] ?? null;
   }
 
-  /** pageConfig: the file that names the page tools' server. Its key stays out of the command line, which other programs can read. */
-  buildArgs(req: StepRequest, pageConfig?: string): string[] {
+  /** mcpConfig: the file that names the tool servers. A key in it stays out of the command line, which other programs can read. */
+  buildArgs(req: StepRequest, mcpConfig?: string): string[] {
     // The full prompt goes on standard input (see run), so a long one fits on Windows too.
     // Claude Code reads piped input together with this short instruction.
     const args = ["-p", PIPED_INSTRUCTION, "--output-format", "stream-json", "--verbose", "--json-schema", JSON.stringify(req.schema)];
@@ -108,18 +110,20 @@ export class ClaudeAdapter implements AgentAdapter {
     const allowSub = sub === true ? [SUBAGENT_TOOL] : [];
     const denySub = sub === false ? [SUBAGENT_TOOL] : [];
     if (req.page) {
-      args.push("--tools", "", "--strict-mcp-config", "--mcp-config", pageConfig ?? "", "--allowedTools", "mcp__page");
+      args.push("--tools", "", "--strict-mcp-config", "--mcp-config", mcpConfig ?? "", "--allowedTools", "mcp__page");
     } else if (req.agents) {
       // PM mode: the crew's own subagents, each with its own model and tools, and none of Claude Code's built-in ones.
       const crew = Object.keys(req.agents);
       if (crew.length) args.push("--agents", JSON.stringify(req.agents));
       if (req.tools) args.push("--tools", req.tools.join(","));
-      if (req.light) args.push("--strict-mcp-config");
+      // Your ticked connected tools, and no others.
+      if (req.light || req.mcp) args.push("--strict-mcp-config");
+      if (mcpConfig) args.push("--mcp-config", mcpConfig);
       const commands = (req.allowedCommands ?? []).map((c) => `Bash(${c}:*)`);
-      const allowed = [...READ_TOOLS, ...(req.access === "write" ? EDIT_TOOLS : []), ...(crew.length ? [SUBAGENT_TOOL] : []), ...commands];
+      const allowed = [...READ_TOOLS, ...(req.access === "write" ? EDIT_TOOLS : []), ...(crew.length ? [SUBAGENT_TOOL] : []), ...(req.allow ?? []), ...commands];
       if (req.access === "write" || crew.length) args.push("--permission-mode", "acceptEdits");
       args.push("--allowedTools", ...allowed);
-      const denied = [...BUILT_IN_SUBAGENTS.map((a) => `${SUBAGENT_TOOL}(${a})`), ...(req.access === "read" ? EDIT_TOOLS : [])];
+      const denied = [...BUILT_IN_SUBAGENTS.map((a) => `${SUBAGENT_TOOL}(${a})`), ...(req.access === "read" ? EDIT_TOOLS : []), ...(req.allow ? NEVER_WITH_SKILLS : [])];
       args.push("--disallowedTools", ...denied);
     } else {
       // A light start loads only the tools the step may use, and no MCP servers: each of them is in every session's first tokens.
@@ -146,25 +150,26 @@ export class ClaudeAdapter implements AgentAdapter {
   }
 
   async run(req: StepRequest): Promise<StepOutcome> {
-    if (!req.page) return this.call(req);
-    const dir = await mkdtemp(join(tmpdir(), "ai-connectors-page-"));
+    const servers = req.page ? { page: { type: "http", url: req.page.url, headers: { Authorization: `Bearer ${req.page.key}` } } } : req.mcp;
+    if (!servers || !Object.keys(servers).length) return this.call(req);
+    const dir = await mkdtemp(join(tmpdir(), "ai-connectors-tools-"));
     try {
-      const config = join(dir, "page.json");
-      await writeFile(config, JSON.stringify({ mcpServers: { page: { type: "http", url: req.page.url, headers: { Authorization: `Bearer ${req.page.key}` } } } }), { mode: 0o600 });
+      const config = join(dir, "tools.json");
+      await writeFile(config, JSON.stringify({ mcpServers: servers }), { mode: 0o600 });
       return await this.call(req, config);
     } finally {
       await rm(dir, { recursive: true, force: true }).catch(() => undefined);
     }
   }
 
-  private async call(req: StepRequest, pageConfig?: string): Promise<StepOutcome> {
+  private async call(req: StepRequest, mcpConfig?: string): Promise<StepOutcome> {
     const p = this.provider;
     const missing = this.keyProblem();
     if (missing) return { kind: "error", message: missing };
     const { onLine, onLimits } = req;
     // Plan limits are Claude's own, so a provider's session says nothing about them.
     const watch = onLimits && !p ? (line: string) => (onLine?.(line), limitsIn(line, onLimits)) : onLine;
-    const res = await this.exec(this.command, this.buildArgs(req, pageConfig), {
+    const res = await this.exec(this.command, this.buildArgs(req, mcpConfig), {
       cwd: req.cwd,
       input: req.prompt,
       // Claude Code before 2.1.242 doesn't know this setting and keeps the hour.

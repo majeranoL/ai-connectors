@@ -366,6 +366,15 @@ export class RunStore {
   }
 }
 
+/** The project's folder for what stays on this computer, made with its own .gitignore. */
+export async function localDir(repoDir: string): Promise<string> {
+  const dir = join(repoDir, STATE_DIR, "local");
+  await mkdir(dir, { recursive: true });
+  const ignore = join(dir, ".gitignore");
+  if (!existsSync(ignore)) await writeFile(ignore, "*\n");
+  return dir;
+}
+
 /** True when a program with this id is still running on this computer. */
 export function alive(pid: number | undefined, savedAt: string): boolean {
   if (!pid) return false;

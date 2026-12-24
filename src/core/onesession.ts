@@ -3,8 +3,9 @@
 // each turn reads them back from the cache, so five members cost about what one does. The office still shows
 // whose part is being done, going by the files.
 import { z } from "zod";
+import { LOOK_LINE } from "./best.js";
 import { bestFit } from "./presets.js";
-import { crewOf, forPersonLine, inPmSession, LEAN_LINES, pmHasSubagents, usesPm, type Crew } from "./pm.js";
+import { crewOf, forPersonLine, inPmSession, LEAN_LINES, pmHasSubagents, rulesLines, usesPm, type Crew } from "./pm.js";
 import { SIZES, type PmSettings, type Size } from "./pmsettings.js";
 import type { Recipe } from "./recipe.js";
 import { formatTokens } from "./saving.js";
@@ -26,6 +27,7 @@ export const OneReport = z.object({
   /** For big: its guess at the tokens. */
   estimateTokens: z.number().int().min(0),
   summary: z.string(),
+  feature: z.boolean().default(false).describe("true when it adds something new that people will use, not a fix or a change to what's there."),
   filesChanged: z.array(z.string()),
   decisions: z.array(z.string()),
   /** Things the team should remember next time; saved to the shared brain. */
@@ -92,6 +94,8 @@ export function onePrompt(o: {
   planFirst?: boolean;
   /** The ticket is a chat message this session writes up. */
   writeUp?: boolean;
+  /** Best quality: this is the first look, which builds only a small ticket. */
+  look?: boolean;
 }): string {
   const s = o.settings;
   const builders = [...o.crew.devs, ...o.crew.extras].map((m) => m.desk);
@@ -108,7 +112,9 @@ export function onePrompt(o: {
     "Work the ticket to the end now, on this branch. Nothing reaches the person's main code until they keep it.",
     ...(o.writeUp ? [`- ${WRITE_UP}`] : []),
     "- Read only the code the ticket needs, and don't read a file twice.",
-    o.planFirst
+    o.look
+      ? LOOK_LINE
+      : o.planFirst
       ? "- Change no file yet, whatever the size: the person wants to see your plan first. Answer with outcome big, its real size, your plan and a guess at the tokens, or with outcome ask and your questions when the ticket leaves out something the work can't go on without."
       : "- Stop before you change any file only when the ticket leaves out something the work can't go on without (outcome ask, with your questions), or when it's big (outcome big, with your plan and a guess at the tokens): then it waits for the person.",
     `- Sizes: small is a few lines in one or two files, normal is one feature or fix, big is several independent parts.${o.forced ? ` The person set this one to ${o.forced}.` : ""}`,
@@ -124,6 +130,7 @@ export function onePrompt(o: {
     "- Put anything the team should remember next time in lessons.",
     ...LEAN_LINES.map((l) => `- ${l}`),
   ];
+  if (s.rules) lines.push("", ...rulesLines(s.rules));
   if (o.skills.length) {
     lines.push("", "<skills>", "The person gave the team these skills. Use one when the work fits it.");
     for (const k of o.skills) lines.push(`<skill name="${k.name}">`, ...(k.description ? [`When to use it: ${k.description}`] : []), k.body.trim(), "</skill>");

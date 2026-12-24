@@ -52,6 +52,12 @@ export const PmSettings = z
     workerModel: z.string().trim().min(1).default("sonnet"),
     /** QA's own, for when it checks in a session apart. null uses the one above, as do checks of the topics in alwaysQa. */
     qaModel: z.string().trim().min(1).nullable().default(null),
+    /** Best quality on normal and big tickets: a plan from the strongest model, any installed skill, web search and the connected tools you ticked. It uses more of your limit. */
+    best: z.boolean().default(false),
+    /** The model that plans at best quality. null is Opus on Claude and Sol on Codex. */
+    bestPlan: z.string().trim().min(1).nullable().default(null),
+    /** How you want the work done, in your words. Every ticket's builders read it. */
+    rules: z.string().trim().max(4000).default(""),
     /** Start each session with only the tools its job needs: no MCP servers, only the built-in tools listed for it. */
     lightStart: z.boolean().default(true),
     /** QA reads only the change (git diff), opening a file only when the diff isn't enough, and leaves the tests to the app, which runs them on the branch after the PM's session. */

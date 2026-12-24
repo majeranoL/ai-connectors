@@ -11,6 +11,7 @@ import {
   agentsCommand,
   needOffice,
   officesCommand,
+  bestCommand,
   limitsCommand,
   teamCommand,
   chatCommand,
@@ -312,6 +313,15 @@ program
   .addHelpText("after", '\nExamples:\n  ai-connectors limits\n  ai-connectors limits allow "Dev"\n  ai-connectors limits together   (offices may work at the same time)\n  ai-connectors limits one        (back to one agent)')
   .action(async (action: string | undefined, what: string | undefined, opts: { yes?: boolean }) => {
     await limitsCommand(process.cwd(), action, what, opts, print, askInTerminal());
+  });
+
+program
+  .command("best")
+  .description("Best quality on normal and big tickets: a plan on Opus, your skills, web search. It uses more of your limit")
+  .argument("[on|off]")
+  .option("--yes", "Say yes to the warning")
+  .action(async (to: string | undefined, opts: { yes?: boolean }) => {
+    await bestCommand(process.cwd(), to, opts, print, askInTerminal());
   });
 
 program

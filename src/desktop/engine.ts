@@ -59,6 +59,7 @@ import { waitingOn, type Waiting } from "../office/server.js";
 import { oneSessionFor } from "../core/onesession.js";
 import { changeAllowed, checkChange, NeedsYes, type Ask } from "../core/asks.js";
 import { claudeSays } from "../core/claudeplan.js";
+import { mcpChoices, tickMcp } from "../core/mcp.js";
 import { atWork, limits, limitsNow, loadAllowed, mayWork, officeRests, onlyOne, planClash, saveAllowed, workRecipe, type AtWork } from "../core/limiter.js";
 import { mainMember, notOnOneAgent, oneAgentEach } from "../core/officeai.js";
 import { type InstallStep, missingPackages } from "../core/packages.js";
@@ -1259,6 +1260,8 @@ export class AppEngine {
       // Each office's main agent, whose AI everyone there works on, and the offices that aren't set up that way yet.
       mains: Object.fromEntries(listOffices(recipe).flatMap((o) => { const m = mainMember(recipe, o.id); return m ? [[o.id, { name: m.name, cli: m.cli }]] : []; })),
       limiter: await this.limiter(p, recipe),
+      // Connected tools set up for Claude Code here, for best quality. Names and what they run, never their settings.
+      mcp: await mcpChoices(p.path, this.opts.home),
       mixed: recipe.team?.members.length ? notOnOneAgent(recipe).map((o) => o.name) : [],
       // What each plan choice sets.
       plans: PLANS,
@@ -1415,6 +1418,14 @@ export class AppEngine {
       throw new AppError(ask.title, 409, "ask", ask);
     }
     await this.saveRecipe(p, recipe, "That change", allow);
+    return this.settings(id);
+  }
+
+  /** Tick a connected tool for best quality as the page showed it, or take its tick away. */
+  async tickTool(id: string, body: { name?: unknown; hash?: unknown; on?: unknown }) {
+    const p = await this.project(id);
+    const ok = await tickMcp(p.path, String(body.name), String(body.hash), body.on === true, this.opts.home);
+    if (!ok) throw new AppError("That tool's settings changed since you looked. Look at it again, then tick it.", 409);
     return this.settings(id);
   }
 

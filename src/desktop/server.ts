@@ -186,6 +186,8 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
           }
           case "POST oneagent":
             return send(200, await engine.oneAgent(id, (await readJson(req)).allow));
+          case "POST tool":
+            return send(200, await engine.tickTool(id, await readJson(req)));
           case "POST limiter":
           {
             const b = await readJson(req);
