@@ -19,6 +19,9 @@ The whole office from the app, on any AI you bring.
 - A folder with no git history says so, on the office page and on the plan card: the team changes its files directly there, with no Keep or Throw away step.
 - The chat says what really happened (**wrote the plan**, **paused**, **couldn't finish**) instead of "changed it" every time, puts a missing Claude Code sign-in in plain words, and shows the plan or Keep card as soon as the work ends. The push card opens after Keep only when there's somewhere to push, and lines that named a setting now have a button that takes you there.
 
+### Reviewing and shipping
+- **Comment on a line**: **See what changed** now shows each line with its number. Press **+** on a line, write what's wrong, add as many comments as you like, then send them to the team as one fix on the same ticket. What you haven't sent stays there, also after you close the app.
+
 ### Shorter and plainer
 - **Light mode**: the app follows your computer, and **Look** in Settings fixes it to light or dark for every project. The 3D office gets a light background with the same furniture.
 - **The Team page saves itself** too: a tick or a menu right away, a box when you leave it, with **Undo** for the last change. Removing an agent or turning the team off asks first, and a ready-made team is shown before **Use this team** puts it in place. A ticket that is running keeps the team it started with.

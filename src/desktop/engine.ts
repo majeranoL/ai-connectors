@@ -62,6 +62,7 @@ import { MAX_PAGES, PAGE_WIDTHS, type PageCheck, pageProblems, pagesToOpen, type
 import { probe, runCommand, testsToRun } from "../core/qa.js";
 import { envFiles, LeftBehind, missingToStart, type StartWith, suggestStart, type Trial, TryError, TryIt, type TryInstall } from "../core/tryit.js";
 import { pmBuildNotes, pmProblem, pmProblems, SIZES, usesPm, type PmState, type Size } from "../core/pm.js";
+import { lineNotesForBuilder, readLineNotes } from "../core/linenotes.js";
 import { answersFor, chatTicket, chatTicketTask, checkTicket, type Column, columnOf, FINISHED, type TicketPm, inLine, leftBehind, mayGoOn, MAX_INFO_ROUNDS, nextUp, shipsItself, STATUS_LABEL, TicketError, ticketFor, ticketLabel, TicketStore, ticketTask, WAITS_ON_YOU, type Ticket, type TicketStatus } from "../core/tickets.js";
 
 /** What a run used so far, over everyone who worked on it. */
@@ -2801,6 +2802,7 @@ export class AppEngine {
       // Looked at again now that the checkout is held.
       const now = await store.get(t.id);
       if (now?.status !== "needs-approval" || !now.run) throw new AppError("That ticket isn't waiting for your approval.", 409);
+      if (now.more?.length) throw new AppError("What you added goes to the team first. Look at the ticket again once that's done.", 409);
       // Before anything is kept, so a copy that isn't clean yet turns the press down and the ticket stays as it is.
       await this.endTrial(await this.loadRun(p, now.run));
       await this.shipHeld(p, store, now, sends, "You approved it.");
@@ -2849,6 +2851,25 @@ export class AppEngine {
   }
 
   /** What Settings shows about testing in a browser. Never the password. */
+  /** Send your comments on lines of a finished ticket's changes to the team, all as one fix. It waits its turn when the office is busy. */
+  async commentTicket(id: string, ticket: string, raw: unknown): Promise<Ticket> {
+    const p = await this.project(id);
+    const { store, t } = await this.ticketOf(p, ticket);
+    if (t.status !== "needs-approval" || !t.run) throw new AppError("That ticket isn't waiting for your approval.", 409);
+    this.refuseTaken(p.id, t.id);
+    const saved = await this.loadRun(p, t.run);
+    if (!saved.worktree || saved.changes) throw new AppError("That ticket has no changes left to comment on.", 409);
+    let notes;
+    try {
+      notes = readLineNotes(raw);
+    } catch (err) {
+      throw new AppError((err as Error).message);
+    }
+    await store.move(t.id, t.status, `You commented on ${notes.length === 1 ? "a line" : `${notes.length} lines`} of the changes. The team fixes ${notes.length === 1 ? "it" : "them"} next.`, { more: [...(t.more ?? []), lineNotesForBuilder(notes)], shipWhenFree: false });
+    await this.pumpTickets(id).catch(() => undefined);
+    return (await store.get(t.id))!;
+  }
+
   async browserTest(id: string) {
     const p = await this.project(id);
     const agreed = (await this.trials.notes()).agreed.includes(id);
