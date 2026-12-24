@@ -547,6 +547,15 @@ Drag a card within **To do**, or use its arrows, to change what runs next. Criti
 - **When you're back:** press **Keep** on what you like. While a ticket is still running, that waits until it ends and goes before the next one. The other finished tickets then say your branch has newer work, and **Bring them up to date and test again** merges it into the ticket's own branch and runs your tests. That uses an AI only when both changed the same lines.
 - **Tokens:** the switch uses none. Each ticket costs what it always does.
 
+### Starting git
+
+A folder without git has no Keep or Throw it away step, and no tickets on branches of their own. **Start git** on the Office page makes the first commit for you.
+
+- **You see every file first**, by your `.gitignore` rules. Files that look like passwords or keys, files that hold what looks like a key, installed packages and files over 5 MB are left out unless you tick them. The whole of each file is read for this, on your computer. It catches common kinds of keys, not all, so look the list over.
+- **The app's own chats and run records** never go in, now or later. The team's shared memory (`AGENTS.md` and `CLAUDE.md` when they hold a copy of it, and its notes) is listed but not ticked.
+- **Your name and email** go into every commit. If git knows none, you're asked, and what you write counts for this project only. GitHub gives you an address that keeps yours private, under Settings, then Emails there.
+- Nothing leaves your computer, no AI is asked, and it uses no tokens.
+
 ### Splitting a goal into tickets
 
 A big message in the chat gets a **Split into tickets** button beside Send. Nothing is split unless you press it.

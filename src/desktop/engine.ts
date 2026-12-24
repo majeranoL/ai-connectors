@@ -50,6 +50,7 @@ import { WorkReport } from "../core/schemas.js";
 import type { OtherWork } from "../core/prompts.js";
 import { deskModelFor } from "../core/team.js";
 import { DeployError, deployInfo, deploySummary, runDeploy, type DeployInfo, type DeployRecord } from "../core/deploy.js";
+import { firstCommit, firstCommitInfo, StartGitError, type FirstCommitInfo } from "../core/startgit.js";
 import { commitFromReport, gitHelperFor, keptOnto, pushBranch, PushError, pushStatus, recentSubjects, writeCommitMessage, type PushStatus } from "../core/gitops.js";
 import { waitingOn, type Waiting } from "../office/server.js";
 import { oneSessionFor } from "../core/onesession.js";
@@ -2064,6 +2065,29 @@ export class AppEngine {
       throw new KeptNotSavedError(res.target, err.message);
     });
     return { target: res.target, files: res.files, message, messageBy, commit: res.commit };
+  }
+
+  /** What the first commit of a folder without git would hold. It changes nothing. */
+  async gitStart(id: string): Promise<FirstCommitInfo> {
+    const p = await this.project(id);
+    return firstCommitInfo(p.path, await this.vaultInside(p.path));
+  }
+
+  /** Start git with the files you ticked on that list. Only ever called from your press on it. */
+  async startGit(id: string, picked: unknown): Promise<{ branch: string; files: number }> {
+    const p = await this.project(id);
+    const o = (picked ?? {}) as { name?: unknown; email?: unknown; files?: unknown; seen?: unknown };
+    const names = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+    // An office may be changing the files right here, as there's no copy of its own to work in.
+    if ([...this.busy.keys()].some((k) => k.startsWith(this.slotKey(id, "")))) throw new BusyError("Wait for the running task to finish first.");
+    return this.withCheckout(id, async () => {
+      try {
+        const { branch, files } = await firstCommit(p.path, { name: String(o.name ?? ""), email: String(o.email ?? ""), files: names(o.files), seen: names(o.seen) }, await this.vaultInside(p.path));
+        return { branch, files };
+      } catch (err) {
+        throw new AppError((err as Error).message, err instanceof StartGitError ? 409 : 500);
+      }
+    });
   }
 
   /** What a push would send to GitHub (or any remote), and where. It changes nothing. */

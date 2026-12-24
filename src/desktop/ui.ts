@@ -227,6 +227,10 @@ ${LOOK_CSS}
   .guide .gpick { display: flex; flex-wrap: wrap; gap: 6px; } .guide .gpick button[aria-pressed="true"] { outline: 2px solid var(--accent); }
   .guide form { display: flex; gap: 6px; flex-wrap: wrap; } .guide input[type=password] { flex: 1; min-width: 220px; }
   .banner { background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 10px; padding: 10px 14px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  #gitbox .sheet > * { flex: none; }
+  .gitfiles { list-style: none; margin: 6px 0 14px; padding: 6px 10px; max-height: 210px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; }
+  .gitfiles li { padding: 3px 0; } .gitfiles label { display: flex; gap: 8px; align-items: flex-start; } .gitfiles input { margin: 3px 0 0; flex: none; }
+  .gitfiles code { overflow-wrap: anywhere; } .gitfiles .help { display: block; margin: 0; } .gitfiles code .help { display: inline; }
   .banner.bad { background: var(--bad-wash); border-color: var(--bad-line); }
   .start { margin: auto; max-width: 620px; padding: 40px 24px; }
   .start h2 { margin: 0 0 6px; font-size: 22px; }
@@ -329,7 +333,7 @@ ${LOOK_CSS}
   #toolsbtn:hover { color: var(--ink); }
   .modal { position: fixed; inset: 0; background: var(--veil); display: flex; align-items: flex-start; justify-content: center; padding: 6vh 16px; z-index: 10; }
   .modal[hidden] { display: none; }
-  #quickadd .sheet, #tknew .sheet { overflow: auto; }
+  #quickadd .sheet, #tknew .sheet, #gitbox .sheet { overflow: auto; }
   #quickadd .rolecard[aria-pressed="true"] { border-color: var(--sky); background: var(--tint); }
   #quickadd .qafoot { position: sticky; bottom: -16px; display: grid; gap: 10px; margin: 0 -16px -16px; padding: 12px 16px 16px; background: var(--panel); border-top: 1px solid var(--line); }
   #quickadd .qafoot select { max-width: 240px; }
@@ -479,7 +483,8 @@ ${LOOK_CSS}
       <button id="isapp-remove" type="button">Remove from the list</button>
     </div>
     <div id="nohistory" class="banner" hidden>
-      <div style="flex:1"><b>The team changes your files directly here.</b> This folder has no git history, so there's no Keep or Throw away step. Make a first commit, for example with GitHub Desktop, to get it.</div>
+      <div style="flex:1"><b>The team changes your files directly here.</b> This folder has no git history, so there's no Keep or Throw away step. Starting git gets you both.</div>
+      <button type="button" class="primary" data-gitstart>Start git</button>
       <button id="nohistorylater" type="button">Got it</button>
     </div>
     <div id="noagents" class="banner guide" hidden>
@@ -505,6 +510,7 @@ ${LOOK_CSS}
         <li id="fl-4" title="Push to GitHub when you choose">Push</li>
       </ol>
       <div class="shipbar">
+        <button id="gitopen" type="button" hidden data-gitstart title="See which files the first commit would hold. Nothing is made until you press the button there.">Start git</button>
         <button id="pushopen" type="button" hidden title="See what would be pushed. Nothing is pushed until you press Push.">Push to GitHub</button>
         <button id="deployopen" type="button" hidden title="See what Deploy would run. Nothing runs until you press Deploy.">Deploy</button>
       </div>
@@ -859,6 +865,20 @@ ${LOOK_CSS}
     <div class="row"><button id="trygo" class="primary" type="submit">Start</button><button id="tryskip" type="button" hidden>Start without them</button><span id="trymsg" class="msg"></span></div>
   </form>
 </div>
+<div id="gitbox" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="githead">
+  <form id="gitform" class="sheet" autocomplete="off">
+    <div class="row"><h2 id="githead">Start git</h2><button id="gitclose" type="button">Close</button></div>
+    <div id="gitlist"></div>
+    <div id="gitwho" hidden>
+      <div class="grid">
+        <label for="gitname">Your name</label><input id="gitname" maxlength="100">
+        <label for="gitemail">Your email</label><input id="gitemail" maxlength="200" spellcheck="false">
+      </div>
+      <p class="help" style="margin-top:8px">Both go into every commit, for anyone who can see the project. To keep your address private, use the one GitHub gives you: on GitHub, Settings, then Emails.</p>
+      <div class="row"><button id="gitgo" class="primary" type="submit"></button><span id="gitmsg" class="msg"></span></div>
+    </div>
+  </form>
+</div>
 <div id="tknew" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="tknewtitle">
   <div class="sheet">
     <div class="row"><h2 id="tknewtitle">New ticket</h2><button id="tknewclose" type="button">Close</button></div>
@@ -1080,12 +1100,55 @@ ${LOOK_CSS}
     if (p) {
       $("pname").textContent = p.name; $("ppath").textContent = p.path; $("ppath").title = p.path; $("setpath").textContent = p.path;
       $("deployopen").hidden = !p.deploys; $("setup").hidden = p.setUp; $("isapp").hidden = !p.isApp; $("noagents").hidden = !p.noAgents || p.isApp || !p.setUp; renderGuide();
+      $("gitopen").hidden = !p.noHistory || p.isApp;
       $("nohistory").hidden = !p.noHistory || p.noAgents || p.isApp || !!localStorage.getItem("aic.nohistory." + p.id);
       // Right after the first-run guide, the box suggests a first task until you send one.
       $("message").placeholder = firstTask === p.id ? "Try: Add a contact page" : "Ask about " + p.name + " or say what to change. Enter sends, Shift+Enter adds a line.";
     } else if (!firstrun) startStatus();
     if ($("stop")) showStop();
   }
+  // ---- starting git: only ever on your press, showing every file of the first commit ----
+  var gitAsk = null;
+  function closeGit() { $("gitbox").hidden = true; gitAsk = null; }
+  function gitLine(f, i) {
+    var name = esc(f.path) + (f.count ? ' <span class="help">' + f.count.toLocaleString() + (f.count === 1 ? " file" : " files") + "</span>" : "");
+    return '<li><label><input type="checkbox" data-git="' + i + '"' + (f.ticked ? " checked" : "") + (f.never ? " disabled" : "") + "><span><code>" + name + "</code>" + (f.why ? '<span class="help">' + esc(f.why) + "</span>" : "") + "</span></label></li>";
+  }
+  function paintGitGo() {
+    var n = 0; gitAsk.files.forEach(function (f) { if (f.ticked) n += f.count || 1; });
+    $("gitgo").textContent = n ? "Commit " + n.toLocaleString() + (n === 1 ? " file" : " files") : "Tick a file first"; $("gitgo").disabled = !n;
+  }
+  function openGit() {
+    var id = current, mine = gitAsk = { id: id, files: [] };
+    $("gitlist").innerHTML = '<p class="help">Reading your files…</p>'; $("gitwho").hidden = true; say("gitmsg", ""); $("gitbox").hidden = false; $("gitclose").focus();
+    api("GET", "/api/projects/" + id + "/git").then(function (st) {
+      if (gitAsk !== mine) return;
+      if (st.blocked) { $("gitlist").innerHTML = '<p class="help">' + esc(st.blocked) + "</p>"; return; }
+      mine.files = st.files;
+      var out = "", inn = "", left = 0;
+      st.files.forEach(function (f, i) { if (f.ticked) inn += gitLine(f, i); else { left++; out += gitLine(f, i); } });
+      $("gitlist").innerHTML = '<p class="help">Git keeps every version of your files, on this computer only. This makes the first one, on a branch named <code>' + esc(st.branch) + "</code>. The key check catches common kinds, not all, so look the list over.</p>" +
+        (left ? "<h3>Left out, unless you tick them</h3><ul class=\"gitfiles\">" + out + "</ul>" : "") +
+        "<h3>Goes in</h3>" + (inn ? '<ul class="gitfiles">' + inn + "</ul>" : '<p class="help">Nothing yet.</p>');
+      $("gitname").value = st.name; $("gitemail").value = st.email; $("gitwho").hidden = false; paintGitGo();
+    }).catch(function (err) { if (gitAsk === mine) $("gitlist").innerHTML = '<p class="help">' + esc(err.message) + "</p>"; });
+  }
+  document.addEventListener("click", function (e) { if (e.target.closest && e.target.closest("[data-gitstart]") && current) openGit(); });
+  $("gitclose").addEventListener("click", closeGit);
+  $("gitlist").addEventListener("change", function (e) {
+    var i = e.target.getAttribute("data-git"); if (i === null || !gitAsk) return;
+    gitAsk.files[i].ticked = e.target.checked; paintGitGo();
+  });
+  $("gitform").addEventListener("submit", function (e) {
+    e.preventDefault(); if (!gitAsk || $("gitgo").disabled) return;
+    var mine = gitAsk, on = mine.files.filter(function (f) { return f.ticked; }), path = function (f) { return f.path; };
+    $("gitgo").disabled = true; say("gitmsg", "Making the first commit…", true);
+    api("POST", "/api/projects/" + mine.id + "/git", { name: $("gitname").value, email: $("gitemail").value, files: on.map(path), seen: on.filter(function (f) { return f.why; }).map(path) }).then(function (r) {
+      if (gitAsk === mine) closeGit();
+      say("chatmsg", "Git is on. The first commit holds " + r.files.toLocaleString() + (r.files === 1 ? " file" : " files") + ". New work now waits for Keep.", true);
+      return loadProjects();
+    }).catch(function (err) { if (gitAsk !== mine) return say("chatmsg", err.message); say("gitmsg", err.message); paintGitGo(); });
+  });
   $("nohistorylater").addEventListener("click", function () { keep("aic.nohistory." + current, "seen"); $("nohistory").hidden = true; });
   // Enter or Space on a row does what a click does.
   function pressRow(e) {
@@ -1196,7 +1259,7 @@ ${LOOK_CSS}
     ["tklist", "tkboard"].forEach(function (b) { $(b).innerHTML = ""; }); $("tkbox").hidden = true; say("tkdone", "");
     say("chatmsg", "");
     goal = goalEdit = null; goalAt = goalShown = ""; $("goalbox").innerHTML = ""; $("goalbox").hidden = true;
-    trial = null; tryErr = {}; closeTry(); if (id) { loadTry(); loadGoal(); }
+    trial = null; tryErr = {}; closeTry(); closeGit(); if (id) { loadTry(); loadGoal(); }
   }
   // What to put before a line about a project that isn't the one on screen any more.
   function elsewhere(id, name) { return id === current ? "" : name + ": "; }
@@ -1509,6 +1572,7 @@ ${LOOK_CSS}
   document.addEventListener("keydown", function (e) {
     if (e.key !== "Escape") return;
     if (!$("trybox").hidden) closeTry();
+    else if (!$("gitbox").hidden) closeGit();
     else if (!$("quickadd").hidden) closeQuickAdd();
     else if (!$("tknew").hidden) closeTicketForm();
     else if (!$("tkbox").hidden) closeTicket();
