@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { defaultRecipe, loadRecipe } from "../core/recipe.js";
 import { RunStore, STATE_DIR, type RunState } from "../core/store.js";
 import { newestLimits, usageForRun, UsageStore, type UsageView } from "../core/usage.js";
+import type { LiveView } from "../core/live.js";
 import { pushStatus } from "../core/gitops.js";
 import { OFFICE_PAGE } from "./page.js";
 import { answersFor, shipsItself, ticketLabel, TicketStore, type Ticket } from "../core/tickets.js";
@@ -147,7 +148,7 @@ function inAppWords<T extends { reason?: string | null }>(r: T): T {
   return { ...r, reason: appWords(r.reason ?? null) };
 }
 
-export async function officeApi(store: RunStore, path: string, shipsSoon?: boolean, app = false, elsewhere?: Limits): Promise<{ code: number; body: unknown }> {
+export async function officeApi(store: RunStore, path: string, shipsSoon?: boolean, app = false, elsewhere?: Limits, live: Record<string, LiveView> = {}): Promise<{ code: number; body: unknown }> {
   if (path === "api/runs") {
     // A ticket's run is answered on the Tickets page, so the app's chat doesn't offer its plan or Keep card.
     const tickets = await new TicketStore(store.repoDir).list().catch(() => []);
@@ -169,7 +170,7 @@ export async function officeApi(store: RunStore, path: string, shipsSoon?: boole
     const state = { ...loaded, reason: app ? appWords(loaded.reason) : loaded.reason, baton: { ...loaded.baton, next: app ? appWords(next) : next } };
     const events = await store.events(id);
     const ticket = await ticketAt(store.repoDir, loaded);
-    return { code: 200, body: { state, events: events.slice(-400), usage: await runUsage(store.repoDir, state, elsewhere), waiting: ticket ? ticketWaiting(ticket, !!state.changes?.kept, shipsSoon) : await waitingOn(state, store.repoDir), ticket: ticket ? ticketView(ticket, shipsSoon) : null } };
+    return { code: 200, body: { state, events: events.slice(-400), usage: await runUsage(store.repoDir, state, elsewhere), waiting: ticket ? ticketWaiting(ticket, !!state.changes?.kept, shipsSoon) : await waitingOn(state, store.repoDir), ticket: ticket ? ticketView(ticket, shipsSoon) : null, live: live[id] ?? null } };
   }
   return { code: 404, body: { error: "not found" } };
 }

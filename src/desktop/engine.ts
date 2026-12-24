@@ -75,6 +75,7 @@ import { envFiles, LeftBehind, missingToStart, type StartWith, suggestStart, typ
 import { pmBuildNotes, pmProblem, pmProblems, SIZES, usesPm, type PmState, type Size } from "../core/pm.js";
 import { type Away, AWAY_AT, AWAY_TICKETS, AwayError, awayStop, newAway } from "../core/away.js";
 import { builtOn, goalReady, type GoalDraft, loadDraft, MAX_PARTS, openBefore, readSplit, saveDraft, SPLIT_SCHEMA, splitPrompt } from "../core/goal.js";
+import { LiveSteps, type LiveView } from "../core/live.js";
 import { lineNotesForBuilder, readLineNotes } from "../core/linenotes.js";
 import { answersFor, atBrake, chatTicket, chatTicketTask, checkTicket, type Column, columnOf, FINISHED, type TicketPm, inLine, leftBehind, mayGoOn, MAX_INFO_ROUNDS, nextUp, shipsItself, STATUS_LABEL, TicketError, ticketFor, ticketOfRun, ticketLabel, TicketStore, ticketTask, WAITS_ON_YOU, type Ticket, type TicketStatus } from "../core/tickets.js";
 
@@ -159,6 +160,8 @@ interface Slot {
   last?: string | null;
   /** How much of the 5-hour limit its ticket used, as last heard. */
   limit?: LimitUsed;
+  /** What it does right now. Only here, never on disk. */
+  live?: LiveSteps;
   /** For a chat message: the conversation and the run it goes on with, known before the router and the run have started. */
   about?: { conversation: string | null; run: string | null };
   /** It worked while you were away, so what you press on another ticket waits for it instead of being turned down. */
@@ -3142,6 +3145,18 @@ export class AppEngine {
     };
   }
 
+  /** What the work going on does right now, by run and by ticket. From memory alone, so the window can ask often. */
+  live(id: string): { runs: Record<string, LiveView>; tickets: Record<string, LiveView> } {
+    const runs: Record<string, LiveView> = {}, tickets: Record<string, LiveView> = {};
+    for (const k of this.keysOf(id)) {
+      const s = this.running.get(k)!;
+      if (!this.busy.has(k) || !s.live) continue;
+      if (s.run) runs[s.run] = s.live.view();
+      if (s.ticket) tickets[s.ticket] = s.live.view();
+    }
+    return { runs, tickets };
+  }
+
   /** Your tickets, newest first, the ones to do in the order they run (`line`), and whether finished tickets ship on their own. */
   async tickets(id: string): Promise<{ away: ReturnType<AppEngine["awayView"]>; tickets: ShownTicket[]; line: string[]; autoShip: boolean; labels: typeof STATUS_LABEL; checkoutBusy: boolean }> {
     const p = await this.project(id);
@@ -4114,6 +4129,10 @@ export class AppEngine {
   private ticketEvent(id: string, slot: Slot, e: RunEvent): void {
     if (e.type === "limit.used") {
       slot.limit = { used: e.used, of: e.of };
+      return;
+    }
+    if (e.type === "live") {
+      (slot.live ??= new LiveSteps()).add(e, e.at);
       return;
     }
     if (e.type === "run.resumed" && !slot.ticket) {

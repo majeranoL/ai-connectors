@@ -124,6 +124,7 @@ export function describeEvent(e: RunEvent): string | null {
       return `  ${e.name} sized it ${e.size}${e.by === "you" ? " (your pick)" : ""}: ${e.why} Estimate ${formatTokens(e.estimate)} tokens, limit ${formatTokens(e.limit)}.`;
     case "pm.tokens":
     case "limit.used":
+    case "live":
       return null;
     case "pm.asked":
       return `? ${e.text}`;

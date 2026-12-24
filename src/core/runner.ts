@@ -94,6 +94,7 @@ import {
   type JoinInfo,
   type NewRunEvent, type RunEvent, type RunState, type RunStatus, type StepUse } from "./store.js";
 import { MAX_CRITERIA, MAX_INFO_ROUNDS, MAX_TITLE, ticketOfRun, writtenUp } from "./tickets.js";
+import { LiveWatch, type LiveNote } from "./live.js";
 import { countOf, sinceLast, totalOf, type TokenUse } from "./tokens.js";
 import { computeUsage, freeAgainAt, newestLimits, timeText, usageSettings, UsageStore, type LimitReading, type UsageView } from "./usage.js";
 
@@ -766,6 +767,7 @@ export class Runner {
     const resumes = state.sessions[key];
     const model = this.bossModel(state, crew);
     const pictures = await this.pictureNote(state, key, resumes, agent, model);
+    const live = this.liveOn(state, agent, crew.pm.name, true, (id) => memberOf(crew, id)?.desk.name ?? null);
     let outcome: StepOutcome;
     try {
       outcome = await adapter.run({
@@ -782,11 +784,12 @@ export class Runner {
         ...(state.outside ? { web: false } : req.more ? { web: req.more.web } : {}),
         light: settings.lightStart,
         short: req.parts === true,
-        onLine: (line) => watch.feed(line),
+        onLine: (line) => (watch.feed(line), live.feed(line)),
         ...this.brakeWatch(state),
         signal: controller.signal,
       });
     } finally {
+      live.end();
       this.opts.signal?.removeEventListener("abort", onStop);
       this.hold.signal.removeEventListener("abort", onStop);
     }
@@ -1575,6 +1578,7 @@ export class Runner {
       test = await this.opts.browse!(state, { by: qa.name, canLook: plan && canSee(state.recipe, qa.agent, model), limit, only, stopped: () => this.stopped || this.held }, async (b) => {
         if (this.stopped || this.heldBack(state)) return;
         const full = new AbortController();
+        const live = this.liveOn(state, qa.agent, qa.name, false);
         outcome = await adapter.run({
           prompt: testPrompt({ name: qa.name, title: b.title, points: b.session.points, only, mode: b.mode, built: state.baton.history.filter((h) => h.role !== "review").at(-1)?.summary ?? state.baton.summary, pages: state.pm?.pages ?? [], signedIn: b.signedIn, loginFailed: b.loginFailed }),
           cwd,
@@ -1584,9 +1588,9 @@ export class Runner {
           model,
           short: true,
           ...this.brakeWatch(state),
-          onLine: (line) => void (b.session.used(spent.feed(line)) && full.abort()),
+          onLine: (line) => (live.feed(line), void (b.session.used(spent.feed(line)) && full.abort())),
           signal: AbortSignal.any([full.signal, this.hold.signal, ...(this.opts.signal ? [this.opts.signal] : [])]),
-        });
+        }).finally(live.end);
         if (outcome.kind !== "ok" && !full.signal.aborted && !this.stopped && !this.held) note = `${qa.name}'s session ended early: ${firstLine(outcome.message)}`;
       });
     } catch (err) {
@@ -2257,6 +2261,7 @@ export class Runner {
       const asked = writes ? withWriteUp(worded) : worded;
       const full = new AbortController();
       const watch = desk.room === undefined ? null : new SessionWatch(undefined, pmSettings(state.recipe).countBy);
+      const live = this.liveOn(state, agent, desk.name ?? agentLabel(agent, desk.worker), !isReview && lead);
       const outcome = await adapter.run({
         prompt: context ? `${asked}\n\n${context}` : asked,
         cwd: desk.cwd,
@@ -2269,16 +2274,13 @@ export class Runner {
         light: state.recipe.saving?.lightStart === true,
         short: state.recipe.saving?.oneSession === true && phase.kind !== "answer",
         ...this.brakeWatch(state),
-        ...(watch
-          ? {
-              onLine: (line: string) => {
-                watch.feed(line);
-                if (watch.total > desk.room!) full.abort();
-              },
-            }
-          : {}),
+        onLine: (line) => {
+          live.feed(line);
+          watch?.feed(line);
+          if (watch && watch.total > desk.room!) full.abort();
+        },
         signal: AbortSignal.any([full.signal, this.hold.signal, ...(this.opts.signal ? [this.opts.signal] : [])]),
-      });
+      }).finally(live.end);
       if (lead && outcome.sessionId) state.sessions[key] = outcome.sessionId;
       if (lead && outcome.kind === "ok") pictures?.given();
       const usd = this.usdOf(state, outcome, resumes);
@@ -3018,6 +3020,18 @@ export class Runner {
     };
   }
 
+  private tellLive(state: RunState, note: LiveNote & { lead?: string }): void {
+    this.opts.onEvent?.({ at: this.now().toISOString(), run: state.id, type: "live", ...note });
+  }
+
+  /** Follow one session for the live line. `main`: it is the one that leads the ticket, so its steps need no name. */
+  private liveOn(state: RunState, agent: AgentName, name: string, main: boolean, nameOf?: (id: string) => string | null): { feed: (line: string) => void; end: () => void } {
+    const tell = (n: LiveNote) => this.tellLive(state, { ...n, who: n.who ?? (main ? null : name), lead: name });
+    tell({ who: null, text: main ? `${toolName(agent)} is working` : "Working", busy: false, between: true });
+    const watch = new LiveWatch(tell, nameOf);
+    return { feed: (line) => watch.feed(line), end: () => tell({ who: null, text: "Reading its answer", busy: false, between: true }) };
+  }
+
   /** The ticket waits at the usage brake with its work saved. Only your answer picks it up. */
   private async pauseAtBrake(state: RunState): Promise<void> {
     state.brake!.ask = brakeText(state.brake!);
@@ -3087,5 +3101,6 @@ export class Runner {
   private async emit(state: RunState, ev: NewRunEvent): Promise<void> {
     const full = await this.store.event(state.id, ev);
     this.opts.onEvent?.(full);
+    if (ev.type === "qa.started") this.tellLive(state, { who: null, text: ev.what === "tests" ? "Running the tests" : ev.command === "pictures" ? "Taking pictures of the pages" : "Starting the app", busy: false });
   }
 }
