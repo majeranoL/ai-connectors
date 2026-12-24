@@ -74,7 +74,7 @@ async function whyNot(dir: string, path: string, shared: string[]): Promise<stri
 
 /** What the first commit would hold. It changes nothing. */
 export async function firstCommitInfo(dir: string, shared: string[] = []): Promise<FirstCommitInfo> {
-  const config = async (key: string) => (await git(dir, ["config", key]).catch(() => "")).trim();
+  const config = async (key: string, ...from: string[]) => (await git(dir, ["config", ...from, key]).catch(() => "")).trim();
   const info: FirstCommitInfo = { files: [], branch: "main", name: "", email: "", blocked: null };
   const no = (blocked: string) => ({ ...info, files: [], blocked });
   if (!(await git(dir, ["--version"]).catch(() => null))) return no("Git isn't installed on this computer. Get it from git-scm.com, then try again.");
@@ -83,7 +83,8 @@ export async function firstCommitInfo(dir: string, shared: string[] = []): Promi
   if (root && root !== resolve(dir) && !existsSync(join(dir, ".git"))) return no(`This folder is part of another git folder, ${root}, which has no commit yet. Open that one in the app instead.`);
   info.name = await config("user.name");
   info.email = await config("user.email");
-  info.branch = (root ? (await git(dir, ["symbolic-ref", "--short", "HEAD"]).catch(() => "")).trim() : await config("init.defaultBranch")) || "main";
+  // Your own setting only: Git for Windows comes with "master" set for the whole computer, and GitHub calls it main.
+  info.branch = (root ? (await git(dir, ["symbolic-ref", "--short", "HEAD"]).catch(() => "")).trim() : await config("init.defaultBranch", "--global")) || "main";
   const folders = new Map<string, FirstFile>();
   for (const path of [...new Set(await listFiles(dir, !!root))].sort()) {
     if (appOnly(path)) continue;
