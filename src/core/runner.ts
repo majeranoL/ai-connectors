@@ -276,7 +276,7 @@ export class Runner {
   async start(
     task: string,
     given: Recipe,
-    extra: { conversation?: string | null; office?: string; workDir?: string | null; pm?: { size: Size | null } | null; /** What says the ticket is done, point by point. */ points?: string[]; /** Pictures that came with a question, by their whole paths. */ pictures?: string[]; /** A ticket's run, which the usage brake covers. */ ticket?: boolean; session?: Turn["session"]; routed?: boolean; writeUp?: { planFirst: boolean }; /** The work it builds on, when that isn't kept yet. */ stack?: { ticket: string; commit: string } } = {},
+    extra: { conversation?: string | null; office?: string; workDir?: string | null; pm?: { size: Size | null } | null; /** What says the ticket is done, point by point. */ points?: string[]; /** Pictures that came with a question, by their whole paths. */ pictures?: string[]; /** A ticket's run, which the usage brake covers. */ ticket?: boolean; session?: Turn["session"]; routed?: boolean; writeUp?: { planFirst: boolean }; /** The work it builds on, when that isn't kept yet. */ stack?: { ticket: string; commit: string }; /** Someone outside wrote the task. */ outside?: boolean } = {},
   ): Promise<RunState> {
     readyToRun(given);
     const recipe = solo(lean(given));
@@ -323,6 +323,7 @@ export class Runner {
       ...(extra.office ? { office: extra.office, workDir: extra.workDir ?? null } : {}),
       budgetStep: recipe.saving?.runTokens ?? null,
       ...(extra.stack ? { stack: extra.stack } : {}),
+      ...(extra.outside ? { outside: true } : {}),
     };
     // From its first step: the plan has to see the work it builds on too.
     if (extra.stack) await this.setUpWorktree(state);
@@ -331,7 +332,7 @@ export class Runner {
     if (extra.pm && !extra.workDir && recipe.pm?.on) {
       const problem = pmProblem(recipe);
       if (problem) throw new Error(`This ticket can't run in project manager mode: ${problem}. Fix the team, or turn project manager mode off in Settings.`);
-      state.pm = newPmState(extra.pm.size, extra.writeUp?.planFirst);
+      state.pm = newPmState(extra.pm.size, extra.writeUp?.planFirst || extra.outside);
     }
     await this.emit(state, { type: "run.started", task });
     if (recipe.saving?.on || recipe.saving?.runTokens) {
@@ -909,6 +910,8 @@ export class Runner {
     const test = this.testCommand(state);
     const started = !!state.sessions[sessionKey(boss.agent, boss.worker)];
     const cap = pm.limit ?? limitFor(pm.forced ?? "normal", settings, null);
+    // Before your yes, an outsider's ticket gets no way to change anything.
+    const reads = !!state.outside && !pm.planOk;
     const stepNo = (state.step += 1);
     await this.emit(state, { type: "step.started", step: stepNo, phase: "build", role: "author", agent: boss.agent, round: 0, worker: boss.worker, name: boss.name, lead: true, ...this.pmModelOf(crew, settings) });
     const base = started
@@ -925,7 +928,7 @@ export class Runner {
     let formatIssue: string | null = null;
     for (;;) {
       const prompt = formatIssue ? `${base}\n\nYour last answer didn't match the format asked (${formatIssue}). Answer again in that format.` : base;
-      const { outcome, over } = await this.pmCall(state, pm, crew, { prompt, access: "write", schema: state.writeUp ? ONE_CHAT_REPORT_SCHEMA : ONE_REPORT_SCHEMA, tools: ONE_TOOLS, agents: {}, cap, parts: true });
+      const { outcome, over } = await this.pmCall(state, pm, crew, { prompt, access: reads ? "read" : "write", schema: state.writeUp ? ONE_CHAT_REPORT_SCHEMA : ONE_REPORT_SCHEMA, tools: reads ? pmTools(null, false) : ONE_TOOLS, agents: {}, cap, parts: true });
       if (outcome.kind === "ok" || over) {
         pm.note = null;
         pm.nextPrompt = null;
@@ -1748,7 +1751,7 @@ export class Runner {
     state.qaTries = 0;
     const next = state.recipe.phases[state.phaseIndex];
     const plan = state.baton.plan || state.baton.summary;
-    if (state.recipe.approvePlan && done?.kind === "plan" && next?.kind === "build" && plan) {
+    if (state.recipe.approvePlan && done?.kind === "plan" && next?.kind === "build" && (plan || state.outside)) {
       state.approval = { plan, summary: state.baton.summary, planPhase: state.phaseIndex - 1 };
       await this.finish(state, "paused", PLAN_READY_REASON);
       return;

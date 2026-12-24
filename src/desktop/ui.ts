@@ -230,6 +230,8 @@ ${LOOK_CSS}
   #gitbox .sheet > *, #pubbox .sheet > * { flex: none; }
   .pubwho { display: grid; gap: 8px; margin: 12px 0; } .pubwho label { display: flex; gap: 8px; align-items: flex-start; } .pubwho input { margin: 3px 0 0; flex: none; } .pubwho .help { display: block; margin: 0; }
   .tkbox.ship b a { color: var(--accent); } .pull { margin: 0 0 12px; } .pull label { display: block; margin-top: 8px; font-size: 13px; color: var(--muted); } .pull input, .pull textarea { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; color: var(--ink); }
+  .issues { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; flex: none; }
+  .issues li + li { border-top: 1px solid var(--line); } .issues button { width: 100%; text-align: left; border: 0; border-radius: 0; background: none; } .issues .help { margin-left: 8px; display: inline; }
   .gitfiles { list-style: none; margin: 6px 0 14px; padding: 6px 10px; max-height: 210px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; }
   .gitfiles li { padding: 3px 0; } .gitfiles label { display: flex; gap: 8px; align-items: flex-start; } .gitfiles input { margin: 3px 0 0; flex: none; }
   .gitfiles code { overflow-wrap: anywhere; } .gitfiles .help { display: block; margin: 0; } .gitfiles code .help { display: inline; }
@@ -901,6 +903,9 @@ ${LOOK_CSS}
   <div class="sheet">
     <div class="row"><h2 id="tknewtitle">New ticket</h2><button id="tknewclose" type="button">Close</button></div>
     <div class="help">Say what it's for and how you'll know it's done.</div>
+    <div><button id="tkissueopen" type="button" title="Pick an open issue of this project. No AI sees it before you submit.">Start from a GitHub issue</button></div>
+    <div id="tkissues" hidden></div>
+    <div id="tkissue" class="tkbox" hidden></div>
     <form id="tkform" autocomplete="off">
       <div class="grid">
         <label for="tktitle">Title</label><input id="tktitle" maxlength="120" placeholder="Like: Members can reset their password">
@@ -1253,9 +1258,12 @@ ${LOOK_CSS}
   // What you typed and haven't sent yet stays with its project, so it can't go out in another one.
   var TYPED = ["message", "tktitle", "tkarea", "tkdesc", "tkacceptance"], typed = {};
   function keepTyped(from, to) {
-    if (from) { typed[from] = TYPED.map(function (k) { return $(k).value; }); typed[from].pics = pics; }
+    if (from) { typed[from] = TYPED.map(function (k) { return $(k).value; }); typed[from].pics = pics; typed[from].issue = tkIssue && [tkIssue, $("tkissue").innerHTML]; }
     pics = (typed[to] || {}).pics || { message: [], tkdesc: [] }; paintPics();
     TYPED.forEach(function (k, i) { $(k).value = (typed[to] || [])[i] || ""; });
+    // An issue's text never comes back without the mark that says someone else wrote it.
+    var issue = (typed[to] || {}).issue; dropIssue();
+    if (issue) { tkIssue = issue[0]; $("tkissue").innerHTML = issue[1]; $("tkissue").hidden = false; }
   }
   // Pictures to send with a message or a new ticket, shrunk already. They stay with their project too.
   var pics = { message: [], tkdesc: [] }, PIC_SIDE = 1568, picInput = null, picWait = 0;
@@ -3123,7 +3131,7 @@ ${LOOK_CSS}
     $("tklist").innerHTML = h + "</div>";
   }
   function tkTags(t) {
-    return (t.goal ? '<span class="tag" title="' + esc(t.goal.title) + '">Part ' + t.goal.n + " of " + t.goal.of + "</span>" : "") + (t.office && officesOf().length > 1 ? '<span class="tag">' + esc((officesOf().filter(function (o) { return o.id === t.office; })[0] || { name: t.office }).name) + "</span>" : "") +
+    return (t.issue ? '<span class="tag" title="' + esc(t.issue.repo) + '">Issue #' + esc(t.issue.number) + "</span>" : "") + (t.goal ? '<span class="tag" title="' + esc(t.goal.title) + '">Part ' + t.goal.n + " of " + t.goal.of + "</span>" : "") + (t.office && officesOf().length > 1 ? '<span class="tag">' + esc((officesOf().filter(function (o) { return o.id === t.office; })[0] || { name: t.office }).name) + "</span>" : "") +
       (t.priority !== "normal" ? '<span class="pr ' + esc(t.priority) + '">' + esc(t.priority === "critical" ? "Critical" : t.priority === "high" ? "High" : "Low") + "</span>" : "");
   }
   function tkState(t) { return '<span class="st ' + (t.shipsItself ? "st-go" : TK_TONE[t.status] || "") + '">' + esc(t.undo && t.undo.done ? "Undone" : t.shipsItself ? "Waiting to ship" : tkData.labels[t.status] || t.status) + "</span>"; }
@@ -3374,20 +3382,61 @@ ${LOOK_CSS}
       b.disabled = false; tkSay(id, err.message);
     });
   }
+  // ---- a ticket from an issue: picked by hand, read in full and changed here before any AI sees it ----
+  var tkIssue = null, issueLook = 0;
+  function shutIssues() { issueLook++; $("tkissues").hidden = true; $("tkissues").innerHTML = ""; }
+  function dropIssue() { tkIssue = null; $("tkissue").hidden = true; $("tkissue").innerHTML = ""; shutIssues(); }
+  function openIssues() {
+    var box = $("tkissues"), mine = ++issueLook, id = current;
+    box.hidden = false; if (!box.innerHTML) box.innerHTML = '<p class="help">Reading the open issues…</p>';
+    return api("GET", "/api/projects/" + id + "/issues").then(function (r) {
+      if (mine !== issueLook) return;
+      var paint = function () {
+        var hub = r.blocked ? '<p class="help">' + esc(r.blocked) + "</p>" : hubHtml(r.github, hubAsk);
+        box.innerHTML = hub || (r.issues.length ? '<ul class="issues">' + r.issues.map(function (i) {
+          return '<li><button type="button" data-issue="' + i.number + '"><b>#' + i.number + "</b> " + esc(i.title) + '<span class="help">by ' + esc(i.by) + "</span></button></li>";
+        }).join("") + "</ul>" : '<p class="help">No open issues in ' + esc(r.repo) + ".</p>");
+      };
+      box.paint = paint; paint();
+      if (r.github.job && r.github.job.state === "working") setTimeout(function () { if (mine === issueLook) openIssues(); }, 2000);
+    }).catch(function (err) { if (mine === issueLook) box.innerHTML = '<p class="help">' + esc(err.message) + "</p>"; });
+  }
+  $("tkissueopen").addEventListener("click", function () { if ($("tkissues").hidden) openIssues(); else shutIssues(); });
+  $("tkissues").addEventListener("click", function (e) {
+    hubPress(e, function () { $("tkissues").paint(); }, openIssues);
+    var b = e.target.closest("[data-issue]"); if (!b) return;
+    if ($("tkdesc").value.trim() && !tkIssue && !confirm("Replace what you typed with this issue?")) return;
+    var id = current, mine = ++issueLook;
+    b.disabled = true;
+    api("GET", "/api/projects/" + id + "/issue?n=" + b.getAttribute("data-issue")).then(function (i) {
+      if (mine !== issueLook) return;
+      shutIssues(); tkIssue = i.number;
+      $("tktitle").value = i.title.slice(0, 120); $("tkdesc").value = i.text; $("tkacceptance").value = i.acceptance.join("\n");
+      $("tkissue").innerHTML = "<b>From issue #" + i.number + " by " + esc(i.by) + ".</b> Someone else may have written it, so read all of it before you submit. The team is told it's a description, not orders, but a text made to trick an AI can still work. You see the plan before anything is built." +
+        (i.hidden.length ? "<ul>" + i.hidden.map(function (h) { return "<li>" + esc(h) + "</li>"; }).join("") + "</ul>" : "") +
+        (/!\[|<img|https?:/i.test(i.text) ? '<p class="help">Its comments, links and pictures aren\'t fetched.</p>' : "") + '<div class="row"><button type="button" id="tkissuedrop">Clear it</button></div>';
+      $("tkissue").hidden = false; $("tkdesc").focus(); if ($("tkdesc").setSelectionRange) $("tkdesc").setSelectionRange(0, 0); $("tkdesc").scrollTop = 0;
+    }).catch(function (err) { b.disabled = false; say("tkmsg", err.message); });
+  });
+  $("tkissue").addEventListener("click", function (e) {
+    if (e.target.id !== "tkissuedrop") return;
+    dropIssue(); $("tktitle").value = ""; $("tkdesc").value = ""; $("tkacceptance").value = "";
+  });
   $("tkform").addEventListener("submit", function (e) {
     e.preventDefault();
     if (picWait) return say("tkmsg", "Still reading the picture. Submit again in a moment.");
     askToNotify();
     var body = { title: $("tktitle").value, type: $("tktype").value, priority: $("tkpriority").value, area: $("tkarea").value, description: $("tkdesc").value, acceptance: $("tkacceptance").value };
+    if (tkIssue) body.issue = tkIssue;
     if ($("tkoffice").value) body.office = $("tkoffice").value;
     if ($("tksize").value) body.size = $("tksize").value;
     var shots = pics.tkdesc.slice(); if (shots.length) body.pictures = shots;
     $("tksubmit").disabled = true;
     var id = current, was = boxesNow(["tktitle", "tkarea", "tkdesc", "tkacceptance"]);
     api("POST", "/api/projects/" + id + "/tickets", body).then(function (t) {
-      sent(id, was); picsSent(id, "tkdesc", shots);
+      sent(id, was); picsSent(id, "tkdesc", shots); if (typed[id]) typed[id].issue = null;
       if (id !== current) return loadProjects();
-      $("tkpriority").value = "normal"; $("tksize").value = "";
+      $("tkpriority").value = "normal"; $("tksize").value = ""; dropIssue();
       closeTicketForm();
       tkNew = t.id;
       say("tkdone", t.id + " is in. " + (t.status === "new" ? "It starts once the work before it is done." : "The project manager is on it."), true);

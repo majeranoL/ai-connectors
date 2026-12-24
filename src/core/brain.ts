@@ -192,6 +192,8 @@ export class Brain {
       const lines = report.decisions.map((d) => `- ${d} (${b.agent}, ${this.link(`Runs/${state.id}/Baton`, state.id)})`);
       await appendFile(join(this.baseDir, "Decisions.md"), lines.join("\n") + "\n");
     }
+    // A lesson goes to every later task, so one from an outsider's words stays out.
+    if (state.outside) return [];
     return this.saveLines("lesson", report.lessons ?? [], `${who ?? b.agent}, ${this.link(`Runs/${state.id}/Baton`, state.id)}`, who ?? b.agent);
   }
 
