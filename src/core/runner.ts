@@ -38,6 +38,7 @@ import {
   memberOf,
   newPmState,
   needsQa,
+  onCodex,
   outsideQa,
   outsideWorkers,
   PM_REPORT_SCHEMA,
@@ -704,7 +705,8 @@ export class Runner {
       }
       const m = memberOf(crew, e.subagent);
       if (e.kind === "assigned") {
-        if (m?.job === "dev" && watch.running().filter((id) => id.startsWith("dev-")).length > settings.maxDevs) stopFor("devs");
+        // Codex holds to its own cap, and doesn't always say when one is done.
+        if (!onCodex(crew) && m?.job === "dev" && watch.running().filter((id) => id.startsWith("dev-")).length > settings.maxDevs) stopFor("devs");
         pm.calls.push({ name: m?.desk.name ?? e.subagent, job: m?.job ?? "other", task: e.job, ok: null, tokens: 0 });
         if (!m) return;
         const step = (state.step += 1);
@@ -759,7 +761,7 @@ export class Runner {
           lead: true,
         }),
       );
-    }, settings.countBy);
+    }, settings.countBy, Object.keys(req.agents));
     const key = sessionKey(agent, crew.pm.worker);
     const resumes = state.sessions[key];
     const model = this.bossModel(state, crew);
@@ -777,6 +779,7 @@ export class Runner {
         agents: req.agents,
         tools: [...req.tools, ...(req.more?.tools ?? [])],
         ...(req.more ? { allow: req.more.allow, mcp: req.more.mcp } : {}),
+        ...(state.outside ? { web: false } : req.more ? { web: req.more.web } : {}),
         light: settings.lightStart,
         short: req.parts === true,
         onLine: (line) => watch.feed(line),
@@ -788,6 +791,7 @@ export class Runner {
       this.hold.signal.removeEventListener("abort", onStop);
     }
     endPart(watch.total, watch.raw);
+    if (onCodex(crew)) for (const c of pm.calls) c.ok ??= outcome.kind === "ok";
     await chain;
     if (outcome.kind === "ok") pictures.given();
     if (outcome.sessionId) state.sessions[key] = outcome.sessionId;
@@ -1125,8 +1129,9 @@ export class Runner {
       const found = picked.map((n) => (this.skillCache ?? []).find((k) => k.name === n));
       return {
         about: m?.about ?? null,
-        preload: found.flatMap((k) => (k?.claudeName ? [k.claudeName] : [])),
-        other: picked.filter((_, i) => !found[i]?.claudeName),
+        // Codex has no way to load a skill for a subagent ahead, so the subagent hears its name and opens it itself.
+        preload: onCodex(crew) ? [] : found.flatMap((k) => (k?.claudeName ? [k.claudeName] : [])),
+        other: onCodex(crew) ? picked : picked.filter((_, i) => !found[i]?.claudeName),
       };
     };
     const check: QaCheck = { diffOnly: settings.qaDiffOnly, appRunsTests: settings.qaDiffOnly && !!state.recipe.qa?.tests && !!test, base: state.worktree?.base ?? null };
@@ -1366,7 +1371,7 @@ export class Runner {
   private async more(state: RunState): Promise<MoreTools | null> {
     const phase = bestPhase(pmSettings(state.recipe), state.pm!);
     if (phase !== "plan" && phase !== "build") return null;
-    return moreTools(state.outside ? {} : await tickedMcp(this.opts.repoDir, this.opts.home), !state.outside);
+    return moreTools(crewOf(state.recipe)!.pm.agent, state.outside ? {} : await tickedMcp(this.opts.repoDir, this.opts.home), !state.outside);
   }
 
   /** True when this ticket needs QA's check and QA is on another AI than the PM, so it checks in its own step. */

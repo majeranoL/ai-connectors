@@ -3131,6 +3131,10 @@ ${LOOK_CSS}
         (t.plan ? '<button data-act="replan" data-id="' + esc(t.id) + '">Change the plan</button>' : "") +
         '<span class="msg" data-msg="' + esc(t.id) + '"></span></div></div>';
     }
+    if (t.moveTo) {
+      h += '<div class="tkbox">' + (t.status === "failed" ? "It stopped at a usage limit. Try again goes on once that resets." : "It goes on by itself once the limit resets.") + " Or the whole office moves to " + esc(t.moveTo) + " now, and uses that plan instead." +
+        '<div class="row" style="margin-top:8px"><button data-act="move" data-id="' + esc(t.id) + '">Move the office to ' + esc(t.moveTo) + '</button><span class="msg" data-msg="' + esc(t.id) + '"></span></div></div>';
+    }
     if (t.status === "needs-approval") h += tkApproveHtml(t);
     if (t.status === "on-github" && t.pr) h += onGitHubHtml(t);
     return h;
@@ -4469,11 +4473,12 @@ ${LOOK_CSS}
   function starterMembers(ai) {
     var taken = [];
     // A small plan starts with one agent, and a small check that needs no worker of its own.
-    return (settings.limiter && settings.limiter.on ? ["pm"] : ["pm", "fullstack", "reviewer"]).map(function (id) {
+    var alone = settings.limiter && settings.limiter.on;
+    return (alone ? ["pm"] : ["pm", "fullstack", "reviewer"]).map(function (id) {
       var r = roleById(id); if (!r) return null;
       var name = freeName(r, taken); taken.push(name);
       return { name: name, title: r.title, focus: (r.focus || []).slice(), cli: ai, model: null, roles: r.roles.slice(),
-        skills: (r.skills || []).filter(function (k) { return k.ticked; }).map(function (k) { return k.name; }), about: r.about, git: !!r.git };
+        skills: (r.skills || []).filter(function (k) { return k.ticked; }).map(function (k) { return k.name; }), about: alone ? "Plans each ticket, builds it and answers questions." : r.about, git: !!r.git };
     }).filter(Boolean);
   }
   var readyFor = null;

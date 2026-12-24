@@ -159,7 +159,7 @@ describe("connected tools", () => {
         return { code: 0, stdout: "", stderr: "", timedOut: false };
       }) as never,
     });
-    const more = moreTools({ db: { command: "npx", env: { KEY: "SECRET" } } }, true);
+    const more = moreTools("claude", { db: { command: "npx", env: { KEY: "SECRET" } } }, true);
     await claude.run({ prompt: "x", cwd: ".", access: "write", schema: {}, agents: {}, tools: ["Read", ...more.tools], allow: more.allow, mcp: more.mcp });
     const { args, config, mode } = seen!;
     expect(args.join(" ")).not.toContain("SECRET");

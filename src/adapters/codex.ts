@@ -56,7 +56,8 @@ export class CodexAdapter implements AgentAdapter {
     this.sessionsDir = opts.sessionsDir ?? defaultCodexSessionsDir();
   }
 
-  buildArgs(req: StepRequest, schemaFile: string): string[] {
+  /** roles: the settings file of each subagent, by its name. */
+  buildArgs(req: StepRequest, schemaFile: string, roles: Record<string, string> = {}): string[] {
     const args = [
       "exec",
       "--json",
@@ -74,7 +75,14 @@ export class CodexAdapter implements AgentAdapter {
     const effort = resolveEffort(req.model ?? this.settings.model);
     if (effort) args.push("-c", `model_reasoning_effort=${effort}`);
     // Codex turns its own subagents on by default; `agents.enabled` is the documented switch.
-    if (this.settings.subagents === false) args.push("-c", "agents.enabled=false");
+    const crew = Object.entries(roles);
+    // A PM with nobody to call works alone, whatever Codex would do by itself.
+    if (this.settings.subagents === false || (req.agents && !crew.length)) args.push("-c", "agents.enabled=false");
+    else if (crew.length) {
+      args.push("-c", "agents.enabled=true", "-c", `agents.max_concurrent_threads_per_session=${crew.length}`);
+      for (const [id, file] of crew) args.push("-c", `agents.${id}.description=${JSON.stringify(req.agents![id]!.description)}`, "-c", `agents.${id}.config_file=${JSON.stringify(file)}`);
+    }
+    if (req.web !== undefined) args.push("-c", `web_search=${JSON.stringify(req.web ? "live" : "disabled")}`);
     args.push(...(this.settings.extraArgs ?? []));
     // Options go before `resume` so they apply to the resumed session too.
     if (req.sessionId) args.push("resume", req.sessionId);
@@ -88,11 +96,20 @@ export class CodexAdapter implements AgentAdapter {
     const schemaFile = join(dir, "schema.json");
     try {
       await writeFile(schemaFile, JSON.stringify(req.schema));
-      const res = await this.exec(this.command, this.buildArgs(req, schemaFile), {
+      const roles: Record<string, string> = {};
+      for (const [id, a] of Object.entries(req.agents ?? {})) {
+        const spec = a.model === "inherit" ? null : a.model;
+        const [model, effort] = [resolveModel("codex", spec), resolveEffort(spec)];
+        roles[id] = join(dir, `${id}.toml`);
+        // JSON's quoted text is TOML's too.
+        await writeFile(roles[id], [`developer_instructions = ${JSON.stringify(a.prompt)}`, ...(model ? [`model = ${JSON.stringify(model)}`] : []), ...(effort ? [`model_reasoning_effort = ${JSON.stringify(effort)}`] : [])].join("\n") + "\n");
+      }
+      const res = await this.exec(this.command, this.buildArgs(req, schemaFile, roles), {
         cwd: req.cwd,
         input: req.prompt,
         timeoutMs: (this.settings.timeoutMinutes ?? 30) * 60_000,
         ...(req.signal ? { signal: req.signal } : {}),
+        ...(req.onLine ? { onLine: req.onLine } : {}),
       });
       if (res.spawnError) {
         return { kind: "error", message: `Could not start "${this.command}": ${res.spawnError}. Is the Codex CLI installed?` };
