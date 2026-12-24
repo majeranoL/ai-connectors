@@ -38,6 +38,24 @@ const SECRET_LINES: Array<[RegExp, string]> = [
   [/\bAIza[0-9A-Za-z_-]{35}\b/, "a Google API key"],
 ];
 
+/** What a file's name alone says against it. `folder` is set when it's one of many in a folder that never belongs in git. */
+export function riskyName(path: string): { why: string; folder: string | null } | null {
+  const p = path.replace(/\\/g, "/");
+  const secret = SECRET_FILES.find(([re]) => re.test(p));
+  if (secret) return { why: `This looks like ${secret[1]}.`, folder: null };
+  const junk = NEVER_IN_GIT.find(([re]) => re.test(p));
+  if (!junk) return null;
+  const m = junk[0].exec(p)!;
+  return { why: `This is part of ${junk[1]}.`, folder: m[0].endsWith("/") ? p.slice(0, m.index + m[0].length) : null };
+}
+
+/** What a text holds that looks like a key, or null. Never the key itself. */
+export function riskyText(text: string): string | null {
+  return SECRET_LINES.find(([re]) => re.test(text))?.[1] ?? null;
+}
+
+export const bigFile = (size: number) => (size > BIG_FILE_BYTES ? `This file is ${(size / 1024 / 1024).toFixed(1)} MB, which is big for git.` : null);
+
 /** What looks risky in a run's changes, one line per file, in the order the changes list them. */
 export async function checkChanges(worktreePath: string, changes: Pick<RunChanges, "files" | "diff">): Promise<SafetyWarning[]> {
   const out: SafetyWarning[] = [];
@@ -49,14 +67,11 @@ export async function checkChanges(worktreePath: string, changes: Pick<RunChange
   };
   for (const f of changes.files) {
     if (f.status === "deleted") continue;
-    const p = f.path.replace(/\\/g, "/");
-    const secret = SECRET_FILES.find(([re]) => re.test(p));
-    if (secret) add(f.path, `This looks like ${secret[1]}.`);
-    const junk = NEVER_IN_GIT.find(([re]) => re.test(p));
-    if (junk) add(f.path, `This is part of ${junk[1]}.`);
+    const name = riskyName(f.path);
+    if (name) add(f.path, name.why);
     try {
-      const size = (await stat(join(worktreePath, f.path))).size;
-      if (size > BIG_FILE_BYTES) add(f.path, `This file is ${(size / 1024 / 1024).toFixed(1)} MB, which is big for git.`);
+      const big = bigFile((await stat(join(worktreePath, f.path))).size);
+      if (big) add(f.path, big);
     } catch {
       // Gone or unreadable: nothing to say about its size.
     }
@@ -70,8 +85,8 @@ export async function checkChanges(worktreePath: string, changes: Pick<RunChange
       continue;
     }
     if (!file || !line.startsWith("+") || line.startsWith("+++")) continue;
-    const hit = SECRET_LINES.find(([re]) => re.test(line));
-    if (hit) add(file, `A new line in it looks like ${hit[1]}.`);
+    const hit = riskyText(line);
+    if (hit) add(file, `A new line in it looks like ${hit}.`);
   }
   return out;
 }
