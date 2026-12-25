@@ -127,12 +127,14 @@ export class ClaudeAdapter implements AgentAdapter {
       args.push("--disallowedTools", ...denied);
     } else {
       // A light start loads only the tools the step may use, and no MCP servers: each of them is in every session's first tokens.
-      if (req.light) args.push("--tools", [...LIGHT_TOOLS, ...(req.access === "write" ? EDIT_TOOLS : []), ...allowSub].join(","), "--strict-mcp-config");
+      // Searching is allowed; a page opens only on the sites Claude Code trusts by itself.
+      const search = req.web ? ["WebSearch"] : [];
+      if (req.light) args.push("--tools", [...LIGHT_TOOLS, ...(req.web ? ["WebSearch", "WebFetch"] : []), ...(req.access === "write" ? EDIT_TOOLS : []), ...allowSub].join(","), "--strict-mcp-config");
       if (req.access === "read") {
-        args.push("--allowedTools", ...READ_TOOLS, ...allowSub, "--disallowedTools", ...EDIT_TOOLS, ...denySub);
+        args.push("--allowedTools", ...READ_TOOLS, ...search, ...allowSub, "--disallowedTools", ...EDIT_TOOLS, ...denySub);
       } else {
         const commands = (req.allowedCommands ?? []).map((c) => `Bash(${c}:*)`);
-        args.push("--permission-mode", "acceptEdits", "--allowedTools", ...READ_TOOLS, ...EDIT_TOOLS, ...commands, ...allowSub);
+        args.push("--permission-mode", "acceptEdits", "--allowedTools", ...READ_TOOLS, ...search, ...EDIT_TOOLS, ...commands, ...allowSub);
         if (denySub.length) args.push("--disallowedTools", ...denySub);
       }
     }

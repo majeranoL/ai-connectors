@@ -744,6 +744,10 @@ ${OFFICE_SCENE}
         companyCall("PUT", "/" + r.office, said).then(function () { renderRoomList(); refocus(id, f, e.target.value); }, function () {});
         return;
       }
+      if (r.office && f === "web") {
+        companyCall("PUT", "/" + r.office, { web: e.target.checked }).then(function () { renderRoomList(); refocus(id, f); }, function () { e.target.checked = !e.target.checked; });
+        return;
+      }
       if (r.office && f === "agent") {
         // Ticking someone puts them in this office; unticking sends them back to the main office.
         companyCall("PUT", "/" + (e.target.checked ? r.office : company.offices[0].id) + "/members", { name: e.target.value })
@@ -1075,7 +1079,8 @@ ${OFFICE_SCENE}
       var fields = office
         ? '<label class="fld">Office name <input data-f="name" maxlength="40" value="' + esc(r.name) + '"' + (edit ? "" : " disabled") + "></label>" +
           '<label class="fld">What the office does <textarea data-f="about" maxlength="300" rows="2" placeholder="In your own words"' + (edit ? "" : " disabled") + ">" + esc(office.purpose) + "</textarea></label>" +
-          '<div class="tip">' + esc(FLOW_WORDS[office.flow] || "") + "</div>"
+          '<div class="tip">' + esc(FLOW_WORDS[office.flow] || "") + "</div>" +
+          (office.flow === "simple" ? '<label class="chk"><input type="checkbox" data-f="web"' + (office.web ? " checked" : "") + (edit ? "" : " disabled") + "> Can search the web (uses more tokens)</label>" : "")
         : '<label class="fld">Room name <input data-f="name" maxlength="40" placeholder="Name it yourself" value="' + esc(r.name) + '"></label>' +
           (r.kind === "break" ? "" : '<label class="fld">What work happens here <textarea data-f="about" maxlength="200" rows="2" placeholder="In your own words">' + esc(r.about) + "</textarea></label>");
       return '<div class="oroom' + (r.kind === "break" ? " break" : "") + '" data-room-id="' + esc(r.id) + '">' +

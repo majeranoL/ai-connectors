@@ -31,6 +31,8 @@ export interface NewOffice {
   name: string;
   purpose?: string;
   flow?: string;
+  /** Its workers may search the web. */
+  web?: boolean | undefined;
   /** When the recipe has no offices yet: the main office's name and purpose, from what the office picture called it. */
   main?: { name?: string; purpose?: string };
 }
@@ -58,7 +60,7 @@ export function addOffice(r: Recipe, add: NewOffice): Office {
     const mainPurpose = add.main?.purpose?.trim();
     if (mainPurpose) main.purpose = mainPurpose.slice(0, 300);
   }
-  const office: Office = { id, name, flow, purpose, leadPlanner: null, backups: {} };
+  const office: Office = { id, name, flow, purpose, leadPlanner: null, backups: {}, ...(add.web ? { web: true } : {}) };
   r.offices.push(office);
   // Offices hold team members, so the team comes on from today's agents when there isn't one.
   if (!r.team && !hasNoAgents(r)) {
@@ -81,8 +83,8 @@ export function addStartingOffices(r: Recipe, main?: NewOffice["main"]): { added
   return { added: missing.slice(0, room).map((o) => o.name), left: missing.slice(room).map((o) => o.name) };
 }
 
-/** A new name or purpose for an office, the main office included. */
-export function updateOffice(r: Recipe, id: string, change: { name?: string; purpose?: string }): Office {
+/** A new name or purpose for an office, the main office included, and whether it may search the web. */
+export function updateOffice(r: Recipe, id: string, change: { name?: string; purpose?: string; web?: boolean }): Office {
   const found = requireOffice(r, id);
   if (!r.offices.length) r.offices = listOffices(r).map((o) => ({ ...o }));
   const office = r.offices.find((o) => o.id === found.id)!;
@@ -96,6 +98,11 @@ export function updateOffice(r: Recipe, id: string, change: { name?: string; pur
     const purpose = change.purpose.trim();
     if (purpose.length > 300) throw new RecipeError("Keep what the office does to 300 characters.");
     office.purpose = purpose;
+  }
+  if (change.web !== undefined) {
+    if (office.flow === "development") throw new RecipeError(`${office.name} searches the web with Best quality, in Settings.`);
+    if (change.web) office.web = true;
+    else delete office.web;
   }
   return office;
 }
@@ -139,10 +146,10 @@ export function putInOffice(r: Recipe, name: string, officeId: string): void {
 }
 
 /** The company as the office picture reads it: each office and who it still needs, and who works in which. */
-export function companyOf(r: Recipe): { offices: { id: string; name: string; purpose: string; flow: OfficeFlow; needs: OfficeNeed }[]; members: { name: string; office: string }[] } {
+export function companyOf(r: Recipe): { offices: { id: string; name: string; purpose: string; flow: OfficeFlow; needs: OfficeNeed; web?: boolean | undefined }[]; members: { name: string; office: string }[] } {
   const main = mainOffice(r).id;
   return {
-    offices: r.offices.map((o) => ({ id: o.id, name: o.name, purpose: o.purpose, flow: o.flow, needs: officeNeeds(r, o) })),
+    offices: r.offices.map((o) => ({ id: o.id, name: o.name, purpose: o.purpose, flow: o.flow, needs: officeNeeds(r, o), web: o.web })),
     members: (r.team?.members ?? []).map((m) => ({ name: m.name, office: m.office ?? main })),
   };
 }

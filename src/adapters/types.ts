@@ -30,7 +30,7 @@ export interface StepRequest {
   /** Tools beyond the step's usual ones that it may use without asking, and the connected tools (MCP servers) it starts with (Claude Code only). */
   allow?: string[] | undefined;
   mcp?: Record<string, unknown> | undefined;
-  /** Whether it may search the web (Codex only, which has a switch for it). Left out: as it's set up. */
+  /** Whether it may search the web. Codex has a switch for it; Claude Code gets the tools for it, and in PM mode `tools` and `allow` say so instead. Left out: as it's set up. */
   web?: boolean | undefined;
   /** Only the page tools of a browser test (Claude Code only): no files, no commands, and none of the person's own MCP servers. */
   page?: { url: string; key: string } | undefined;

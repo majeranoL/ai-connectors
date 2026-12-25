@@ -270,6 +270,8 @@ export const Office = z
     name: z.string().trim().min(1).max(40),
     purpose: z.string().trim().max(300).default(""),
     flow: z.enum(["development", "simple"]).default("simple"),
+    /** Its workers may search the web, which uses more tokens. A development office goes by Best quality instead. */
+    web: z.boolean().optional(),
     /** This office's lead planner, by member name. null is its first planner. */
     leadPlanner: z.string().nullable().default(null),
     backups: Backups.default(() => ({})),
@@ -280,11 +282,11 @@ export const Office = z
 export type Office = z.infer<typeof Office>;
 
 /** The offices a new project opens with, all empty: you hire everyone yourself. The first is the main one. */
-export const STARTING_OFFICES: ReadonlyArray<Pick<Office, "id" | "name" | "purpose" | "flow">> = [
+export const STARTING_OFFICES: ReadonlyArray<Pick<Office, "id" | "name" | "purpose" | "flow" | "web">> = [
   { id: "dev", name: "Software", purpose: "Plans, builds and checks your code", flow: "development" },
   { id: "design", name: "Design", purpose: "Screen ideas, wording and style guides", flow: "simple" },
   { id: "marketing", name: "Marketing and social media", purpose: "Posts, campaigns and content plans", flow: "simple" },
-  { id: "research", name: "Research", purpose: "Finds, compares and sums up", flow: "simple" },
+  { id: "research", name: "Research", purpose: "Finds, compares and sums up", flow: "simple", web: true },
   { id: "support", name: "Customer support", purpose: "Replies, help pages and FAQs", flow: "simple" },
 ];
 
