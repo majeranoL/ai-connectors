@@ -1741,10 +1741,10 @@ export class Runner {
   }
 
   /** For a run in a simple office's own folder: the office's name and purpose, and that folder. */
-  private officeOf(state: RunState): { name: string; purpose: string; folder: string } | null {
+  private officeOf(state: RunState): { name: string; purpose: string; folder: string; web: boolean } | null {
     if (!state.workDir || !state.office) return null;
     const office = findOffice(state.recipe, state.office);
-    return office ? { name: office.name, purpose: office.purpose, folder: state.workDir } : null;
+    return office ? { name: office.name, purpose: office.purpose, folder: state.workDir, web: !!office.web } : null;
   }
 
   /** Where this run's agents work: its branch copy, its office folder, or the project itself. */
@@ -2266,8 +2266,10 @@ export class Runner {
     let transientTries = 0;
     // The test command, set or found: the prompt names it, and Claude may run it in a build.
     const testCmd = this.testCommand(state);
-    const office = this.officeOf(state);
     const adapter = this.opts.adapters[agent];
+    const at = this.officeOf(state);
+    // Checking someone's work goes by the work itself, and a plain API has no search.
+    const office = at && { ...at, web: at.web && !isReview && adapter?.type !== "custom-api" };
     if (!adapter) return { kind: "error", message: `No agent called "${agent}" is set up. Add it under agents in ai-connectors.yaml.` };
     const can = capabilitiesOf(adapter);
     // An agent that can't open files itself (a provider's plain API) gets the changes to review in its prompt.
@@ -2326,6 +2328,7 @@ export class Runner {
         allowedCommands: can.runCommands ? this.testCommands(state) : [],
         model,
         light: state.recipe.saving?.lightStart === true,
+        ...(office?.web ? { web: true } : {}),
         short: state.recipe.saving?.oneSession === true && phase.kind !== "answer",
         ...this.brakeWatch(state),
         onLine: (line) => {

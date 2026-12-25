@@ -1227,7 +1227,7 @@ export class AppEngine {
       if (action === "add") {
         const main = b.main && typeof b.main === "object" ? (b.main as Record<string, unknown>) : {};
         added = addOffice(recipe, { name: text(b.name) ?? "", purpose: text(b.purpose), flow: text(b.flow), main: { name: text(main.name), purpose: text(main.purpose) } }).id;
-      } else if (action === "update") updateOffice(recipe, office ?? "", { name: text(b.name), purpose: text(b.purpose) });
+      } else if (action === "update") updateOffice(recipe, office ?? "", { name: text(b.name), purpose: text(b.purpose), web: typeof b.web === "boolean" ? b.web : undefined });
       else if (action === "remove") removeOffice(recipe, office ?? "");
       else putInOffice(recipe, text(b.name) ?? "", office ?? "");
     } catch (err) {

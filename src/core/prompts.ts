@@ -1,4 +1,5 @@
 import { blockingFindings, renderBatonMarkdown, renderFinding } from "./baton.js";
+import { WEB_RULES } from "./best.js";
 import type { Phase } from "./recipe.js";
 import type { ChatSettings } from "./recipe.js";
 import type { AgentName, Baton, Part, Role } from "./schemas.js";
@@ -56,8 +57,8 @@ export interface PromptContext {
   lean?: boolean;
   /** How chat answers read. Left out: short. */
   replies?: Replies;
-  /** For a simple office: its name, what it is for, and the folder its work goes in. Its work isn't code. */
-  office?: { name: string; purpose: string; folder: string } | null;
+  /** For a simple office: its name, what it is for, the folder its work goes in, and whether this step may search the web. Its work isn't code. */
+  office?: { name: string; purpose: string; folder: string; web?: boolean } | null;
   /** What the project's other offices are working on right now, so two offices don't change the same files. */
   others?: OtherWork[];
   /** For a review of a ticket's change: how many numbered points say it's done. */
@@ -174,6 +175,7 @@ function officeLines(ctx: PromptContext): string[] {
     "",
     `You work in the ${o.name} office.` + (o.purpose ? ` What it is for: ${o.purpose}` : ""),
     `Its work goes in the office folder, ${o.folder}, which is your working directory. This is not the project's code: there is no branch to commit to and no tests to run.`,
+    ...(o.web ? [`You can search the web. Search only for what the files here don't answer, a few searches at most, and give the address of each source you use. ${WEB_RULES}`] : []),
   ];
 }
 
