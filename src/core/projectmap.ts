@@ -8,8 +8,8 @@ import { git } from "./git.js";
 const CODE = /\.(?:[cm]?[jt]sx?|py)$/i;
 const LEFT_OUT = /(?:^|\/)(?:node_modules|dist|build|out|vendor|coverage|migrations|__tests__|tests?|__mocks__|\.[^/]+)\/|\.(?:test|spec|stories|min|d)\.[^/]+$|(?:^|\/)(?:test_[^/]*|[^/]*_test|conftest)\.py$/i;
 const MAX_FILES = 5000, MAX_BYTES = 300_000;
-/** Each line of the map in characters; together about 200 tokens. */
-const LINE = 200;
+/** Each line of the map in characters; together under 200 tokens. */
+const LINE = 170;
 
 /** Packages worth naming, and what people call them. */
 const TOOLS: Record<string, string> = {
