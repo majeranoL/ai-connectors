@@ -671,8 +671,10 @@ ${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
   // ---------- camera ----------
   function makeCam(view, w, h) {
     var c = { cy: Math.cos(view.yaw), sy: Math.sin(view.yaw), cp: Math.cos(view.pitch), sp: Math.sin(view.pitch), s: 1, ox: 0, oy: 0 };
-    var minx = 1e9, maxx = -1e9, miny = 1e9, maxy = -1e9;
-    [R.x0 - 0.4, R.x1 + 0.4].forEach(function (x) { [R.z0 - 0.4, R.z1 + 0.4].forEach(function (z) { [-0.4, R.h + 0.5].forEach(function (y) {
+    var minx = 1e9, maxx = -1e9, miny = 1e9, maxy = -1e9, F = view.fit || R;
+    // A panel over the right side of the office leaves the rest of the width to it.
+    w = Math.max(1, w - (view.right || 0));
+    [F.x0 - 0.4, F.x1 + 0.4].forEach(function (x) { [F.z0 - 0.4, F.z1 + 0.4].forEach(function (z) { [-0.4, R.h + 0.5].forEach(function (y) {
       var p = proj(c, [x, y, z]); minx = Math.min(minx, p[0]); maxx = Math.max(maxx, p[0]); miny = Math.min(miny, p[1]); maxy = Math.max(maxy, p[1]);
     }); }); });
     var pad = 24;
@@ -1981,6 +1983,45 @@ ${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
     wcirc(out, N, cu, cv, 0.025, 0.055, "#ff8a3d", 10);
   }
 
+  function outline(ctx, cam, b, y) { return [[b.x0, b.z0], [b.x1, b.z0], [b.x1, b.z1], [b.x0, b.z1]].map(function (q) { return proj(cam, [q[0], y, q[1]]); }); }
+  // The places you can grab on a picked room: its edges and corners. The main office's back left corner stays put.
+  function handles(b, main) {
+    var mx = (b.x0 + b.x1) / 2, mz = (b.z0 + b.z1) / 2, all = [["e", b.x1, mz], ["s", mx, b.z1], ["es", b.x1, b.z1]];
+    return main ? all : all.concat([["w", b.x0, mz], ["n", mx, b.z0], ["ws", b.x0, b.z1], ["en", b.x1, b.z0], ["wn", b.x0, b.z0]]);
+  }
+  function metres(v) { return String(Math.round(v * 10) / 10); }
+  function plate(ctx, cam, b, y, lines) {
+    var p = proj(cam, [(b.x0 + b.x1) / 2, 0, y]), wide = 0;
+    ctx.font = "600 13px system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    lines.forEach(function (l) { wide = Math.max(wide, ctx.measureText(l).width); });
+    var h = lines.length * 18 + 8, x = p[0] - wide / 2 - 10, y0 = p[1] - h / 2;
+    ctx.fillStyle = "rgba(13,22,28,.94)"; ctx.fillRect(x, y0, wide + 20, h);
+    ctx.fillStyle = "#ffffff"; lines.forEach(function (l, i) { ctx.fillText(l, p[0], y0 + 13 + i * 18); });
+  }
+  function desksWord(n) { return n + (n === 1 ? " desk" : " desks"); }
+  // Over the office while you shape it: the room you picked with its edges to grab, or the room you are drawing.
+  function drawShape(ctx, cam, ui) {
+    var g = ui.grid;
+    if (g) {
+      ctx.strokeStyle = "rgba(140,160,175,.28)"; ctx.lineWidth = 1; ctx.beginPath();
+      function line(a, b) { var p = proj(cam, a), q = proj(cam, b); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); }
+      for (var x = Math.ceil(g.x0); x <= g.x1; x++) { if (x <= R.x0 || x >= R.x1) line([x, 0, g.z0], [x, 0, g.z1]); else { line([x, 0, g.z0], [x, 0, R.z0]); line([x, 0, R.z1], [x, 0, g.z1]); } }
+      for (var z = Math.ceil(g.z0); z <= g.z1; z++) { if (z <= R.z0 || z >= R.z1) line([g.x0, 0, z], [g.x1, 0, z]); else { line([g.x0, 0, z], [R.x0, 0, z]); line([R.x1, 0, z], [g.x1, 0, z]); } }
+      ctx.stroke();
+    }
+    var d = ui.draft;
+    if (d) {
+      poly(ctx, outline(ctx, cam, d, 0.02), d.ok ? "rgba(255,138,61,.32)" : "rgba(239,91,91,.3)", d.ok ? "#ff8a3d" : "#ef5b5b", 3);
+      plate(ctx, cam, d, (d.z0 + d.z1) / 2, [metres(d.x1 - d.x0) + " \u00d7 " + metres(d.z1 - d.z0) + " m", d.ok ? "room for " + desksWord(d.desks) : "too small"]);
+    }
+    var b = ui.room && (ui.room === "main" ? M : planRoom(ui.room));
+    if (!b) return;
+    var main = ui.room === "main", list = handles(b, main), r = main ? null : designRoom(ui.room);
+    poly(ctx, outline(ctx, cam, b, 0.02), "rgba(255,138,61,.10)", "#ff8a3d", 3);
+    list.forEach(function (q) { var p = proj(cam, [q[1], 0.02, q[2]]); ctx.fillStyle = "#ffffff"; ctx.fillRect(p[0] - 6, p[1] - 6, 12, 12); ctx.strokeStyle = "#d9641c"; ctx.lineWidth = 2; ctx.strokeRect(p[0] - 6, p[1] - 6, 12, 12); });
+    if (ui.shaping) plate(ctx, cam, b, (b.z0 + b.z1) / 2, [metres(b.x1 - b.x0) + " \u00d7 " + metres(b.z1 - b.z0) + " m"].concat(r && r.kind === "break" ? [] : [desksWord(main ? capacity(room) + 2 : roomSpots(b).length)]));
+  }
+
   // ui, when you're designing the office: { sel: { type: "item", i } or { type: "desk", id } }.
   function draw(ctx, w, h, view, model, t, an, motion, ui) {
     model = model || {};
@@ -2079,6 +2120,7 @@ ${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
         halo(ctx, cam, at, 0.18 - q * 0.02, "150,240,255", 0.9 - q * 0.13);
       }
     });
+    if (ui && (ui.room || ui.draft || ui.grid)) drawShape(ctx, cam, ui);
     return cam;
   }
 
@@ -2220,7 +2262,7 @@ ${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
     var canvas = doc.createElement("canvas");
     canvas.className = "room"; canvas.tabIndex = 0;
     canvas.setAttribute("role", "img");
-    canvas.setAttribute("aria-label", "The AI Office: Claude and Codex at their desks with the brain in the middle. Drag or use the arrow keys to turn the room, Shift and drag or Shift and the arrow keys to move it, and scroll or press plus and minus to zoom. Click a desk to see who sits there.");
+    canvas.setAttribute("aria-label", "The AI Office: Claude and Codex at their desks with the brain in the middle. Drag or use the arrow keys to move it, Shift and drag or Shift and the arrow keys to turn it, and scroll or press plus and minus to zoom. Double-click a room to go there, and press 0 to see everything. Click a desk to see who sits there.");
     host.appendChild(canvas);
     var layer = doc.createElement("div"); layer.className = "labels"; host.appendChild(layer);
     var ctx = null;
@@ -2231,8 +2273,21 @@ ${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
     var tags = {}, compact = false, autoCompact = true, goal = null, extraCount = 0;
     // Designing: armed is a piece waiting to be put down; sel is what you picked to move, turn or take away.
     var designOn = false, armed = null, sel = null;
+    // Shaping: roomSel is the room you picked ("main" or its id), and drawing is on while you draw a new one.
+    var roomSel = null, drawing = false, draft = null, shaping = false, undrawn = null;
     if (opts.design) setDesign(opts.design);
     function saved() { if (opts.onDesign) opts.onDesign(cleanDesign(DESIGN)); }
+    function selectRoom(id) { roomSel = id; if (id && sel) select(null); if (opts.onRoom) opts.onRoom(id); }
+    // A handle of the picked room under the pointer, or null.
+    function hitHandle(sx, sy) {
+      var b = roomSel && (roomSel === "main" ? M : planRoom(roomSel)), cam = makeCam(view, w, h), best = null, bd = 15;
+      if (b) handles(b, roomSel === "main").forEach(function (q) {
+        var p = proj(cam, [q[1], 0.02, q[2]]), d = Math.max(Math.abs(p[0] - sx), Math.abs(p[1] - sy));
+        if (d < bd) { bd = d; best = q[0]; }
+      });
+      return best;
+    }
+    function roomUnder(p) { var pr = roomAt(p[0], p[1]); return pr ? pr.id : p[0] > M.x0 && p[0] < M.x1 && p[1] > M.z0 && p[1] < M.z1 ? "main" : null; }
     function selInfo() {
       if (!sel) return null;
       if (sel.type === "item") { var it = DESIGN.items[sel.i]; return it ? { type: "item", name: KINDS[it.k].name } : null; }
@@ -2315,6 +2370,8 @@ ${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
       }).join("") + "</span>";
     }
     layer.addEventListener("click", function (e) {
+      var go = e.target.closest("[data-go]");
+      if (go) { var room = go.getAttribute("data-go"); if (designOn) selectRoom(room); else flyTo(room); return; }
       var b = e.target.closest("button[data-hire]");
       if (b && opts.onHire) opts.onHire(b.getAttribute("data-hire"), b.getAttribute("data-job"));
     });
@@ -2322,7 +2379,8 @@ ${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
       var key = JSON.stringify([hiring, DESIGN.main, DESIGN.rooms.map(function (r) { return [r.id, r.name, r.about, r.kind, r.office]; })]);
       if (key === signKey) return;
       signKey = key;
-      tags.office.innerHTML = DESIGN.main.name ? esc(DESIGN.main.name) + (hiring.main ? hireRow("main", hiring.main) : DESIGN.main.about ? "<small>" + esc(clip(DESIGN.main.about, 60)) + "</small>" : "") : "THE OFFICE";
+      function named(id, name) { return '<button type="button" class="go" data-go="' + esc(id) + '" title="Go to this room">' + esc(name) + "</button>"; }
+      tags.office.innerHTML = DESIGN.main.name ? named("main", DESIGN.main.name) + (hiring.main ? hireRow("main", hiring.main) : DESIGN.main.about ? "<small>" + esc(clip(DESIGN.main.about, 60)) + "</small>" : "") : "THE OFFICE";
       Object.keys(tags).forEach(function (id) {
         if (id.indexOf("room:") === 0 && !designRoom(id.slice(5))) { tags[id].remove(); delete tags[id]; delete ANCHORS[id]; }
       });
@@ -2332,7 +2390,7 @@ ${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
         tags[id].className = "lbl sign room" + (r.kind === "break" ? " break" : "");
         var need = r.office && hiring[r.office];
         var sub = r.about ? clip(r.about, 60) : r.kind === "break" && r.name !== "Break room" ? "Break room" : "";
-        tags[id].innerHTML = esc(r.name || "Room " + (i + 1)) + (need ? hireRow(r.office, need) : sub ? "<small>" + esc(sub) + "</small>" : "");
+        tags[id].innerHTML = named(r.id, r.name || "Room " + (i + 1)) + (need ? hireRow(r.office, need) : sub ? "<small>" + esc(sub) + "</small>" : "");
       });
     }
     function clip(s, n) { s = String(s || ""); return s.length > n ? s.slice(0, n - 1) + "\u2026" : s; }
@@ -2347,22 +2405,35 @@ ${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
       canvas.style.width = w + "px"; canvas.style.height = h + "px";
       autoSet();
     }
-    // Drag turns the room; Shift-drag, or the right or middle button, moves it. A press that
-    // hardly moves is a click, which opens the desk under it.
+    // Drag moves the office, like a map; the right button, or Shift, turns it. A press that hardly moves
+    // is a click, which opens the desk under it, or picks a room while you design.
     var drag = null;
+    function grab(e, d) {
+      drag = d; drag.x = e.clientX; drag.y = e.clientY; drag.moved = 0; goal = null;
+      try { canvas.setPointerCapture(e.pointerId); } catch (x) {}
+      canvas.classList.add("dragging");
+    }
     canvas.addEventListener("pointerdown", function (e) {
+      var r0 = canvas.getBoundingClientRect(), sx = e.clientX - r0.left, sy = e.clientY - r0.top, p = floorAt(sx, sy);
+      if (drawing && !e.button && !e.shiftKey) {
+        p = onYard(p);
+        draft = SHAPE.draw(p, p);
+        if (opts.onDraft) opts.onDraft(null, !draft);
+        if (draft) grab(e, { what: "draw", from: p });
+        return;
+      }
       if (designOn && e.button === 0 && !e.shiftKey) {
-        var r0 = canvas.getBoundingClientRect(), sx = e.clientX - r0.left, sy = e.clientY - r0.top, p = floorAt(sx, sy);
         if (armed) {
-          if (inRoom(p)) {
+          if (inRoom(p) && DESIGN.items.length < MAX_ITEMS) {
             var piece = { k: armed, x: 0, z: 0, r: 0 }; placeAt(piece, p[0], p[1]);
             DESIGN.items.push(piece);
-            if (DESIGN.items.length > 60) DESIGN.items.shift();
             STATIC = null; armed = null; canvas.classList.remove("placing");
             saved(); select({ type: "item", i: DESIGN.items.length - 1 });
           }
           return;
         }
+        var hh = hitHandle(sx, sy);
+        if (hh) { if (!isFree()) SHAPE.settle(); return grab(e, { what: "edge", edge: hh, was: JSON.stringify(DESIGN) }); }
         var hi = hitItem(p);
         if (hi >= 0) {
           select({ type: "item", i: hi });
@@ -2376,16 +2447,12 @@ ${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
             drag = { what: "desk", off: [st0.x - p[0], st0.dz - p[1]], moved: 0, x: e.clientX, y: e.clientY };
           } else select(null);
         }
-        if (drag) {
-          try { canvas.setPointerCapture(e.pointerId); } catch (x) {}
-          canvas.classList.add("dragging");
-          return;
-        }
+        if (drag) { if (roomSel) selectRoom(null); return grab(e, drag); }
+        // The room you picked moves with your drag; anywhere else a drag moves the view.
+        if (roomSel && roomSel !== "main" && roomUnder(p) === roomSel) { if (!isFree()) SHAPE.settle(); return grab(e, { what: "room", from: p, was: JSON.stringify(DESIGN) }); }
+        return grab(e, { pan: true, pick: roomUnder(p) || "" });
       }
-      drag = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, pan: e.shiftKey || e.button === 1 || e.button === 2, moved: 0 };
-      goal = null;
-      try { canvas.setPointerCapture(e.pointerId); } catch (x) {}
-      canvas.classList.add("dragging");
+      grab(e, { pan: !(e.shiftKey || e.button === 2) });
     });
     canvas.addEventListener("pointermove", function (e) {
       if (!drag) return;
@@ -2393,32 +2460,61 @@ ${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
       drag.moved += Math.abs(dx) + Math.abs(dy);
       if (drag.what) {
         var rr = canvas.getBoundingClientRect(), p = floorAt(e.clientX - rr.left, e.clientY - rr.top);
-        if (drag.what === "item") moveItem(sel.i, p[0] + drag.off[0], p[1] + drag.off[1]);
+        if (drag.what === "draw") draft = SHAPE.draw(drag.from, onYard(p)) || draft;
+        else if (drag.what === "edge" || drag.what === "room") {
+          // Each step starts from the office as it was, so rooms pushed aside come back when you drag back.
+          // One that can't be made leaves the last that could.
+          var now = JSON.stringify(DESIGN);
+          DESIGN = JSON.parse(drag.was); redo(); shaping = true;
+          if (!(drag.what === "edge" ? SHAPE.edge(roomSel, drag.edge, p[0], p[1]) : SHAPE.move(roomSel, p[0] - drag.from[0], p[1] - drag.from[1]))) { DESIGN = JSON.parse(now); redo(); }
+        }
+        else if (drag.what === "item") moveItem(sel.i, p[0] + drag.off[0], p[1] + drag.off[1]);
         else moveDesk(sel.id, p[0] + drag.off[0], p[1] + drag.off[1]);
         drag.x = e.clientX; drag.y = e.clientY;
         return;
       }
-      if (drag.pan) { view.panX += dx; view.panY += dy; }
+      if (drag.pan) { view.panX += dx; view.panY += dy; keepIn(); }
       else { view.yaw += dx * 0.0085; view.pitch = clamp(view.pitch + dy * 0.006, 0.32, 1.45); }
       drag.x = e.clientX; drag.y = e.clientY;
     });
     function end(e) {
       var was = drag; drag = null; canvas.classList.remove("dragging");
+      shaping = false;
+      if (was && was.what === "draw") { if (opts.onDraft && draft) opts.onDraft(draft.ok ? draftSpot() : null, false); return; }
+      if (was && (was.what === "edge" || was.what === "room")) { if (JSON.stringify(DESIGN) !== was.was) { saved(); selectRoom(roomSel); roomForAll(); } return; }
       if (was && was.what) { if (was.moved > 2) { saved(); select(sel); } return; }
-      if (was && e && e.type === "pointerup" && was.moved < 6 && !was.pan && !designOn) {
+      if (was && was.pick != null && was.moved < 6) return selectRoom(was.pick || null);
+      if (was && e && e.type === "pointerup" && was.moved < 6 && !designOn && !drawing) {
         var r = canvas.getBoundingClientRect();
         pick(pickSeat(makeCam(view, w, h), model, e.clientX - r.left, e.clientY - r.top));
       }
     }
     canvas.addEventListener("pointerup", end); canvas.addEventListener("pointercancel", end);
     canvas.addEventListener("contextmenu", function (e) { e.preventDefault(); });
-    canvas.addEventListener("wheel", function (e) {
+    canvas.addEventListener("dblclick", function (e) {
+      if (designOn || drawing) return;
+      var r = canvas.getBoundingClientRect(), id = roomUnder(floorAt(e.clientX - r.left, e.clientY - r.top));
+      if (id) flyTo(id);
+    });
+    // The signs and name tags lie over the office, so a scroll on one of them zooms as well.
+    host.addEventListener("wheel", function (e) {
+      if (e.target !== canvas && !layer.contains(e.target)) return;
       e.preventDefault();
       var r = canvas.getBoundingClientRect();
       zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top);
     }, { passive: false });
     canvas.addEventListener("keydown", function (e) {
       var k = e.key, used = true;
+      if (drawing && k === "Escape") { if (opts.onDraft) opts.onDraft(null, false, true); e.preventDefault(); return; }
+      if (designOn && roomSel && !sel && !armed) {
+        if (k === "Escape") { selectRoom(null); e.preventDefault(); return; }
+        // Half a metre at a time, the way the room is turned.
+        if (!e.shiftKey && k.indexOf("Arrow") === 0 && roomSel !== "main") {
+          var side = Math.round(view.yaw / (Math.PI / 2)), way = [[0.5, 0], [0, 0.5], [-0.5, 0], [0, -0.5]], at0 = { ArrowRight: 0, ArrowDown: 1, ArrowLeft: 2, ArrowUp: 3 }[k], v0 = way[(((at0 - side) % 4) + 4) % 4];
+          if (SHAPE.move(roomSel, v0[0], v0[1])) { saved(); selectRoom(roomSel); }
+          e.preventDefault(); return;
+        }
+      }
       if (designOn && (sel || armed)) {
         if (k === "Escape") { armed = null; canvas.classList.remove("placing"); select(null); e.preventDefault(); return; }
         if (sel && (k === "Delete" || k === "Backspace")) { removeSel(); e.preventDefault(); return; }
@@ -2431,36 +2527,107 @@ ${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
           nudge(mx * step, mz * step); e.preventDefault(); return;
         }
       }
-      if (e.shiftKey && k.indexOf("Arrow") === 0) {
+      if (k.indexOf("Arrow") === 0 && !e.shiftKey) {
         goal = null;
         if (k === "ArrowLeft") view.panX += 40; else if (k === "ArrowRight") view.panX -= 40;
         else if (k === "ArrowUp") view.panY += 40; else view.panY -= 40;
+        keepIn();
       }
       else if (k === "ArrowLeft") view.yaw -= 0.15; else if (k === "ArrowRight") view.yaw += 0.15;
       else if (k === "ArrowUp") view.pitch = clamp(view.pitch + 0.08, 0.32, 1.45);
       else if (k === "ArrowDown") view.pitch = clamp(view.pitch - 0.08, 0.32, 1.45);
       else if (k === "+" || k === "=") zoomBy(1.15); else if (k === "-") zoomBy(1 / 1.15);
-      else if (k === "0") reset(); else used = false;
+      else if (k === "0") seeAll(); else used = false;
       if (used) e.preventDefault();
     });
-    var ZMIN = 0.6, ZMAX = 4;
-    function zoomBy(f) { zoomAt(f, w / 2, h / 2); }
+    var ZMIN = 0.6;
+    function zoomBy(f) { zoomAt(f, (w - (view.right || 0)) / 2, h / 2); }
+    // As close as 120 pixels to a metre, however big the office is.
+    function zoomMost() { return Math.max(4, 120 / (makeCam(view, w, h).s / view.zoom)); }
     // Zoom so the point under the pointer stays put.
     function zoomAt(f, sx, sy) {
       goal = null;
-      var z = clamp(view.zoom * f, ZMIN, ZMAX), k = z / view.zoom;
-      view.panX = sx - w / 2 - (sx - w / 2 - view.panX) * k;
+      var z = clamp(view.zoom * f, ZMIN, zoomMost()), k = z / view.zoom, cx = (w - (view.right || 0)) / 2;
+      view.panX = sx - cx - (sx - cx - view.panX) * k;
       view.panY = sy - h / 2 - (sy - h / 2 - view.panY) * k;
       view.zoom = z;
+      keepIn();
     }
-    function reset() { goal = null; view.yaw = DEF.yaw; view.pitch = DEF.pitch; view.zoom = DEF.zoom; view.panX = 0; view.panY = 0; }
+    // A floor you made too big for the picture is shown whole again, unless you had zoomed in.
+    function roomForAll() {
+      if (view.zoom > 1.05) return;
+      var cam = makeCam(view, w, h);
+      if ([R.x0, R.x1].some(function (x) { return [R.z0, R.z1].some(function (z) { var p = proj(cam, [x, 0, z]); return p[0] < 4 || p[0] > w - (view.right || 0) - 4 || p[1] < 4 || p[1] > h - 4; }); })) seeAll();
+    }
+    // The office never leaves the screen: a part of it always stays in view.
+    function keepIn() {
+      var cam = makeCam(view, w, h), q = [], F = view.fit || R;
+      [F.x0, F.x1].forEach(function (x) { [F.z0, F.z1].forEach(function (z) { q.push(proj(cam, [x, 0, z])); }); });
+      function off(i, len) { var a = Math.min.apply(null, q.map(function (p) { return p[i]; })), b = Math.max.apply(null, q.map(function (p) { return p[i]; })), keep = Math.min(len * 0.35, (b - a) / 2); return b < keep ? keep - b : a > len - keep ? len - keep - a : 0; }
+      view.panX += off(0, w - (view.right || 0)); view.panY += off(1, h);
+    }
+    // Another floor to fit on screen, or another width, with the picture staying where it is.
+    function refit(fit, right) {
+      var was = makeCam(view, w, h);
+      view.fit = fit; view.right = right || 0; view.zoom *= was.s / makeCam(view, w, h).s;
+      var now = makeCam(view, w, h);
+      view.panX += was.ox - now.ox; view.panY += was.oy - now.oy;
+    }
+    function glide(g) {
+      goal = g;
+      if (g.yaw != null) { // the short way round
+        view.yaw = view.yaw % TAU; var d = g.yaw - view.yaw; if (d > Math.PI) view.yaw += TAU; else if (d < -Math.PI) view.yaw -= TAU;
+      }
+      if (!motion) { Object.keys(g).forEach(function (k) { view[k] = g[k]; }); goal = null; }
+    }
+    var ABOVE = { yaw: 0, pitch: 1.18 };
+    function isAbove() { var v = goal && goal.yaw != null ? goal : view; return Math.abs(v.yaw) < 0.01 && Math.abs(v.pitch - ABOVE.pitch) < 0.01; }
+    function floorBox() { return { x0: R.x0, x1: R.x1, z0: R.z0, z1: R.z1 }; }
+    function whole(yaw, pitch) { return { yaw: yaw, pitch: pitch, zoom: 1, panX: 0, panY: 0 }; }
+    // Everything in view, turned as it is.
+    function seeAll() { if (view.fit) refit(drawing ? yard() : floorBox(), view.right); var v = goal && goal.yaw != null ? goal : view; glide(whole(v.yaw, v.pitch)); told(); }
+    function above(on) { var v = on == null ? !isAbove() : on; glide(v ? whole(ABOVE.yaw, ABOVE.pitch) : whole(DEF.yaw, DEF.pitch)); told(); }
+    function turnBy(n) { var y = (goal && goal.yaw != null ? goal.yaw : view.yaw) + n * Math.PI / 4, g = { yaw: y }; if (goal) ["zoom", "panX", "panY", "pitch"].forEach(function (k) { if (goal[k] != null) g[k] = goal[k]; }); goal = g; if (!motion) { view.yaw = y; goal = null; } told(); }
+    function told() { if (opts.onView) opts.onView({ above: isAbove() }); }
+    // Fly to a room, close enough to fill most of the screen.
+    function flyTo(id) {
+      var b = id === "main" ? M : planRoom(id); if (!b) return false;
+      var v = { yaw: view.yaw, pitch: view.pitch, zoom: 1, panX: 0, panY: 0, fit: view.fit, right: view.right }, cam = makeCam(v, w, h), ww = w - (view.right || 0), x = [], y = [];
+      [b.x0, b.x1].forEach(function (bx) { [b.z0, b.z1].forEach(function (bz) { [0, 1.6].forEach(function (by) { var p = proj(cam, [bx, by, bz]); x.push(p[0]); y.push(p[1]); }); }); });
+      var x0 = Math.min.apply(null, x), x1 = Math.max.apply(null, x), y0 = Math.min.apply(null, y), y1 = Math.max.apply(null, y);
+      var z = clamp(Math.min(ww * 0.8 / (x1 - x0), h * 0.7 / (y1 - y0)), 1, zoomMost());
+      glide({ zoom: z, panX: -((x0 + x1) / 2 - ww / 2) * z, panY: -((y0 + y1) / 2 - h / 2) * z });
+      return true;
+    }
+    function reset() { glide(whole(DEF.yaw, DEF.pitch)); told(); }
+    // The floor and a strip around it, to draw a new room on.
+    function yard() { var g = 9; return { x0: R.x0 - 2, x1: R.x1 + g, z0: R.z0 - 2, z1: R.z1 + g }; }
+    function onYard(p) { var y = view.fit; return [clamp(p[0], y.x0, y.x1), clamp(p[1], y.z0, y.z1)]; }
+    // Drawing a new room: the view from above, with free ground around the office. Ends with the room kept or the office as it was.
+    function setDrawing(on) {
+      if (!!on === drawing) return;
+      drawing = !!on; draft = null; canvas.classList.toggle("placing", drawing); layer.classList.toggle("shaping", drawing || designOn);
+      if (drawing) {
+        undrawn = JSON.stringify(DESIGN); if (sel) select(null); if (roomSel) selectRoom(null); armed = null;
+        if (!isFree()) SHAPE.settle();
+        refit(yard(), view.right); above(true);
+      } else {
+        if (undrawn) { DESIGN = JSON.parse(undrawn); redo(); undrawn = null; }
+        refit(designOn ? floorBox() : null, view.right); above(designOn);
+      }
+    }
+    // Where the room you drew is on screen, for the box that asks its name.
+    function draftSpot() {
+      var q = outline(null, makeCam(view, w, h), draft, 0), x = q.map(function (p) { return p[0]; }), y = q.map(function (p) { return p[1]; });
+      return { x0: Math.min.apply(null, x), x1: Math.max.apply(null, x), y0: Math.min.apply(null, y), y1: Math.max.apply(null, y) };
+    }
     // Glide in on one desk, keeping how the room is turned.
     // dx moves the desk right of the middle, to clear a panel on the left.
     function focus(id, dx) {
       var seat = layout(model.agents)[id];
       if (!seat) return false;
       dx = dx || 0;
-      var z = Math.max(view.zoom, 1.9), cam = makeCam({ yaw: view.yaw, pitch: view.pitch, zoom: z, panX: 0, panY: 0 }, w, h);
+      var z = Math.max(view.zoom, 1.9), cam = makeCam({ yaw: view.yaw, pitch: view.pitch, zoom: z, panX: 0, panY: 0, fit: view.fit, right: view.right }, w, h);
       var p = proj(cam, [seat.x, 1.0, -2.85 + seat.dz]);
       goal = { zoom: z, panX: w / 2 + dx - p[0], panY: h / 2 - p[1] };
       if (!motion) { view.zoom = goal.zoom; view.panX = goal.panX; view.panY = goal.panY; goal = null; }
@@ -2468,11 +2635,9 @@ ${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
     }
     function ease() {
       if (!goal) return;
-      var k = 0.16;
-      view.zoom += (goal.zoom - view.zoom) * k; view.panX += (goal.panX - view.panX) * k; view.panY += (goal.panY - view.panY) * k;
-      if (Math.abs(goal.zoom - view.zoom) < 0.002 && Math.abs(goal.panX - view.panX) < 0.5 && Math.abs(goal.panY - view.panY) < 0.5) {
-        view.zoom = goal.zoom; view.panX = goal.panX; view.panY = goal.panY; goal = null;
-      }
+      var near = { zoom: 0.002, panX: 0.5, panY: 0.5, yaw: 0.002, pitch: 0.002 }, there = true;
+      Object.keys(goal).forEach(function (k) { view[k] += (goal[k] - view[k]) * 0.16; if (Math.abs(goal[k] - view[k]) >= near[k]) there = false; });
+      if (there) { Object.keys(goal).forEach(function (k) { view[k] = goal[k]; }); goal = null; }
     }
     // Short labels (name and usage only), for big teams. On by itself past four extra desks, or in a small office, until you choose.
     function setCompact(on) { autoCompact = false; compact = !!on; layer.classList.toggle("compact", compact); }
@@ -2495,7 +2660,7 @@ ${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
       return !Object.keys(agents).some(function (id) { return agents[id] && agents[id].state === "working"; }) && !(an.walks && an.walks.length);
     }
     function gapFor(now) {
-      if (drag || goal || designOn || now - lastInput < 1500) return 0;
+      if (drag || goal || designOn || drawing || now - lastInput < 1500) return 0;
       return quiet() ? 200 : 33;
     }
     function frame(now) {
@@ -2505,12 +2670,12 @@ ${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
       if (due) {
         var cam;
         ease();
-        if (ctx) { ctx.setTransform(dpr, 0, 0, dpr, 0, 0); cam = draw(ctx, w, h, view, model, t, an, motion, designOn ? { sel: sel } : null); }
+        if (ctx) { ctx.setTransform(dpr, 0, 0, dpr, 0, 0); cam = draw(ctx, w, h, view, model, t, an, motion, designOn || drawing ? { sel: sel, room: roomSel, shaping: shaping, draft: draft, grid: drawing ? view.fit : null } : null); }
         else cam = makeCam(view, w, h);
         var list = [], now = layout(model.agents);
         syncSigns();
         ANCHORS.office[0] = (M.x0 + M.x1) / 2; ANCHORS.office[2] = M.z0 + R.t; ANCHORS.board[2] = R.z0 + R.t;
-        PLAN.rooms.forEach(function (pr) { ANCHORS["room:" + pr.id] = [(pr.x0 + pr.x1) / 2, R.h + 0.45, pr.z0 + R.t]; });
+        PLAN.rooms.forEach(function (pr) { ANCHORS["room:" + pr.id] = [(pr.x0 + pr.x1) / 2, pr.free && pr.z0 > R.z0 + 0.01 ? DIV_H + 0.5 : R.h + 0.45, pr.z0 + R.t]; });
         ["claude", "codex"].forEach(function (a) { if (now[a]) ANCHORS[a] = anchorOf(now[a]); });
         Object.keys(now).forEach(function (id) { if (id.indexOf("#") > 0) ANCHORS[id] = anchorOf(now[id]); });
         // The break timers count down once a second.
@@ -2523,7 +2688,7 @@ ${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
           if (id === "brain") p[1] = proj(cam, [BRAIN.x, 0, BRAIN.z])[1] + 1.75 * cam.s * cam.sp + el.offsetHeight;
           if (!el.hidden && el.offsetWidth) list.push({ id: id, x: p[0], y: p[1], w: el.offsetWidth, h: el.offsetHeight, sign: !el.classList.contains("agent"), walks: walks, talks: !!(an.talk && an.talk[id]) });
         });
-        var boxes = placeTags(list, w, h, cam.s * 0.3);
+        var boxes = placeTags(list, w - (view.right || 0), h, cam.s * 0.3);
         list.forEach(function (t) {
           var b = boxes[t.id];
           tags[t.id].style.transform = "translate(" + b.x0.toFixed(1) + "px," + b.y0.toFixed(1) + "px)";
@@ -2620,17 +2785,33 @@ ${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
       tags.board.innerHTML = esc(model.phaseTitle || "");
       tags.board.hidden = !model.phaseTitle;
     }
-    function setDesignMode(on) {
-      designOn = !!on; armed = null; sel = null;
-      canvas.classList.toggle("designing", designOn); canvas.classList.remove("placing");
+    // right is how much of the office's right side the design panel covers.
+    function setDesignMode(on, right) {
+      if (drawing) setDrawing(false);
+      designOn = !!on; armed = null; sel = null; roomSel = null;
+      layout(model.agents); refit(designOn ? floorBox() : null, designOn ? right : 0); above(designOn);
+      canvas.classList.toggle("designing", designOn); canvas.classList.remove("placing"); layer.classList.toggle("shaping", designOn);
       if (opts.onSelect) opts.onSelect(null, null);
     }
+    // Shape changes from the panel: true when the change could be made.
+    function shape(what, a, b, c) { layout(model.agents); var ok = SHAPE[what](a, b, c); if (ok !== false) { if (what === "arrange") seeAll(); else roomForAll(); saved(); } return ok !== false; }
+    // A place for the new room without drawing it.
+    function placeDraft() { var b = FP.place(boxesNow(), 8, 7); draft = SHAPE.draw([b.x0 + 0.1, b.z0 + 0.1], [b.x1, b.z1]); if (opts.onDraft && draft) opts.onDraft(draftSpot(), false); }
+    // The room you drew, kept: a new room, or the office just made for it.
+    function keepDraft(id) {
+      if (!draft) return null;
+      var b = draft; undrawn = null;
+      layout(model.agents);
+      var ok = id ? SHAPE.put(id, b) : (id = SHAPE.add(b));
+      setDrawing(false); saved();
+      return ok ? id : null;
+    }
     function arm(kind) {
-      armed = KINDS[kind] ? kind : null; sel = null;
+      armed = KINDS[kind] ? kind : null; sel = null; if (armed && roomSel) selectRoom(null);
       canvas.classList.toggle("placing", !!armed);
       if (opts.onSelect) opts.onSelect(null, armed);
     }
-    function useDesign(d) { setDesign(d); sel = null; if (opts.onSelect && designOn) opts.onSelect(null, armed); return cleanDesign(DESIGN); }
+    function useDesign(d) { setDesign(d); layout(model.agents); sel = null; if (roomSel && indexOf(roomSel) < 0) selectRoom(null); if (opts.onSelect && designOn) opts.onSelect(null, armed); return cleanDesign(DESIGN); }
     // A piece added from a room's card in the design panel: put down at a free spot in that room and picked.
     function addItem(kind, roomId) {
       if (!KINDS[kind] || DESIGN.items.length >= MAX_ITEMS) return null;
@@ -2640,12 +2821,12 @@ ${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
       var it = { k: kind, x: 0, z: 0, r: 0 };
       placeAt(it, spot[0], spot[1]);
       DESIGN.items.push(it); STATIC = null;
-      if (designOn) select({ type: "item", i: DESIGN.items.length - 1 });
+      if (designOn && !roomSel) select({ type: "item", i: DESIGN.items.length - 1 });
       saved();
       return cleanDesign(DESIGN);
     }
     return {
-      update: update, reset: reset, zoomBy: zoomBy, focus: focus, setCompact: setCompact, isCompact: isCompact,
+      update: update, reset: reset, seeAll: seeAll, above: above, turnBy: turnBy, flyTo: flyTo, pickRoom: selectRoom, draw: setDrawing, placeDraft: placeDraft, keepDraft: keepDraft, shape: shape, zoomBy: zoomBy, focus: focus, setCompact: setCompact, isCompact: isCompact,
       hiring: function (needs) { hiring = needs || {}; }, setDesign: useDesign, design: function () { return cleanDesign(DESIGN); }, setDesignMode: setDesignMode, arm: arm, turn: turnSel, remove: removeSel, addItem: addItem, plan: plan,
       themeBackground: function () { return T.bg; }, room: function () { return room; }
     };
@@ -2653,7 +2834,7 @@ ${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
 
   var KIND_LIST = Object.keys(KINDS).map(function (k) { return { id: k, name: KINDS[k].name, group: KINDS[k].group || "furniture" }; });
   var ROOM_LIST = ROOM_ORDER.map(function (k) { return { id: k, name: ROOMS[k].name, w: ROOMS[k].w, d: ROOMS[k].d, desks: capacity(k) + 2 }; });
-  var THEME_LIST = Object.keys(THEMES).map(function (k) { return { id: k, name: THEMES[k].name, swatch: [THEMES[k].floor[0], THEMES[k].wallHi, THEMES[k].wallLo] }; });
+  var THEME_LIST = Object.keys(THEMES).map(function (k) { return { id: k, name: THEMES[k].name, swatch: [THEMES[k].floor[0], THEMES[k].wallHi, THEMES[k].wallLo], top: THEMES[k].woodTop }; });
   // plan: where each room you added stands now, left to right, after the main office (main).
   // cap is how many desks a work room holds now, and over how many of its agents didn't fit and work in the main office.
   function plan() {
