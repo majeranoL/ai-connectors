@@ -80,6 +80,7 @@ import { pmBuildNotes, pmProblem, pmProblems, pmSettings, SIZES, usesPm, type Pm
 import { type Away, AWAY_AT, AWAY_TICKETS, AwayError, awayStop, newAway } from "../core/away.js";
 import { builtOn, goalReady, type GoalDraft, loadDraft, MAX_PARTS, openBefore, readSplit, saveDraft, SPLIT_SCHEMA, splitPrompt } from "../core/goal.js";
 import { LiveSteps, type LiveView } from "../core/live.js";
+import { dropSent, savingSent, sentFor, sentView, sweepSent } from "../core/sent.js";
 import { type Judged, scorecard } from "../core/scorecard.js";
 import { lastOf, picksModel, type Trial as HaikuTurn, trialOf, trialProblem, usualModel } from "../core/trial.js";
 import { lineNotesForBuilder, readLineNotes } from "../core/linenotes.js";
@@ -2309,11 +2310,12 @@ export class AppEngine {
     return got;
   }
 
-  /** When the app opens: delete the pictures whose ticket is finished, and a question's after a week. */
+  /** When the app opens: delete the pictures whose ticket is finished, a question's after a week, and what the AIs were sent after 30 days. */
   async tidyPictures(): Promise<void> {
     for (const p of await this.load().catch(() => [] as Project[])) {
       const finished = (await new TicketStore(p.path).list()).filter((t) => FINISHED.includes(t.status)).map((t) => t.id);
       await sweepAttached(p.path, finished);
+      await sweepSent(p.path).catch((err: Error) => logProblem("saved text", err));
     }
   }
 
@@ -2387,7 +2389,8 @@ export class AppEngine {
         }
         const coder = await this.coderOf(p, saved);
         by = coder.name;
-        const adapter = this.adaptersFor(saved.recipe)[coder.agent];
+        const own = this.adaptersFor(saved.recipe)[coder.agent];
+        const adapter = own && savingSent(own, p.path, saved, { name: coder.name, job: "bring up to date" });
         const prompt = catchUpPrompt(saved.task, res.target, res.conflicts, saved.baton.plan ?? null);
         const outcome = adapter
           ? await adapter.run({ prompt, cwd: wt.path, access: "write", schema: CATCH_UP_SCHEMA, model: deskModelFor(saved.recipe, coder.agent, 1), signal: this.quit.signal }).catch((e: Error) => ({ kind: "error" as const, message: e.message }))
@@ -2458,7 +2461,7 @@ export class AppEngine {
         if (changes.files.length) {
           const adapters = this.adaptersFor(saved.recipe);
           const written = await writeCommitMessage(
-            adapters[helper.agent] ?? adapters.claude,
+            savingSent(adapters[helper.agent] ?? adapters.claude, p.path, saved, { name: helper.name, job: "commit message" }),
             helper,
             saved.worktree.path,
             { task: saved.task, plan: saved.baton.plan ?? null, files: changes.files, diff: changes.diff, recent: await recentSubjects(p.path), about: helper.about },
@@ -3594,6 +3597,19 @@ export class AppEngine {
     const moved = await store.move(t.id, t.status, `You picked ${model.replace(/^./, (c) => c.toUpperCase())} for it.`, { model });
     if (WORKS.includes(t.status)) this.interrupt(p.id, t.id);
     return moved ?? t;
+  }
+
+  /** What each step of a ticket was sent, what it opened by itself, and where its tokens went. Reads only what is saved. */
+  async sent(id: string, ticket: string) {
+    const p = await this.project(id), { t } = await this.ticketOf(p, ticket);
+    return { ticket: t.id, title: t.title, on: (await loadRecipe(p.path)).brain.keepSent, steps: (await sentFor(p.path, t.id)).map(sentView) };
+  }
+
+  /** Delete the saved text of one ticket, or of the whole project. */
+  async deleteSent(id: string, ticket?: string): Promise<{ ok: true }> {
+    const p = await this.project(id);
+    await dropSent(p.path, ticket === undefined ? undefined : (await this.ticketOf(p, ticket)).t.id);
+    return { ok: true };
   }
 
   /** Your answer to why a ticket was closed or undone. */

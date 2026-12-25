@@ -23,6 +23,10 @@ The whole office from the app, on any AI you bring.
 - **Tasks find more of the notes they need.** Endings no longer matter ("billing" finds "billed"), and each new lesson is saved with a few other words for the same thing, like "sign in" beside "login". Those words help find the note and stay out of prompts. A search on the Memory page with no exact match shows the closest notes. On 40 test questions the right note was found for 23, up from 9.
 - **A map of each project**, made by the app with no AI: the main folders, the files most others use, the database tables and the main tools, in about 200 tokens at most. Every AI gets it, so it needs less searching to find its way, and you can read it on the Memory page. It reads JavaScript, TypeScript and Python, and is made again when the code changes.
 
+### See where tokens go
+- **What the AI saw**, a button on each ticket: every step with the exact text the app sent, by part (your ticket, rules, memory, skills, the app's own instructions), the files and commands the AI opened by itself, and where the step's tokens went. A step that went back to work says why. It uses no tokens. Sizes of parts are estimates and are marked so.
+- The text stays on this computer, out of git, for 30 days and at most 50 MB a project, with keys and passwords hidden. Delete it per ticket or for the whole project, or turn it off in Settings, under Shared memory.
+
 ### Your team and your offices
 - **Results**, a second view on the Tickets page: how many finished tickets went well, what the middle one used, and which model built them, for one project or all. It goes by what you did with the work: kept, sent back, undone or thrown away. It uses no AI, and it says when there are too few tickets to compare.
 - Closing or undoing a ticket asks **Why?** in the ticket itself. You can skip it, answer later on Results, or change your answer. Work you didn't need stays out of the numbers.

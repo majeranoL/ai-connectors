@@ -54,6 +54,29 @@ export function riskyText(text: string): string | null {
   return SECRET_LINES.find(([re]) => re.test(text))?.[1] ?? null;
 }
 
+const HIDDEN = "[key hidden]";
+// Every repeat is bounded, so a long line without spaces can't make a search slow.
+const NAMED = "[\\w-]{0,40}(?:password|passwd|secret|token|api[-_]?key|private[-_]?key|access[-_]?key)[\\w-]{0,40}";
+/** Where a name says that a key or a password follows it. */
+const NAMED_KEYS: Array<[RegExp, string]> = [
+  [/-----BEGIN ([A-Z ]*)PRIVATE KEY-----[\s\S]*?(?:-----END \1PRIVATE KEY-----|$)/g, HIDDEN],
+  [/(\b[a-z][a-z0-9+]{0,20}:\/\/[^\s:@/]{0,200}:)[^\s@/]{1,500}(?=@)/gi, `$1${HIDDEN}`],
+  [/(\bBearer\s+)[\w.~+/-]{12,}=*/gi, `$1${HIDDEN}`],
+  // As in an .env file: NAME=value.
+  [/^(\s*(?:export\s+)?[A-Z0-9_]{0,60}(?:PASSWORD|PASSWD|PASS|SECRET|TOKEN|KEY)[A-Z0-9_]{0,60}\s*=\s*)\S.*$/gm, `$1${HIDDEN}`],
+  // As in code or JSON: a name, then a value in quotes.
+  [new RegExp(`(\\b${NAMED}["']?\\s*[:=]\\s*)(["'\`])(?!\\2)[^"'\`\\n]{4,}\\2`, "gi"), `$1$2${HIDDEN}$2`],
+  // As people write it. A value has a digit in it, so "the password is required" stays.
+  [/(\b(?:password|passcode|pin|api key|secret|token)\s*(?:is|:|=)\s*)(?=\S{0,80}\d)[^\s"'`,;]{4,}/gi, `$1${HIDDEN}`],
+];
+
+/** The text with every key and password it can recognise blanked out. One of an unusual form can stay. */
+export function hideKeys(text: string): string {
+  // The first of them only finds where a private key begins; NAMED_KEYS takes all of it.
+  const known = SECRET_LINES.slice(1).reduce((t, [re]) => t.replace(new RegExp(re.source, "g"), HIDDEN), text);
+  return NAMED_KEYS.reduce((t, [re, to]) => t.replace(re, to), known);
+}
+
 export const bigFile = (size: number) => (size > BIG_FILE_BYTES ? `This file is ${(size / 1024 / 1024).toFixed(1)} MB, which is big for git.` : null);
 
 /** What looks risky in a run's changes, one line per file, in the order the changes list them. */

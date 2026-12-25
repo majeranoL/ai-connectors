@@ -258,7 +258,7 @@ describe("a run with a budget", () => {
 describe("what each member reads with token saving", () => {
   it("keeps rules whole but only the lessons that fit the task", async () => {
     const repoDir = tempDir();
-    const brain = new Brain(repoDir, { vault: null, folder: "AI Office", memoryBudget: 4000, agentFiles: false, learn: true });
+    const brain = new Brain(repoDir, { vault: null, folder: "AI Office", memoryBudget: 4000, agentFiles: false, learn: true, keepSent: true });
     await brain.ensure();
     const mem = join(repoDir, ".ai-connectors", "brain", "AI Office", "Memory");
     mkdirSync(mem, { recursive: true });

@@ -348,6 +348,12 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
             const days = Number(url.searchParams.get("days"));
             return send(200, await engine.results(id, { all: url.searchParams.get("all") === "1", days: days > 0 ? days : null }));
           }
+          case "GET sent/*":
+            return send(200, await engine.sent(id, extra!));
+          case "DELETE sent":
+            return send(200, await engine.deleteSent(id));
+          case "DELETE sent/*":
+            return send(200, await engine.deleteSent(id, extra!));
           case "POST haiku":
             return send(200, await engine.setHaiku(id, await readJson(req)));
           case "GET tickets":

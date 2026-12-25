@@ -98,6 +98,7 @@ import {
   workerKey,
   type JoinInfo,
   type NewRunEvent, type RunEvent, type RunState, type RunStatus, type StepUse } from "./store.js";
+import { type SentBy, watchSent } from "./sent.js";
 import { MAX_CRITERIA, MAX_INFO_ROUNDS, MAX_TITLE, ticketOfRun, TicketStore, writtenUp } from "./tickets.js";
 import { CHEAP, LEFT_WORDS, mayTry, sensitiveWords, sensitiveWork, TOPIC_LINE, usualModel, watched, type Left } from "./trial.js";
 import { LiveWatch, type LiveNote } from "./live.js";
@@ -857,10 +858,12 @@ export class Runner {
     const model = this.bossModel(state, crew);
     const pictures = await this.pictureNote(state, key, resumes, agent, model);
     const live = this.liveOn(state, agent, crew.pm.name, true, (id) => memberOf(crew, id)?.desk.name ?? null);
+    const prompt = pictures.add(req.prompt), job = req.parts ? "the whole ticket" : pm.stage === "size" ? "sizing" : "build";
+    const sent = this.sentOn(state, { name: crew.pm.name, agent, job, model: model ?? null, resumed: !!resumes }, { prompt, schema: req.schema, agents: req.agents, cwd: this.workDir(state) });
     let outcome: StepOutcome, began = false;
     try {
       outcome = await adapter.run({
-        prompt: pictures.add(req.prompt),
+        prompt,
         cwd: this.workDir(state),
         access: req.access,
         schema: req.schema,
@@ -877,6 +880,7 @@ export class Runner {
           began ||= /"type":\s*"(?:assistant|item\.)/.test(line);
           watch.feed(line);
           live.feed(line);
+          sent?.feed(line);
         },
         ...this.brakeWatch(state),
         signal: controller.signal,
@@ -911,7 +915,8 @@ export class Runner {
     own.steps += 1;
     own.tokens += Math.max(0, (use ? totalOf(use) : said) - subRaw);
     pm.workers[crew.pm.name] = (pm.workers[crew.pm.name] ?? 0) + mine;
-    this.recordUse(state, { name: crew.pm.name, agent, job: req.parts ? "the whole ticket" : pm.stage === "size" ? "sizing" : "build", model: model ?? null, resumed: !!resumes, use, usd, limits: outcome.limits, ran: outcome.ran ?? watch.model });
+    this.recordUse(state, { name: crew.pm.name, agent, job, model: model ?? null, resumed: !!resumes, use, usd, limits: outcome.limits, ran: outcome.ran ?? watch.model });
+    await sent?.save(use, outcome.ran ?? watch.model);
     await this.recordLimits(state, agent, outcome.limits);
     await this.emit(state, { type: "pm.tokens", tokens: pm.tokens, limit: pm.limit });
     return { outcome, over, watch };
@@ -1783,8 +1788,10 @@ export class Runner {
         if (this.stopped || this.heldBack(state)) return;
         const full = new AbortController();
         const live = this.liveOn(state, qa.agent, qa.name, false);
+        const prompt = testPrompt({ name: qa.name, title: b.title, points: b.session.points, only, mode: b.mode, built: state.baton.history.filter((h) => h.role !== "review").at(-1)?.summary ?? state.baton.summary, pages: state.pm?.pages ?? [], signedIn: b.signedIn, loginFailed: b.loginFailed });
+        const sent = this.sentOn(state, { name: qa.name, agent: qa.agent, job: "browser test", model: model ?? null, resumed: false }, { prompt, schema: TEST_ANSWER, cwd });
         outcome = await adapter.run({
-          prompt: testPrompt({ name: qa.name, title: b.title, points: b.session.points, only, mode: b.mode, built: state.baton.history.filter((h) => h.role !== "review").at(-1)?.summary ?? state.baton.summary, pages: state.pm?.pages ?? [], signedIn: b.signedIn, loginFailed: b.loginFailed }),
+          prompt,
           cwd,
           access: "read",
           schema: TEST_ANSWER,
@@ -1792,9 +1799,10 @@ export class Runner {
           model,
           short: true,
           ...this.brakeWatch(state),
-          onLine: (line) => (live.feed(line), void (b.session.used(spent.feed(line)) && full.abort())),
+          onLine: (line) => (live.feed(line), sent?.feed(line), void (b.session.used(spent.feed(line)) && full.abort())),
           signal: AbortSignal.any([full.signal, this.hold.signal, ...(this.opts.signal ? [this.opts.signal] : [])]),
         }).finally(live.end);
+        await sent?.save(outcome.use, outcome.ran);
         if (outcome.kind !== "ok" && !full.signal.aborted && !this.stopped && !this.held) note = `${qa.name}'s session ended early: ${firstLine(outcome.message)}`;
       });
     } catch (err) {
@@ -2274,6 +2282,12 @@ export class Runner {
     outcome.tokens = totalOf(use);
   }
 
+  /** Saves the text of one call for a ticket, for "What the AI saw". null when it's off, or for a question in the chat. */
+  private sentOn(state: RunState, by: Omit<SentBy, "task">, req: Parameters<typeof watchSent>[3]): ReturnType<typeof watchSent> | null {
+    const ticket = state.recipe.brain.keepSent ? ticketOfRun(state) : null;
+    return ticket ? watchSent(this.opts.repoDir, ticket, { ...by, task: state.task }, req) : null;
+  }
+
   /** Keep what a call used, for the run's token report. */
   private recordUse(state: RunState, { ran, ...o }: Omit<StepUse, "at" | "step" | "use" | "limits" | "ran"> & { use: TokenUse | undefined; limits: LimitReading | undefined; ran?: string | undefined }): void {
     if (!o.use) return;
@@ -2516,11 +2530,12 @@ export class Runner {
       const full = new AbortController();
       const watch = desk.room === undefined ? null : new SessionWatch(undefined, pmSettings(state.recipe).countBy);
       const live = this.liveOn(state, agent, desk.name ?? agentLabel(agent, desk.worker), !isReview && lead);
+      const by = { name: desk.name ?? agentLabel(agent, desk.worker), agent, job: `${phase.name} ${role}`, model: model ?? null, resumed: !!resumes };
+      const call = { prompt: context ? `${asked}\n\n${context}` : asked, cwd: desk.cwd, schema: isReview ? REVIEW_SCHEMA : writes ? CHAT_WORK_SCHEMA : WORK_SCHEMA };
+      const sent = this.sentOn(state, by, call);
       const outcome = await adapter.run({
-        prompt: context ? `${asked}\n\n${context}` : asked,
-        cwd: desk.cwd,
+        ...call,
         access,
-        schema: isReview ? REVIEW_SCHEMA : writes ? CHAT_WORK_SCHEMA : WORK_SCHEMA,
         // Helpers start fresh each step: the baton tells them what they need.
         sessionId: resumes,
         allowedCommands: can.runCommands ? this.testCommands(state) : [],
@@ -2531,6 +2546,7 @@ export class Runner {
         ...this.brakeWatch(state),
         onLine: (line) => {
           live.feed(line);
+          sent?.feed(line);
           watch?.feed(line);
           if (watch && watch.total > desk.room!) full.abort();
         },
@@ -2540,7 +2556,8 @@ export class Runner {
       if (lead && outcome.kind === "ok") pictures?.given();
       const usd = this.usdOf(state, outcome, resumes);
       this.ownUse(state, outcome, resumes);
-      this.recordUse(state, { name: desk.name ?? agentLabel(agent, desk.worker), agent, job: `${phase.name} ${role}`, model, resumed: !!resumes, use: outcome.use, usd, limits: outcome.limits, ran: outcome.ran });
+      this.recordUse(state, { ...by, use: outcome.use, usd, limits: outcome.limits, ran: outcome.ran });
+      await sent?.save(outcome.use, outcome.ran);
       if (this.stopped && outcome.kind !== "ok") return { kind: "error", message: STOPPED_REASON };
       if (resumes && lostSession(outcome)) {
         delete state.sessions[key];

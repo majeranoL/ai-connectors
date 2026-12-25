@@ -114,6 +114,8 @@ export const BrainSettings = z
     agentFiles: z.boolean().default(true),
     /** Save what the AI learns while it works here. Off, this project teaches nothing, also nothing about you. */
     learn: z.boolean().default(true),
+    /** Keep the text each step of a ticket was sent, on this computer for 30 days, for "What the AI saw". */
+    keepSent: z.boolean().default(true),
   })
   .strict();
 export type BrainSettings = z.infer<typeof BrainSettings>;
