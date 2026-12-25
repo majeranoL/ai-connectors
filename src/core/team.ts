@@ -227,8 +227,8 @@ export function readyToRun(recipe: Recipe): void {
   if (gaps.length) throw new RecipeError(gaps.join("\n"));
 }
 
-/** Things worth saying about a team that is valid but may not do what was meant. */
-export function teamNotes(recipe: Recipe): string[] {
+/** Things worth saying about a team that is valid but may not do what was meant. page: only what the Team page has a box for. */
+export function teamNotes(recipe: Recipe, page = false): string[] {
   const team = recipe.team;
   if (!team) return [];
   if (!team.members.length) return ["No AI agents yet, only the shared brain. Add your first agent and give it a job, like a project manager or a front-end developer."];
@@ -238,10 +238,10 @@ export function teamNotes(recipe: Recipe): string[] {
   if (!hiring && !team.members.some((m) => m.roles.includes("review"))) notes.push("Nobody in the team reviews, so steps go unchecked.");
   if (!team.members.some((m) => m.roles.includes("answer"))) notes.push("Nobody in the team answers questions, so the chat asks the first worker with usage left.");
   const planners = membersFor(team, "plan").length;
-  if (planners > team.maxAtOnce) notes.push(`${planners} workers plan, but at most ${team.maxAtOnce} work at once, so ${planners - team.maxAtOnce} of them sit plans out.`);
+  if (!page && planners > team.maxAtOnce) notes.push(`${planners} workers plan, but at most ${team.maxAtOnce} work at once, so ${planners - team.maxAtOnce} of them sit plans out.`);
   for (const role of ["plan", "code", "review", "answer"] as const) {
     const backup = backupFor(team, role);
-    if (!backup) continue;
+    if (!backup || page) continue;
     const holders = membersFor(team, role);
     // With one AI or one provider only, there's no other account to back up onto.
     if (!recipe.only && holders.length && holders.every((d) => d.agent === backup.agent)) {

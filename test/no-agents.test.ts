@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { applyQuick, initCommand, runCommand, teamCommand } from "../src/cli/commands.js";
 import { chatTurn } from "../src/core/chat.js";
-import { focusWords } from "../src/core/presets.js";
+import { focusWords, softwareTeam } from "../src/core/presets.js";
 import { hasNoAgents, loadRecipe, parseRecipe, Recipe, recipeToYaml, starterRecipe } from "../src/core/recipe.js";
 import { memberFromRole, nextRole, ROLE_TEMPLATES, roleChoices, roleTemplate, suggestName, suggestRole } from "../src/core/roles.js";
 import { NO_AGENTS_MESSAGE, needAgents, readyToRun, teamGaps, teamNotes } from "../src/core/team.js";
@@ -20,6 +20,16 @@ const SKILLS = [
   { name: "test-driven-development", description: "Tests first" },
   { name: "frontend-design", description: "Design web pages" },
 ];
+
+describe("notes about a team", () => {
+  it("leaves out what the Team page has no box for, and the terminal still says it", () => {
+    const r = { ...starterRecipe(), only: null };
+    const team = softwareTeam(SKILLS).team;
+    r.team = { ...team, members: team.members.map((m) => ({ ...m, cli: "claude" })), maxAtOnce: 1, backups: { plan: "Backend" } };
+    expect(teamNotes(r).join(" ")).toContain("Backend is the backup for planning");
+    expect(teamNotes(r, true).join(" ")).not.toMatch(/backup|at most/);
+  });
+});
 
 describe("a project that starts with only the brain", () => {
   it("is a valid recipe with an empty team that survives a save", () => {

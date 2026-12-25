@@ -773,7 +773,7 @@ ${LOOK_CSS}
         <div id="limitclash" class="banner" style="margin:10px 0" hidden><div id="limitclashtext" style="flex:1;min-width:220px"></div><button type="button" data-limit="plan:pro">I'm on Pro</button><button type="button" data-limit="plan:max">I'm on Max</button></div>
         <ul id="limitlist" class="limitlist"></ul>
         <label id="limitturns" class="setck"><input id="limittogether" type="checkbox"><span>Let offices work at the same time</span></label>
-        <div class="row"><button id="limitone" type="button" data-limit="one">Back to 1 agent</button><span id="limitmsg" class="msg" role="status"></span></div>
+        <div class="row" style="margin-top:12px"><button id="limitone" type="button" data-limit="one">Back to 1 agent</button><span id="limitmsg" class="msg" role="status"></span></div>
       </div>
     </div>
     <div class="card">

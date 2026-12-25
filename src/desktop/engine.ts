@@ -1401,7 +1401,7 @@ export class AppEngine {
       // Where the shared memory is, and whether that folder is already an Obsidian vault.
       brain: { dir: brain.baseDir, vault: brain.vaultDir, obsidian: existsSync(join(brain.vaultDir, ".obsidian")) },
       desks: deskList(recipe),
-      teamNotes: recipe.team ? [...teamNotes(recipe), ...(recipe.pm?.on ? [...pmProblems(recipe), ...pmBuildNotes(recipe)] : [])] : [],
+      teamNotes: recipe.team ? [...teamNotes(recipe, true), ...(recipe.pm?.on ? [...pmProblems(recipe), ...pmBuildNotes(recipe)] : [])] : [],
       // What PM mode can't do with this team; the Settings card shows it while PM mode is ticked.
       pmProblems: recipe.team ? pmProblems(recipe) : [],
       // Who writes the code when the PM is on another AI than the devs; shown the same way.
