@@ -354,6 +354,12 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
             return send(200, await engine.deleteSent(id));
           case "DELETE sent/*":
             return send(200, await engine.deleteSent(id, extra!));
+          case "GET practice":
+            return send(200, await engine.practice(id));
+          case "GET practice/*":
+            return send(200, await engine.practiceDiffs(id, extra!));
+          case "POST practice":
+            return send(200, await engine.setPractice(id, await readJson(req)));
           case "POST haiku":
             return send(200, await engine.setHaiku(id, await readJson(req)));
           case "GET tickets":

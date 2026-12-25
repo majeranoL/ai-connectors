@@ -142,10 +142,10 @@ function isFile(path: string): boolean {
 const ENV_FILE = /^\.env(\..+)?$/i;
 
 /** Write one version of a project into an empty folder: what git has of it, without env files, links and packages. */
-export async function copyVersion(repo: string, tree: string, to: string): Promise<void> {
+export async function copyVersion(repo: string, tree: string, to: string, env: NodeJS.ProcessEnv = {}): Promise<void> {
   await mkdir(to, { recursive: true });
   const index = `${to}.index`;
-  const git = (...args: string[]) => exec("git", ["-c", "core.longpaths=true", "-c", "core.quotepath=off", ...args], { cwd: repo, env: { ...process.env, GIT_INDEX_FILE: index }, windowsHide: true, maxBuffer: 64_000_000 });
+  const git = (...args: string[]) => exec("git", ["-c", "core.longpaths=true", "-c", "core.quotepath=off", ...args], { cwd: repo, env: { ...process.env, ...env, GIT_INDEX_FILE: index }, windowsHide: true, maxBuffer: 64_000_000 });
   try {
     await git("read-tree", tree);
     const { stdout } = await git("ls-files", "-s", "-z");

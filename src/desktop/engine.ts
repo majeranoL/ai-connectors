@@ -21,7 +21,7 @@ import { findSkills, SKILL_BUDGET } from "../core/skills.js";
 import { applyProviderOffice, officeProviders, presetFor, providerOffice, SHORT_ID, softwareTeam, softwareTeamLean } from "../core/presets.js";
 import { agentsUsed, soloNote } from "../core/solo.js";
 import { setOnly } from "../core/useonly.js";
-import { brakeUsed, limitUsed, type LimitUsed, ticketBrake } from "../core/brake.js";
+import { brakeHit, brakeUsed, goOnBrake, limitUsed, type LimitUsed, newBrake, readBrake, restBrake, startBrake, ticketBrake } from "../core/brake.js";
 import { PLANS } from "../core/plans.js";
 import { pressPlan } from "../core/planpress.js";
 import { formatTokens, lean, LEAN, quickByDefault } from "../core/saving.js";
@@ -37,7 +37,7 @@ import { type Attached, AttachedError, attachedTo, copyAttached, readAttached, r
 import { checkSeers, forSeers, routeSeen } from "../core/seers.js";
 import { approvesPlan, chatContext, chatTurn, CONTINUE, rememberRequest, runToResume, saveTicketTurn, smallReply } from "../core/chat.js";
 import { recipeForRoute, route, type Route } from "../core/router.js";
-import { newestLimits, UsageStore } from "../core/usage.js";
+import { type LimitReading, newestLimits, UsageStore } from "../core/usage.js";
 import { type Look, LOOKS } from "../office/look.js";
 import { checkOfficeReady, emptyOffice, findOffice, listed, listOffices, mainOffice, officeDir, officeNeeds, type OfficeNeed, recipeForOffice, requireOffice, startInOffice } from "../core/offices.js";
 import { addOffice, addStartingOffices, companyOf, missingOffices, officesFromRooms, putInOffice, removeOffice, updateOffice } from "../core/company.js";
@@ -65,7 +65,7 @@ import { claudeSays } from "../core/claudeplan.js";
 import { mcpChoices, tickMcp } from "../core/mcp.js";
 import { atWork, limits, limitsNow, loadAllowed, mayWork, officeRests, onlyOne, planClash, saveAllowed, workRecipe, type AtWork } from "../core/limiter.js";
 import { moveMember } from "../core/solo.js";
-import { crewOf } from "../core/pm.js";
+import { type Crew, crewOf } from "../core/pm.js";
 import { mainMember, notOnOneAgent, moveRun, oneAgentEach, otherAi } from "../core/officeai.js";
 import { type InstallStep, missingPackages } from "../core/packages.js";
 import { type BrowserTest, brokenForBuilder, brokenPoints, EXPECTED_TOKENS, notTested, type OpenHands, serveTools, TEST_TOKENS, type TestPoint, TestSession } from "../core/browsertest.js";
@@ -81,7 +81,9 @@ import { type Away, AWAY_AT, AWAY_TICKETS, AwayError, awayStop, newAway } from "
 import { builtOn, goalReady, type GoalDraft, loadDraft, MAX_PARTS, openBefore, readSplit, saveDraft, SPLIT_SCHEMA, splitPrompt } from "../core/goal.js";
 import { LiveSteps, type LiveView } from "../core/live.js";
 import { dropSent, savingSent, sentFor, sentView, sweepSent } from "../core/sent.js";
+import { PICKS } from "../core/pmsettings.js";
 import { type Judged, scorecard } from "../core/scorecard.js";
+import { CHECKER, choices, type Choice, compare, LimitReached, MAX_PRACTICE, practise, type Practised, practiceEstimate, practiceRules, PracticeStore, type Round, startOf, tooOld } from "../core/practice.js";
 import { lastOf, picksModel, type Trial as HaikuTurn, trialOf, trialProblem, usualModel } from "../core/trial.js";
 import { lineNotesForBuilder, readLineNotes } from "../core/linenotes.js";
 import { answersFor, atBrake, AUTO_SHIPPED, chatTicket, chatTicketTask, checkTicket, type Column, columnOf, FINISHED, type TicketPm, inLine, leftBehind, mayGoOn, MAX_INFO_ROUNDS, nextUp, pickedModel, SENT_BACK, shipsItself, STATUS_LABEL, TicketError, ticketFor, ticketOfRun, ticketLabel, TicketStore, ticketTask, WAITS_ON_YOU, type Ticket, type TicketStatus, type Why, WHYS } from "../core/tickets.js";
@@ -943,6 +945,10 @@ export class AppEngine {
     this.link?.end();
     const trial = this.trials.end().catch((err: Error) => logProblem("try it", err));
     const ids = new Set<string>();
+    if (this.practising) {
+      this.practising.stop.abort();
+      ids.add(this.practising.project);
+    }
     for (const [k, slot] of this.running) {
       if (!this.busy.has(k)) continue;
       slot.stopping = true;
@@ -2316,7 +2322,10 @@ export class AppEngine {
       const finished = (await new TicketStore(p.path).list()).filter((t) => FINISHED.includes(t.status)).map((t) => t.id);
       await sweepAttached(p.path, finished);
       await sweepSent(p.path).catch((err: Error) => logProblem("saved text", err));
+      await new PracticeStore(p.path).sweep().catch((err: Error) => logProblem("practice", err));
     }
+    // A copy that a crash left behind.
+    if (!this.practising) await rm(this.practiceFolder, { recursive: true, force: true }).catch(() => undefined);
   }
 
   /** When the app opens: take back what a crash left in a ticket's copy. */
@@ -3603,6 +3612,158 @@ export class AppEngine {
   async sent(id: string, ticket: string) {
     const p = await this.project(id), { t } = await this.ticketOf(p, ticket);
     return { ticket: t.id, title: t.title, on: (await loadRecipe(p.path)).brain.keepSent, steps: (await sentFor(p.path, t.id)).map(sentView) };
+  }
+
+  // ---- Practice ---------------------------------------------------------------------------------
+
+  /** The practice going on, one at a time in the whole app. Only your press starts one. */
+  private practising: { project: string; stop: AbortController; ticket: string; step: "build" | "check"; n: number; of: number } | null = null;
+
+  /** The office a practice goes by: the first one where one Claude session does the work. */
+  private practiceOffice(recipe: Recipe): { recipe: Recipe; adapter: AgentAdapter; crew: Crew } | null {
+    const office = this.pickOffices(recipe)[0], crew = office && crewOf(office);
+    const adapter = crew && this.adaptersFor(recipe)[crew.pm.agent];
+    return adapter ? { recipe: office, adapter, crew } : null;
+  }
+
+  private async practiceChoices(p: Project): Promise<Array<Choice & { base: string }>> {
+    const all = await Promise.all(choices(await this.judged([p])).slice(0, 40).map(async (c) => ({ ...c, base: await startOf(p.path, c.commit) })));
+    return all.filter((c): c is Choice & { base: string } => !!c.base);
+  }
+
+  /** What the Practice view shows: your tickets, what a practice would take, and how the last one did next to the mark. It uses no AI. */
+  async practice(id: string) {
+    const p = await this.project(id), saved = await loadRecipe(p.path), office = this.practiceOffice(saved), store = new PracticeStore(p.path);
+    const { picked, mark, rounds } = await store.load(), found = office ? await this.practiceChoices(p) : [];
+    const on = this.practising;
+    const rules = office && (await practiceRules(p.path, new Brain(p.path, saved.brain), office.recipe));
+    const last = rounds.at(-1) ?? null, first = rounds.find((r) => r.id === mark) ?? null;
+    return {
+      problem: !office ? "Practice needs an office where one Claude agent does the work. Other AIs can't be kept from running commands." : null,
+      on: on && { here: on.project === p.id, ticket: on.ticket, step: on.step, n: on.n, of: on.of },
+      choices: found.map((c) => ({ id: c.ticket.id, title: c.ticket.title, points: c.ticket.acceptance.length, estimate: Object.fromEntries(PICKS.map((m) => [m, practiceEstimate(c, office!.recipe, m)])) })),
+      picked: picked.filter((t) => found.some((c) => c.ticket.id === t)),
+      max: MAX_PRACTICE,
+      usual: office ? usualModel(office.crew, pmSettings(office.recipe)).toLowerCase() : "sonnet",
+      percent: !!office?.recipe.saving?.oneSession,
+      rules: rules && { n: rules.n, changed: !!last && last.rules.mark !== rules.mark },
+      mark: first,
+      last,
+      compared: first && last && first !== last ? compare(first, last) : null,
+    };
+  }
+
+  /** Your press in the Practice view. */
+  async setPractice(id: string, body: { do?: unknown; tickets?: unknown; model?: unknown }): Promise<{ ok: true }> {
+    const p = await this.project(id), store = new PracticeStore(p.path);
+    if (body.do === "stop") {
+      if (this.practising?.project === p.id) this.practising.stop.abort();
+      return { ok: true };
+    }
+    if (body.do === "mark") {
+      await store.change((x) => {
+        const last = x.rounds.at(-1);
+        if (last) x.mark = last.id;
+      });
+      return { ok: true };
+    }
+    if (body.do !== "start" && body.do !== "go") throw new AppError("Pick what to do.");
+    if (this.closing) throw new AppError("The app is closing.", 409);
+    if (this.practising) throw new AppError("A practice is going on already. Wait for it, or stop it first.", 409);
+    if (this.anyBusy(p.id)) throw new AppError("The team is working on this project. Practise once that's done, so your limit goes to one thing at a time.", 409);
+    // From here on nothing else can start one, also while the lines below wait.
+    const on = (this.practising = { project: p.id, stop: new AbortController(), ticket: "", step: "build" as const, n: 1, of: 1 } as NonNullable<AppEngine["practising"]>);
+    try {
+      const saved = await loadRecipe(p.path), office = this.practiceOffice(saved);
+      if (!office) throw new AppError("Practice needs an office where one Claude agent does the work.", 409);
+      const check = await office.adapter.check();
+      if (!check.ok) throw new AppError(check.message ?? "Claude Code can't start.", 409);
+      if (tooOld(check.version)) throw new AppError("Practice needs Claude Code 2.1.248 or newer, which can keep an AI from running anything. Update Claude Code, then try again.", 409);
+      const found = await this.practiceChoices(p);
+      let round: Round | undefined;
+      if (body.do === "go") {
+        round = (await store.load()).rounds.at(-1);
+        if (!round || round.results.length >= round.tickets.length) throw new AppError("There is nothing left to practise in the last one.", 409);
+        goOnBrake(round.brake);
+        round.ask = null;
+      } else {
+        const usual = usualModel(office.crew, pmSettings(office.recipe)).toLowerCase();
+        const model = pickedModel(body.model) ?? PICKS.find((m) => m === usual) ?? "sonnet";
+        const tickets = Array.isArray(body.tickets) ? [...new Set(body.tickets.map(String))] : [];
+        if (!tickets.length || tickets.length > MAX_PRACTICE || !tickets.every((t) => found.some((c) => c.ticket.id === t))) throw new AppError(`Pick 1 to ${MAX_PRACTICE} tickets from the list.`);
+        const rules = await practiceRules(p.path, new Brain(p.path, saved.brain), office.recipe);
+        const at = new Date();
+        round = { id: String(at.getTime()), at: at.toISOString(), model, rules: { n: rules.n, mark: rules.mark }, tickets, results: [], ask: null, brake: newBrake(ticketBrake(office.recipe)) };
+      }
+      const now = round;
+      await store.change((x) => {
+        x.rounds = [...x.rounds.filter((r) => r.id !== now.id), now];
+        x.picked = now.tickets;
+        x.mark ??= now.id;
+      });
+      on.of = now.tickets.length;
+      const work = this.practiseAll(p, saved, office, found, now, on).finally(() => (this.practising = null));
+      this.flows.set(this.slotKey(p.id, "\u0000practice"), work);
+      return { ok: true };
+    } catch (err) {
+      this.practising = null;
+      throw err;
+    }
+  }
+
+  private async practiseAll(p: Project, saved: Recipe, office: NonNullable<ReturnType<AppEngine["practiceOffice"]>>, found: Array<Choice & { base: string }>, round: Round, on: NonNullable<AppEngine["practising"]>): Promise<void> {
+    const store = new PracticeStore(p.path), usage = new UsageStore(join(p.path, STATE_DIR)), agent = office.crew.pm.agent;
+    const put = (edit: (r: Round) => void) => store.change((x) => x.rounds.filter((r) => r.id === round.id).forEach(edit));
+    let reading: LimitReading | undefined;
+    startBrake(round.brake, (await usage.load())[agent], new Date());
+    let ask: string | null = null;
+    try {
+      for (const ticket of round.tickets.filter((t) => !round.results.some((r) => r.ticket === t))) {
+        if (brakeHit(round.brake)) {
+          ask = `This practice used ${brakeUsed(round.brake)}% of your 5-hour limit, so it waits for you. Go on gives it ${round.brake.step}% more.`;
+          break;
+        }
+        const c = found.find((x) => x.ticket.id === ticket);
+        Object.assign(on, { ticket, step: "build", n: round.results.length + 1 });
+        const gone: Practised = { ticket, title: ticket, at: new Date().toISOString(), end: "failed", said: "Its starting code isn't in git any more.", points: [], tokens: 0 };
+        const { result, diff } = c
+          ? await practise({
+              ticket: c.ticket, repo: p.path, base: c.base, folder: join(this.practiceFolder, `${p.id.replace(/[^\w-]/g, "_")}-${Date.now()}`), recipe: office.recipe, crew: office.crew, adapter: office.adapter, model: round.model,
+              memory: (await practiceRules(p.path, new Brain(p.path, saved.brain), office.recipe, !!c.ticket.issue)).memory,
+              estimate: practiceEstimate(c, office.recipe, round.model),
+              signal: on.stop.signal,
+              onLimits: (r) => readBrake(round.brake, (reading = r)),
+              onStep: (step) => (on.step = step),
+            })
+          : { result: gone, diff: "" };
+        await store.saveDiff(round.id, ticket, diff).catch((err: Error) => logProblem("practice", err));
+        round.results.push(result);
+        await put((r) => Object.assign(r, { results: round.results, brake: round.brake }));
+      }
+    } catch (err) {
+      ask = on.stop.signal.aborted ? "It was stopped." : err instanceof LimitReached ? `Claude's limit is reached: ${err.message}` : `It couldn't go on: ${(err as Error).message}`;
+      if (!on.stop.signal.aborted && !(err instanceof LimitReached)) logProblem("practice", err as Error);
+    }
+    restBrake(round.brake);
+    await put((r) => Object.assign(r, { ask, brake: round.brake })).catch((err: Error) => logProblem("practice", err));
+    if (reading) await usage.record(agent, reading).catch(() => undefined);
+  }
+
+  private get practiceFolder(): string {
+    return join(this.opts.configDir, "practice");
+  }
+
+  /** The changes of one ticket in the mark and in the last practice, side by side. */
+  async practiceDiffs(id: string, ticket: string) {
+    const p = await this.project(id), store = new PracticeStore(p.path), { rounds, mark } = await store.load();
+    const one = async (r: Round | undefined) => {
+      const result = r?.results.find((x) => x.ticket === ticket);
+      if (!r || !result) return null;
+      const diff = await store.diff(r.id, ticket);
+      return { at: r.at, model: r.model, result, gone: diff === null, ...shownDiff(diff ?? "") };
+    };
+    const last = rounds.at(-1);
+    return { ticket, mark: last?.id === mark ? null : await one(rounds.find((r) => r.id === mark)), last: await one(last) };
   }
 
   /** Delete the saved text of one ticket, or of the whole project. */

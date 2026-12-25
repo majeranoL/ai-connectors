@@ -34,6 +34,8 @@ export interface StepRequest {
   web?: boolean | undefined;
   /** Only the page tools of a browser test (Claude Code only): no files, no commands, and none of the person's own MCP servers. */
   page?: { url: string; key: string } | undefined;
+  /** A practice run (Claude Code only): it reads, and edits where access allows, files in its own folder, and gets no way to run anything. */
+  practice?: boolean | undefined;
   /** Start light: skip MCP servers, and load only the built-in tools the step needs. */
   light?: boolean | undefined;
   /** The work goes on without a long break, so a cache of five minutes will do: saving to it costs less than to the hour's. */
