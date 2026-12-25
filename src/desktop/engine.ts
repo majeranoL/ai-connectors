@@ -22,7 +22,7 @@ import { applyProviderOffice, officeProviders, presetFor, providerOffice, SHORT_
 import { agentsUsed, soloNote } from "../core/solo.js";
 import { setOnly } from "../core/useonly.js";
 import { brakeHit, brakeUsed, goOnBrake, limitUsed, type LimitUsed, newBrake, readBrake, restBrake, startBrake, ticketBrake } from "../core/brake.js";
-import { PLANS } from "../core/plans.js";
+import { planOf, PLANS } from "../core/plans.js";
 import { pressPlan } from "../core/planpress.js";
 import { formatTokens, lean, LEAN, quickByDefault } from "../core/saving.js";
 import { copyMemory, ownFolder, sameFolder } from "../core/apart.js";
@@ -1415,6 +1415,8 @@ export class AppEngine {
       mixed: recipe.team?.members.length ? notOnOneAgent(recipe).map((o) => o.name) : [],
       // What each plan choice sets.
       plans: PLANS,
+      // Which of them the settings come to, or null for a mix of your own.
+      plan: planOf(recipe),
       // The usage brake as it counts now, also when the file leaves it to the plan.
       ticketBrake: ticketBrake(recipe),
       // Skills on this computer that the agents and members can be given.

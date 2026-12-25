@@ -779,14 +779,14 @@ ${LOOK_CSS}
       <div id="planpick" class="planpick" role="group" aria-labelledby="planh">
         <button id="plan-pro" type="button" data-plan="pro" aria-pressed="false"><b>Pro</b><span>One agent plans and builds on Sonnet, and a small check on Haiku follows.</span></button>
         <button id="plan-max" type="button" data-plan="max" aria-pressed="false"><b>Max</b><span>Each member in a session of its own, the project manager on Opus, the others on Sonnet.</span></button>
-        <button id="plan-own" type="button" data-plan="own" aria-pressed="false"><b>My own</b><span>Your own choices, under Advanced.</span></button>
+        <button id="plan-own" type="button" data-plan="own" aria-pressed="false" hidden><b>My own</b><span>Your own mix, kept as you saved it.</span></button>
       </div>
       <div id="planbox" class="planbox" hidden>
         <b id="planboxh"></b>
         <ul id="planchanges"></ul>
         <button id="plansave" class="primary" type="button">Save</button> <button id="plancancel" type="button">Cancel</button>
       </div>
-      <p class="help plannote">Models and ticket limits count in project manager mode. A model set on the Team page wins.</p>
+      <p class="help plannote">A model set on the Team page wins.</p>
       <div id="planmsg" class="msg" role="status"></div>
     </div>
     <div class="card" id="limitcard">
@@ -800,6 +800,8 @@ ${LOOK_CSS}
     </div>
     <div class="card">
       <h2>How tickets are done</h2>
+      <label style="display:flex;gap:8px;align-items:center;margin-bottom:12px"><input id="pmon" type="checkbox"> The project manager runs each ticket</label>
+      <div id="pmnote" class="safety" hidden></div>
       <label style="display:flex;gap:8px;align-items:flex-start"><input id="pmbest" type="checkbox"> <span><b>Best quality</b> on normal and big tickets<br><span class="help" id="bestline"></span></span></label>
       <div id="besttools" hidden>
         <h3 style="margin:16px 0 4px;font-size:14px">Connected tools it may use</h3>
@@ -855,20 +857,6 @@ ${LOOK_CSS}
       <div id="keysmsg" class="msg"></div>
     </details>
     <details class="card fold">
-      <summary><h2>Work steps</h2><span>Plan, build and check, in order.</span></summary>
-      <p class="help" id="stepshelp"></p>
-      <table><thead id="phasehead"></thead><tbody id="phases"></tbody></table>
-      <div class="row" style="margin-top:10px"><button id="addphase" type="button">Add a step</button></div>
-    </details>
-    <details class="card fold">
-      <summary><h2>When usage runs low</h2><span>When to warn you and switch AI.</span></summary>
-      <div class="grid">
-        <label for="warnAt">Warn at (% of the limit)</label><input id="warnAt" type="number" min="1" max="100">
-        <label for="swapAt">Switch to another AI at (% of the limit)</label><input id="swapAt" type="number" min="1" max="100" placeholder="off">
-        <label for="swapOnLimit">Switch when one runs out</label><input id="swapOnLimit" type="checkbox">
-      </div>
-    </details>
-    <details class="card fold">
       <summary><h2>Tests and deploy</h2><span>Your test and deploy commands.</span></summary>
       <p class="help">QA runs your tests after every build.<span class="q" tabindex="0" role="img" aria-label="Help: Failed tests go straight back to the builder. Running tests uses no tokens." data-tip="Failed tests go straight back to the builder. Running tests uses no tokens.">?</span></p>
       <div class="grid">
@@ -899,39 +887,6 @@ ${LOOK_CSS}
       <h3>Test data</h3>
       <div id="testdata"></div>
       <div id="browsermsg" class="msg" role="status"></div>
-    </details>
-    <details class="card fold">
-      <summary><h2>Project manager mode</h2><span>One lead agent runs each ticket.</span></summary>
-      <p class="help">The project manager calls the others in only when needed.<span class="q" tabindex="0" role="img" aria-label="Help: The project manager runs each ticket. Small: does it alone. Normal: builds it, then QA checks. Big: shows you the plan and estimate first. At the token limit, work pauses and waits for you." data-tip="The project manager runs each ticket. Small: does it alone. Normal: builds it, then QA checks. Big: shows you the plan and estimate first. At the token limit, work pauses and waits for you.">?</span></p>
-      <div id="pmnote" class="safety" hidden></div>
-      <div class="grid">
-        <label for="pmon">Let the project manager run tickets</label><input id="pmon" type="checkbox">
-        <label for="pmsmall">Token limit, small tickets</label><input id="pmsmall" placeholder="500k">
-        <label for="pmnormal">Token limit, normal tickets</label><input id="pmnormal" placeholder="4m">
-        <label for="pmcount">What the limits count</label><select id="pmcount"><option value="tokens">Every token</option><option value="cost">Tokens weighted by price</option></select>
-        <label for="pmalways">Always checked by QA</label><input id="pmalways" placeholder="logins, payments, deleting data, database changes">
-        <label for="pmbuilds">The project manager builds normal tickets itself</label><input id="pmbuilds" type="checkbox">
-        <label for="pmdevs">Most developers at once</label><input id="pmdevs" type="number" min="1" max="4">
-        <label for="pmextras">Designer and DevOps only when needed</label><input id="pmextras" type="checkbox">
-        <label for="pmchat">The project manager answers chat questions alone</label><input id="pmchat" type="checkbox">
-        <label for="pmretries">Tries again after a failure</label><input id="pmretries" type="number" min="0" max="3">
-        <label for="pmfixes">Times to fix what QA finds</label><input id="pmfixes" type="number" min="0" max="3">
-        <label for="pmdiff">QA reads only the change, and the app runs the tests</label><input id="pmdiff" type="checkbox">
-        <label for="pmmodel">Project manager's model, when the Team page sets none</label><input id="pmmodel" placeholder="sonnet">
-        <label for="pmworkermodel">Everyone else's model</label><input id="pmworkermodel" placeholder="sonnet">
-        <label for="pmqamodel">QA's model, when it checks separately</label><input id="pmqamodel" placeholder="everyone else's">
-        <label for="pmlight">Load only the tools each job needs</label><input id="pmlight" type="checkbox">
-      </div>
-    </details>
-    <details class="card fold">
-      <summary><h2>Token saving</h2><span>For small plans like Claude Pro.</span></summary>
-      <p class="help">Fewer agents and shorter instructions.<span class="q" tabindex="0" role="img" aria-label="Help: One agent per step, with shorter instructions. A run stops before it passes your limit." data-tip="One agent per step, with shorter instructions. A run stops before it passes your limit.">?</span></p>
-      <div class="grid">
-        <label for="savingOn">Save tokens</label><input id="savingOn" type="checkbox">
-        <label for="savingLight">Load only the tools each step needs</label><input id="savingLight" type="checkbox">
-        <label for="savingOne">One session for the whole team, with QA separate<span class="q" tabindex="0" role="img" aria-label="Help: One Claude session does everyone's part. Only QA checks separately." data-tip="One Claude session does everyone's part. Only QA checks separately.">?</span></label><input id="savingOne" type="checkbox">
-        <label for="runTokens">Token limit per run</label><input id="runTokens" placeholder="none, or like 300k">
-      </div>
     </details>
     <details class="card fold">
       <summary><h2>Shared memory</h2><span>Where your team's notes are kept.</span></summary>
@@ -3892,13 +3847,11 @@ ${LOOK_CSS}
   function tkSay(id, text, good) { var el = document.querySelector(tkRoot() + ' [data-msg="' + id + '"]'); if (el) { el.textContent = text || ""; el.className = "msg " + (good ? "good" : text ? "bad" : ""); } }
   // While PM mode is ticked, say what it can't do with this team, before any ticket runs.
   function showPmNote() {
-    var notes = ((settings && settings.pmProblems) || []).concat($("pmbuilds").checked ? (settings && settings.pmBuildNotes) || [] : []), on = $("pmon").checked && notes.length > 0;
+    var notes = ((settings && settings.pmProblems) || []).concat((settings && settings.pmBuildNotes) || []), on = $("pmon").checked && notes.length > 0;
     $("pmnote").hidden = !on;
-    var f = $("pmnote").closest("details.fold"); if (on && f) f.open = true;
     $("pmnote").innerHTML = on ? notes.map(function (n) { return esc(n); }).join("<br>") : "";
   }
   $("pmon").addEventListener("change", showPmNote);
-  $("pmbuilds").addEventListener("change", showPmNote);
   ["tklist", "shipbox", "messages"].forEach(function (box) {
     $(box).addEventListener("toggle", function (e) {
       var d = e.target;
@@ -4163,11 +4116,11 @@ ${LOOK_CSS}
   });
 
   // ---- changes on Settings and Team that aren't saved: kept while you look at another tab ----
-  // unsaved: the Settings boxes you're typing in, or that hold something that can't be saved, by id. unsavedSteps: the steps table, for a project with a "team" or a "classic" one.
-  var unsaved = {}, unsavedSteps = null, unsavedTeam = false, unsavedAgents = false;
+  // unsaved: the Settings boxes you're typing in, or that hold something that can't be saved, by id.
+  var unsaved = {}, unsavedTeam = false, unsavedAgents = false;
   function unsavedWhere() {
     var w = [];
-    if (Object.keys(unsaved).length || unsavedSteps) w.push("Settings");
+    if (Object.keys(unsaved).length) w.push("Settings");
     if (unsavedTeam || unsavedAgents) w.push("the Team page");
     if (noteTouched()) w.push("the Memory page");
     return w.join(" and ");
@@ -4175,22 +4128,19 @@ ${LOOK_CSS}
   function showUnsaved() {
     if (planFor && planWaits()) { planFor = null; $("planbox").hidden = true; say("planmsg", planWaits()); }
   }
-  function forgetSettings() { unsaved = {}; unsavedSteps = null; showUnsaved(); }
+  function forgetSettings() { unsaved = {}; showUnsaved(); }
   function forgetTeam() { unsavedTeam = false; showUnsaved(); }
   function noUndo() { undoTo = null; $("setnote").hidden = true; if (!unsavedTeam && !unsavedAgents) teamSay(""); }
   function forgetUnsaved() { unsavedAgents = false; forgetSettings(); forgetTeam(); noUndo(); }
   function teamTouched() { unsavedTeam = true; showUnsaved(); }
-  function stepsTouched() { unsavedSteps = settings && settings.recipe.team ? "team" : "classic"; showUnsaved(); }
   function putUnsavedBack() {
     Object.keys(unsaved).forEach(function (k) { $(k)[typeof unsaved[k] === "boolean" ? "checked" : "value"] = unsaved[k]; });
   }
   ["input", "change"].forEach(function (type) {
     $("view-settings").addEventListener(type, function (e) {
-      var t = e.target, steps = t.closest("#phases");
-      if (steps) stepsTouched();
-      else if (!SET[t.id]) return;
-      else { unsaved[t.id] = t.type === "checkbox" ? t.checked : t.value; showUnsaved(); }
-      if (type === "change") saveSetting(steps ? "phases" : t.id);
+      var t = e.target; if (!SET[t.id]) return;
+      unsaved[t.id] = t.type === "checkbox" ? t.checked : t.value; showUnsaved();
+      if (type === "change") saveSetting(t.id);
     });
     $("view-team").addEventListener(type, function (e) {
       if (e.target.closest("#sides")) { unsavedAgents = true; showUnsaved(); if (type === "change") saveAgents(); }
@@ -4220,7 +4170,7 @@ ${LOOK_CSS}
       var from = current;
       return putSettings(u.recipe).then(function () {
         if (current !== from) return;
-        if (u.id === "phases") unsavedSteps = null; else delete unsaved[u.id];
+        delete unsaved[u.id];
         if (u.id === "team") { unsavedAgents = false; forgetTeam(); renderAgents(); renderTeam(); }
         renderSettings(); note(u.id, "Undone.", true);
       }, function (err) { if (current === from) note(u.id, err.message); });
@@ -4326,29 +4276,6 @@ ${LOOK_CSS}
   }
 
   // ---- settings ----
-  function agentSelect(v, nullable) {
-    return "<select>" + (nullable ? '<option value=""' + (v ? "" : " selected") + ">No check</option>" : "") +
-      agentList().map(function (a) { return '<option value="' + esc(a.id) + '"' + (v === a.id ? " selected" : "") + ">" + esc(a.label) + "</option>"; }).join("") + "</select>";
-  }
-  function phaseRow(p) {
-    if (settings && settings.recipe.team) {
-      return "<tr>" +
-        '<td><input data-k="name" value="' + esc(p.name) + '" aria-label="Step name"></td>' +
-        '<td><select data-k="kind"><option value="plan"' + (p.kind === "plan" ? " selected" : "") + '>Plan</option><option value="build"' + (p.kind === "build" ? " selected" : "") + ">Build</option></select></td>" +
-        '<td><input data-k="review" type="checkbox"' + (p.review === false ? "" : " checked") + ' aria-label="Checked by the team"></td>' +
-        '<td><input data-k="maxRounds" type="number" min="1" max="10" value="' + esc(p.maxRounds) + '" aria-label="Most times to recheck"></td>' +
-        '<td><input data-k="worktree" type="checkbox"' + (p.worktree ? " checked" : "") + ' aria-label="Works in its own copy"></td>' +
-        '<td><button type="button" data-remove>Remove</button></td></tr>';
-    }
-    return "<tr>" +
-      '<td><input data-k="name" value="' + esc(p.name) + '" aria-label="Step name"></td>' +
-      '<td><select data-k="kind"><option value="plan"' + (p.kind === "plan" ? " selected" : "") + '>Plan</option><option value="build"' + (p.kind === "build" ? " selected" : "") + ">Build</option></select></td>" +
-      '<td data-k="author">' + agentSelect(p.author, false) + "</td>" +
-      '<td data-k="reviewer">' + agentSelect(p.reviewer, true) + "</td>" +
-      '<td><input data-k="maxRounds" type="number" min="1" max="10" value="' + esc(p.maxRounds) + '" aria-label="Most times to recheck"></td>' +
-      '<td><input data-k="worktree" type="checkbox"' + (p.worktree ? " checked" : "") + ' aria-label="Works in its own copy"></td>' +
-      '<td><button type="button" data-remove>Remove</button></td></tr>';
-  }
   // Who works on this plan, what you allowed on top, and what the app has to ask about it.
   function renderLimiter() {
     var l = settings && settings.limiter; if (!l) return;
@@ -4413,14 +4340,8 @@ ${LOOK_CSS}
     planFor = null; $("planbox").hidden = true;
     renderKeys();
     loadBrowserTest();
-    $("stepshelp").textContent = r.team ? "The Team page says who does each step." : "One agent does each step and the other checks it.";
-    $("phasehead").innerHTML = r.team
-      ? "<tr><th>Name</th><th>Kind</th><th>Checked by the team</th><th>Most times to recheck</th><th>Works in its own copy</th><th></th></tr>"
-      : "<tr><th>Name</th><th>Kind</th><th>Done by</th><th>Checked by</th><th>Most times to recheck</th><th>Works in its own copy</th><th></th></tr>";
-    if (unsavedSteps !== (r.team ? "team" : "classic")) { unsavedSteps = null; $("phases").innerHTML = r.phases.map(phaseRow).join(""); }
-    $("warnAt").value = r.usage.warnAt; $("swapAt").value = r.usage.swapAt == null ? "" : r.usage.swapAt;
     $("brakeOn").checked = settings.ticketBrake != null; $("brakeAt").value = settings.ticketBrake || 5;
-    $("swapOnLimit").checked = r.swapOnLimit; $("testcmd").value = r.test || "";
+    $("testcmd").value = r.test || "";
     var qa = r.qa || { tests: true, start: null, url: null };
     $("qaTests").checked = qa.tests !== false; $("qaPictures").checked = qa.pictures !== false; $("qaBrowser").checked = qa.browser !== false; $("qaStart").value = qa.start || ""; $("qaUrl").value = qa.url || "";
     $("deploycmd").value = (r.deploy && r.deploy.command) || "";
@@ -4428,39 +4349,28 @@ ${LOOK_CSS}
     $("approvePlan").checked = r.approvePlan === true; $("replies").value = (r.chat && r.chat.replies) || "short";
     renderOnlyPick(r);
     var pm = r.pm || pmStart();
-    $("pmon").checked = !!pm.on; $("pmsmall").value = tokWord(pm.limits.small); $("pmnormal").value = tokWord(pm.limits.normal); $("pmcount").value = pm.countBy || "tokens";
-    $("pmalways").value = (pm.alwaysQa || []).join(", "); $("pmdevs").value = pm.maxDevs; $("pmbuilds").checked = pm.pmBuildsNormal !== false; $("pmqa").checked = pm.qa !== false; $("pmbest").checked = !!pm.best; $("pmrules").value = pm.rules || ""; renderTools(); $("pmextras").checked = pm.extrasWhenNeeded !== false;
-    $("pmchat").checked = pm.chatAlone !== false; $("pmretries").value = pm.retries; $("pmfixes").value = pm.fixRounds;
-    $("pmmodel").value = pm.pmModel || ""; $("pmworkermodel").value = pm.workerModel || ""; $("pmqamodel").value = pm.qaModel || ""; $("pmlight").checked = pm.lightStart !== false; $("pmdiff").checked = pm.qaDiffOnly !== false;
-    var sv = r.saving || { on: false, runTokens: null };
-    $("savingOn").checked = !!sv.on; $("savingLight").checked = !!sv.lightStart; $("savingOne").checked = !!sv.oneSession; $("runTokens").value = sv.runTokens ? String(sv.runTokens) : "";
+    $("pmon").checked = !!pm.on; $("pmqa").checked = pm.qa !== false; $("pmbest").checked = !!pm.best; $("pmrules").value = pm.rules || ""; renderTools();
     $("vault").value = r.brain.vault || ""; $("folder").value = r.brain.folder; $("budget").value = r.brain.memoryBudget; $("agentFiles").checked = r.brain.agentFiles; $("learn").checked = r.brain.learn !== false; $("keepSent").checked = r.brain.keepSent !== false;
     putUnsavedBack(); showUnsaved();
     showPmNote();
-    showPlan(boxesPlan());
+    showPlan();
   }
-  // ---- Pro, Max or My own: which one the boxes under Advanced come to ----
-  function boxesPlan() {
-    var plans = settings.plans || {};
-    return Object.keys(plans).filter(function (k) {
-      var p = plans[k];
-      return ($("brakeOn").checked ? Number($("brakeAt").value) : null) === p.pauseTicketAt && $("savingOn").checked === p.saving && $("savingLight").checked === p.lightStart && $("savingOne").checked === p.oneSession &&
-        $("pmcount").value === p.countBy && ($("pmqamodel").value.trim() || null) === p.qaModel && readTokens($("pmsmall").value) === p.small && readTokens($("pmnormal").value) === p.normal &&
-        ($("pmmodel").value.trim() || "sonnet") === p.pmModel && ($("pmworkermodel").value.trim() || "sonnet") === p.workerModel;
-    })[0] || "own";
+  // ---- Pro, Max, or a mix of your own, which the app keeps as it is and shows only while you have one ----
+  function showPlan() {
+    var on = settings.plan || "own";
+    ["pro", "max", "own"].forEach(function (k) { $("plan-" + k).setAttribute("aria-pressed", String(k === on)); });
+    $("plan-own").hidden = on !== "own";
   }
-  function showPlan(plan) { ["pro", "max", "own"].forEach(function (k) { $("plan-" + k).setAttribute("aria-pressed", String(k === plan)); }); }
-  ["savingOn", "savingLight", "savingOne", "pmsmall", "pmnormal", "pmcount", "pmmodel", "pmworkermodel", "pmqamodel", "brakeOn", "brakeAt"].forEach(function (b) { $(b).addEventListener("change", function () { if (settings) showPlan(boxesPlan()); }); });
   // A plan saves the settings and team as they were, so it waits until what you changed is saved or undone.
   function planWaits() {
-    if (Object.keys(unsaved).length || unsavedSteps) return "A setting isn't saved yet. Fix it first, then pick the plan again.";
+    if (Object.keys(unsaved).length) return "A setting isn't saved yet. Fix it first, then pick the plan again.";
     return unsavedTeam || unsavedAgents ? "Something on the Team page isn't saved yet. Finish or undo it there first, then pick the plan again." : "";
   }
   $("planpick").addEventListener("click", function (e) {
     var b = e.target.closest("button[data-plan]"); if (!b || !settings) return;
     var k = b.getAttribute("data-plan"), p = settings.plans[k];
     say("planmsg", ""); planFor = null; $("planbox").hidden = true;
-    if (!p) { showPlan("own"); $("settings-advanced").open = true; return; }
+    if (!p) return;
     inTurn(function () { return pickPlan(k); });
   });
   function pickPlan(k) {
@@ -4516,20 +4426,13 @@ ${LOOK_CSS}
       return loadProjects();
     }).catch(function (err) { say("onlymsg", err.message); });
   });
-  $("addphase").addEventListener("click", function () {
-    $("phases").insertAdjacentHTML("beforeend", phaseRow({ name: "review", kind: "build", author: "claude", reviewer: "codex", maxRounds: 2, worktree: true }));
-    stepsTouched(); saveSetting("phases");
-  });
-  $("phases").addEventListener("click", function (e) { if (e.target.hasAttribute("data-remove")) { e.target.closest("tr").remove(); stepsTouched(); saveSetting("phases"); } });
   // ---- each setting saves itself: a tick or a menu right away, a box when you leave it ----
   function pmStart() { return { on: false, limits: { small: 500000, normal: 4000000 }, alwaysQa: ["logins", "payments", "deleting data", "database changes"], maxDevs: 2, extrasWhenNeeded: true, chatAlone: true, retries: 1, fixRounds: 1, pmModel: "sonnet", workerModel: "sonnet", lightStart: true, qaDiffOnly: true }; }
   function tick(id) { return $(id).checked; }
   function text(id) { return blank($(id).value); }
   function whole(id, lo, hi) { var v = $(id).value.trim(), n = Number(v); if (!v || Math.floor(n) !== n || n < lo || n > hi) throw new Error("Give a whole number from " + lo + " to " + hi + "."); return n; }
-  function tokens(id, none) { var n = readTokens($(id).value); if (n === undefined || (!n && !none)) throw new Error("Give a number, like 300000 or 300k" + (none ? ", or leave it empty." : ".")); return n; }
   function pmOf(r) { return r.pm || (r.pm = pmStart()); }
   function qaOf(r) { return r.qa || (r.qa = { tests: true, start: null, url: null }); }
-  function savingOf(r) { return r.saving || (r.saving = { on: false, runTokens: null }); }
   function setBrake(r) { r.usage.pauseTicketAt = tick("brakeOn") ? whole("brakeAt", 1, 100) : null; }
   function setPage(r) {
     var q = qaOf(r); q.start = text("qaStart"); q.url = text("qaUrl");
@@ -4546,9 +4449,6 @@ ${LOOK_CSS}
     replies: function (r) { r.chat.replies = $("replies").value; },
     approvePlan: function (r) { r.approvePlan = tick("approvePlan"); },
     brakeOn: setBrake, brakeAt: setBrake,
-    warnAt: function (r) { r.usage.warnAt = whole("warnAt", 1, 100); },
-    swapAt: function (r) { r.usage.swapAt = text("swapAt") ? whole("swapAt", 1, 100) : null; },
-    swapOnLimit: function (r) { r.swapOnLimit = tick("swapOnLimit"); },
     qaTests: function (r) { qaOf(r).tests = tick("qaTests"); },
     qaPictures: function (r) { qaOf(r).pictures = tick("qaPictures"); },
     qaBrowser: function (r) { qaOf(r).browser = tick("qaBrowser"); },
@@ -4562,41 +4462,10 @@ ${LOOK_CSS}
     agentFiles: function (r) { r.brain.agentFiles = tick("agentFiles"); },
     learn: function (r) { r.brain.learn = tick("learn"); },
     keepSent: function (r) { r.brain.keepSent = tick("keepSent"); },
-    savingOn: function (r) { savingOf(r).on = tick("savingOn"); },
-    savingLight: function (r) { savingOf(r).lightStart = tick("savingLight"); },
-    savingOne: function (r) { savingOf(r).oneSession = tick("savingOne"); },
-    runTokens: function (r) { savingOf(r).runTokens = tokens("runTokens", true); },
     pmon: function (r) { pmOf(r).on = tick("pmon"); },
-    pmsmall: function (r) { pmOf(r).limits.small = tokens("pmsmall"); },
-    pmnormal: function (r) { pmOf(r).limits.normal = tokens("pmnormal"); },
-    pmcount: function (r) { pmOf(r).countBy = $("pmcount").value; },
-    pmalways: function (r) { pmOf(r).alwaysQa = $("pmalways").value.split(",").map(function (x) { return x.trim(); }).filter(Boolean); },
-    pmdevs: function (r) { pmOf(r).maxDevs = whole("pmdevs", 1, 4); },
-    pmbuilds: function (r) { pmOf(r).pmBuildsNormal = tick("pmbuilds"); },
     pmbest: function (r) { pmOf(r).best = tick("pmbest"); },
     pmrules: function (r) { pmOf(r).rules = $("pmrules").value.trim(); },
     pmqa: function (r) { pmOf(r).qa = tick("pmqa"); },
-    pmextras: function (r) { pmOf(r).extrasWhenNeeded = tick("pmextras"); },
-    pmchat: function (r) { pmOf(r).chatAlone = tick("pmchat"); },
-    pmretries: function (r) { pmOf(r).retries = whole("pmretries", 0, 3); },
-    pmfixes: function (r) { pmOf(r).fixRounds = whole("pmfixes", 0, 3); },
-    pmmodel: function (r) { pmOf(r).pmModel = text("pmmodel") || "sonnet"; },
-    pmworkermodel: function (r) { pmOf(r).workerModel = text("pmworkermodel") || "sonnet"; },
-    pmqamodel: function (r) { pmOf(r).qaModel = text("pmqamodel"); },
-    pmlight: function (r) { pmOf(r).lightStart = tick("pmlight"); },
-    pmdiff: function (r) { pmOf(r).qaDiffOnly = tick("pmdiff"); },
-    phases: function (r) {
-      r.phases = Array.prototype.map.call($("phases").querySelectorAll("tr"), function (tr) {
-        var get = function (k) { return tr.querySelector("[data-k=" + k + "]"); };
-        var out = { name: get("name").value.trim(), kind: get("kind").value, maxRounds: Number(get("maxRounds").value), worktree: get("worktree").checked };
-        if (r.team) {
-          var old = r.phases.filter(function (p) { return p.name === out.name; })[0] || {};
-          out.review = get("review").checked; out.reviewer = old.reviewer || null;
-          if (old.author) out.author = old.author;
-        } else { out.author = get("author").querySelector("select").value; out.reviewer = get("reviewer").querySelector("select").value || null; }
-        return out;
-      });
-    }
   };
   // Boxes that are saved as one.
   var TOGETHER = [["qaStart", "qaUrl"], ["brakeOn", "brakeAt"]];
@@ -4617,12 +4486,12 @@ ${LOOK_CSS}
     return api("PUT", "/api/projects/" + from + "/settings", { recipe: recipe }).then(function (s) {
       if (current !== from) return;
       settings = s; planFor = null; $("planbox").hidden = true;
-      showPlan(boxesPlan()); showPmNote(); renderLimiter(); renderTools(); loadProjects().catch(function () {});
+      showPlan(); showPmNote(); renderLimiter(); renderTools(); loadProjects().catch(function () {});
     });
   }
   // Says how it went right under the box.
   function setNote(id, said, good) {
-    var el = $(id), at = id === "phases" ? el.closest("table") : el.closest("label") || el.closest(".row") || el;
+    var el = $(id), at = el.closest("label") || el.closest(".row") || el;
     if (at) at.insertAdjacentElement("afterend", $("setnote"));
     say("setsaid", said, good); $("setundo").hidden = !undoTo; $("setnote").hidden = !said;
   }
@@ -4643,7 +4512,7 @@ ${LOOK_CSS}
       var was = settings.recipe, r = clone(was), ids = TOGETHER.filter(function (g) { return g.indexOf(id) >= 0; })[0] || [id];
       try { SET[id](r); } catch (err) { undoTo = null; return setNote(id, err.message); }
       var sent = ids.map(function (k) { return unsaved[k]; });
-      var done = function () { if (id === "phases") unsavedSteps = null; ids.forEach(function (k, i) { if (unsaved[k] === sent[i]) delete unsaved[k]; }); showUnsaved(); };
+      var done = function () { ids.forEach(function (k, i) { if (unsaved[k] === sent[i]) delete unsaved[k]; }); showUnsaved(); };
       if (JSON.stringify(r) === JSON.stringify(was)) return done(), setNote(id, "");
       var ask = settingAsks(id, r, was);
       if (ask && !confirm(ask)) { done(); renderSettings(); return setNote(id, ""); }
@@ -5166,15 +5035,6 @@ ${LOOK_CSS}
   // suggests for each member so you can untick anything before you save.
   var presetShown = null;
   var presetRecipe = null;
-  /** A token count as people write it: 300000, 300k, 1.5m. null when empty; undefined when it can't be read. */
-  function readTokens(text) {
-    var t = String(text || "").trim().toLowerCase().replace(/[,_\s]/g, "");
-    if (!t || t === "none" || t === "off") return null;
-    var m = /^(\d+(?:\.\d+)?)([km]?)$/.exec(t);
-    if (!m) return undefined;
-    var n = Math.round(Number(m[1]) * (m[2] === "m" ? 1000000 : m[2] === "k" ? 1000 : 1));
-    return n > 0 ? n : undefined;
-  }
   var WHY = { named: "suggested", optional: "offered, not ticked", matched: "matched by its description" };
   function presetHtml(p, isLean, changes) {
     var rows = p.team.members.map(function (m) {
@@ -5212,7 +5072,7 @@ ${LOOK_CSS}
   });
   $("presetlean").addEventListener("click", function () {
     if (!settings || !settings.presets || !settings.presets.softwareLean) return;
-    if (Object.keys(unsaved).length || unsavedSteps) return teamSay("A setting isn't saved yet. Fix it in Settings first.");
+    if (Object.keys(unsaved).length) return teamSay("A setting isn't saved yet. Fix it in Settings first.");
     var from = current, was = settings;
     api("POST", "/api/projects/" + from + "/plan", { plan: "pro", team: "low-usage" }).then(function (res) {
       if (current === from && settings === was) showPreset({ team: res.recipe.team, suggestions: settings.presets.softwareLean.suggestions }, true, res.recipe, res.changes);

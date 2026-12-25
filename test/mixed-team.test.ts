@@ -210,7 +210,7 @@ describe("what a session used since its last call", () => {
 describe("a PM on another AI than the devs", () => {
   it("says that the PM writes the code itself, and how to change it", () => {
     expect(pmBuildNotes(mixed({ pmBuildsNormal: true }))).toEqual([
-      'Pia, the PM, is on Codex and writes the code for small and normal tickets itself. Dev on Claude Code only gets big ones. To give Dev the normal ones too, untick "The project manager builds normal tickets itself" in Settings, under Project manager mode.',
+      'Pia, the PM, is on Codex and writes the code for small and normal tickets itself. Dev on Claude Code only gets big ones. To give Dev the normal ones too, set pmBuildsNormal to false under pm in ai-connectors.yaml.',
     ]);
     expect(pmBuildNotes(mixed({ pmBuildsNormal: false }))).toEqual([]);
     const same = mixed();
