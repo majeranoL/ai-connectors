@@ -1424,7 +1424,7 @@ export class AppEngine {
       // Characters of a skill that go into a prompt. Subagents load theirs whole, so then there's no such limit.
       skillCap: recipe.pm?.on && !recipe.saving?.oneSession ? null : recipe.saving?.on ? LEAN.skillEach : SKILL_BUDGET,
       // Ready-made teams, with the skills found here ticked. Nothing is saved until you press Save.
-      presets: { software: presetFor(softwareTeam(skills), onlyAgent(recipe) ?? "claude"), softwareLean: presetFor(softwareTeamLean(skills), onlyAgent(recipe) ?? "claude") },
+      presets: { software: presetFor(softwareTeam(skills), onlyAgent(recipe) ?? "claude"), softwareCodex: presetFor(softwareTeam(skills), "codex"), softwareLean: presetFor(softwareTeamLean(skills), onlyAgent(recipe) ?? "claude") },
       models: modelMenus(withNew),
       // Every agent a member or step can run on: Claude, Codex and any the project adds (like ds-pro).
       agentList: agentChoices(recipe),
@@ -1742,6 +1742,7 @@ export class AppEngine {
    */
   /** The tools the last check found, so a run that needs a missing one can say so before it starts. */
   private toolsSeen: Set<string> | null = null;
+  private signedOut = new Set<string>();
 
   async tools(again = false, forget = again): Promise<{ ok: boolean; platform: NodeJS.Platform; tools: ToolStatus[]; alone: AgentName | null }> {
     const exec = this.opts.exec ?? execFileCapture;
@@ -1768,6 +1769,7 @@ export class AppEngine {
       other.required = false;
       other.optional = `Optional. Without it, ai-connectors uses only ${alone === "claude" ? "Claude" : "Codex"}: it plans, builds and checks its own work.`;
     }
+    this.signedOut = new Set(tools.filter((t) => t.signIn?.state === "out" || t.signIn?.state === "ended").map((t) => t.name));
     this.toolsSeen = new Set(tools.filter((t) => t.ok).map((t) => t.name));
     return { ok: claude.ok || codex.ok, platform, tools, alone };
   }
@@ -4085,7 +4087,7 @@ export class AppEngine {
   private moveTo(run: RunState): AgentName | null {
     const main = run.status === "paused" && run.pm && run.exhausted.length ? crewOf(run.recipe)?.pm.agent : null;
     const to = main ? otherAi(main) : null;
-    return to && run.exhausted.includes(main!) && (!this.toolsSeen || this.toolsSeen.has(to)) ? to : null;
+    return to && run.exhausted.includes(main!) && (!this.toolsSeen || this.toolsSeen.has(to)) && !this.signedOut.has(to) ? to : null;
   }
 
   async goAheadTicket(id: string, ticket: string, raw: unknown): Promise<Ticket> {

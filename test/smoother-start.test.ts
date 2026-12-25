@@ -43,13 +43,15 @@ describe("the first start", () => {
     expect(w.$("st-toolsbtn").hidden).toBe(false);
   });
 
-  it("picks the AI you have, and holds back the choices that can't run", async () => {
+  it("picks the AI you have, and keeps the ones you don't behind one button", async () => {
     const w = await app({ projects: [project({ noAgents: true })] });
-    const html = w.$("gAI").innerHTML as string;
-    expect(html).toMatch(/data-ai="claude" aria-pressed="true">/);
-    expect(html).toMatch(/data-ai="codex" aria-pressed="false" disabled title="Codex isn't on this computer"|disabled title="Codex isn&#39;t on this computer"/);
-    expect(html).toMatch(/data-ai="deepseek" aria-pressed="false">/);
+    const html = () => w.$("gAI").innerHTML as string;
+    expect(html()).toMatch(/data-ai="claude" aria-pressed="true">/);
+    expect(html()).not.toMatch(/data-ai="(codex|deepseek)"/);
     expect(w.$("gTeamStep").hidden).toBe(false);
+    await w.press("gAI", { id: "gMore" });
+    expect(html()).toContain('data-connect="codex">Codex, not connected');
+    expect(html()).toContain(">DeepSeek, not connected");
   });
 
   it("asks you to set the project up instead of sending, and keeps the message", async () => {

@@ -5,6 +5,7 @@
 The whole office from the app, on any AI you bring.
 
 ### Simpler and steadier
+- **You pick only from the AIs you have.** The Team page, hiring, the ready-made teams, "Which AI does the work" and the model boxes offer an AI once it's signed in or has a saved key. With only Claude there is no AI menu. A worker whose AI was disconnected stays, marked **Not connected**, with a **Connect** button. An AI the app can't check stays in the menus.
 - **The Team page says who works for you, and on which AI.** Everyone is a worker, listed under their office, with the main agent marked. A worker opens to five things: name, job, AI, model and remove; the rest is behind **More**. The ready-made teams and turning the team off are one fold. The boxes for the main planner, backups, who merges plans and how many work at once are gone; what you saved keeps working, and `ai-connectors.yaml` still takes it.
 - **The Memory page answers two things**: your rules, and what the AI learned, with the newest lessons in view and **Remove** on each. Where it's kept, the notes as text and past changes are one fold, with the Obsidian boxes that were in Settings. The box for the memory's size is gone; `memoryBudget` in `ai-connectors.yaml` still works.
 - **Settings starts with four cards**: your plan with the ticket pause and the agent limit, how tickets are done, your AIs with their keys, and look and replies. Testing, Deploy and Help are folded below. "Which AI does the work" and the project manager switch show only when there is something to pick.
