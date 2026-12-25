@@ -870,7 +870,7 @@ export class Runner {
     own.steps += 1;
     own.tokens += Math.max(0, (use ? totalOf(use) : said) - subRaw);
     pm.workers[crew.pm.name] = (pm.workers[crew.pm.name] ?? 0) + mine;
-    this.recordUse(state, { name: crew.pm.name, agent, job: req.parts ? "the whole ticket" : pm.stage === "size" ? "sizing" : "build", model: model ?? null, resumed: !!resumes, use, usd, limits: outcome.limits });
+    this.recordUse(state, { name: crew.pm.name, agent, job: req.parts ? "the whole ticket" : pm.stage === "size" ? "sizing" : "build", model: model ?? null, resumed: !!resumes, use, usd, limits: outcome.limits, ran: outcome.ran ?? watch.model });
     await this.recordLimits(state, agent, outcome.limits);
     await this.emit(state, { type: "pm.tokens", tokens: pm.tokens, limit: pm.limit });
     return { outcome, over, watch };
@@ -2201,7 +2201,7 @@ export class Runner {
   }
 
   /** Keep what a call used, for the run's token report. */
-  private recordUse(state: RunState, o: Omit<StepUse, "at" | "step" | "use" | "limits"> & { use: TokenUse | undefined; limits: LimitReading | undefined }): void {
+  private recordUse(state: RunState, { ran, ...o }: Omit<StepUse, "at" | "step" | "use" | "limits" | "ran"> & { use: TokenUse | undefined; limits: LimitReading | undefined; ran?: string | undefined }): void {
     if (!o.use) return;
     const before = state.limits?.[o.agent]?.windows ?? [];
     const limits: StepUse["limits"] = {};
@@ -2209,7 +2209,7 @@ export class Runner {
       const last = before.find((b) => b.name === w.name && b.resetsAt === w.resetsAt)?.usedPercent;
       limits[w.name] = { from: w.from ?? last ?? w.usedPercent, to: w.usedPercent };
     }
-    (state.use ??= []).push({ ...o, use: o.use, limits, at: this.now().toISOString(), step: state.step + 1 });
+    (state.use ??= []).push({ ...o, ...(ran ? { ran } : {}), use: o.use, limits, at: this.now().toISOString(), step: state.step + 1 });
   }
 
   private async recordLimits(state: RunState, agent: AgentName, reading: LimitReading | undefined): Promise<void> {
@@ -2465,7 +2465,7 @@ export class Runner {
       if (lead && outcome.kind === "ok") pictures?.given();
       const usd = this.usdOf(state, outcome, resumes);
       this.ownUse(state, outcome, resumes);
-      this.recordUse(state, { name: desk.name ?? agentLabel(agent, desk.worker), agent, job: `${phase.name} ${role}`, model, resumed: !!resumes, use: outcome.use, usd, limits: outcome.limits });
+      this.recordUse(state, { name: desk.name ?? agentLabel(agent, desk.worker), agent, job: `${phase.name} ${role}`, model, resumed: !!resumes, use: outcome.use, usd, limits: outcome.limits, ran: outcome.ran });
       if (this.stopped && outcome.kind !== "ok") return { kind: "error", message: STOPPED_REASON };
       if (resumes && lostSession(outcome)) {
         delete state.sessions[key];

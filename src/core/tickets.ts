@@ -137,6 +137,14 @@ export interface TicketPm {
   sketches?: string[];
 }
 
+/** Why you closed a ticket or took it back: the scorecard goes by it. */
+export const WHYS = ["bad", "unneeded", "elsewhere"] as const;
+export type Why = (typeof WHYS)[number];
+
+/** History lines the scorecard counts by, so they stay as they are: finished work you sent back, and a ticket autopilot shipped. */
+export const SENT_BACK = "Going on with what you added.";
+export const AUTO_SHIPPED = "QA and the project manager signed it off, so it went out without asking you.";
+
 export interface TicketEntry {
   at: string;
   status: TicketStatus;
@@ -181,6 +189,8 @@ export interface Ticket extends TicketInput {
   checklist?: string[];
   /** An answer for each acceptance point, once the work was checked: null for one that nobody answered. */
   ticks?: Array<PointTick | null>;
+  /** Why you closed it or took it back, when you said. */
+  why?: Why;
   /** What the team says it did, once it's done. */
   summary?: string;
   /** The tokens its work used, as of the last time the team stopped. */
@@ -432,6 +442,16 @@ export class TicketStore {
       t.updatedAt = new Date().toISOString();
       await this.save(t);
       return t;
+    });
+  }
+
+  /** Say why you closed a ticket, also when it was closed long ago. */
+  judge(id: string, why: Why): Promise<Ticket | null> {
+    return inTurn(join(this.dir, id), async () => {
+      const t = await this.get(id);
+      if (t?.status !== "closed") return null;
+      await this.save({ ...t, why });
+      return { ...t, why };
     });
   }
 

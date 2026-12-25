@@ -18,6 +18,8 @@ The whole office from the app, on any AI you bring.
 - **A map of each project**, made by the app with no AI: the main folders, the files most others use, the database tables and the main tools, in about 200 tokens at most. Every AI gets it, so it needs less searching to find its way, and you can read it on the Memory page. It reads JavaScript, TypeScript and Python, and is made again when the code changes.
 
 ### Your team and your offices
+- **Results**, a second view on the Tickets page: how many finished tickets went well, what the middle one used, and which model built them, for one project or all. It goes by what you did with the work: kept, sent back, undone or thrown away. It uses no AI, and it says when there are too few tickets to compare.
+- Closing or undoing a ticket asks **Why?** in the ticket itself. You can skip it, answer later on Results, or change your answer. Work you didn't need stays out of the numbers.
 - **Tell it now**, a button beside Send while a ticket works: it stops the agent at a good moment, within 10 seconds, and the same session goes on with your words. Tests and QA that were running stop and run again after. It can't approve, keep, push or deploy anything, and at the usage pause your words wait for **Go on**.
 - Codex has the same live line and the same button. A Codex session that you stopped is now picked up where it was, instead of starting over.
 - What you send to a ticket that waits for your go-ahead now goes along with it, instead of after the work.
