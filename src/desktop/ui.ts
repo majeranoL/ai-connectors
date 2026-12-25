@@ -884,7 +884,7 @@ ${LOOK_CSS}
         <label for="folder">Folder in the vault</label><input id="folder">
         <label for="budget">How much memory each step reads</label><span class="row"><input id="budget" type="number" min="0"><span class="help" style="margin:0">characters</span></span>
         <label for="agentFiles">Copy it into AGENTS.md and CLAUDE.md</label><input id="agentFiles" type="checkbox">
-        <label for="learn">Learn from this project<span class="q" tabindex="0" role="img" aria-label="Help: Off, nothing new is saved from its tasks. What you kept about yourself still helps here." data-tip="Off, nothing new is saved from its tasks. What you kept about yourself still helps here.">?</span></label><input id="learn" type="checkbox">
+        <label for="learn">Learn from this project<span class="q" tabindex="0" role="img" aria-label="Help: Off, its tasks save no new lessons, also not about you. What you kept still helps here." data-tip="Off, its tasks save no new lessons, also not about you. What you kept still helps here.">?</span></label><input id="learn" type="checkbox">
       </div>
     </details>
       <details class="card fold">
