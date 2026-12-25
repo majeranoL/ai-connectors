@@ -71,6 +71,7 @@ import type { Turn } from "./conversation.js";
 import { readyForWork } from "./officeai.js";
 import { bestPhase, bestPlanLines, BUILD_IT, moreTools, moreToolsLines, planningModel, strongQa, type MoreTools } from "./best.js";
 import { AboutYou } from "./aboutyou.js";
+import { projectMap } from "./projectmap.js";
 import { tickedMcp } from "./mcp.js";
 import { goOnPrompt, ONE_CHAT_REPORT_SCHEMA, ONE_REPORT_SCHEMA, OneChatReport, ONE_TOOLS, OneReport, onePrompt, partOwner, topicsInFiles, worksAsOne } from "./onesession.js";
 import { AGENT_LABEL, agentsUsed, fallbackOrder, solo } from "./solo.js";
@@ -2199,10 +2200,12 @@ export class Runner {
     return this.withYou(state, brain.readMemory(state.recipe.saving?.on ? { focus: this.workText(state) } : {}));
   }
 
-  /** What you kept about yourself goes first. A task someone else wrote doesn't get it. */
+  /** What you kept about yourself goes first, and a task someone else wrote doesn't get it. The map of the code goes last. */
   private async withYou(state: RunState, memory: Promise<string>): Promise<string> {
-    const you = state.outside || !state.recipe.brain.memoryBudget ? "" : new AboutYou().forPrompt();
-    return [you, await memory].filter(Boolean).join("\n\n");
+    if (!state.recipe.brain.memoryBudget) return memory;
+    // An office that doesn't write code works in a folder of its own.
+    const map = state.workDir ? "" : await projectMap(this.opts.repoDir).catch(() => "");
+    return [state.outside ? "" : new AboutYou().forPrompt(), await memory, map && `### Map of the project, read from its code\n${map}`].filter(Boolean).join("\n\n");
   }
 
   /**
