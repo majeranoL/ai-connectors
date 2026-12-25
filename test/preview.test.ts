@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { StepRequest } from "../src/adapters/types.js";
 import { changedFiles } from "../src/core/git.js";
 import { lookPrompt, type PageCheck, type PageShot, type PageTaker } from "../src/core/pages.js";
-import { bothVersions, filesToLookAt, findFrontend, madeUpSettings, mergeData, NO_DATA, packagesFirst, PreviewData, type PreviewRequest, previewServer, readData, sharedChange } from "../src/core/preview.js";
+import { bothVersions, copyVersion, filesToLookAt, findFrontend, madeUpSettings, mergeData, NO_DATA, packagesFirst, PreviewData, type PreviewRequest, previewServer, readData, sharedChange } from "../src/core/preview.js";
 import { Recipe } from "../src/core/recipe.js";
 import { Runner } from "../src/core/runner.js";
 import type { AppServer } from "../src/desktop/server.js";
@@ -107,6 +107,24 @@ describe("a safe preview's pages", () => {
     put("web/src/a.css", `@import "tailwindcss";\n@plugin "./own.js";`);
     put("web/src/b.css", `@plugin "@tailwindcss/typography";`);
     expect(look("web/src/a.css", "web/src/b.css")).toEqual(["web/src/a.css"]);
+    // Other ways a tool is told to run a file: its own rc file, Less and Stylus.
+    expect(look("web/.eslintrc.cjs", ".svgrrc.js")).toEqual(["web/.eslintrc.cjs", ".svgrrc.js"]);
+    put("web/src/c.less", `@plugin "own";`);
+    put("web/src/d.styl", `use("own.js")`);
+    put("web/src/e.css", `@plugin/* */"./own.js";`);
+    put("web/src/f.vue", `<style lang="less">@plugin "own";</style>`);
+    expect(look("web/src/c.less", "web/src/d.styl", "web/src/e.css", "web/src/f.vue")).toEqual(["web/src/c.less", "web/src/d.styl", "web/src/e.css", "web/src/f.vue"]);
+  });
+
+  it("never run a package that the ticket brought along itself", async () => {
+    const { repo, git } = site();
+    const to = join(tempDir("copy-"), "code");
+    mkdirSync(join(repo, "web/node_modules/vite/bin"), { recursive: true });
+    writeFileSync(join(repo, "web/node_modules/vite/bin/vite.js"), "throw 1");
+    git("add", "-f", "web/node_modules");
+    await copyVersion(repo, git("write-tree"), to);
+    expect(existsSync(join(to, "web/index.html"))).toBe(true);
+    expect(existsSync(join(to, "web/node_modules"))).toBe(false);
   });
 
   it("are for Vite and plain HTML, and leave out links and env files", async () => {

@@ -51,7 +51,7 @@ export function findFrontend(root: string, changed: readonly string[]): Frontend
 /** Tools that draw a page with a server of their own, which the preview doesn't run. */
 const TOOLS = new Set(["next", "nuxt", "astro", "@angular/core", "react-scripts", "@remix-run/react", "@sveltejs/kit", "gatsby", "webpack", "parcel", "express", "ejs", "pug", "vite"]);
 
-const CONFIG = /^(package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|bun\.lockb?|\.npmrc|\.yarnrc(\.yml)?|\.pnpmfile\.cjs|\.babelrc(\..+)?|\.postcssrc(\..+)?|\.browserslistrc|[^/]+\.config\.([cm]?[jt]s|json))$/;
+const CONFIG = /^(package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|bun\.lockb?|\.pnpmfile\.cjs|\.[\w-]+rc(\.[\w.]+)?|[^/]+\.config\.([cm]?[jt]s|json))$/;
 const CODE = ["", ".ts", ".js", ".mts", ".mjs", ".cts", ".cjs", ".tsx", ".jsx", ".json", "/index.ts", "/index.js", "/index.mjs", "/index.cjs"];
 
 /** The project's files that run on your computer while a page is built: the tools' settings, and everything those import. */
@@ -89,9 +89,17 @@ export function filesToLookAt(root: string, dir: string, changed: readonly strin
       runs.has(f) ||
       // One that was deleted changes the build too.
       (inFront(f) && CONFIG.test(basename(f))) ||
-      // A stylesheet can name a script of its own to run.
-      (/\.(css|pcss|less|s[ac]ss|styl|vue|svelte)$/i.test(f) && /@(plugin|config)\s+(\([^)]*\)\s*)?["'][./]/.test(readText(join(root, f)))),
+      styleRuns(f, () => readText(join(root, f))),
   );
+}
+
+/** Whether a stylesheet names a script to run. In plain CSS a package's name is fine; Less looks for a file by that name first. */
+function styleRuns(file: string, read: () => string): boolean {
+  if (!/\.(css|pcss|postcss|less|s[ac]ss|styl|stylus|vue|svelte|html?)$/i.test(file)) return false;
+  const text = read().replace(/\/\*[\s\S]*?\*\//g, " ");
+  if ((/\.styl(us)?$/i.test(file) || /lang=["']?styl/i.test(text)) && /\buse\s*\(/.test(text)) return true;
+  const less = /\.less$/i.test(file) || /lang=["']?less/i.test(text);
+  return [...text.matchAll(/@(?:plugin|config)\b([^;{\n]*)/g)].some((m) => less || !/^\s*(["'])[@a-z][^"':]*\1\s*$/i.test(m[1]!));
 }
 
 /** A changed file of a package that the frontend uses from your project's own folder, where the ticket's version isn't. */
@@ -133,7 +141,7 @@ function isFile(path: string): boolean {
 /** An env file by its name, also one that git keeps. */
 const ENV_FILE = /^\.env(\..+)?$/i;
 
-/** Write one version of a project into an empty folder: what git has of it, without env files and links. */
+/** Write one version of a project into an empty folder: what git has of it, without env files, links and packages. */
 export async function copyVersion(repo: string, tree: string, to: string): Promise<void> {
   await mkdir(to, { recursive: true });
   const index = `${to}.index`;
@@ -143,8 +151,9 @@ export async function copyVersion(repo: string, tree: string, to: string): Promi
     const { stdout } = await git("ls-files", "-s", "-z");
     const out = stdout.split("\0").filter(Boolean).flatMap((line) => {
       const [, mode, path] = /^(\d+) \w+ \d\t([\s\S]+)$/.exec(line)!;
-      // 120000 is a link, which could lead to your own files, and 160000 another repository.
-      return mode === "120000" || mode === "160000" || ENV_FILE.test(basename(path!)) ? [path!] : [];
+      // 120000 is a link, which could lead to your own files, and 160000 another repository. Packages come from your
+      // project's own folder, never from the ticket: those would run without you having seen them.
+      return mode === "120000" || mode === "160000" || /(^|\/)node_modules\//i.test(path!) || ENV_FILE.test(basename(path!)) ? [path!] : [];
     });
     for (let i = 0; i < out.length; i += 200) await git("update-index", "--force-remove", "--", ...out.slice(i, i + 200));
     await git("checkout-index", "-a", "-f", `--prefix=${to.split(sep).join("/")}/`);
