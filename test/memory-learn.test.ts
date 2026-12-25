@@ -71,14 +71,14 @@ describe("lines about you", () => {
     expect(you.forPrompt()).toBe("");
   });
 
-  it("stop at 20 lines and about 300 tokens, and say so", () => {
+  it("stop at 20 lines and about 250 tokens, and say so", () => {
     const you = new AboutYou();
     for (let i = 0; i < 20; i++) you.add(`Habit ${i}`);
     expect(() => you.add("One more")).toThrow("20 lines");
     clear();
-    for (let i = 0; i < 6; i++) you.add(`${i} ${"word ".repeat(36)}`);
+    for (let i = 0; i < 4; i++) you.add(`${i} ${"word ".repeat(36)}`);
     expect(() => you.add("word ".repeat(36))).toThrow("full");
-    expect(you.forPrompt().length).toBeLessThan(1400);
+    expect(you.forPrompt().length).toBeLessThan(1000);
     expect(() => you.add(`My key is ${KEY}`)).toThrow("key");
   });
 });

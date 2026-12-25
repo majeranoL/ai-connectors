@@ -13,8 +13,8 @@ type About = z.infer<typeof About>;
 
 /** A lesson that starts with this is about the person, not the project. */
 export const ABOUT_MARK = /^you:\s*/i;
-/** Every line goes with every step, so together they stay near 300 tokens. */
-const MAX_LINES = 20, MAX_CHARS = 1200, MAX_LINE = 200, MAX_WAITING = 10, MAX_REFUSED = 200;
+/** Every line goes with every step, so together they stay near 250 tokens. */
+const MAX_LINES = 20, MAX_CHARS = 900, MAX_LINE = 200, MAX_WAITING = 10, MAX_REFUSED = 200;
 
 export const aboutFile = (): string => join(dirname(keysFile()), "about-you.json");
 
