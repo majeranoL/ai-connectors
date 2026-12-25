@@ -145,6 +145,11 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
 
       if (url.pathname === "/api/kept" && method === "PUT") return send(200, engine.keepChoices(await readJson(req)));
 
+      if (url.pathname === "/api/about") {
+        if (method === "GET") return send(200, engine.aboutYou());
+        if (method === "POST") return send(200, engine.aboutYou(await readJson(req)));
+      }
+
       // The first-run check. ?again=1 re-reads PATH on Windows first.
       if (url.pathname === "/api/update" && method === "GET") return send(200, await engine.update());
       if (url.pathname === "/api/report" && method === "GET") return send(200, await engine.report());

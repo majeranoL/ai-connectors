@@ -112,6 +112,8 @@ export const BrainSettings = z
      * so Claude Code and Codex see it in every session, not only in ai-connectors runs.
      */
     agentFiles: z.boolean().default(true),
+    /** Save what the AI learns while it works here. Off, this project teaches nothing, also nothing about you. */
+    learn: z.boolean().default(true),
   })
   .strict();
 export type BrainSettings = z.infer<typeof BrainSettings>;

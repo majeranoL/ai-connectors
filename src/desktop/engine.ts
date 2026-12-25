@@ -26,6 +26,7 @@ import { PLANS } from "../core/plans.js";
 import { pressPlan } from "../core/planpress.js";
 import { formatTokens, lean, LEAN, quickByDefault } from "../core/saving.js";
 import { copyMemory, ownFolder, sameFolder } from "../core/apart.js";
+import { AboutYou } from "../core/aboutyou.js";
 import { describeDisagreement } from "../core/memory.js";
 import { FolderError, folderPlaces, listFolder, searchFolders, type FolderEntry, type FolderListing, type FolderPlace } from "../core/folders.js";
 import { Connect, CONNECTABLE, type Connectable, ConnectError, type ConnectJob, type Program, signedOutOf, type Way } from "../core/connect.js";
@@ -1018,7 +1019,7 @@ export class AppEngine {
 
   async projects(): Promise<
     Array<
-      Project & { exists: boolean; setUp: boolean; noAgents: boolean; needs: OfficeNeed; noHistory: boolean; isApp: boolean; deploys: boolean; running: string | null; stopping: boolean; error: string | null; waiting: Waiting | null; tickets: TicketGlance | null; offices: OfficeGlance[]; keep: string[]; unlisted: { id: string; stopping: boolean } | null; /** The other projects that keep their memory in the same folder. */ shares: string[] }
+      Project & { exists: boolean; setUp: boolean; noAgents: boolean; needs: OfficeNeed; noHistory: boolean; isApp: boolean; deploys: boolean; running: string | null; stopping: boolean; error: string | null; waiting: Waiting | null; tickets: TicketGlance | null; offices: OfficeGlance[]; keep: string[]; unlisted: { id: string; stopping: boolean } | null; /** The other projects that keep their memory in the same folder. */ shares: string[]; /** Lines about you that a task here offers, waiting for Keep. */ learned: string[] }
     >
   > {
     const memories = new Map<string, string>();
@@ -1065,7 +1066,24 @@ export class AppEngine {
         };
       }),
     );
-    return list.map((p) => ({ ...p, shares: list.filter((o) => o.id !== p.id && memories.has(o.id) && memories.has(p.id) && sameFolder(memories.get(o.id)!, memories.get(p.id)!)).map((o) => o.name) }));
+    const waiting = new AboutYou().all().waiting;
+    return list.map((p) => ({ ...p, learned: waiting.filter((l) => l.project === basename(p.path)).map((l) => l.text), shares: list.filter((o) => o.id !== p.id && memories.has(o.id) && memories.has(p.id) && sameFolder(memories.get(o.id)!, memories.get(p.id)!)).map((o) => o.name) }));
+  }
+
+  /** What the team knows about you, in every project, and your say in it. */
+  aboutYou(change?: { do?: unknown; text?: unknown }) {
+    const you = new AboutYou();
+    if (change) {
+      const act = change.do, text = String(change.text ?? "");
+      if (act !== "keep" && act !== "refuse" && act !== "remove" && act !== "add") throw new AppError("Keep, refuse, remove or add a line.");
+      try {
+        you[act](text);
+      } catch (err) {
+        throw new AppError((err as Error).message);
+      }
+    }
+    const { lines, waiting } = you.all();
+    return { lines, waiting };
   }
 
   /** The folder a project gets in an Obsidian vault: one of its own, also next to another project with the same name. */
@@ -3169,7 +3187,7 @@ export class AppEngine {
   private async split(p: Project, recipe: Recipe, r: Route, office: string | null, signal: AbortSignal): Promise<void> {
     const adapter = this.adaptersFor(recipe)[r.agent];
     if (!adapter) throw new Error(`${labelOf(r.agent)} isn't set up here.`);
-    const memory = await new Brain(p.path, recipe.brain).readMemory({ focus: r.text }).catch(() => "");
+    const memory = [new AboutYou().forPrompt(), await new Brain(p.path, recipe.brain).readMemory({ focus: r.text }).catch(() => "")].filter(Boolean).join("\n\n");
     const res = await adapter.run({ prompt: splitPrompt(r.text, memory), cwd: p.path, access: "read", schema: SPLIT_SCHEMA, model: deskModelFor(recipeForRoute(recipe, r), r.agent, 1), light: recipe.saving?.lightStart, signal });
     if (res.limits) await new UsageStore(join(p.path, STATE_DIR)).record(r.agent, res.limits).catch(() => undefined);
     if (res.kind !== "ok") throw new Error(res.message);

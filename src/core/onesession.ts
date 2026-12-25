@@ -9,7 +9,7 @@ import { crewOf, forPersonLine, inPmSession, LEAN_LINES, pmHasSubagents, rulesLi
 import { SIZES, type PmSettings, type Size } from "./pmsettings.js";
 import type { Recipe } from "./recipe.js";
 import { formatTokens } from "./saving.js";
-import { WRITE_UP } from "./prompts.js";
+import { LEARN_NOTE, WRITE_UP } from "./prompts.js";
 import { jsonSchemaFor, Tick, WriteUp } from "./schemas.js";
 import type { TeamDesk } from "./team.js";
 
@@ -127,7 +127,7 @@ export function onePrompt(o: {
     `- The limit is ${formatTokens(o.limit)} tokens${s.countBy === "cost" ? ", counted by price (one read again from the cache counts a twentieth)" : ""}.`,
     forPersonLine(),
     `- ticks: only when it's small, one for each numbered ${o.writeUp ? "check in your doneWhen" : "acceptance criterion"}: passed when you saw that it's met, failed when it isn't, with why in note, or person when it's for forPerson, with that line in note. Leave out one you can't tell.`,
-    "- Put anything the team should remember next time in lessons.",
+    `- Put anything the team should remember next time in lessons. ${LEARN_NOTE}`,
     ...LEAN_LINES.map((l) => `- ${l}`),
   ];
   if (s.rules) lines.push("", ...rulesLines(s.rules));

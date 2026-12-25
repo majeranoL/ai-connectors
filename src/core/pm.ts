@@ -2,7 +2,7 @@
 // devs, QA and anyone else as Claude Code subagents, only when the ticket needs them. The app watches
 // the PM's session live: it counts tokens, sees each subagent start and finish, and holds the rules
 // (the token limit, QA on normal and big tickets, at most a few devs at once) so the PM can't skip them.
-import { PERSON_ONLY } from "./prompts.js";
+import { LEARN_NOTE, PERSON_ONLY } from "./prompts.js";
 import { z } from "zod";
 import { agentInfo, canEdit, toolName } from "./agents.js";
 import { moreToolsLines, strongQa, type MoreTools } from "./best.js";
@@ -523,7 +523,7 @@ export function workPrompt(o: {
     "- If the ticket turns out bigger than its size, don't add workers: stop with outcome bigger and say why.",
     `- This ticket's token limit is ${formatTokens(o.limit)}${s.countBy === "cost" ? " counted by price (a token read again from the cache counts a twentieth)" : ""}, every worker included. Work lean: don't reread what you already know.`,
     forPersonLine(),
-    "- Put anything the team should remember next time in lessons.",
+    `- Put anything the team should remember next time in lessons. ${LEARN_NOTE}`,
     ...LEAN_LINES.map((l) => `- ${l}`),
   );
   if (o.testCommand) {

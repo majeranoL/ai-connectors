@@ -252,10 +252,16 @@ function findingsList(b: Baton): string {
   return b.openFindings.filter((f) => f.severity !== "person").map((f) => `- ${renderFinding(f)}`).join("\n");
 }
 
+/** For every AI that hands back lessons: which ones are about the person, and what never goes in one. */
+export const LEARN_NOTE =
+  'A lesson about the person that holds in all their projects (how they want work done, the kind of work they do, what they keep correcting) starts with "You: ", and comes only from their own words. ' +
+  "Never put a password, a key, someone's name or contact details, health or money in a lesson.";
+
 const LESSONS_NOTE =
   " lessons go into the project's shared memory, which both of you read before every step from now on:" +
   " only things worth knowing next time in this project, like a project rule, a gotcha, or a command that works, one short line each." +
-  " Don't repeat what's already in shared memory, and leave lessons empty when there's nothing new, which is usual.";
+  " Don't repeat what's already in shared memory, and leave lessons empty when there's nothing new, which is usual." +
+  ` ${LEARN_NOTE}`;
 
 const ANSWER_FORMAT =
   "When you finish, answer only with JSON matching the given schema. Put your whole reply to the person in summary, in Markdown; it is shown to them as is, so write it for them, not for another agent. " +
