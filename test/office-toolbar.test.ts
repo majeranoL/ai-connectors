@@ -73,7 +73,7 @@ describe("office toolbar", () => {
       const stmt = s.slice(at, s.indexOf(";\n", at));
       return [...stmt.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1]!);
     };
-    const all = [hintMarkup, dsTipMarkup, ...assigned("hint"), ...assigned("dsTip"), ...assigned("dsRoomTip")];
+    const all = [hintMarkup, dsTipMarkup, ...assigned("hint"), ...assigned("dsTip")];
     expect(all.length).toBeGreaterThan(5);
     for (const t of all) expect(t.length, t).toBeLessThanOrEqual(90);
   });

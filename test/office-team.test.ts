@@ -17,11 +17,11 @@ async function office(server: { team: Json | null; runs: Json[]; agents?: Json; 
   const $ = (id: string) => { if (!els.has(id)) els.set(id, make()); return els.get(id)!; };
   const document: Json = { getElementById: $, querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, createElement: make, title: "", hidden: false, activeElement: null, documentElement: make(), body: make() };
   let design: Json = { rooms: [], items: [], desks: {}, main: { name: "", about: "" }, theme: "classic", room: "auto", classic: true };
-  const scene = new Proxy({ update: (m: Json) => void drawn.push(m), design: () => design, setDesign: (d: Json) => (design = d) } as Json, { get: (t, k: string) => t[k] ?? (() => undefined) });
+  const scene = new Proxy({ update: (m: Json) => void drawn.push(m), design: () => design, setDesign: (d: Json) => (design = d), plan: () => ({ main: { x0: -6, x1: 6, z0: -5, z1: 5 }, rooms: [] }) } as Json, { get: (t, k: string) => t[k] ?? (() => undefined) });
   const heard: Array<(e: Json) => void> = [];
   const window: Json = { innerWidth: 1200, innerHeight: 800, addEventListener: (type: string, f: (e: Json) => void) => void (type === "message" && heard.push(f)), matchMedia: () => ({ matches: false, addEventListener() {} }) };
   window.parent = window;
-  window.OfficeScene = { mount: () => scene, followOffices: (d: Json) => d, limitOf: () => null, layout: () => ({}), kinds: [], themes: [], rooms: [], games: [], sides: [], looks: { colors: [], floors: [], desks: [] }, sizes: { min: 6, max: 20 }, maxRooms: 8, plan: () => ({ rooms: [] }) };
+  window.OfficeScene = { mount: () => scene, followOffices: (d: Json) => d, limitOf: () => null, layout: () => ({}), kinds: [], themes: [{ id: "classic", name: "Warm wood", swatch: ["#a86b4f", "#9a9a98", "#6b5550"], top: "#d9a066" }], styles: [], rooms: [], games: [], sides: [], looks: { colors: [], floors: [], desks: [] }, sizes: { min: 6, max: 20 }, maxRooms: 8, plan: () => ({ rooms: [] }) };
   const fetch = async (path: string) => {
     const run = server.runs.find((r) => path === "api/runs/" + r.state.id);
     const body = path === "api/runs" ? server.runs.map((r) => ({ id: r.state.id, task: r.state.task, status: r.state.status }))

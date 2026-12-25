@@ -135,7 +135,7 @@ describe("office scene", () => {
     expect(OFFICE_PAGE).toContain("window.OfficeScene.mount");
     expect(OFFICE_PAGE).toContain("root.OfficeScene =");
     expect(OFFICE_PAGE).not.toContain("${");
-    for (const id of ["designOpen", "expand", "dsThemes", "dsRooms", "dsCorners", "dsKinds", "dsTurn", "dsRemove", "dsClassic", "dsReset"]) expect(OFFICE_PAGE).toContain(`id="${id}"`);
+    for (const id of ["designOpen", "expand", "dsThemes", "dsPick", "dsCorners", "dsKinds", "dsTurn", "dsRemove", "dsClassic", "dsReset"]) expect(OFFICE_PAGE).toContain(`id="${id}"`);
   });
 
   describe("a room that grows", () => {

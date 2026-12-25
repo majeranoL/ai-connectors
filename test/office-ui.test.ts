@@ -211,6 +211,7 @@ describe("the office for a PM-mode ticket", () => {
 
   it("opens + Office's form in a box of its own over the office", () => {
     expect(OFFICE_PAGE).toContain('id="addBox"');
-    expect(OFFICE_PAGE).toContain('$("addBox").appendChild(pick)');
+    const box = OFFICE_PAGE.slice(OFFICE_PAGE.indexOf('id="addBox"'), OFFICE_PAGE.indexOf('id="viewbar"'));
+    for (const id of ["dsAddName", "dsAddPurpose", "dsAddFlow", "dsAddGo", "dsAddCancel"]) expect(box).toContain(`id="${id}"`);
   });
 });

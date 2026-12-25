@@ -190,9 +190,9 @@ describe("the office picture follows the offices", () => {
     expect(out.company.members.find((m) => m.name === "Mia")).toEqual({ name: "Mia", office: "social" });
   });
 
-  it("shows Your offices on a page whose script parses, and saves offices through the app", () => {
+  it("shows an office you pick on a page whose script parses, and saves offices through the app", () => {
     for (const m of OFFICE_PAGE.matchAll(/<script>([\s\S]*?)<\/script>/g)) expect(() => new Function(m[1]!)).not.toThrow();
-    expect(OFFICE_PAGE).toContain(">Your offices</summary>");
+    expect(OFFICE_PAGE).toContain('id="dsRoomList"');
     expect(OFFICE_PAGE).toContain('id="dsAddName"');
     expect(OFFICE_PAGE).toContain("OfficeScene.followOffices(");
     expect(OFFICE_PAGE).toContain('fetch("api/offices"');
