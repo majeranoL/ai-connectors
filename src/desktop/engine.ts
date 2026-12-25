@@ -25,6 +25,7 @@ import { brakeUsed, limitUsed, type LimitUsed, ticketBrake } from "../core/brake
 import { PLANS } from "../core/plans.js";
 import { pressPlan } from "../core/planpress.js";
 import { formatTokens, lean, LEAN, quickByDefault } from "../core/saving.js";
+import { copyMemory, ownFolder, sameFolder } from "../core/apart.js";
 import { describeDisagreement } from "../core/memory.js";
 import { FolderError, folderPlaces, listFolder, searchFolders, type FolderEntry, type FolderListing, type FolderPlace } from "../core/folders.js";
 import { Connect, CONNECTABLE, type Connectable, ConnectError, type ConnectJob, type Program, signedOutOf, type Way } from "../core/connect.js";
@@ -1017,16 +1018,18 @@ export class AppEngine {
 
   async projects(): Promise<
     Array<
-      Project & { exists: boolean; setUp: boolean; noAgents: boolean; needs: OfficeNeed; noHistory: boolean; isApp: boolean; deploys: boolean; running: string | null; stopping: boolean; error: string | null; waiting: Waiting | null; tickets: TicketGlance | null; offices: OfficeGlance[]; keep: string[]; unlisted: { id: string; stopping: boolean } | null }
+      Project & { exists: boolean; setUp: boolean; noAgents: boolean; needs: OfficeNeed; noHistory: boolean; isApp: boolean; deploys: boolean; running: string | null; stopping: boolean; error: string | null; waiting: Waiting | null; tickets: TicketGlance | null; offices: OfficeGlance[]; keep: string[]; unlisted: { id: string; stopping: boolean } | null; /** The other projects that keep their memory in the same folder. */ shares: string[] }
     >
   > {
-    return Promise.all(
+    const memories = new Map<string, string>();
+    const list = await Promise.all(
       (await this.load()).map(async (p) => {
         const exists = existsSync(p.path);
         const setUp = exists && existsSync(join(p.path, RECIPE_FILE));
         if (setUp) await this.lookOver(p).catch(() => undefined);
         const tickets = setUp ? await this.ticketGlance(p.id, p.path) : null;
         const recipe = setUp ? await loadRecipe(p.path).catch(() => defaultRecipe()) : null;
+        if (recipe) memories.set(p.id, new Brain(p.path, recipe.brain).baseDir);
         // Set up with no AI agents yet: the office has only the brain, so the app says to add one.
         const noAgents = !!recipe && hasNoAgents(recipe);
         const keep = recipe?.team ? await this.newlyResting(p, recipe) : [];
@@ -1062,6 +1065,51 @@ export class AppEngine {
         };
       }),
     );
+    return list.map((p) => ({ ...p, shares: list.filter((o) => o.id !== p.id && memories.has(o.id) && memories.has(p.id) && sameFolder(memories.get(o.id)!, memories.get(p.id)!)).map((o) => o.name) }));
+  }
+
+  /** The folder a project gets in an Obsidian vault: one of its own, also next to another project with the same name. */
+  private async ownFolderOf(p: Project, taken: string[] = []): Promise<string> {
+    const others = await Promise.all((await this.load()).filter((o) => o.id !== p.id).map((o) => loadRecipe(o.path).then((r) => r.brain.folder, () => "")));
+    return ownFolder(p.name, [...others, ...taken]);
+  }
+
+  /** Gives every project that shares this one's memory folder a copy of its own. The shared folder stays as it is. */
+  async splitMemory(id: string): Promise<{ lines: string[] }> {
+    const p = await this.project(id);
+    const from = new Brain(p.path, (await loadRecipe(p.path)).brain);
+    const sharing: { p: Project; recipe: Recipe; runs: Set<string> }[] = [];
+    for (const o of await this.load()) {
+      const recipe = await loadRecipe(o.path).catch(() => null);
+      if (recipe && sameFolder(new Brain(o.path, recipe.brain).baseDir, from.baseDir)) sharing.push({ p: o, recipe, runs: new Set(await new RunStore(o.path).ids()) });
+    }
+    if (sharing.length < 2) throw new AppError("No other project shares this memory.", 409);
+    const busy = sharing.find((s) => this.anyBusy(s.p.id));
+    if (busy) throw new AppError(`${busy.p.name} is working. Do this once it's done.`, 409);
+    // Every copy is made before any project moves to its own.
+    const moves: { p: Project; recipe: Recipe }[] = [];
+    for (const s of sharing) {
+      const recipe = structuredClone(s.recipe);
+      recipe.brain.folder = await this.ownFolderOf(s.p, moves.map((m) => m.recipe.brain.folder));
+      const chats = new Set((await new ConversationStore(s.p.path).list()).map((c) => c.id));
+      const others = new Set(sharing.filter((o) => o !== s).flatMap((o) => [...o.runs]));
+      await copyMemory(from, new Brain(s.p.path, recipe.brain), { runs: s.runs, chats }, others);
+      moves.push({ p: s.p, recipe });
+    }
+    for (const m of moves) {
+      const saved = await this.saveRecipe(m.p, m.recipe, "This setup");
+      // Work you go back to later writes to the new folder too.
+      const store = new RunStore(m.p.path);
+      for (const run of await store.list()) {
+        if (!sameFolder(new Brain(m.p.path, run.recipe.brain).baseDir, from.baseDir)) continue;
+        run.recipe.brain.folder = saved.brain.folder;
+        await store.save(run);
+      }
+      const brain = new Brain(m.p.path, saved.brain);
+      await brain.ensure();
+      if (saved.brain.agentFiles) await syncAgentFiles(m.p.path, brain);
+    }
+    return { lines: [`${moves.map((m) => m.p.name).join(" and ")} each have their own memory now. The shared one is still in ${from.baseDir}.`] };
   }
 
   private withHistory = new Set<string>();
@@ -1277,6 +1325,8 @@ export class AppEngine {
       // Agents on your providers a new member can run on; saving a member that uses one adds it under agents.
       newAgents,
       fromFile: existsSync(join(p.path, RECIPE_FILE)),
+      // The folder this project gets when you pick an Obsidian vault.
+      ownFolder: await this.ownFolderOf(p),
       // Where the shared memory is, and whether that folder is already an Obsidian vault.
       brain: { dir: brain.baseDir, vault: brain.vaultDir, obsidian: existsSync(join(brain.vaultDir, ".obsidian")) },
       desks: deskList(recipe),

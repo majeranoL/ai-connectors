@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { doctorCommand, initCommand, runCommand, statusCommand } from "../src/cli/commands.js";
 import { startOffice, type OfficeServer } from "../src/office/server.js";
@@ -37,7 +37,7 @@ describe("cli", () => {
     const claude = readFileSync(join(dir, "CLAUDE.md"), "utf8");
     expect(claude.startsWith("# My rules\n")).toBe(true);
     expect(claude).toContain("<!-- ai-connectors:memory start -->");
-    expect(claude).toContain("`~/Notes/AI Office`");
+    expect(claude).toContain(`\`~/Notes/AI Office/${basename(dir)}\``);
     expect(readFileSync(join(dir, "AGENTS.md"), "utf8")).toContain("## Shared memory");
     expect(out.join("\n")).toContain("move the shared instructions from CLAUDE.md into AGENTS.md");
     expect(readFileSync(join(dir, "ai-connectors.yaml"), "utf8")).toContain("vault: ~/Notes");
