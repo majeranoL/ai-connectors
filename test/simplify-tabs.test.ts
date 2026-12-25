@@ -89,9 +89,10 @@ describe("simpler app tabs", () => {
     });
   });
 
-  it("orders memory: search first, changes folded", () => {
+  it("orders memory: rules first, then what it learned, with the changes folded", () => {
     const view = block("view-memory");
-    expect(view.indexOf('id="memsearch"')).toBeLessThan(view.indexOf('id="remember"') < 0 ? view.indexOf('id="line"') : view.indexOf('id="remember"'));
+    expect(view.indexOf('id="remember"')).toBeLessThan(view.indexOf('id="memsearch"'));
+    for (const id of ["vault", "agentFiles", "learn", "keepSent"]) expect(view.indexOf(`id="${id}"`)).toBeGreaterThan(view.indexOf('id="memkept"'));
     const changes = view.indexOf('id="changes"');
     const fold = view.lastIndexOf("<details", changes);
     expect(fold).toBeGreaterThan(-1);
@@ -147,7 +148,7 @@ describe("plain and short screens", () => {
 
   it("keeps every fold in Settings closed, with its name and one line", () => {
     const folds = [...block("view-settings").matchAll(/<details class="card fold"([^>]*)>\s*<summary><h2>([^<]+)<\/h2><span>([^<]+)<\/span><\/summary>/g)];
-    expect(folds.map((f) => f[2])).toEqual(["Testing", "Deploy", "Shared memory", "Help and this project"]);
+    expect(folds.map((f) => f[2])).toEqual(["Testing", "Deploy", "Help and this project"]);
     expect(folds.some((f) => /open/.test(f[1]!))).toBe(false);
   });
 

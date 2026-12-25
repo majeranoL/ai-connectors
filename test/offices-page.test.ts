@@ -1075,7 +1075,7 @@ describe("the plan choice in Settings", () => {
     const press = pressPlan(defaultRecipe(), "pro", []);
     const saved = { recipe: defaultRecipe(), plans: PLANS, ticketBrake: null, agentList: [], newAgents: [], skills: [], keys: [], providers: [], offices: [], roles: [], desks: [], teamNotes: [], pmProblems: [], presets: {}, models: { catalog: {}, efforts: {} } };
     const p = await open(defaultRecipe(), async (path) => ({ status: 200, body: structuredClone(path.endsWith("/plan") ? press : saved) }));
-    const typed = (inKeys: boolean) => p.$("view-settings").fire("input", { target: { id: inKeys ? "key-kimi" : "budget", value: "9000", closest: () => null } });
+    const typed = (inKeys: boolean) => p.$("view-settings").fire("input", { target: { id: inKeys ? "key-kimi" : "brakeAt", value: "90", closest: () => null } });
     await p.press("planpick", { "data-plan": "pro" });
     // A key saves with a button of its own, so typing one leaves the plan's changes on the page.
     typed(true);
@@ -1086,8 +1086,8 @@ describe("the plan choice in Settings", () => {
     expect([p.$("planbox").hidden, p.sent.length]).toEqual([true, 1]);
     expect(p.$("planmsg").textContent).toBe("A setting isn't saved yet. Fix it first, then pick the plan again.");
 
-    p.$("budget").value = "9000";
-    p.$("view-settings").fire("change", { target: { id: "budget", value: "9000", closest: () => null } });
+    p.$("brakeAt").value = "90";
+    p.$("view-settings").fire("change", { target: { id: "brakeAt", value: "90", closest: () => null } });
     await p.settle();
     await p.press("planpick", { "data-plan": "pro" });
     expect(p.$("planbox").hidden).toBe(false);
@@ -1103,8 +1103,8 @@ describe("the plan choice in Settings", () => {
       return { status: 200, body: structuredClone(path.endsWith("/plan") ? press : saved) };
     });
     await p.press("planpick", { "data-plan": "pro" });
-    p.$("budget").value = "9000";
-    p.$("view-settings").fire("change", { target: { id: "budget", value: "9000", closest: () => null } });
+    p.$("brakeAt").value = "90";
+    p.$("view-settings").fire("change", { target: { id: "brakeAt", value: "90", closest: () => null } });
     await p.settle();
     arrive();
     await p.settle();

@@ -7,7 +7,8 @@ import { join } from "node:path";
 import { z } from "zod";
 import { AboutYou, alike, refuseSecret } from "./aboutyou.js";
 import type { Brain } from "./brain.js";
-import { CONVENTIONS_FILE, LESSONS_FILE } from "./brain.js";
+import { CONVENTIONS_FILE, LESSONS_FILE, stripFrontmatter } from "./brain.js";
+import { withoutAlso } from "./find.js";
 import { inTurn, readShared, writeAtomic } from "./files.js";
 import { disagreements, stripSource } from "./memory.js";
 import { jsonSchemaFor } from "./schemas.js";
@@ -136,7 +137,7 @@ export class RuleBook {
 
   /** Your rules, those of the project first, then the lessons. */
   async lines(): Promise<RuleLine[]> {
-    const lessons = (await readFile(join(this.brain.baseDir, "Memory", LESSONS_FILE), "utf8").catch(() => "")).split("\n").filter((l) => /^\s*[-*]\s+\S/.test(l));
+    const lessons = stripFrontmatter(await readFile(join(this.brain.baseDir, "Memory", LESSONS_FILE), "utf8").catch(() => "")).split("\n").filter((l) => /^\s*[-*]\s+\S/.test(l));
     const of = (where: Place, raws: string[]) => raws.map((raw) => ({ where, raw, text: stripSource(raw) }));
     return [
       ...of("project", await this.brain.ruleLines()),
@@ -155,10 +156,11 @@ export class RuleBook {
     }
     return {
       list: rules,
+      lessons: lines.filter((l) => l.where === "lesson").map((l) => ({ ...l, text: stripSource(withoutAlso(l.raw)) })),
       n: rules.length,
       tokens: rules.reduce((n, l) => n + lineTokens(l.text), 0),
       pairs,
-      undo: kept.last ? { saved: kept.last.saved } : null,
+      undo: kept.last ? { saved: kept.last.saved, where: kept.last.steps[0]?.where } : null,
       look: kept.look && { at: kept.look.at, fresh: kept.look.of === id(rules.map((l) => l.text)) },
     };
   }
@@ -200,7 +202,7 @@ export class RuleBook {
   /** Takes one rule out. */
   async remove(where: Place, raw: string): Promise<void> {
     const step = await this.swap(where, raw, null);
-    await this.change((k) => (k.last = { steps: [step], saved: lineTokens(stripSource(raw)) }));
+    await this.change((k) => (k.last = { steps: [step], saved: where === "lesson" ? 0 : lineTokens(stripSource(raw)) }));
   }
 
   /** Takes back the last press, and leaves what changed since. */
