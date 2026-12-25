@@ -690,16 +690,7 @@ ${LOOK_CSS}
   </section>
 
   <section id="view-memory" class="view">
-    <p class="tabline">What your team remembers about this project.</p>
-    <div class="card">
-      <h2>Search the memory</h2>
-      <p class="help">Searches notes, decisions, past runs and chats.</p>
-      <form id="memsearch" class="row">
-        <input id="memq" placeholder="For example: auth tests" style="flex:1;min-width:240px" aria-label="Words to look for">
-        <button type="submit">Search</button>
-      </form>
-      <div id="memhits" class="msg"></div>
-    </div>
+    <p class="tabline">What your AI knows, and the rules it follows.</p>
     <div class="card">
       <h2>Your rules</h2>
       <p class="help" id="rulesum"></p>
@@ -712,28 +703,44 @@ ${LOOK_CSS}
       <ul id="aboutlist" class="changes"></ul>
       <ul id="rulelist" class="changes" style="margin-bottom:12px"></ul>
       <div id="rulepairs"></div>
-      <div class="row"><button id="rulelook" type="button">Check the meaning with AI</button><span id="rulesmsg" class="msg" style="margin:0" role="status"></span></div>
+      <div class="row"><button id="rulelook" type="button">Look for rules that clash</button><span id="rulesmsg" class="msg" style="margin:0" role="status"></span></div>
       <p class="help" id="rulelast" style="margin:8px 0 0"></p>
     </div>
     <div class="card">
-      <h2>Memory notes</h2>
+      <h2>What it learned</h2>
+      <p class="help">The AI saves these while it works, and reads the ones that fit a ticket.</p>
+      <p id="memwarn" class="help warn" hidden></p>
+      <form id="memsearch" class="row">
+        <input id="memq" placeholder="Search everything it remembers" style="flex:1;min-width:240px" aria-label="Words to look for">
+        <button type="submit">Search</button>
+      </form>
+      <div id="memhits" class="msg"></div>
+      <div id="disagree"></div>
+      <ul id="lessonlist" class="changes"></ul>
+      <div id="lessonundo"></div>
+      <details id="codemap" class="note" hidden><summary><b>Map of the code</b><small>made by the app, no AI</small></summary><div class="body"><div id="codemaptext" class="shown" style="white-space:pre-line"></div></div></details>
+    </div>
+    <details class="card fold" id="memkept">
+      <summary><h2>Where it's kept, and past changes</h2><span>Obsidian, AGENTS.md, learning on or off, the notes as text, Undo.</span></summary>
       <p class="help" id="memwhere"></p>
       <div class="row" style="margin-bottom:12px">
         <button id="vaultpick" type="button">Use my Obsidian vault</button>
         <a id="vaultopen" class="open" href="#" target="_blank" rel="noopener">Open in Obsidian</a>
         <span id="vaultmsg" class="msg" style="margin:0"></span>
       </div>
-      <details id="codemap" class="note" hidden><summary><b>Map of the code</b><small>made by the app, no AI</small></summary><div class="body"><div id="codemaptext" class="shown" style="white-space:pre-line"></div></div></details>
-      <div id="disagree"></div>
+      <div class="grid">
+        <label for="vault">Obsidian vault</label><div class="row" style="flex-wrap:nowrap"><input id="vault" placeholder="Leave empty to keep it in the project" style="flex:1"><button id="vaultchoose" type="button">Choose…</button></div>
+        <label for="folder">Folder in the vault</label><input id="folder">
+        <label for="agentFiles">Copy it into AGENTS.md and CLAUDE.md</label><input id="agentFiles" type="checkbox">
+        <label for="learn">Learn from this project<span class="q" tabindex="0" role="img" aria-label="Help: Off, its tasks save no new lessons, also not about you. What you kept still helps here." data-tip="Off, its tasks save no new lessons, also not about you. What you kept still helps here.">?</span></label><input id="learn" type="checkbox">
+        <label for="keepSent">Save what the AI saw<span class="q" tabindex="0" role="img" aria-label="Help: The text each step of a ticket was sent. It stays on this computer for 30 days, out of git, with keys hidden." data-tip="The text each step of a ticket was sent. It stays on this computer for 30 days, out of git, with keys hidden.">?</span></label><span class="row"><input id="keepSent" type="checkbox"><button id="sentall" type="button">Delete all of it</button><span id="sentallmsg" class="msg" style="margin:0" role="status"></span></span>
+      </div>
+      <h3>The notes as text</h3>
       <div id="notes"></div>
-    </div>
-    <details class="advanced">
-      <summary>Who changed what</summary>
-      <div class="card">
+      <h3>Past changes</h3>
         <p class="help">Newest first. Undo takes back one change.<span class="q" tabindex="0" role="img" aria-label="Help: Undo takes back one change and keeps everything added since." data-tip="Undo takes back one change and keeps everything added since.">?</span></p>
         <ul id="changes" class="changes"></ul>
         <div id="undomsg" class="msg"></div>
-      </div>
     </details>
   </section>
 
@@ -868,17 +875,6 @@ ${LOOK_CSS}
       <div class="grid">
         <label for="deploycmd">Deploy command</label><input id="deploycmd" placeholder="Optional, like npm run deploy">
         <label for="autoship">Keep, push and deploy finished tickets without asking</label><span class="row" style="flex-wrap:nowrap"><input id="autoship" type="checkbox"><span class="help" style="margin:0">Only ones QA and the project manager approved, and never a forced push. Critical ones wait.</span></span>
-      </div>
-    </details>
-    <details class="card fold">
-      <summary><h2>Shared memory</h2><span>Where your team's notes are kept.</span></summary>
-      <div class="grid">
-        <label for="vault">Obsidian vault</label><div class="row" style="flex-wrap:nowrap"><input id="vault" placeholder="Leave empty to keep it in the project" style="flex:1"><button id="vaultchoose" type="button">Choose…</button></div>
-        <label for="folder">Folder in the vault</label><input id="folder">
-        <label for="budget">How much memory each step reads</label><span class="row"><input id="budget" type="number" min="0"><span class="help" style="margin:0">characters</span></span>
-        <label for="agentFiles">Copy it into AGENTS.md and CLAUDE.md</label><input id="agentFiles" type="checkbox">
-        <label for="learn">Learn from this project<span class="q" tabindex="0" role="img" aria-label="Help: Off, its tasks save no new lessons, also not about you. What you kept still helps here." data-tip="Off, its tasks save no new lessons, also not about you. What you kept still helps here.">?</span></label><input id="learn" type="checkbox">
-        <label for="keepSent">Save what the AI saw<span class="q" tabindex="0" role="img" aria-label="Help: The text each step of a ticket was sent. It stays on this computer for 30 days, out of git, with keys hidden." data-tip="The text each step of a ticket was sent. It stays on this computer for 30 days, out of git, with keys hidden.">?</span></label><span class="row"><input id="keepSent" type="checkbox"><button id="sentall" type="button">Delete all of it</button><span id="sentallmsg" class="msg" style="margin:0" role="status"></span></span>
       </div>
     </details>
     <details class="card fold">
@@ -1919,7 +1915,7 @@ ${LOOK_CSS}
     renderProjects();
     if (!current) return;
     if (v === "settings" || v === "team") loadSettings();
-    if (v === "memory") { say("vaultmsg", ""); loadMemory(); paintVault(); }
+    if (v === "memory") { say("vaultmsg", ""); loadMemory(); loadSettings().then(paintVault); }
     if (v === "tickets") { loadTickets(); loadResults(); loadPractice(); }
     if (v === "settings") loadTools(false).catch(function () {});
     lookPush(); loadUsage();
@@ -3015,7 +3011,7 @@ ${LOOK_CSS}
     else openFinder("vault");
   }
   function setVault(path) {
-    var where = view === "settings" ? "settingsmsg" : "vaultmsg";
+    var where = "vaultmsg";
     var go = settings ? Promise.resolve(settings) : api("GET", "/api/projects/" + current + "/settings");
     go.then(function (s) {
       settings = s;
@@ -3717,7 +3713,7 @@ ${LOOK_CSS}
     $("sentdrop").hidden = !d.steps.length;
     if (!d.steps.length) {
       $("sentbody").className = "none";
-      $("sentbody").innerHTML = '<p style="margin:0">' + (d.on ? "Nothing is saved for this ticket. The text is kept from its next step on, for 30 days." : "Saving is turned off for this project. You can turn it on in Settings, under Shared memory.") + "</p>";
+      $("sentbody").innerHTML = '<p style="margin:0">' + (d.on ? "Nothing is saved for this ticket. The text is kept from its next step on, for 30 days." : "Saving is turned off for this project. You can turn it on on the Memory page, under Where it's kept.") + "</p>";
       return;
     }
     $("sentbody").className = "";
@@ -4128,10 +4124,13 @@ ${LOOK_CSS}
     Object.keys(unsaved).forEach(function (k) { $(k)[typeof unsaved[k] === "boolean" ? "checked" : "value"] = unsaved[k]; });
   }
   ["input", "change"].forEach(function (type) {
-    $("view-settings").addEventListener(type, function (e) {
-      var t = e.target; if (!SET[t.id]) return;
-      unsaved[t.id] = t.type === "checkbox" ? t.checked : t.value; showUnsaved();
-      if (type === "change") saveSetting(t.id);
+    // The boxes for where the memory is kept sit on the Memory page.
+    ["view-settings", "view-memory"].forEach(function (at) {
+      $(at).addEventListener(type, function (e) {
+        var t = e.target; if (!SET[t.id]) return;
+        unsaved[t.id] = t.type === "checkbox" ? t.checked : t.value; showUnsaved();
+        if (type === "change") saveSetting(t.id);
+      });
     });
     $("view-team").addEventListener(type, function (e) {
       if (e.target.closest("#sides")) { unsavedAgents = true; showUnsaved(); if (type === "change") saveAgents(); }
@@ -4341,7 +4340,7 @@ ${LOOK_CSS}
     renderOnlyPick(r);
     var pm = r.pm || pmStart();
     $("pmon").checked = !!pm.on; $("pmqa").checked = pm.qa !== false; $("pmbest").checked = !!pm.best; renderTools();
-    $("vault").value = r.brain.vault || ""; $("folder").value = r.brain.folder; $("budget").value = r.brain.memoryBudget; $("agentFiles").checked = r.brain.agentFiles; $("learn").checked = r.brain.learn !== false; $("keepSent").checked = r.brain.keepSent !== false;
+    $("vault").value = r.brain.vault || ""; $("folder").value = r.brain.folder; $("agentFiles").checked = r.brain.agentFiles; $("learn").checked = r.brain.learn !== false; $("keepSent").checked = r.brain.keepSent !== false;
     putUnsavedBack(); showUnsaved();
     showPmNote();
     // On and working, it needs no say. It shows when it's off, or when this team can't use it.
@@ -4454,7 +4453,6 @@ ${LOOK_CSS}
     autoship: function (r) { r.tickets = r.tickets || {}; r.tickets.autoShip = tick("autoship"); },
     vault: function (r) { moveBrain(r, text("vault")); },
     folder: function (r) { r.brain.folder = text("folder") || "AI Office"; },
-    budget: function (r) { r.brain.memoryBudget = whole("budget", 0, 1000000); },
     agentFiles: function (r) { r.brain.agentFiles = tick("agentFiles"); },
     learn: function (r) { r.brain.learn = tick("learn"); },
     keepSent: function (r) { r.brain.keepSent = tick("keepSent"); },
@@ -5389,25 +5387,40 @@ ${LOOK_CSS}
   }
   function drawRules(r) {
     if (!r || !r.pairs) return; rulesNow = r;
-    $("rulesum").textContent = r.n ? r.n + (r.n === 1 ? " line" : " lines") + ", about " + r.tokens + " tokens in every session." : "No rules yet. Add one, and every session follows it. The AI also offers one when it learns it, and you decide.";
+    $("rulesum").textContent = r.n ? r.n + (r.n === 1 ? " line" : " lines") + ", about " + r.tokens + " tokens in every session. Every ticket follows them." : "No rules yet. Add one, and every session follows it. The AI also offers one when it learns it, and you decide.";
     $("rulelist").innerHTML = (r.list || []).map(function (l, i) { return "<li><span>" + esc(l.text) + "</span><small>" + PLACES[l.where] + '</small><button type="button" data-out="' + i + '">Remove</button></li>'; }).join("");
-    $("rulepairs").innerHTML = (r.undo ? '<div class="rulepair row"><span style="flex:1">Changed.' + (r.undo.saved > 0 ? " Every session is about " + r.undo.saved + " tokens shorter." : "") + '</span><button type="button" data-rule="undo">Undo</button></div>' : "") + r.pairs.map(function (p) {
+    drawLessons(r);
+    var lesson = r.undo && r.undo.where === "lesson", undo = r.undo ? '<div class="rulepair row"><span style="flex:1">Changed.' + (r.undo.saved > 0 ? " Every session is about " + r.undo.saved + " tokens shorter." : "") + '</span><button type="button" data-rule="undo">Undo</button></div>' : "";
+    $("lessonundo").innerHTML = lesson ? undo : "";
+    $("rulepairs").innerHTML = (lesson ? "" : undo) + r.pairs.map(function (p) {
       var line = function (l) { return "<li>" + esc(l.text) + "<small>" + PLACES[l.where] + "</small></li>"; }, b = function (what, word) { return '<button type="button" data-rule="' + what + '" data-key="' + esc(p.key) + '">' + word + "</button>"; };
       var open = ruleWrite === p.key;
       return '<div class="rulepair"><b>' + (p.kind === "clash" ? "These two clash" : "These two say the same") + "</b><ol>" + line(p.a) + line(p.b) + "</ol>" + (p.why ? "<p>" + esc(p.why) + "</p>" : "") +
         (open ? '<div class="row"><input id="ruletext" maxlength="200" aria-label="Your one line" value="' + esc(p.a.text) + '">' + b("write", "Save") + b("nowrite", "Cancel") + '</div><small>It takes the place of both. Kept in: ' + PLACES[p.a.where] + ".</small>"
           : '<div class="row">' + b("first", "Keep the first") + b("second", "Keep the second") + b("openwrite", "Write one line") + b("both", "Both are right") + "</div>") + "</div>";
     }).join("");
-    $("rulelook").disabled = r.looking || r.n < 2; $("rulelook").textContent = r.looking ? "Looking..." : "Check the meaning with AI";
+    $("rulelook").disabled = r.looking || r.n < 2; $("rulelook").textContent = r.looking ? "Looking..." : "Look for rules that clash";
     $("rulelast").textContent = r.look ? "Last checked " + timeOf(r.look.at) + (r.look.fresh ? "" : ", and your rules changed since") + "." + (r.pairs.length ? "" : " Nothing repeats or clashes.") : (r.pairs.length || r.n < 2 ? "" : "No two rules repeat or clash by their words. ") + "The check reads the meaning too. Haiku gets only your rules, about 2k tokens by price.";
   }
+  // Newest first, and a few at a time: a long list hides the ones you look for.
+  var allLessons = false;
+  function drawLessons(r) {
+    var all = r.lessons || [], n = all.length, shown = all.map(function (l, i) { return [l, i]; }).reverse().slice(0, allLessons ? n : 5);
+    $("lessonlist").innerHTML = shown.map(function (x) { return "<li><span>" + esc(x[0].text) + '</span><button type="button" data-lesson="' + x[1] + '">Remove</button></li>'; }).join("") +
+      (n > 5 && !allLessons ? '<li><button type="button" data-lesson="all">Show all ' + n + "</button></li>" : "") || "<li><span>Nothing yet. A finished ticket can leave a lesson here.</span></li>";
+  }
+  $("lessonlist").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-lesson]"), at = b && b.getAttribute("data-lesson"); if (!b) return;
+    if (at === "all") { allLessons = true; return drawLessons(rulesNow); }
+    sendRule("remove", null, null, rulesNow.lessons[Number(at)]);
+  });
   function sendRule(what, key, text, line) {
     var id = current; say("rulesmsg", "");
     if (what === "look") { $("rulelook").disabled = true; $("rulelook").textContent = "Looking..."; }
     return api("POST", "/api/projects/" + id + "/rules", line ? { do: what, where: line.where, raw: line.raw } : { do: what, key: key, text: text }).then(function (r) {
       if (id !== current) return;
       ruleWrite = null; if (what === "both" || what === "look") return drawRules(r);
-      settings = null; // it holds some of them
+      loadSettings(); // it holds some of them
       return loadMemory();
     }, function (e) { if (id === current) { drawRules(rulesNow); say("rulesmsg", e.message); } });
   }
@@ -5419,6 +5432,7 @@ ${LOOK_CSS}
     if (what === "openwrite" || what === "nowrite") { ruleWrite = what === "openwrite" ? key : null; drawRules(rulesNow); if (ruleWrite) $("ruletext").focus(); return; }
     sendRule(what, key, what === "write" ? $("ruletext").value : undefined);
   });
+  $("lessonundo").addEventListener("click", function (e) { if (e.target.closest("[data-rule]")) sendRule("undo"); });
   $("rulepairs").addEventListener("keydown", function (e) { if (e.key === "Enter" && e.target.id === "ruletext") { e.preventDefault(); sendRule("write", ruleWrite, e.target.value); } });
   function lineCount(lines) { return lines.length + " line" + (lines.length === 1 ? "" : "s"); }
   function noteTouched() { return Array.prototype.some.call(document.querySelectorAll("#notes textarea"), function (t) { return t.value !== t.defaultValue; }); }
@@ -5428,15 +5442,15 @@ ${LOOK_CSS}
     api("GET", "/api/about").then(drawAbout, function (err) { say("rulesmsg", err.message); });
     return api("GET", "/api/projects/" + id + "/memory").then(function (m) {
       if (id !== current) return;
-      $("memwhere").innerHTML = "Saved in <code>" + esc(m.folder) + "</code>" + (m.agentFiles ? ", and copied into AGENTS.md and CLAUDE.md." : ". The copy in AGENTS.md is turned off in Settings.") +
-        (m.size && m.size.budget > 0 && m.size.chars > m.size.budget
-          ? '<br><span class="warn">The memory is ' + Math.round((m.size.chars / m.size.budget) * 100) + "% of what a step can carry, so the oldest lessons are left out of prompts. Tidy or remove lines you no longer need.</span>"
-          : "");
+      $("memwhere").innerHTML = "Saved in <code>" + esc(m.folder) + "</code>" + (m.agentFiles ? ", and copied into AGENTS.md and CLAUDE.md." : ". The copy in AGENTS.md is turned off.");
+      var full = m.size && m.size.budget > 0 && m.size.chars > m.size.budget;
+      $("memwarn").hidden = !full;
+      if (full) $("memwarn").textContent = "The memory is " + Math.round((m.size.chars / m.size.budget) * 100) + "% of what a step can carry, so the oldest lessons are left out of prompts. Remove lines you no longer need.";
       $("codemap").hidden = !m.map; $("codemaptext").textContent = m.map || "";
       // A note you're editing stays as you left it.
       if (!noteTouched()) $("notes").innerHTML = m.files.map(function (f) {
         var shown = noteLines(f.text);
-        return '<details class="note"' + (f.name === "Conventions.md" ? " open" : "") + '><summary><b>' + esc(f.name.replace(/\.md$/, "")) + "</b><small>" + lineCount(shown) + "</small></summary>" +
+        return '<details class="note"><summary><b>' + esc(f.name.replace(/\.md$/, "")) + "</b><small>" + lineCount(shown) + "</small></summary>" +
           '<div class="body"><div class="shown">' + shownHtml(shown) + "</div>" +
           '<button type="button" data-edit="' + esc(f.name) + '">Edit</button>' +
           '<div class="edit" hidden><textarea data-file="' + esc(f.name) + '" aria-label="' + esc(f.name) + '">' + esc(f.text) + '</textarea><div class="row" style="margin-top:8px"><button data-save="' + esc(f.name) + '">Save ' + esc(f.name) + '</button><span class="msg"></span></div></div></div></details>';

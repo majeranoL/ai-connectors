@@ -5,6 +5,7 @@
 The whole office from the app, on any AI you bring.
 
 ### Simpler and steadier
+- **The Memory page answers two things**: your rules, and what the AI learned, with the newest lessons in view and **Remove** on each. Where it's kept, the notes as text and past changes are one fold, with the Obsidian boxes that were in Settings. The box for the memory's size is gone; `memoryBudget` in `ai-connectors.yaml` still works.
 - **Settings starts with four cards**: your plan with the ticket pause and the agent limit, how tickets are done, your AIs with their keys, and look and replies. Testing, Deploy and Help are folded below. "Which AI does the work" and the project manager switch show only when there is something to pick.
 - **The project manager takes every ticket.** A ticket sent to one worker used to skip its token limit, its page pictures and the model you picked. **Who handles it** is gone from the chat's Options, and the project manager hears it when you start a message with a worker's name. Teams without a project manager who can open files work as before.
 - **Settings has 28 boxes instead of 51.** Pro and Max already set most of the rest. What you saved before keeps working, and `ai-connectors.yaml` still takes it. **My own** shows only while a project has a mix of its own.

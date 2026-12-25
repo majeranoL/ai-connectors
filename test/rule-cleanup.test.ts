@@ -112,6 +112,12 @@ describe("settling a pair", () => {
     expect(await note("Conventions.md")).not.toContain("pnpm");
     expect(readFileSync(join(dir, "AGENTS.md"), "utf8")).not.toContain("pnpm");
     await expect(engine.setRules(id, { do: "remove", where: "project", raw: "- gone" })).rejects.toThrow("Look again");
+    await engine.remember(id, "The login page lives in web/src/login", "lesson");
+    v = await engine.rules(id);
+    expect(v.lessons.map((l) => l.text)).toEqual(["The login page lives in web/src/login"]);
+    v = await engine.setRules(id, { do: "remove", where: "lesson", raw: v.lessons[0]!.raw });
+    expect([v.lessons, v.undo]).toEqual([[], { saved: 0, where: "lesson" }]);
+    expect((await engine.setRules(id, { do: "undo" })).lessons).toHaveLength(1);
     await expect(engine.setRules(id, { do: "remove", where: "nowhere", raw: "x" })).rejects.toThrow("Pick what to do");
   }, 30_000);
 
@@ -197,7 +203,7 @@ describe("the rules card", () => {
     tab.closest = () => tab;
     await w.fire("rulepairs", "click", { closest: () => ({ getAttribute: (k: string) => (k === "data-rule" ? "first" : "k1") }) });
     const html = w.$("rulepairs").innerHTML as string;
-    expect(w.$("rulesum").textContent).toBe("13 lines, about 330 tokens in every session.");
+    expect(w.$("rulesum").textContent).toBe("13 lines, about 330 tokens in every session. Every ticket follows them.");
     for (const word of ["These two clash", "Keep the first", "Keep the second", "Write one line", "Both are right", "about 12 tokens shorter", "Short &lt;b&gt;text"]) expect(html).toContain(word);
     expect(html).not.toContain("<b>why");
     expect(w.calls.filter((c) => c.path.endsWith("/rules") && c.method === "POST").map((c) => c.body)).toEqual([{ do: "first", key: "k1" }]);

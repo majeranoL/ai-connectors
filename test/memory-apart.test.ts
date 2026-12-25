@@ -58,13 +58,13 @@ describe("a folder of its own in the vault", () => {
       return {};
     }, { stored: { "aic.project": "shop" } });
     await w.press("nav", { "data-view": "settings" });
-    await w.edit("vault", "D:/Notes", "view-settings");
+    await w.edit("vault", "D:/Notes", "view-memory");
     expect(w.asked.at(-1)).toContain("in the folder AI Office/shop");
     expect(recipe.brain).toMatchObject({ vault: "D:/Notes", folder: "AI Office/shop" });
-    await w.edit("vault", "", "view-settings");
+    await w.edit("vault", "", "view-memory");
     expect(recipe.brain).toMatchObject({ vault: null, folder: "AI Office" });
-    await w.edit("folder", "Mine", "view-settings");
-    await w.edit("vault", "D:/Notes", "view-settings");
+    await w.edit("folder", "Mine", "view-memory");
+    await w.edit("vault", "D:/Notes", "view-memory");
     expect(recipe.brain).toMatchObject({ vault: "D:/Notes", folder: "Mine" });
   });
 });
