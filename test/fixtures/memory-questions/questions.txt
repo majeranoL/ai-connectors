@@ -1,0 +1,40 @@
+1	People get kicked back to the front page right after they enter their credentials
+2	Nobody was charged this December, find out why
+3	Add a middle name to the people table
+4	Fix the wording on the settings screen where it says homeowner
+5	I changed the backend, how do I know I broke nothing
+6	Green Meadows can see complaints from Villa Rosa
+7	Let the system message everyone when a new memo is posted
+8	The meeting shows as 8 hours early
+9	The total is off by one cent on some statements
+10	Some units got billed two times for the same month
+11	Let residents add a picture to their complaint
+12	A memo went live without the president seeing it
+13	How long do we hold on to the records of people who came in at the entrance
+14	Making the proof of payment document times out
+15	The menu is cut off on my iPhone
+16	The page looks too loud, tone it down
+17	The app accepts an empty name
+18	Let the guard see the visitor page but nothing else
+19	The link in the email to change my password says it is no longer valid
+20	Two families got the function hall on the same afternoon
+21	Charge extra to those who don't pay on time
+22	The numbers on the home screen don't change after I add a payment
+23	Get the new version live tonight
+24	I need something to click through before I show it to a client
+25	Let members choose the next set of officers online
+26	Typing Peña finds nothing
+27	Show something useful when saving goes wrong
+28	The residents page takes forever with 4,000 people
+29	Show how collections went over the year
+30	Remove the wrong entry that the admin made yesterday
+31	May nagbayad sa GCash pero unpaid pa rin sa system
+32	Magdagdag ng field sa Sales Invoice sa ERPNext
+33	Huwag mag-send ng notif sa gabi
+34	Nawala ang sticker ng kotse, bigyan ng bago
+35	Ang bagal ng tests, pwede bang sabay-sabay
+36	Palitan ang icon ng trash button
+37	Isalin sa Tagalog ang page ng bayarin
+38	May pumasok na bayad pero hindi galing sa PayMongo
+39	Wala nang nakatira sa Block 4 Lot 12, alisin sa listahan
+40	I-download lahat ng residents sa Excel

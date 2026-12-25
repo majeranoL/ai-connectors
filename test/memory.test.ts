@@ -123,7 +123,7 @@ describe("memory search", () => {
     expect(hits[0]!.file).toBe("Memory/Lessons.md");
     expect(hits[1]).toMatchObject({ file: "Decisions.md", line: 7 });
     expect(hits[2]!.file).toBe("Runs/r1/Steps/01 plan author (claude).md");
-    expect((await b.search("redis windows")).hits).toHaveLength(0);
+    expect((await b.search("kafka zebra")).hits).toHaveLength(0);
     expect(queryWords('"auth tests" Windows')).toEqual(["auth tests", "windows"]);
   });
 

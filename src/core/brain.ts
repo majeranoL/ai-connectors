@@ -20,6 +20,7 @@ import {
 } from "./memory.js";
 import { ABOUT_MARK, AboutYou, mayLearn } from "./aboutyou.js";
 import { inTurn } from "./files.js";
+import { withoutAlso, wordScores } from "./find.js";
 import { agentSettings, type BrainSettings, type Recipe } from "./recipe.js";
 import { labelOf, toolName } from "./agents.js";
 import { agentsUsed } from "./solo.js";
@@ -108,14 +109,17 @@ export class Brain {
     if (budget <= 0) return "";
     const parts: Array<{ title: string; head: string[]; lines: string[]; keep: boolean }> = [];
     const memDir = join(this.baseDir, "Memory");
-    const focus = opts.focus ? focusTerms(opts.focus) : null;
+    const focus = opts.focus;
     if (opts.notes !== false && existsSync(memDir)) {
       const files = (await readdir(memDir)).filter((f) => f.endsWith(".md")).sort();
       for (const f of files) {
         let body = stripFrontmatter(await readFile(join(memDir, f), "utf8")).trim();
-        if (focus && f !== CONVENTIONS_FILE) body = relevantLines(body, focus);
+        if (focus && f !== CONVENTIONS_FILE) {
+          const notes = body.split("\n").filter((l) => /^\s*[-*]\s+\S/.test(l)), scores = wordScores(notes, focus);
+          body = notes.filter((_, i) => scores[i]! > 0).join("\n");
+        }
         if (!body) continue;
-        const all = body.split("\n");
+        const all = body.split("\n").map(withoutAlso);
         // Bullet lines are the notes themselves; the rest (headings, a sentence on what the file is for) stays at the top.
         const firstBullet = all.findIndex((l) => /^\s*[-*]\s/.test(l));
         const head = firstBullet < 0 ? all : all.slice(0, firstBullet);
@@ -236,10 +240,10 @@ export class Brain {
     const name = kind === "rule" ? CONVENTIONS_FILE : LESSONS_FILE;
     const file = join(this.baseDir, "Memory", name);
     const existing = (await readFile(file, "utf8")).toLowerCase();
-    const fresh = clean.filter((t) => !existing.includes(`- ${t.toLowerCase()}`));
+    const fresh = clean.filter((t) => !existing.includes(`- ${withoutAlso(t).toLowerCase()}`));
     let body = await readFile(file, "utf8");
     // A lesson learned again counts as new: when the memory outgrows a prompt, the oldest lines go first.
-    const again = kind === "lesson" ? body.split("\n").filter((l) => clean.some((t) => l.toLowerCase().startsWith(`- ${t.toLowerCase()} (`))) : [];
+    const again = kind === "lesson" ? body.split("\n").filter((l) => clean.some((t) => l.toLowerCase().startsWith(`- ${withoutAlso(t).toLowerCase()} (`))) : [];
     if (again.length) body = [...body.trimEnd().split("\n").filter((l) => !again.includes(l)), ...again, ""].join("\n");
     if (!fresh.length) {
       if (again.length) await this.writeMemoryNow(name, body, who, `Learned again: "${clean[0]}"`);
@@ -387,17 +391,23 @@ export class Brain {
       }
     }
     for (const f of await mdFiles(join(this.baseDir, "Conversations"))) await scan(`Conversations/${f}`, "conversation");
+    if (!found.length) {
+      // No line has every word, so the notes that fit best, best first.
+      const notes = await this.memoryLines(true), scores = wordScores(notes.map((n) => n.text), query);
+      found.push(...notes.map((n, i) => ({ file: `Memory/${n.file}`, line: n.line, text: n.text.replace(/^[-*]\s+/, ""), kind: "memory" as const, score: scores[i]! })).filter((h) => h.score > 0));
+    }
     found.sort((a, b) => b.score - a.score);
     return { hits: found.slice(0, limit).map(({ score: _s, ...h }) => h), total: found.length };
   }
 
-  /** The list lines of every Memory note. */
-  async memoryLines(): Promise<MemoryLine[]> {
-    const out: MemoryLine[] = [];
+  /** The list lines of every Memory note, with the other words saved for finding them when asked. */
+  async memoryLines(also = false): Promise<(MemoryLine & { line: number })[]> {
+    const out: (MemoryLine & { line: number })[] = [];
     for (const f of await mdFiles(join(this.baseDir, "Memory"))) {
-      for (const l of stripFrontmatter(await readFile(join(this.baseDir, "Memory", f), "utf8")).split("\n")) {
-        if (/^\s*[-*]\s+\S/.test(l) && !PLACEHOLDER.test(l + "\n")) out.push({ file: f, text: l.trim() });
-      }
+      const all = await readFile(join(this.baseDir, "Memory", f), "utf8"), body = stripFrontmatter(all).split("\n"), skipped = all.split("\n").length - body.length;
+      body.forEach((l, i) => {
+        if (/^\s*[-*]\s+\S/.test(l) && !PLACEHOLDER.test(l + "\n")) out.push({ file: f, text: also ? l.trim() : withoutAlso(l.trim()), line: skipped + i + 1 });
+      });
     }
     return out;
   }
@@ -417,7 +427,7 @@ export class Brain {
         .replace(PLACEHOLDER, "")
         .split("\n")
         .filter((l) => l.startsWith("- "))
-        .map((l) => l.replace(/\[\[([^\]|]+\|)?([^\]]+)\]\]/g, "$2"))
+        .map((l) => withoutAlso(l).replace(/\[\[([^\]|]+\|)?([^\]]+)\]\]/g, "$2"))
         .join("\n");
       if (body.trim()) parts.push(`### ${f.replace(/\.md$/, "")}\n${body}`);
     }
@@ -520,26 +530,6 @@ async function writeNew(path: string, text: string): Promise<void> {
 
 export const LESSONS_FILE = "Lessons.md";
 
-const STOP_WORDS = new Set(["the", "and", "for", "with", "that", "this", "from", "into", "when", "then", "than", "them", "they", "your", "you", "are", "was", "were", "but", "not", "all", "any", "can", "use", "make", "add", "fix", "have", "has", "its", "our", "out", "should", "would", "could", "will", "what", "which", "about", "also", "just", "only", "each", "every"]);
-
-/** The words in a task worth matching memory against: three letters or more, without the common ones. */
-export function focusTerms(text: string): Set<string> {
-  const out = new Set<string>();
-  for (const w of text.toLowerCase().split(/[^a-z0-9]+/)) if (w.length >= 3 && !STOP_WORDS.has(w)) out.add(w);
-  return out;
-}
-
-/** A note's list lines that share a word with the focus, plus its headings; other text stays out. */
-export function relevantLines(body: string, focus: Set<string>): string {
-  const kept: string[] = [];
-  for (const line of body.split("\n")) {
-    if (/^\s*[-*]\s+\S/.test(line)) {
-      const words = line.toLowerCase().split(/[^a-z0-9]+/);
-      if (words.some((w) => focus.has(w))) kept.push(line);
-    }
-  }
-  return kept.join("\n");
-}
 export const CONVENTIONS_FILE = "Conventions.md";
 const MAX_LESSONS_PER_STEP = 5;
 const MAX_HISTORY = 200;
