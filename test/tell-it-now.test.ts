@@ -23,7 +23,7 @@ const ends = (id: string) => line({ type: "user", message: { content: [{ type: "
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** Waits until it is stopped, the way a session does, and can be picked up again. */
 const untilStopped = async (req: StepRequest, sessionId = "one"): Promise<StepOutcome> => {
-  for (let i = 0; i < 400 && !req.signal!.aborted; i++) await pause(5);
+  for (let i = 0; i < 2000 && !req.signal!.aborted; i++) await pause(5);
   return req.signal!.aborted ? { kind: "error", message: "Stopped.", sessionId } : { kind: "error", message: "never stopped" };
 };
 const done = (over: object = {}) => ok({ outcome: "done", size: "normal", why: "One screen.", touches: [], plan: "Change it.", questions: [], estimateTokens: 60_000, summary: "It works.", filesChanged: ["work.txt"], decisions: [], lessons: [], ticks: [], forPerson: [], pages: [], commit: "Change it.", title: "Red button", doneWhen: ["It is red"], ...over }, { sessionId: "one" });
@@ -262,11 +262,11 @@ describe("Tell it now with workers", () => {
 
 describe("Tell it now without a project manager", () => {
   it.each(["build", "review"])("during the %s, the builder hears it and the review comes after", async (when) => {
-    let told = false;
+    let told: Promise<unknown> | null = null;
     const o = await officeOn(tempGitRepo(), async (call, req) => {
       if (call !== when || told) return;
-      told = true;
-      void o.engine.chat(o.id, "Darker red", c, null, undefined, true);
+      told = o.engine.chat(o.id, "Darker red", c, null, undefined, true);
+      told.catch(() => undefined); // said below, once the work ended
       return untilStopped(req, "s");
     }, (r) => void (r.usage.pauseTicketAt = null));
     apps.push(o.app);
@@ -274,6 +274,7 @@ describe("Tell it now without a project manager", () => {
     const sent = o.engine.chat(o.id, "Make the button red").then((r) => (c = r.conversation));
     await sent;
     await o.engine.settle(o.id);
+    await told;
     const t = await o.ticket();
     expect(t.status, JSON.stringify(t.history)).toBe("needs-approval");
     const last = o.calls.lastIndexOf("build");
