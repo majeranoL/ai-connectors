@@ -82,7 +82,7 @@ import { builtOn, goalReady, type GoalDraft, loadDraft, MAX_PARTS, openBefore, r
 import { LiveSteps, type LiveView } from "../core/live.js";
 import { dropSent, savingSent, sentFor, sentView, sweepSent } from "../core/sent.js";
 import { PICKS } from "../core/pmsettings.js";
-import { MEANING_SCHEMA, meaningPrompt, readMeaning, RuleBook } from "../core/rules.js";
+import { MEANING_SCHEMA, meaningPrompt, type Place, PLACES, readMeaning, RuleBook } from "../core/rules.js";
 import { type Judged, scorecard } from "../core/scorecard.js";
 import { CHECKER, choices, type Choice, compare, LimitReached, MAX_PRACTICE, practise, type Practised, practiceEstimate, practiceRules, PracticeStore, type Round, startOf, tooOld } from "../core/practice.js";
 import { lastOf, picksModel, type Trial as HaikuTurn, trialOf, trialProblem, usualModel } from "../core/trial.js";
@@ -3643,15 +3643,15 @@ export class AppEngine {
   /** The projects whose rules an AI looks at now. */
   private looking = new Set<string>();
 
-  /** Your press on the rules card: settle a pair, take the last one back, or ask an AI to look at their meaning. */
-  async setRules(id: string, body: { do?: unknown; key?: unknown; text?: unknown }) {
+  /** Your press on the rules card: take a rule out, settle a pair, take the last press back, or ask an AI to look at their meaning. */
+  async setRules(id: string, body: { do?: unknown; key?: unknown; text?: unknown; where?: unknown; raw?: unknown }) {
     const p = await this.project(id), { book, recipe, brain } = await this.ruleBook(p);
     const how = body.do;
     if (how === "look") await this.lookAtRules(p, book, recipe);
     else {
-      if (how !== "first" && how !== "second" && how !== "write" && how !== "both" && how !== "undo") throw new AppError("Pick what to do.");
+      if ((how !== "remove" || !PLACES.includes(body.where as Place)) && how !== "first" && how !== "second" && how !== "write" && how !== "both" && how !== "undo") throw new AppError("Pick what to do.");
       try {
-        await (how === "undo" ? book.undo() : book.settle(String(body.key ?? ""), how, String(body.text ?? "")));
+        await (how === "remove" ? book.remove(body.where as Place, String(body.raw ?? "")) : how === "undo" ? book.undo() : book.settle(String(body.key ?? ""), how, String(body.text ?? "")));
       } catch (err) {
         throw err instanceof AppError ? err : new AppError((err as Error).message, 409);
       }

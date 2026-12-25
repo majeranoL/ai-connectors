@@ -990,6 +990,15 @@ describe("the Memory page", () => {
     await p.settle();
     expect(p.sent).toEqual([{ method: "POST", path: "/api/projects/p1/memory", body: { text: "Use pnpm", kind: "rule" } }]);
   });
+
+  it("adds one for every project from the same line", async () => {
+    const p = await page({ projects: [project()] });
+    p.$("line").value = "Plan first";
+    p.$("linekind").value = "every";
+    p.$("remember").fire("submit", { preventDefault() {} });
+    await p.settle();
+    expect(p.sent).toEqual([{ method: "POST", path: "/api/about", body: { do: "add", text: "Plan first" } }]);
+  });
 });
 
 describe("the steps over the chat", () => {

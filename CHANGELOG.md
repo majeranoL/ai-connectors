@@ -7,6 +7,7 @@ The whole office from the app, on any AI you bring.
 ### Simpler and steadier
 - **The project manager takes every ticket.** A ticket sent to one worker used to skip its token limit, its page pictures and the model you picked. **Who handles it** is gone from the chat's Options, and the project manager hears it when you start a message with a worker's name. Teams without a project manager who can open files work as before.
 - **Settings has 28 boxes instead of 51.** Pro and Max already set most of the rest. What you saved before keeps working, and `ai-connectors.yaml` still takes it. **My own** shows only while a project has a mix of its own.
+- **Your rules are one list.** The Memory page has them all, with one line to add a rule for this project or for every project, **Remove** on each, and Undo. The box in Settings and the separate About you card are gone; what was in them is in the list.
 - **The office draws half as often while a ticket works**, so it asks less of your processor. Turning, zooming and designing stay as smooth as they were.
 
 ### Bring your own AI

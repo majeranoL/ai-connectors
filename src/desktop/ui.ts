@@ -698,31 +698,19 @@ ${LOOK_CSS}
       <div id="memhits" class="msg"></div>
     </div>
     <div class="card">
-      <h2>Add to the shared memory</h2>
-      <p class="help">Claude Code and Codex read this before every step.</p>
-      <form id="remember" class="row">
-        <input id="line" placeholder="For example: Use pnpm, not npm" style="flex:1;min-width:240px" aria-label="Line to remember">
-        <select id="linekind" aria-label="Kind"><option value="rule">Project rule</option><option value="lesson">Lesson</option></select>
-        <button class="primary" type="submit">Save</button>
-      </form>
-      <div id="remembermsg" class="msg"></div>
-    </div>
-    <div class="card">
       <h2>Your rules</h2>
       <p class="help" id="rulesum"></p>
+      <form id="remember" class="row">
+        <input id="line" maxlength="200" placeholder="For example: Use pnpm, not npm" style="flex:1;min-width:240px" aria-label="Rule to add">
+        <select id="linekind" aria-label="Where it holds"><option value="rule">This project</option><option value="every">Every project</option><option value="lesson">A lesson, read when it fits</option></select>
+        <button class="primary" type="submit">Add</button>
+      </form>
+      <div id="remembermsg" class="msg" role="status"></div>
+      <ul id="aboutlist" class="changes"></ul>
+      <ul id="rulelist" class="changes" style="margin-bottom:12px"></ul>
       <div id="rulepairs"></div>
       <div class="row"><button id="rulelook" type="button">Check the meaning with AI</button><span id="rulesmsg" class="msg" style="margin:0" role="status"></span></div>
       <p class="help" id="rulelast" style="margin:8px 0 0"></p>
-    </div>
-    <div class="card">
-      <h2>About you</h2>
-      <p class="help">How you like work done. The AI in every project reads it. It is kept outside your projects.</p>
-      <ul id="aboutlist" class="changes"></ul>
-      <form id="aboutadd" class="row" style="margin-top:12px">
-        <input id="aboutline" maxlength="200" placeholder="For example: Show me the plan before big changes" style="flex:1;min-width:240px" aria-label="Line about you">
-        <button type="submit">Add</button>
-      </form>
-      <div id="aboutmsg" class="msg" role="status"></div>
     </div>
     <div class="card">
       <h2>Memory notes</h2>
@@ -808,9 +796,6 @@ ${LOOK_CSS}
         <p class="help">A ticked tool can do everything it offers without asking you, changes included.</p>
         <ul id="mcplist" class="limitlist"></ul>
       </div>
-      <label for="pmrules" style="display:block;margin:16px 0 4px;font-weight:600;font-size:14px">Your rules for the work</label>
-      <textarea id="pmrules" rows="4" maxlength="4000" style="width:100%" placeholder="For example: Use the tdd skill for new logic."></textarea>
-      <p class="help">Every ticket reads these, so short ones cost less.</p>
       <div id="bestmsg" class="msg" role="status"></div>
     </div>
     <div class="card">
@@ -1401,13 +1386,12 @@ ${LOOK_CSS}
   });
   function aboutYou(what, line, msg, rule) {
     say(msg, "");
-    return api("POST", "/api/about", rule && what !== "refuse" ? { do: "keep", text: line, where: what === "every" ? "every" : "project" } : { do: what, text: line }).then(function (d) { drawAbout(d); return loadProjects().then(function () { return true; }); })
+    return api("POST", "/api/about", rule && what !== "refuse" ? { do: "keep", text: line, where: what === "every" ? "every" : "project" } : { do: what, text: line }).then(function (d) { drawAbout(d); if (view === "memory") loadRules(); return loadProjects().then(function () { return true; }); })
       .catch(function (err) { say(msg, err.message); });
   }
   function drawAbout(d) {
     var row = function (l, buttons) { return "<li><span>" + esc(l.text) + "</span>" + buttons.map(function (b) { return '<button type="button" data-about="' + b[0] + '" data-text="' + esc(l.text) + '"' + (l.rule ? " data-rule" : "") + ">" + b[1] + "</button>"; }).join("") + "</li>"; };
-    $("aboutlist").innerHTML = (d.waiting || []).map(function (l) { return row(l, l.rule ? [["keep", "Keep for " + esc(l.project)], ["every", "Keep for every project"], ["refuse", "No thanks"]] : [["keep", "Keep"], ["refuse", "No thanks"]]); }).join("") +
-      (d.lines || []).map(function (l) { return row(l, [["remove", "Remove"]]); }).join("") || "<li><span>Nothing yet. The AI offers a line when it learns one, and you decide.</span></li>";
+    $("aboutlist").innerHTML = (d.waiting || []).map(function (l) { return row(l, l.rule ? [["keep", "Keep for " + esc(l.project)], ["every", "Keep for every project"], ["refuse", "No thanks"]] : [["keep", "Keep"], ["refuse", "No thanks"]]); }).join("");
   }
   // One line at a time waits here: something about you, or a rule from a fix you asked for, which you can change first.
   var learnedNow = null;
@@ -1426,13 +1410,12 @@ ${LOOK_CSS}
     if (!learnedNow) return;
     if (!learnedNow.rule) return aboutYou("keep", learnedNow.text, "learnedmsg");
     say("learnedmsg", "");
-    return api("POST", "/api/about", { do: "keep", text: learnedNow.text, as: $("learnedrule").value, where: where }).then(function (d) { drawAbout(d); return loadProjects(); }).catch(function (e) { say("learnedmsg", e.message); });
+    return api("POST", "/api/about", { do: "keep", text: learnedNow.text, as: $("learnedrule").value, where: where }).then(function (d) { drawAbout(d); if (view === "memory") loadRules(); return loadProjects(); }).catch(function (e) { say("learnedmsg", e.message); });
   }
   $("learnedkeep").addEventListener("click", function () { keepLearned("project"); });
   $("learnedevery").addEventListener("click", function () { keepLearned("every"); });
   $("learnedno").addEventListener("click", function () { if (learnedNow) aboutYou("refuse", learnedNow.text, "learnedmsg"); });
-  $("aboutlist").addEventListener("click", function (e) { var b = e.target.closest("[data-about]"); if (b) aboutYou(b.getAttribute("data-about"), b.getAttribute("data-text"), "aboutmsg", b.hasAttribute("data-rule")); });
-  $("aboutadd").addEventListener("submit", function (e) { e.preventDefault(); aboutYou("add", $("aboutline").value, "aboutmsg").then(function (ok) { if (ok) $("aboutline").value = ""; }); });
+  $("aboutlist").addEventListener("click", function (e) { var b = e.target.closest("[data-about]"); if (b) aboutYou(b.getAttribute("data-about"), b.getAttribute("data-text"), "rulesmsg", b.hasAttribute("data-rule")); });
   $("shareskeep").addEventListener("click", function () { var p = proj(); if (p) keep("aic.shares." + p.id, p.shares.join("\n")); $("shares").hidden = true; });
   $("sharessplit").addEventListener("click", function () {
     var from = current; $("sharessplit").disabled = true; say("sharesmsg", "");
@@ -4349,7 +4332,7 @@ ${LOOK_CSS}
     $("approvePlan").checked = r.approvePlan === true; $("replies").value = (r.chat && r.chat.replies) || "short";
     renderOnlyPick(r);
     var pm = r.pm || pmStart();
-    $("pmon").checked = !!pm.on; $("pmqa").checked = pm.qa !== false; $("pmbest").checked = !!pm.best; $("pmrules").value = pm.rules || ""; renderTools();
+    $("pmon").checked = !!pm.on; $("pmqa").checked = pm.qa !== false; $("pmbest").checked = !!pm.best; renderTools();
     $("vault").value = r.brain.vault || ""; $("folder").value = r.brain.folder; $("budget").value = r.brain.memoryBudget; $("agentFiles").checked = r.brain.agentFiles; $("learn").checked = r.brain.learn !== false; $("keepSent").checked = r.brain.keepSent !== false;
     putUnsavedBack(); showUnsaved();
     showPmNote();
@@ -4464,7 +4447,6 @@ ${LOOK_CSS}
     keepSent: function (r) { r.brain.keepSent = tick("keepSent"); },
     pmon: function (r) { pmOf(r).on = tick("pmon"); },
     pmbest: function (r) { pmOf(r).best = tick("pmbest"); },
-    pmrules: function (r) { pmOf(r).rules = $("pmrules").value.trim(); },
     pmqa: function (r) { pmOf(r).qa = tick("pmqa"); },
   };
   // Boxes that are saved as one.
@@ -5387,14 +5369,15 @@ ${LOOK_CSS}
     return lines.length ? '<ul class="notelines">' + lines.map(function (l) { return "<li>" + esc(l) + "</li>"; }).join("") + "</ul>" : '<p class="help">Nothing saved yet.</p>';
   }
   // ---- your rules: what they take, and the ones that repeat or clash. Only your press changes one. ----
-  var rulesNow = null, ruleWrite = null, PLACES = { project: "This project", you: "About you, every project", settings: "The rules box in Settings", lesson: "A lesson" };
+  var rulesNow = null, ruleWrite = null, PLACES = { project: "This project", you: "Every project", settings: "This project", lesson: "A lesson" };
   function loadRules() {
     var id = current; ruleWrite = null; say("rulesmsg", "");
     return api("GET", "/api/projects/" + id + "/rules").then(function (r) { if (id === current) drawRules(r); }).catch(function (e) { if (id === current) say("rulesmsg", e.message); });
   }
   function drawRules(r) {
     if (!r || !r.pairs) return; rulesNow = r;
-    $("rulesum").textContent = r.n ? r.n + (r.n === 1 ? " line" : " lines") + ", about " + r.tokens + " tokens in every session." : "No rules yet. Add one above, and every session follows it.";
+    $("rulesum").textContent = r.n ? r.n + (r.n === 1 ? " line" : " lines") + ", about " + r.tokens + " tokens in every session." : "No rules yet. Add one, and every session follows it. The AI also offers one when it learns it, and you decide.";
+    $("rulelist").innerHTML = (r.list || []).map(function (l, i) { return "<li><span>" + esc(l.text) + "</span><small>" + PLACES[l.where] + '</small><button type="button" data-out="' + i + '">Remove</button></li>'; }).join("");
     $("rulepairs").innerHTML = (r.undo ? '<div class="rulepair row"><span style="flex:1">Changed.' + (r.undo.saved > 0 ? " Every session is about " + r.undo.saved + " tokens shorter." : "") + '</span><button type="button" data-rule="undo">Undo</button></div>' : "") + r.pairs.map(function (p) {
       var line = function (l) { return "<li>" + esc(l.text) + "<small>" + PLACES[l.where] + "</small></li>"; }, b = function (what, word) { return '<button type="button" data-rule="' + what + '" data-key="' + esc(p.key) + '">' + word + "</button>"; };
       var open = ruleWrite === p.key;
@@ -5405,16 +5388,18 @@ ${LOOK_CSS}
     $("rulelook").disabled = r.looking || r.n < 2; $("rulelook").textContent = r.looking ? "Looking..." : "Check the meaning with AI";
     $("rulelast").textContent = r.look ? "Last checked " + timeOf(r.look.at) + (r.look.fresh ? "" : ", and your rules changed since") + "." + (r.pairs.length ? "" : " Nothing repeats or clashes.") : (r.pairs.length || r.n < 2 ? "" : "No two rules repeat or clash by their words. ") + "The check reads the meaning too. Haiku gets only your rules, about 2k tokens by price.";
   }
-  function sendRule(what, key, text) {
+  function sendRule(what, key, text, line) {
     var id = current; say("rulesmsg", "");
     if (what === "look") { $("rulelook").disabled = true; $("rulelook").textContent = "Looking..."; }
-    return api("POST", "/api/projects/" + id + "/rules", { do: what, key: key, text: text }).then(function (r) {
+    return api("POST", "/api/projects/" + id + "/rules", line ? { do: what, where: line.where, raw: line.raw } : { do: what, key: key, text: text }).then(function (r) {
       if (id !== current) return;
       ruleWrite = null; if (what === "both" || what === "look") return drawRules(r);
+      settings = null; // it holds some of them
       return loadMemory();
     }, function (e) { if (id === current) { drawRules(rulesNow); say("rulesmsg", e.message); } });
   }
   $("rulelook").addEventListener("click", function () { sendRule("look"); });
+  $("rulelist").addEventListener("click", function (e) { var b = e.target.closest("[data-out]"); if (b) sendRule("remove", null, null, rulesNow.list[Number(b.getAttribute("data-out"))]); });
   $("rulepairs").addEventListener("click", function (e) {
     var b = e.target.closest("[data-rule]"); if (!b) return;
     var what = b.getAttribute("data-rule"), key = b.getAttribute("data-key");
@@ -5427,7 +5412,7 @@ ${LOOK_CSS}
   function loadMemory() {
     var id = current;
     loadRules();
-    api("GET", "/api/about").then(drawAbout, function (err) { say("aboutmsg", err.message); });
+    api("GET", "/api/about").then(drawAbout, function (err) { say("rulesmsg", err.message); });
     return api("GET", "/api/projects/" + id + "/memory").then(function (m) {
       if (id !== current) return;
       $("memwhere").innerHTML = "Saved in <code>" + esc(m.folder) + "</code>" + (m.agentFiles ? ", and copied into AGENTS.md and CLAUDE.md." : ". The copy in AGENTS.md is turned off in Settings.") +
@@ -5494,8 +5479,9 @@ ${LOOK_CSS}
   });
   $("remember").addEventListener("submit", function (e) {
     e.preventDefault();
-    api("POST", "/api/projects/" + current + "/memory", { text: $("line").value, kind: $("linekind").value }).then(function (d) {
-      $("line").value = ""; say("remembermsg", d.lines.join(" "), true); return loadMemory();
+    var every = $("linekind").value === "every", text = $("line").value;
+    (every ? api("POST", "/api/about", { do: "add", text: text }) : api("POST", "/api/projects/" + current + "/memory", { text: text, kind: $("linekind").value })).then(function (d) {
+      $("line").value = ""; say("remembermsg", every ? "Every project's AI knows it now." : d.lines.join(" "), true); return loadMemory();
     }).catch(function (err) { say("remembermsg", err.message); });
   });
 

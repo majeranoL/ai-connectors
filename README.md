@@ -435,7 +435,7 @@ When the memory outgrows `memoryBudget`, your rules (`Conventions.md`) stay whol
 
 ### What it knows about you
 
-An AI that learns something about you that holds in all your projects (how you want work done, the kind of work you do) hands it back as a line that starts with `You:`. It isn't used until you press **Keep**, in the chat or under **About you** on the Memory page, where you can also add and remove lines yourself. What you keep goes to every AI, in every project, up to 20 lines. It lives in `~/.ai-connectors/about-you.json`, next to your keys, so it is never in a project, a vault, `AGENTS.md` or git. A task made from someone else's words, like a GitHub issue, neither adds to it nor sees it.
+An AI that learns something about you that holds in all your projects (how you want work done, the kind of work you do) hands it back as a line that starts with `You:`. It isn't used until you press **Keep**, in the chat or under **Your rules** on the Memory page. A rule you add there for **Every project** joins the same lines. What you keep goes to every AI, in every project, up to 20 lines. It lives in `~/.ai-connectors/about-you.json`, next to your keys, so it is never in a project, a vault, `AGENTS.md` or git. A task made from someone else's words, like a GitHub issue, neither adds to it nor sees it.
 
 Turn off **Learn from this project** (Settings, Shared memory, or `brain.learn: false`) and nothing its tasks learn is saved, about the project or about you. No lesson is saved that holds a key, a password, an email address, a phone number or a long number. A person's name can still slip through, so look at the lines now and then: **Undo** takes one back.
 
@@ -747,7 +747,7 @@ The same settings are in `ai-connectors.yaml`, one by one. Any other mix of them
 
 A ticket made from a GitHub issue gets no web and no connected tools, since a stranger wrote it. The ticket pause at 5% stays on.
 
-**Your rules for the work**, in the same place (`pm.rules`), are read by whoever builds, on every ticket. A rule can name a skill, like "Use the tdd skill for new logic"; the skill itself opens at best quality only.
+Your rules are one list, on the Memory page: add one for this project or for every project, and take any out. Rules under `pm.rules` in `ai-connectors.yaml` are in the same list, and whoever builds reads them on every ticket. A rule can name a skill, like "Use the tdd skill for new logic"; the skill itself opens at best quality only.
 
 **The usage brake.** Once your 5-hour Claude limit has moved 5% since a ticket started, the ticket's session stops, its work stays on its branch, and the ticket waits for you, on its card in the chat and on the Tickets page. While it works, the ticket shows how far it is, like "3% of its 5% used", or "3% of your 5-hour limit used" with the brake off. **Go on** gives it 5% more and picks the same session up where it stopped. **Stop here** ends the ticket and says where the work is saved. It never goes on by itself, and the next ticket in that office waits for your answer too, since it would use a share of its own (while **Keep working while I'm away** is on, the next one starts). Set the share, or turn it off, under Advanced, **Pause a ticket after it uses** (`usage.pauseTicketAt` in the recipe).
 

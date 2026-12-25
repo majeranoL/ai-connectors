@@ -154,12 +154,12 @@ describe("the page", () => {
     expect(w.calls.find((c) => c.path === "/api/about" && c.method === "POST")!.body).toEqual({ do: "keep", text: "One short line", as: "One line at most", where: "every" });
   });
 
-  it("lists what it knows about you on the Memory page, with a way to take each back", async () => {
-    const w = await page([]);
+  it("lists what it learned about you above your rules, and waits for your say", async () => {
+    const w = await page([], { lines: [], waiting: [{ text: "Prefers <pnpm>", project: "", at: "" }] });
     expect(w.$("learned").hidden).toBe(true);
     await w.press("nav", { "data-view": "memory" });
     expect(w.$("aboutlist").innerHTML).toContain("Prefers &lt;pnpm&gt;");
-    await w.press("aboutlist", { "data-about": "remove", "data-text": "Prefers <pnpm>" });
-    expect(w.calls.filter((c) => c.path === "/api/about" && c.method === "POST").at(-1)!.body).toEqual({ do: "remove", text: "Prefers <pnpm>" });
+    await w.press("aboutlist", { "data-about": "refuse", "data-text": "Prefers <pnpm>" });
+    expect(w.calls.filter((c) => c.path === "/api/about" && c.method === "POST").at(-1)!.body).toEqual({ do: "refuse", text: "Prefers <pnpm>" });
   });
 });

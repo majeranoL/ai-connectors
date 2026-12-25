@@ -91,6 +91,30 @@ describe("settling a pair", () => {
     expect(claude.calls).toHaveLength(0);
   }, 30_000);
 
+  it("takes one rule out of the one list, wherever it is kept, and Undo brings it back", async () => {
+    const { engine, id, dir, note } = await open();
+    await engine.remember(id, "Use pnpm, not npm", "rule");
+    new AboutYou().add("Show me the plan first");
+    const r = await loadRecipe(dir);
+    await engine.saveSettings(id, { ...r, pm: { ...r.pm, rules: "Buttons are blue\nUse the tdd skill" } });
+    let v = await engine.rules(id);
+    const all = [["project", "Use pnpm, not npm"], ["you", "Show me the plan first"], ["settings", "Buttons are blue"], ["settings", "Use the tdd skill"]];
+    expect(v.list.map((l) => [l.where, l.text])).toEqual(all);
+    for (const l of v.list) {
+      v = await engine.setRules(id, { do: "remove", where: l.where, raw: l.raw });
+      expect(v.list.map((x) => x.text)).toEqual(all.map((x) => x[1]).filter((t) => t !== l.text));
+      v = await engine.setRules(id, { do: "undo" });
+    }
+    expect(v.list.map((l) => [l.where, l.text])).toEqual(all);
+    await engine.setRules(id, { do: "remove", where: "settings", raw: "Buttons are blue" });
+    expect((await loadRecipe(dir)).pm.rules).toBe("Use the tdd skill");
+    await engine.setRules(id, { do: "remove", where: "project", raw: v.list[0]!.raw });
+    expect(await note("Conventions.md")).not.toContain("pnpm");
+    expect(readFileSync(join(dir, "AGENTS.md"), "utf8")).not.toContain("pnpm");
+    await expect(engine.setRules(id, { do: "remove", where: "project", raw: "- gone" })).rejects.toThrow("Look again");
+    await expect(engine.setRules(id, { do: "remove", where: "nowhere", raw: "x" })).rejects.toThrow("Pick what to do");
+  }, 30_000);
+
   it("asks Haiku only on your press, with the rules and nothing else, and changes none", async () => {
     let files: boolean | undefined;
     const { engine, id, dir, claude, note } = await open((req) => {
@@ -165,7 +189,7 @@ describe("the rules card", () => {
   it("shows the pair with four ways to settle it, and sends the one you press", async () => {
     const w = await appWindow((_m, path) => {
       if (path === "/api/projects") return [{ id: "shop", name: "shop", path: "/shop", exists: true, setUp: true, noAgents: false, isApp: false, running: null, stopping: false, error: null, waiting: null, tickets: null, offices: [], unlisted: null }];
-      if (path.endsWith("/rules")) return { n: 13, tokens: 330, pairs: [pair], undo: { saved: 12 }, look: null, looking: false };
+      if (path.endsWith("/rules")) return { n: 13, tokens: 330, list: [{ where: "settings", raw: "Blue <i>", text: "Blue <i>" }, { where: "you", raw: "Plan", text: "Plan" }], pairs: [pair], undo: { saved: 12 }, look: null, looking: false };
       if (path.endsWith("/memory")) return { folder: "/x", files: [], history: [] };
       return {};
     });
@@ -177,5 +201,9 @@ describe("the rules card", () => {
     for (const word of ["These two clash", "Keep the first", "Keep the second", "Write one line", "Both are right", "about 12 tokens shorter", "Short &lt;b&gt;text"]) expect(html).toContain(word);
     expect(html).not.toContain("<b>why");
     expect(w.calls.filter((c) => c.path.endsWith("/rules") && c.method === "POST").map((c) => c.body)).toEqual([{ do: "first", key: "k1" }]);
+    const list = w.$("rulelist").innerHTML as string;
+    for (const word of ["Blue &lt;i&gt;", "This project", "Every project"]) expect(list).toContain(word);
+    await w.fire("rulelist", "click", { closest: () => ({ getAttribute: () => "0" }) });
+    expect(w.calls.filter((c) => c.path.endsWith("/rules") && c.method === "POST").at(-1)!.body).toEqual({ do: "remove", where: "settings", raw: "Blue <i>" });
   });
 });
