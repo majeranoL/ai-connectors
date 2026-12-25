@@ -376,6 +376,13 @@ ${LOOK_CSS}
   #quickadd .qarow, #quickadd .qarow > span { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .sheet { width: min(760px, 100%); max-height: 86vh; display: flex; flex-direction: column; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
   .sheet h2 { flex: 1; margin: 0; font-size: 16px; }
+  /* Practice: the tickets to pick, and two changes side by side. */
+  .praclist { list-style: none; margin: 0 0 12px; padding: 0; } .praclist li + li { border-top: 1px solid var(--line); } .praclist label { display: grid; grid-template-columns: 16px 48px minmax(0, 1fr) auto; gap: 8px; align-items: baseline; padding: 8px 0; } .praclist input { margin: 0; align-self: center; } .praclist .say { white-space: nowrap; }
+  .practable tr:last-child td { font-weight: 600; } .practable td:last-child { text-align: right; padding-right: 0; } .res .practable .worse { color: var(--bad); } .practable .say { display: block; }
+  #pracbox .sheet { width: min(1240px, 100%); height: 86vh; padding: 0; gap: 0; overflow: hidden; } #pracbox .senthead { padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  #pracboth { flex: 1; min-height: 0; overflow: auto; display: flex; } #pracboth > div { flex: 1 1 0; min-width: 0; padding: 16px; } #pracboth > div + div { border-left: 1px solid var(--line); } #pracboth h3 { margin: 0; font-size: 14px; font-weight: 600; } #pracboth .diff { max-height: none; } #pracboth .say { display: block; color: var(--muted); font-size: 13px; }
+  #pracboth ul { list-style: none; margin: 12px 0; padding: 0; } #pracboth li { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 8px; padding: 4px 0; } #pracboth li small { display: block; color: var(--muted); font-size: 13px; } .p-passed { color: var(--ok); } .p-failed { color: var(--bad); } .p-person { color: var(--muted); }
+  @media (max-width: 760px) { #pracboth { flex-direction: column; } #pracboth > div { flex: none; } #pracboth > div + div { border-left: 0; border-top: 1px solid var(--line); } .praclist label { grid-template-columns: 16px 48px minmax(0, 1fr); } .praclist .say { grid-column: 3; } }
   /* What the AI saw: the steps on the left, one step on the right. */
   #sentbox .sheet { width: min(1040px, 100%); height: 86vh; padding: 0; gap: 0; overflow: hidden; } #sentbox .senthead { padding: 12px 16px; border-bottom: 1px solid var(--line); }
   #sentbody { flex: 1; min-height: 0; display: grid; grid-template-columns: 280px minmax(0, 1fr); } #sentbody.none { display: block; padding: 16px; }
@@ -734,10 +741,14 @@ ${LOOK_CSS}
 
   <section id="view-tickets" class="view">
     <p class="tabline">Work that's waiting, running or done.</p>
-    <div class="tkviews" role="group" aria-label="What to show"><button id="tkv-board" type="button" aria-pressed="true">Board</button><button id="tkv-results" type="button" aria-pressed="false">Results</button><div id="resbar" class="resbar" hidden><select id="resall" aria-label="Which projects"><option value="">This project</option><option value="1">All projects</option></select><select id="resdays" aria-label="Which days"><option value="30">Last 30 days</option><option value="">All time</option></select></div></div>
+    <div class="tkviews" role="group" aria-label="What to show"><button id="tkv-board" type="button" aria-pressed="true">Board</button><button id="tkv-results" type="button" aria-pressed="false">Results</button><button id="tkv-practice" type="button" aria-pressed="false">Practice</button><div id="resbar" class="resbar" hidden><select id="resall" aria-label="Which projects"><option value="">This project</option><option value="1">All projects</option></select><select id="resdays" aria-label="Which days"><option value="30">Last 30 days</option><option value="">All time</option></select></div></div>
     <div id="results" class="res" hidden>
       <div id="resmsg" class="msg" role="status"></div>
       <div id="resbody"></div>
+    </div>
+    <div id="practice" class="res" hidden>
+      <div id="pracmsg" class="msg" role="status"></div>
+      <div id="pracbody"></div>
     </div>
     <div id="tkbar" class="tkbar"><button id="tkadd" class="primary" type="button">+ Ticket</button><input id="tkfind" type="search" class="find" placeholder="Find a ticket" title="Looks in the number, the title and the text, closed tickets too" aria-label="Find a ticket" autocomplete="off" spellcheck="false"><p id="tkauto" class="tkauto"></p><span id="tkdone" class="msg" role="status"></span></div>
     <div id="away" class="away">
@@ -968,6 +979,12 @@ ${LOOK_CSS}
   <div class="sheet">
     <div class="row senthead"><h2 id="senthead">What the AI saw</h2><span id="sentmsg" class="msg" role="status"></span><button id="sentdrop" type="button">Delete saved text</button><button id="sentclose" type="button">Close</button></div>
     <div id="sentbody"></div>
+  </div>
+</div>
+<div id="pracbox" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="prachead">
+  <div class="sheet">
+    <div class="row senthead"><h2 id="prachead">Both changes</h2><button id="pracclose" type="button">Close</button></div>
+    <div id="pracboth"></div>
   </div>
 </div>
 <div id="trybox" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="tryhead">
@@ -1566,7 +1583,7 @@ ${LOOK_CSS}
     keepTyped(current, id);
     forgetUnsaved();
     current = id;
-    if (tkResults) showResults(false);
+    if (tkView !== "board") showView("board"); prac = null; pracPick = null;
     // Every new project has offices with the same names, so a pick in one is no pick in the next.
     $("toOffice").value = $("tkoffice").value = ""; syncOfficeMenus();
     ["pushcard", "deploycard"].forEach(function (c) { $(c).hidden = true; $(c).innerHTML = ""; });
@@ -1906,6 +1923,7 @@ ${LOOK_CSS}
     else if (!$("quickadd").hidden) closeQuickAdd();
     else if (!$("tknew").hidden) closeTicketForm();
     else if (!$("sentbox").hidden) closeSent();
+    else if (!$("pracbox").hidden) closeBoth();
     else if (!$("tkbox").hidden) closeTicket();
     else if (document.body.classList.contains("officebig")) officeBig(false, true);
   });
@@ -1962,7 +1980,7 @@ ${LOOK_CSS}
     if (!current) return;
     if (v === "settings" || v === "team") loadSettings();
     if (v === "memory") { say("vaultmsg", ""); loadMemory(); paintVault(); }
-    if (v === "tickets") { loadTickets(); loadResults(); }
+    if (v === "tickets") { loadTickets(); loadResults(); loadPractice(); }
     if (v === "settings") loadTools(false).catch(function () {});
     lookPush(); loadUsage();
     if (v === "office") { shownChat = null; refreshRuns(); loadChat(conv && conv.id); }
@@ -3092,7 +3110,7 @@ ${LOOK_CSS}
       if (id !== current) return;
       tkData = d; tkData.project = id; lookLive();
       paintAway(d.away);
-      $("haikulost").hidden = !d.haikuLost || tkResults; $("haikulosttext").textContent = "2 of the last 5 that Haiku built went badly.";
+      $("haikulost").hidden = !d.haikuLost || tkView !== "board"; $("haikulosttext").textContent = "2 of the last 5 that Haiku built went badly.";
       $("tkauto").innerHTML = d.autoShip && d.away && d.away.on
         ? "Finished tickets wait for you while you're away, also the ones that usually ship without asking."
         : d.autoShip
@@ -3558,15 +3576,17 @@ ${LOOK_CSS}
     api("POST", "/api/projects/" + pid + "/tickets/order", { ids: ids }).then(loadTickets, function (e) { if (pid === current) say("tkdone", e.message); });
   }
   // ---- Results: how your finished tickets went. It opens on the board, and reads the numbers again each time you look. ----
-  var tkResults = false, resOffer = false;
-  function showResults(on) {
-    tkResults = on;
-    $("tkv-board").setAttribute("aria-pressed", String(!on)); $("tkv-results").setAttribute("aria-pressed", String(on));
-    $("results").hidden = $("resbar").hidden = !on; $("tkbar").hidden = $("away").hidden = $("tkboard").hidden = on; if (on) $("haikulost").hidden = true;
-    if (on) loadResults();
+  var tkView = "board", resOffer = false;
+  function showView(v) {
+    tkView = v;
+    ["board", "results", "practice"].forEach(function (k) { $("tkv-" + k).setAttribute("aria-pressed", String(k === v)); });
+    $("results").hidden = $("resbar").hidden = v !== "results"; $("practice").hidden = v !== "practice";
+    $("tkbar").hidden = $("away").hidden = $("tkboard").hidden = v !== "board"; if (v !== "board") $("haikulost").hidden = true;
+    loadResults(); loadPractice();
   }
+  function showResults(on) { showView(on ? "results" : "board"); }
   function loadResults() {
-    var id = current; if (!id || !tkResults) return;
+    var id = current; if (!id || tkView !== "results") return;
     return api("GET", "/api/projects/" + id + "/results?all=" + $("resall").value + "&days=" + $("resdays").value).then(function (r) {
       if (id === current) { say("resmsg", ""); if (resOffer && r.haiku && r.haiku.stage === "quiet") r.haiku.stage = "offer"; $("resbody").innerHTML = resultsHtml(r); }
     }).catch(function (e) { if (id === current) say("resmsg", e.message); });
@@ -3633,6 +3653,104 @@ ${LOOK_CSS}
     b.disabled = true;
     api("POST", "/api/projects/" + b.getAttribute("data-project") + "/tickets/" + b.getAttribute("data-id") + "/why", { why: b.getAttribute("data-judge") }).then(loadResults, function (x) { b.disabled = false; say("resmsg", x.message); });
   });
+  // ---- Practice: kept tickets built again to compare. It starts only with a press, and asks again while one goes on. ----
+  var prac = null, pracPick = null, pracModel = "", pracTimer = null, pracBack = null;
+  function loadPractice() {
+    var id = current; clearTimeout(pracTimer); if (!id || tkView !== "practice") return;
+    return api("GET", "/api/projects/" + id + "/practice").then(function (r) {
+      if (id !== current || tkView !== "practice") return;
+      var was = prac; prac = r;
+      if (!pracPick || !pracPick.length && was && !was.choices.length) { pracPick = r.picked.length ? r.picked.slice() : r.choices.slice(0, 3).map(function (c) { return c.id; }); pracModel = r.usual; }
+      if (!was || !r.on || JSON.stringify(was) !== JSON.stringify(r)) paintPractice();
+      if (r.on) pracTimer = setTimeout(function () { if ($("view-tickets").offsetParent) loadPractice(); }, 2500);
+    }).catch(function (e) { if (id === current) say("pracmsg", e.message); });
+  }
+  function pracWhen(r) { return new Date(r.at).toDateString() === new Date().toDateString() ? "today " + new Date(r.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : new Date(r.at).toLocaleDateString([], { month: "short", day: "numeric" }); }
+  function pracName(r) { return cap(r.model) + ", " + pracWhen(r); }
+  function pracMet(p) { return p.points.filter(function (x) { return x.tick === "passed"; }).length; }
+  function pracCell(p) {
+    if (!p) return '<span class="say">Not run</span>';
+    if (p.end !== "checked") return (p.end === "stopped" ? "Stopped" : "Not finished") + ' <span class="say">' + esc(p.said || "") + "</span>";
+    var look = p.points.filter(function (x) { return x.tick === "person" || !x.tick; }).length;
+    return pracMet(p) + " of " + p.points.length + " · " + tokWord(p.tokens) + (look ? ' <span class="say">' + look + (look === 1 ? " point" : " points") + " the code can't show</span>" : "");
+  }
+  function pracHead(c, a, b) {
+    var same = a.model === b.model, A = same ? "last time" : cap(a.model), B = same ? "This time" : cap(b.model), n = Math.abs(c.after - c.before), what = n + (n === 1 ? " more point" : " more points");
+    if (!c.tickets) return ["Nothing to compare yet", "No ticket was finished in both."];
+    var few = c.tickets < 5 ? " Luck plays a part, so trust only a clear difference." : "";
+    if (c.after < c.before) return [B + " missed " + what + " than " + A, "It did worse on " + c.worse.join(", ") + "." + few];
+    var used = c.tokensBefore ? Math.round(100 * c.tokensAfter / c.tokensBefore) : 0;
+    return [c.after > c.before ? B + " met " + what + " than " + A : B + " met as many points as " + A, "It used " + tokWord(c.tokensAfter) + " tokens by price" + (used ? ", " + used + "% of " + (same ? "last time's" : A + "'s") : "") + "." + few];
+  }
+  function pracResult(r) {
+    var a = r.mark, b = r.last, two = a && b && a.id !== b.id; if (!b || !b.results.length) return "";
+    var head = two ? pracHead(r.compared, a, b) : ["This is the mark to compare with", "Change the model or a rule, then practise again."];
+    var find = function (x, t) { return x.results.filter(function (p) { return p.ticket === t; })[0]; };
+    var sum = function (x) { return b.results.reduce(function (n, p) { var q = find(x, p.ticket); return q ? [n[0] + pracMet(q), n[1] + q.points.length, n[2] + q.tokens] : n; }, [0, 0, 0]); };
+    var all = function (x) { var n = sum(x); return "<td>" + (n[1] ? n[0] + " of " + n[1] + " · " + tokWord(n[2]) : "") + "</td>"; };
+    return '<div class="card"><h2>' + esc(head[0]) + '</h2><p class="help">' + esc(head[1]) + ' Points met come first, then tokens by price.</p><table class="practable"><thead><tr><th>Ticket</th>' + (two ? "<th>" + esc(pracName(a)) + "</th>" : "") + "<th>" + esc(pracName(b)) + "</th><th></th></tr></thead><tbody>" +
+      b.results.map(function (p) {
+        var q = two && find(a, p.ticket), worse = q && q.end === "checked" && p.end === "checked" && pracMet(p) < pracMet(q);
+        return "<tr><td>" + esc(p.ticket) + " " + esc(p.title) + "</td>" + (two ? "<td>" + pracCell(q) + "</td>" : "") + '<td class="' + (worse ? "worse" : "") + '">' + pracCell(p) + '</td><td><button type="button" data-both="' + esc(p.ticket) + '">' + (two ? "See both" : "See it") + "</button></td></tr>";
+      }).join("") + "<tr><td>All " + b.results.length + "</td>" + (two ? all(a) : "") + all(b) + "<td></td></tr></tbody></table>" +
+      (two && !r.on ? '<div class="row" style="margin-top:12px"><button type="button" data-prac="mark">Compare with this one from now on</button></div>' : "") + "</div>";
+  }
+  function pracCost() {
+    var n = 0; prac.choices.forEach(function (c) { if (pracPick.indexOf(c.id) >= 0) n += c.estimate[pracModel] || 0; });
+    // One ticket measured on Pro: 201k by price moved the 5-hour limit by 2%.
+    var pct = Math.round(n / 100000);
+    return pracPick.length ? "About " + tokWord(n) + " tokens by price" + (prac.percent ? ", near " + (pct < 1 ? "1% or less" : pct + "%") + " of Pro's 5-hour limit" : "") + ". This is an estimate, and each ticket stops at twice its own." : "Pick a ticket first.";
+  }
+  function pracForm(r) {
+    if (!r.choices.length) return '<div class="card"><h2>Nothing to practise on yet</h2><p class="help" style="margin-bottom:0">Keep a ticket that Claude built, with points that say when it\'s done, and it shows here.</p></div>';
+    var n = pracPick.length;
+    return '<div class="card"><h2>Practise with these tickets</h2><p class="help">Pick up to ' + r.max + '. Each is built again from the code as it was before it, then Sonnet checks its points.</p><ul class="praclist">' + r.choices.map(function (c) {
+      var on = pracPick.indexOf(c.id) >= 0;
+      return '<li><label><input type="checkbox" data-pracpick="' + esc(c.id) + '"' + (on ? " checked" : n >= r.max ? " disabled" : "") + "><span>" + esc(c.id) + "</span><span>" + esc(c.title) + '</span><span class="say">' + c.points + (c.points === 1 ? " point" : " points") + "</span></label></li>";
+    }).join("") + '</ul><div class="row"><label for="pracmodel">Built by</label><select id="pracmodel">' + ["haiku", "sonnet", "opus"].map(function (m) { return '<option value="' + m + '"' + (m === pracModel ? " selected" : "") + ">" + cap(m) + "</option>"; }).join("") + '</select><button type="button" class="primary" data-prac="start"' + (n && !r.on ? "" : " disabled") + ">Run practice</button></div>" +
+      '<p id="praccost" class="help" style="margin:12px 0 0">' + esc(pracCost()) + (r.rules ? " It follows your " + r.rules.n + (r.rules.n === 1 ? " rule" : " rules") + " as they are now." : "") + "</p></div>" +
+      '<p class="say">A practice runs no commands and no tests, and nothing it makes can be kept or pushed. It doesn\'t count in Results.</p>';
+  }
+  function paintPractice() {
+    var r = prac, h = "", left = r.last && r.last.results.length < r.last.tickets.length; say("pracmsg", "");
+    if (r.problem) { $("pracbody").innerHTML = '<div class="card"><p class="help" style="margin:0">' + esc(r.problem) + "</p></div>" + pracResult(r); return; }
+    if (r.on) h += '<div class="card"><h2>' + (r.on.here ? "Practising " + esc(r.on.ticket || "") + ", " + r.on.n + " of " + r.on.of : "A practice is going on in another project") + '</h2><p class="help">' + (r.on.step === "check" ? "Sonnet checks the change." : "The ticket is being built in its own copy.") + "</p>" + (r.on.here ? '<div class="row"><button type="button" data-prac="stop">Stop</button></div>' : "") + "</div>";
+    else if (left) h += '<div class="banner" style="margin-bottom:14px"><span>' + esc(r.last.ask || "The last practice stopped halfway.") + '</span><button type="button" data-prac="go">Go on with ' + (r.last.tickets.length - r.last.results.length) + " more</button></div>";
+    else if (r.rules && r.rules.changed) h += '<div class="banner" style="margin-bottom:14px"><span>Your rules changed since the last practice.</span></div>';
+    $("pracbody").innerHTML = h + pracResult(r) + pracForm(r);
+  }
+  $("tkv-practice").addEventListener("click", function () { showView("practice"); });
+  $("pracbody").addEventListener("change", function (e) {
+    var t = e.target.getAttribute("data-pracpick");
+    if (t) { pracPick = pracPick.filter(function (x) { return x !== t; }); if (e.target.checked) pracPick.push(t); }
+    else if (e.target.id === "pracmodel") pracModel = e.target.value;
+    paintPractice();
+    var back = t ? document.querySelector('[data-pracpick="' + t + '"]') : $("pracmodel"); if (back) back.focus();
+  });
+  $("pracbody").addEventListener("click", function (e) {
+    var b = e.target.closest("button"), id = current; if (!b) return;
+    var both = b.getAttribute("data-both"), what = b.getAttribute("data-prac");
+    if (both) return openBoth(id, both);
+    if (!what) return;
+    b.disabled = true;
+    api("POST", "/api/projects/" + id + "/practice", { do: what, tickets: pracPick, model: pracModel }).then(function () { if (id === current) loadPractice(); }, function (x) { b.disabled = false; if (id === current) say("pracmsg", x.message); });
+  });
+  var TICKS = { passed: "Met", failed: "Not met", person: "Can't tell" };
+  function openBoth(id, ticket) {
+    pracBack = document.activeElement; $("prachead").textContent = "The change for " + ticket; $("pracboth").innerHTML = '<div class="none">Reading...</div>'; $("pracbox").hidden = false; $("pracclose").focus();
+    api("GET", "/api/projects/" + id + "/practice/" + ticket).then(function (d) {
+      if ($("pracbox").hidden || $("prachead").textContent !== "The change for " + ticket) return;
+      $("pracboth").innerHTML = [d.mark, d.last].filter(Boolean).map(function (x) {
+        return "<div><h3>" + esc(pracName(x)) + "</h3><div>" + pracCell(x.result) + "</div><ul>" + x.result.points.map(function (p) {
+          return '<li><span class="p-' + (p.tick || "person") + '">' + (TICKS[p.tick] || "No answer") + "</span><span>" + esc(p.text) + (p.note ? "<small>" + esc(p.note) + "</small>" : "") + "</span></li>";
+        }).join("") + "</ul>" + (x.gone ? '<p class="say">The change was deleted after 30 days.</p>' : x.diff ? diffHtml(x, null, "") : '<p class="say">It changed no file.</p>') + "</div>";
+      }).join("");
+    }, function (x) { $("pracboth").innerHTML = "<div>" + esc(x.message) + "</div>"; });
+  }
+  function closeBoth() { $("pracbox").hidden = true; $("pracboth").innerHTML = ""; if (pracBack && pracBack.focus) pracBack.focus(); pracBack = null; }
+  $("pracclose").addEventListener("click", closeBoth);
+  $("pracbox").addEventListener("click", function (e) { if (e.target === $("pracbox")) closeBoth(); });
+
   // ---- what the AI saw: the text each step was sent, what it opened, and where its tokens went ----
   var seen = null, SENT_COST = {
     sent: ["The app's text", "#d9641f"], start: ["Claude Code's own start", "#e6a57c"], opened: ["Files and commands it opened", "#2b7a99"], again: ["Reading it all again", "#8fb8c9"], wrote: ["What it wrote and thought", "#7c8d98"],

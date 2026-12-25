@@ -27,6 +27,11 @@ The whole office from the app, on any AI you bring.
 - **What the AI saw**, a button on each ticket: every step with the exact text the app sent, by part (your ticket, rules, memory, skills, the app's own instructions), the files and commands the AI opened by itself, and where the step's tokens went. A step that went back to work says why. It uses no tokens. Sizes of parts are estimates and are marked so.
 - The text stays on this computer, out of git, for 30 days and at most 50 MB a project, with keys and passwords hidden. Delete it per ticket or for the whole project, or turn it off in Settings, under Shared memory.
 
+### Practice
+- **Practice**, beside Results under Tickets: pick up to 5 tickets you kept, and Claude builds them again from the code as it was before each one, with the model you choose and your rules as they are now. Sonnet then checks each ticket's points, and you see how it did next to the practice before, with both changes side by side. That shows whether a cheaper model or a new rule makes the work worse.
+- It starts only when you press, after showing about what it takes. One ticket is built at a time, each stops at twice its estimate, and it pauses at the same share of your 5-hour limit as a ticket.
+- **Nothing of your project runs.** The AI gets a copy of the code outside your project, without your .env files, and only the tools to read and edit files there: no commands, no web, no connected tools and none of the project's hooks. The app runs no tests there either, so practice can't say whether they pass. What it makes can't be kept or pushed, teaches the memory nothing and doesn't count in Results. It needs Claude Code 2.1.248 or newer, and works with Claude only.
+
 ### Your team and your offices
 - **Results**, a second view on the Tickets page: how many finished tickets went well, what the middle one used, and which model built them, for one project or all. It goes by what you did with the work: kept, sent back, undone or thrown away. It uses no AI, and it says when there are too few tickets to compare.
 - Closing or undoing a ticket asks **Why?** in the ticket itself. You can skip it, answer later on Results, or change your answer. Work you didn't need stays out of the numbers.

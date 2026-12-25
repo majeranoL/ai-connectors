@@ -231,8 +231,13 @@ export class Brain {
 
   /** How many rules the project has. All of them go with every step. */
   async rules(): Promise<number> {
+    return (await this.ruleLines()).length;
+  }
+
+  /** The project's rules, one line each, as the note has them. */
+  async ruleLines(): Promise<string[]> {
     const text = await readFile(join(this.baseDir, "Memory", CONVENTIONS_FILE), "utf8").catch(() => "");
-    return text.replace(PLACEHOLDER, "").split("\n").filter((l) => /^\s*[-*]\s+\S/.test(l)).length;
+    return stripFrontmatter(text).replace(PLACEHOLDER, "").split("\n").filter((l) => /^\s*[-*]\s+\S/.test(l));
   }
 
   /** Changes to the Memory folder go one at a time, so offices that learn something together keep both lines. */

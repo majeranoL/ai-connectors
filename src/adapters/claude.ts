@@ -24,6 +24,7 @@ import {
 
 const READ_TOOLS = ["Read", "Grep", "Glob", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git status:*)", "Bash(git show:*)"];
 const LIGHT_TOOLS = ["Read", "Grep", "Glob", "Bash"];
+const PRACTICE_TOOLS = ["Read", "Grep", "Glob"];
 const EDIT_TOOLS = ["Edit", "Write", "MultiEdit", "NotebookEdit"];
 /** A skill can bring permissions of its own, like one that commits and pushes. Nothing leaves the ticket's branch without the person, so a denial goes before those. */
 const NEVER_WITH_SKILLS = ["git push", "gh", "npm publish", "pnpm publish", "yarn publish"].map((c) => `Bash(${c}:*)`);
@@ -109,7 +110,12 @@ export class ClaudeAdapter implements AgentAdapter {
     const sub = this.settings.subagents;
     const allowSub = sub === true ? [SUBAGENT_TOOL] : [];
     const denySub = sub === false ? [SUBAGENT_TOOL] : [];
-    if (req.page) {
+    if (req.practice) {
+      // No tool here is allowed ahead, so a file outside the folder stays out of reach. The person's extra arguments are
+      // left out as well: one of them could hand a tool back.
+      args.push("--restricted", "--tools", [...PRACTICE_TOOLS, ...(req.access === "write" ? ["Edit", "Write"] : [])].join(","), "--strict-mcp-config", "--settings", '{"disableAllHooks":true}');
+      args.push("--disable-slash-commands", "--no-session-persistence", "--permission-mode", req.access === "write" ? "acceptEdits" : "dontAsk");
+    } else if (req.page) {
       args.push("--tools", "", "--strict-mcp-config", "--mcp-config", mcpConfig ?? "", "--allowedTools", "mcp__page");
     } else if (req.agents) {
       // PM mode: the crew's own subagents, each with its own model and tools, and none of Claude Code's built-in ones.
@@ -142,7 +148,7 @@ export class ClaudeAdapter implements AgentAdapter {
     if (model) args.push("--model", model);
     const effort = this.provider ? null : resolveEffort(req.model ?? this.settings.model);
     if (effort) args.push("--effort", effort);
-    args.push(...(this.settings.extraArgs ?? []));
+    if (!req.practice) args.push(...(this.settings.extraArgs ?? []));
     return args;
   }
 
@@ -175,7 +181,7 @@ export class ClaudeAdapter implements AgentAdapter {
       cwd: req.cwd,
       input: req.prompt,
       // Claude Code before 2.1.242 doesn't know this setting and keeps the hour.
-      ...(p ? { env: providerEnv(p, this.model(req), this.env, this.settings.contextWindow) } : req.short ? { env: { CLAUDE_CODE_PROMPT_CACHE_TTL: "5m", ...this.env } } : {}),
+      ...(p ? { env: providerEnv(p, this.model(req), this.env, this.settings.contextWindow) } : req.short || req.practice ? { env: { CLAUDE_CODE_PROMPT_CACHE_TTL: "5m", ...this.env, ...(req.practice ? { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } : {}) } } : {}),
       timeoutMs: (this.settings.timeoutMinutes ?? 30) * 60_000,
       ...(req.signal ? { signal: req.signal } : {}),
       ...(watch ? { onLine: watch } : {}),

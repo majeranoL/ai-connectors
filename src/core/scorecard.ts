@@ -74,7 +74,7 @@ export function wentWell(x: Judged): boolean | null {
 }
 
 const isPlan = (u: StepUse) => u.job === "sizing" || /^plan\b/i.test(u.job);
-const isMaker = (u: StepUse) => u.job === "the whole ticket" || u.job === "build" || isPlan(u) || (/ (author|fix)$/.test(u.job));
+export const isMaker = (u: StepUse) => u.job === "the whole ticket" || u.job === "build" || isPlan(u) || (/ (author|fix)$/.test(u.job));
 
 /** The step that built it, the one that planned it when a stronger model did, and the one that finished it after Haiku. */
 export function makers(run: RunState | undefined): { builder: StepUse; planner: StepUse | null; after?: StepUse } | null {
