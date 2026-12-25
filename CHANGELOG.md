@@ -74,6 +74,7 @@ The whole office from the app, on any AI you bring.
 
 ### The AI Office
 - **Draw your offices.** Press + Office and drag on the floor: the size and the number of desks show as you draw, and edges snap. In Design, click a room, then drag its edges to resize it or its floor to move it. Undo and Redo cover shapes, colors and furniture, and **Arrange for me** packs the rooms in one block. Offices you made before look the same until you change them.
+- Design and + Office take the whole window, so nothing covers the office. Done or Escape brings the chat back as it was, and a ticket that needs you shows in the bar on top.
 - **Any color** for walls, floors and desks, for one room or the whole office, plus five new themes, four new floors and eight ready-made styles.
 - **The office moves like a map**: drag moves it, right-drag turns it, scroll zooms, and a double-click on a room or a click on its sign goes there. Six buttons turn, zoom, show it from above and show everything.
 - Adding furniture past 60 pieces no longer removes the oldest one.

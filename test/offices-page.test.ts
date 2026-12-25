@@ -836,6 +836,21 @@ describe("the chat beside the office", () => {
     expect((await page({ projects: [project()] })).document.body.classList.contains("asking")).toBe(false);
   });
 
+  it("tells the office at full size what waits on you, in any office or on a ticket", async () => {
+    const latest = { id: "T-4", title: "Add a page", status: "needs-approval", note: "Done." }, waits = { kind: "keep", text: "The changes are ready." };
+    for (const [more, text] of [
+      [{ tickets: { waiting: 1, open: 1, latest } }, "T-4 needs your approval"],
+      [{ tickets: { waiting: 2, open: 3, latest: { ...latest, status: "shipped" } } }, "2 tickets need you"],
+      [{ waiting: waits, offices: [office("dev", "Development"), office("social", "Social media", { waiting: waits })] }, "Social media needs you: keep the changes"],
+      [{}, ""],
+    ] as const) {
+      const p = await page({ projects: [project(more)] }), said: Json[] = [];
+      p.$("office").contentWindow.postMessage = (m: Json) => said.push(m);
+      await p.tick();
+      expect(said.filter((m) => m.type === "ai-connectors:needs").at(-1)).toEqual({ type: "ai-connectors:needs", text });
+    }
+  });
+
   it("has a line for a ticket from the board that waits on you, which opens it", async () => {
     const t = (id: string, status: string): Json => ({ id, title: `Do ${id}`, type: "feature", description: "d", acceptance: ["a"], area: "", priority: "normal", status, column: "you", run: "r1", questions: ["Which?"], asked: [], answers: [], history: [{ at: "2026-12-20T00:00:00Z", status, note: "" }], shipsItself: false, kept: null });
     const waits = { tickets: { waiting: 2, open: 2, latest: null } };

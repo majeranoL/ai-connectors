@@ -669,11 +669,14 @@ ${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
   function lit(color, n) { return tone(color, 0.58 + 0.47 * Math.max(0, dot(n, LIGHT))); }
 
   // ---------- camera ----------
+  var LOW = 36;
   function makeCam(view, w, h) {
     var c = { cy: Math.cos(view.yaw), sy: Math.sin(view.yaw), cp: Math.cos(view.pitch), sp: Math.sin(view.pitch), s: 1, ox: 0, oy: 0 };
     var minx = 1e9, maxx = -1e9, miny = 1e9, maxy = -1e9, F = view.fit || R;
     // A panel over the right side of the office leaves the rest of the width to it.
     w = Math.max(1, w - (view.right || 0));
+    // While you shape it, the floor stays clear of the buttons along the bottom.
+    if (view.fit) h = Math.max(1, h - LOW);
     [F.x0 - 0.4, F.x1 + 0.4].forEach(function (x) { [F.z0 - 0.4, F.z1 + 0.4].forEach(function (z) { [-0.4, R.h + 0.5].forEach(function (y) {
       var p = proj(c, [x, y, z]); minx = Math.min(minx, p[0]); maxx = Math.max(maxx, p[0]); miny = Math.min(miny, p[1]); maxy = Math.max(maxy, p[1]);
     }); }); });
@@ -2539,9 +2542,8 @@ ${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
     }, { passive: false });
     canvas.addEventListener("keydown", function (e) {
       var k = e.key, used = true;
-      if (drawing && k === "Escape") { if (opts.onDraft) opts.onDraft(null, false, true); e.preventDefault(); return; }
+      if (k === "Escape") { if (drop()) e.preventDefault(); return; }
       if (designOn && roomSel && !sel && !armed) {
-        if (k === "Escape") { selectRoom(null); e.preventDefault(); return; }
         // Half a metre at a time, the way the room is turned.
         if (!e.shiftKey && k.indexOf("Arrow") === 0 && roomSel !== "main") {
           var side = Math.round(view.yaw / (Math.PI / 2)), way = [[0.5, 0], [0, 0.5], [-0.5, 0], [0, -0.5]], at0 = { ArrowRight: 0, ArrowDown: 1, ArrowLeft: 2, ArrowUp: 3 }[k], v0 = way[(((at0 - side) % 4) + 4) % 4];
@@ -2550,7 +2552,6 @@ ${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
         }
       }
       if (designOn && (sel || armed)) {
-        if (k === "Escape") { armed = null; canvas.classList.remove("placing"); select(null); e.preventDefault(); return; }
         if (sel && (k === "Delete" || k === "Backspace")) { removeSel(); e.preventDefault(); return; }
         if (sel && (k === "r" || k === "R")) { turnSel(); e.preventDefault(); return; }
         if (sel && !e.shiftKey && k.indexOf("Arrow") === 0) {
@@ -2575,7 +2576,8 @@ ${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
       if (used) e.preventDefault();
     });
     var ZMIN = 0.6;
-    function zoomBy(f) { zoomAt(f, (w - (view.right || 0)) / 2, h / 2); }
+    function midY() { return (h - (view.fit ? LOW : 0)) / 2; }
+    function zoomBy(f) { zoomAt(f, (w - (view.right || 0)) / 2, midY()); }
     // As close as 120 pixels to a metre, however big the office is.
     function zoomMost() { return Math.max(4, 120 / (makeCam(view, w, h).s / view.zoom)); }
     // Zoom so the point under the pointer stays put.
@@ -2583,7 +2585,7 @@ ${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
       goal = null;
       var z = clamp(view.zoom * f, ZMIN, zoomMost()), k = z / view.zoom, cx = (w - (view.right || 0)) / 2;
       view.panX = sx - cx - (sx - cx - view.panX) * k;
-      view.panY = sy - h / 2 - (sy - h / 2 - view.panY) * k;
+      view.panY = sy - midY() - (sy - midY() - view.panY) * k;
       view.zoom = z;
       keepIn();
     }
@@ -2630,10 +2632,17 @@ ${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
       [b.x0, b.x1].forEach(function (bx) { [b.z0, b.z1].forEach(function (bz) { [0, 1.6].forEach(function (by) { var p = proj(cam, [bx, by, bz]); x.push(p[0]); y.push(p[1]); }); }); });
       var x0 = Math.min.apply(null, x), x1 = Math.max.apply(null, x), y0 = Math.min.apply(null, y), y1 = Math.max.apply(null, y);
       var z = clamp(Math.min(ww * 0.8 / (x1 - x0), h * 0.7 / (y1 - y0)), 1, zoomMost());
-      glide({ zoom: z, panX: -((x0 + x1) / 2 - ww / 2) * z, panY: -((y0 + y1) / 2 - h / 2) * z });
+      glide({ zoom: z, panX: -((x0 + x1) / 2 - ww / 2) * z, panY: -((y0 + y1) / 2 - midY()) * z });
       return true;
     }
     function reset() { glide(whole(DEF.yaw, DEF.pitch)); told(); }
+    // Lets go of what you are in the middle of: the room you drew, a piece to put down, or what you picked. False when there was nothing.
+    function drop() {
+      if (drawing) { var had = !!draft; draft = null; if (had && opts.onDraft) opts.onDraft(null, false); return had; }
+      if (armed || sel) { armed = null; canvas.classList.remove("placing"); select(null); return true; }
+      if (roomSel) { selectRoom(null); return true; }
+      return false;
+    }
     // The floor and a strip around it, to draw a new room on.
     function yard() { var g = 9; return { x0: R.x0 - 2, x1: R.x1 + g, z0: R.z0 - 2, z1: R.z1 + g }; }
     function onYard(p) { var y = view.fit; return [clamp(p[0], y.x0, y.x1), clamp(p[1], y.z0, y.z1)]; }
@@ -2876,7 +2885,7 @@ ${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
       return cleanDesign(DESIGN);
     }
     return {
-      update: update, reset: reset, seeAll: seeAll, above: above, turnBy: turnBy, flyTo: flyTo, pickRoom: selectRoom, draw: setDrawing, placeDraft: placeDraft, keepDraft: keepDraft, shape: shape, zoomBy: zoomBy, focus: focus, setCompact: setCompact, isCompact: isCompact,
+      update: update, reset: reset, seeAll: seeAll, above: above, turnBy: turnBy, flyTo: flyTo, pickRoom: selectRoom, draw: setDrawing, drop: drop, placeDraft: placeDraft, keepDraft: keepDraft, shape: shape, zoomBy: zoomBy, focus: focus, setCompact: setCompact, isCompact: isCompact,
       hiring: function (needs) { hiring = needs || {}; }, setDesign: useDesign, design: function () { return cleanDesign(DESIGN); }, setDesignMode: setDesignMode, arm: arm, turn: turnSel, remove: removeSel, addItem: addItem, plan: plan,
       themeBackground: function () { return T.bg; }, room: function () { return room; }
     };

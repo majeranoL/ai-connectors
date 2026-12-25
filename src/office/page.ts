@@ -143,7 +143,6 @@ ${LOOK_CSS}
   .viewbar svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
   .stage.replaying .viewbar { bottom: 104px; }
   .hint { position: absolute; z-index: 2; left: 10px; bottom: 10px; padding: 3px 7px; border-radius: 6px; background: var(--glass); max-width: calc(100% - 252px); font-size: 12px; color: var(--muted); pointer-events: none; }
-  .hint button { pointer-events: auto; display: inline-block; }
   @container stage (max-width: 620px) { .hint { bottom: 50px; max-width: calc(100% - 20px); } }
   .link { font: inherit; font-weight: 600; padding: 0; border: 0; background: none; color: var(--sky); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
   .link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -219,16 +218,24 @@ ${LOOK_CSS}
   /* Designing the office */
   .stage canvas.designing { cursor: default; }
   .stage canvas.placing { cursor: crosshair; }
-  .stage.designing .notice, .stage.designing .desk { display: none; }
-  /* The toolbar stays in sight above the panel, and the view buttons and the hint beside it. */
-  .stage.designing .viewbar { right: 320px; }
-  .stage.designing .hint { max-width: calc(100% - 580px); }
+  /* Designing and drawing take the whole window: one bar on top, the office under it, and the panel beside it. */
+  body.wide .notice, body.wide .desk, body.wide .controls { display: none; }
+  body.wide main { padding: 0; gap: 0; }
+  body.wide .stage { height: calc(100vh - 52px); min-height: 0; border: 0; border-radius: 0; }
+  .dbar { grid-column: 1 / -1; box-sizing: border-box; height: 52px; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: var(--panel); border-bottom: 1px solid var(--line); white-space: nowrap; overflow: hidden; }
+  .dbar b { font-size: 15px; margin-right: 8px; }
+  .dbar .gap { flex: 1; }
+  .dbar .saved { font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+  .dbar .need { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; padding: 3px 3px 3px 10px; border-radius: 9px; border: 1px solid var(--amber-line); background: var(--warn-fill); color: var(--on-fill); }
+  .dbar .need span { overflow: hidden; text-overflow: ellipsis; }
+  body:not(.drawing) :is(#dsSay, #placeIt, #dsStop), body.drawing :is(#dsAddOne, #dsUndo, #dsRedo, #dsArrange, #dsSaved, #dsDone, #hintBox) { display: none; }
+  .stage.designing .viewbar { right: 326px; }
+  .stage.designing .hint { max-width: calc(100% - 582px); }
   .stage.designing.tight .viewbar { right: 10px; bottom: calc(46% + 8px); }
   .stage.designing.tight .hint { display: none; }
   .stage.designing.tight .design { top: auto; bottom: 0; left: 0; right: 0; width: auto; max-width: none; max-height: 46%; border-radius: 12px 12px 0 0; }
-  .design { position: absolute; right: 10px; top: 54px; width: 300px; max-width: calc(100% - 24px); max-height: calc(100% - 64px); overflow-x: hidden; overflow-y: auto; z-index: 4;
-    background: var(--glass); border: 1px solid var(--line); border-top: 4px solid var(--accent); border-radius: 12px; padding: 12px 14px; }
-  .design h3 { margin: 0; font-size: 16px; display: flex; gap: 8px; align-items: center; }
+  .design { position: absolute; right: 0; top: 0; bottom: 0; width: 316px; box-sizing: border-box; overflow-x: hidden; overflow-y: auto; z-index: 4;
+    background: var(--panel); border-left: 1px solid var(--line); padding: 12px 14px; }
   /* The new office's name is asked beside the room you drew. */
   .addbox { position: absolute; left: 12px; top: 56px; width: 270px; max-width: calc(100% - 24px); max-height: calc(100% - 70px); overflow-y: auto; z-index: 6;
     background: var(--glass); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; box-shadow: 0 8px 24px var(--shadow); }
@@ -236,7 +243,6 @@ ${LOOK_CSS}
   .addbox summary { cursor: pointer; font-size: 12px; color: var(--sky); margin-top: 10px; }
   .addbox summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .addbox .tip:empty { display: none; }
-  .design h3 span { flex: 1; }
   .design .part { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 8px; }
   .design .part > summary { cursor: pointer; font-size: 13px; font-weight: 600; padding: 4px 0; }
   .design .part > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -256,7 +262,6 @@ ${LOOK_CSS}
   .design .picked b { flex-basis: 100%; font-size: 13px; }
   .design .chk { display: flex; gap: 8px; align-items: center; margin-top: 12px; font-size: 13px; }
   .design .row, .addbox .row { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
-  .design .saved { font-size: 12px; color: var(--muted); margin-top: 6px; min-height: 1em; }
   .design .fld, .addbox .fld { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); margin-top: 8px; }
   .design .fld input, .design .fld textarea, .addbox .fld input, .addbox .fld textarea { font: inherit; font-size: 13px; color: var(--ink); background: var(--field); border: 1px solid var(--line); border-radius: 7px; padding: 5px 7px; }
   .design .fld textarea, .addbox .fld textarea { resize: vertical; min-height: 44px; }
@@ -326,6 +331,20 @@ ${LOOK_CSS}
 <div id="app" class="empty">No runs yet. Start one with <code>ai-connectors run "your task"</code>.</div>
 <template id="layout">
   <main>
+    <div class="dbar" id="dsBar" role="toolbar" aria-label="Design" hidden>
+      <b id="dsTitle">Design</b>
+      <button type="button" class="btn" id="dsAddOne">+ Office</button>
+      <button type="button" class="btn" id="dsUndo" title="Ctrl+Z" disabled>Undo</button>
+      <button type="button" class="btn" id="dsRedo" title="Ctrl+Shift+Z" disabled>Redo</button>
+      <button type="button" class="btn" id="dsArrange" title="Put the rooms together in one block">Arrange for me</button>
+      <span class="saved" id="dsSay"></span>
+      <button type="button" class="btn" id="placeIt">Place it for me</button>
+      <span class="gap"></span>
+      <span class="saved" id="dsSaved" aria-live="polite"></span>
+      <span class="need" id="dsNeed" role="status" hidden><span id="dsNeedText"></span><button type="button" class="btn" id="dsNeedShow">Show</button></span>
+      <button type="button" class="btn" id="dsStop">Cancel</button>
+      <button type="button" class="btn go" id="dsDone">Done</button>
+    </div>
     <section class="stage" id="stage">
       <div class="addbox" id="addBox" role="dialog" aria-label="New office" hidden>
         <label class="fld"><span id="dsAddTitle">New office</span> <input id="dsAddName" maxlength="40" placeholder="Name it yourself" autocomplete="off"></label>
@@ -347,7 +366,7 @@ ${LOOK_CSS}
       <div class="controls">
         <button type="button" id="addRoomBtn" title="Add a room">+ Room</button>
         <button type="button" id="addWorkerBtn" title="Add a worker">+ Worker</button>
-        <button type="button" id="designOpen" aria-pressed="false" title="Sizes, colors, themes and furniture">Design</button>
+        <button type="button" id="designOpen" title="Sizes, colors, themes and furniture">Design</button>
         <details id="viewmenu"><summary title="Replay and compact desks">View</summary>
           <div class="menu">
             <button type="button" id="replayOpen" hidden>Replay</button>
@@ -363,12 +382,6 @@ ${LOOK_CSS}
       </div>
       <aside class="desk" id="desk" aria-label="Desk details" hidden></aside>
       <aside class="design" id="design" aria-label="Design the office" hidden>
-        <h3><span>Design</span><button type="button" class="btn x" id="dsClose" aria-label="Done designing">&times;</button></h3>
-        <div class="row tools">
-          <button type="button" class="btn" id="dsUndo" title="Ctrl+Z" disabled>Undo</button>
-          <button type="button" class="btn" id="dsRedo" title="Ctrl+Shift+Z" disabled>Redo</button>
-          <button type="button" class="btn" id="dsArrange" title="Put the rooms together in one block">Arrange for me</button>
-        </div>
         <div id="dsWhole">
           <div class="lh" id="dsPickLabel">Click a room in the office, or pick it here</div>
           <div class="kinds" id="dsPick" role="group" aria-labelledby="dsPickLabel"></div>
@@ -401,10 +414,8 @@ ${LOOK_CSS}
           <button type="button" class="btn" id="dsRemove">Remove</button>
         </div>
         <div class="row">
-          <button type="button" class="btn go" id="dsDone">Done</button>
           <button type="button" class="btn" id="dsReset">Start over</button>
         </div>
-        <div class="saved" id="dsSaved" aria-live="polite"></div>
       </aside>
       <div class="replay" id="replay" hidden>
         <button type="button" class="btn" id="rpStart" aria-label="Back to the start">&#x23EE;</button>
@@ -417,7 +428,7 @@ ${LOOK_CSS}
         <button type="button" class="btn" id="rpExit">Back to now</button>
         <div class="say" id="rpSay" aria-live="polite"></div>
       </div>
-      <div class="hint"><span id="hint">Drag to move, right-drag to turn, scroll to zoom, double-click a room to go there.</span> <button type="button" class="link" id="placeIt" hidden>Place it for me</button></div>
+      <div class="hint" id="hintBox"><span id="hint">Drag to move, right-drag to turn, scroll to zoom, double-click a room to go there.</span></div>
     </section>
     <section class="side" id="side">
       <div class="card">
@@ -657,8 +668,14 @@ ${OFFICE_SCENE}
     paintStage();
     buildDesignPanel();
     followNow();
-    $("designOpen").addEventListener("click", function () { setDesigning(!designing); });
-    $("dsClose").addEventListener("click", function () { setDesigning(false); });
+    $("designOpen").addEventListener("click", function () { opener = "designOpen"; setDesigning(true); });
+    $("dsAddOne").addEventListener("click", openAddRoom);
+    $("dsAddOne").textContent = inApp ? "+ Office" : "+ Room";
+    $("dsStop").addEventListener("click", stopDraw);
+    // What waits on you is answered on the usual screen, so that comes back first. The app says which it is.
+    $("dsNeedShow").addEventListener("click", function () {
+      back = false; stopDraw(); setDesigning(false); if (inApp) { if (document.body.classList.contains("big")) setBig(false); try { window.parent.postMessage({ type: "ai-connectors:show-need" }, location.origin); } catch (e) {} }
+    });
     $("dsDone").addEventListener("click", function () { setDesigning(false); });
     $("dsTurn").addEventListener("click", function () { scene.turn(); });
     $("dsRemove").addEventListener("click", function () { scene.remove(); });
@@ -692,7 +709,7 @@ ${OFFICE_SCENE}
     $("dsMainName").addEventListener("change", mainOffice);
     $("dsMainAbout").addEventListener("change", mainOffice);
     // Adding a room: draw it on the floor, then name it.
-    $("addRoomBtn").addEventListener("click", function () { if (drawing) stopDraw(); else openAddRoom(); });
+    $("addRoomBtn").addEventListener("click", function () { opener = "addRoomBtn"; openAddRoom(); });
     $("addRoomBtn").textContent = inApp ? "+ Office" : "+ Room";
     $("dsAddTitle").textContent = inApp ? "New office" : "New room";
     $("dsAddOffice").hidden = !inApp;
@@ -704,7 +721,7 @@ ${OFFICE_SCENE}
       try { window.parent.postMessage({ type: "ai-connectors:add-worker" }, location.origin); } catch (e) {}
     });
     syncRoomLimit();
-    $("dsAddCancel").addEventListener("click", function () { stopDraw(); $("addRoomBtn").focus(); });
+    $("dsAddCancel").addEventListener("click", stopDraw);
     $("dsAddName").addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); $("dsAddGo").click(); } });
     $("dsAddGo").addEventListener("click", function () {
       if (inApp) return addOffice();
@@ -901,10 +918,12 @@ ${OFFICE_SCENE}
         if (e.shiftKey || e.key.toLowerCase() === "y") step(future, past); else step(past, future);
         return;
       }
-      if (e.key !== "Escape") return;
-      if (drawing) stopDraw();
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      // While you design or draw, the first press lets go of what you have in hand and the next one closes it.
+      if (drawing) { if (!scene.drop()) stopDraw(); }
+      else if (designing) { if (!scene.drop()) setDesigning(false); }
       else if (deskId) openDesk(null);
-      else if (document.body.classList.contains("big") && !designing) setBig(false);
+      else if (document.body.classList.contains("big")) setBig(false);
     });
     $("replayOpen").addEventListener("click", startReplay);
     $("rpExit").addEventListener("click", stopReplay);
@@ -927,8 +946,13 @@ ${OFFICE_SCENE}
     if (inApp) { try { window.parent.postMessage({ type: "ai-connectors:office-big", on: on }, location.origin); } catch (e) {} }
     if (latest && !rp.on) render(latest);
   }
+  // Something that needs you still shows while you design. The app knows about every office and ticket.
+  function showNeed(text) { $("dsNeed").hidden = !text; $("dsNeedText").textContent = text || ""; }
   window.addEventListener("message", function (e) {
-    if (e.origin === location.origin && e.data && e.data.type === "ai-connectors:office-big" && e.data.from === "app" && $("expand")) setBig(!!e.data.on);
+    if (e.origin === location.origin && e.data && e.data.type === "ai-connectors:needs" && $("dsNeed")) showNeed(String(e.data.text || ""));
+    if (e.origin === location.origin && e.data && e.data.type === "ai-connectors:office-big" && e.data.from === "app" && $("expand")) {
+      if (!e.data.on && small !== null) { small = true; back = false; stopDraw(); if (designing) setDesigning(false); } else setBig(!!e.data.on);
+    }
   });
 
   // The app says when the team changed, so new people sit down at once instead of at the next look.
@@ -1020,33 +1044,33 @@ ${OFFICE_SCENE}
     }, function () {}).then(function () { $("dsAddGo").disabled = false; });
   }
   // Drawing a new office: + Office shows the floor from above, you drag its shape, and its name is asked beside it.
-  var drawing = false;
+  // back: Design was open before, and opens again after.
+  var drawing = false, back = false;
   function openAddRoom() {
     if (!scene || scene.design().rooms.length >= window.OfficeScene.maxRooms) return;
     if (!canAdd()) { $("hint").textContent = "Add offices in the app, or with ai-connectors offices add."; return; }
+    back = designing; drawing = true;
     if (designing) setDesigning(false);
-    openDesk(null);
-    drawing = true; scene.draw(true);
-    $("addRoomBtn").setAttribute("aria-pressed", "true"); $("placeIt").hidden = false;
+    openDesk(null); syncWide(); scene.draw(true);
     $("hint").textContent = "Drag on the floor to draw the new " + (inApp ? "office" : "room") + ".";
   }
   function stopDraw() {
     if (!drawing) return;
     drawing = false; scene.draw(false);
-    $("addBox").hidden = true; $("placeIt").hidden = true; $("addRoomBtn").setAttribute("aria-pressed", "false");
+    $("addBox").hidden = true;
     $("dsAddName").value = ""; $("dsAddPurpose").value = ""; $("dsAddFlow").value = "simple"; $("dsAddOffice").open = false; $("dsRoomsTip").textContent = "";
     $("hint").textContent = HINT;
+    if (back) { back = false; setDesigning(true); } else syncWide();
   }
   // The room you drew, by where it is on screen; none while it is too small, or when you started inside another room.
-  function showDraft(at, blocked, stop) {
-    if (stop) return stopDraw();
+  function showDraft(at, blocked) {
     $("addBox").hidden = !at;
     $("hint").textContent = at ? "Draw it again to change its shape." : blocked ? "Rooms can't overlap. Start on an empty spot." : "Drag on the floor. An office is at least 4 by 4 m.";
     if (!at) return;
     var st = $("stage"), bx = $("addBox"), wide = bx.offsetWidth, x = at.x1 + 12;
     if (x + wide > st.clientWidth - 8) x = at.x0 - wide - 12;
     if (x < 8) x = Math.max(8, st.clientWidth - wide - 8);
-    bx.style.left = x + "px"; bx.style.top = Math.max(54, Math.min(at.y0, st.clientHeight - bx.offsetHeight - 56)) + "px";
+    bx.style.left = x + "px"; bx.style.top = Math.max(8, Math.min(at.y0, st.clientHeight - bx.offsetHeight - 56)) + "px";
     $("dsAddName").focus();
   }
   function syncRoomLimit() {
@@ -1252,14 +1276,27 @@ ${OFFICE_SCENE}
     designing = on;
     if (on) { openDesk(null); stopDraw(); }
     // On a narrow office the panel lies along the bottom instead of over its right side.
-    var tight = $("stage").clientWidth < 620;
+    if (on) syncWide();
+    var tight = $("stage").clientWidth < 620 && !inApp;
     $("stage").classList.toggle("tight", tight);
     roomPicked = null; scene.setDesignMode(on, tight ? 0 : 316);
     $("design").hidden = !on;
     $("stage").classList.toggle("designing", on);
-    $("designOpen").setAttribute("aria-pressed", on ? "true" : "false");
     $("hint").textContent = on ? "Click a room, then drag its edges, or its floor to move it." : HINT;
     if (on) { syncDesignPanel(); savedSay(""); }
+    syncWide();
+  }
+  // Designing and drawing have the whole window to themselves. small is how it was before, to go back to.
+  var small = null, opener = "designOpen";
+  function syncWide() {
+    var on = designing || drawing;
+    document.body.classList.toggle("drawing", drawing);
+    $("dsTitle").textContent = drawing ? (inApp ? "New office" : "New room") : "Design";
+    $(drawing ? "dsSay" : "hintBox").appendChild($("hint"));
+    if (on === (small !== null)) return;
+    document.body.classList.toggle("wide", on); $("dsBar").hidden = !on;
+    if (on) { small = !document.body.classList.contains("big"); if (small) setBig(true); }
+    else { var s = small; small = null; if (s) setBig(false); $(opener).focus(); }
   }
   loadDesign().then(function (d) {
     designLoaded = true;
@@ -1599,6 +1636,7 @@ ${OFFICE_SCENE}
     $("askTicket").hidden = !askTicket;
     if (askTicket) $("askTicket").textContent = ASK_BUTTON[askTicket.ask];
     box.hidden = !w;
+    if (!inApp) showNeed(w ? w.text : "");
     document.title = (w ? "(1) " : "") + baseTitle;
     if (!w) return;
     $("askText").textContent = w.text;

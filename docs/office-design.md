@@ -1,6 +1,6 @@
 # Designing the AI Office
 
-**Design**, on the office's toolbar, lets you make the office your own. It shows the office from above, and everything you do is saved as you go. **Undo** and **Redo** (Ctrl+Z, Ctrl+Shift+Z) take back shapes, colors and furniture.
+**Design**, on the office's toolbar, lets you make the office your own. It takes the whole window: the chat and the project list step aside, one bar on top has **+ Office**, Undo, Redo, **Arrange for me** and **Done**, and the settings are on the right. It shows the office from above, and everything you do is saved as you go. **Done** or Escape brings the usual screen back as it was; if you picked or drew something, the first Escape only lets go of that. Work goes on meanwhile, and the bar says when something needs you, with **Show** to open it. **Undo** and **Redo** (Ctrl+Z, Ctrl+Shift+Z) take back shapes, colors and furniture.
 
 ## Looking around
 
@@ -8,7 +8,7 @@ Drag to move the office, drag with the right button (or hold Shift) to turn it, 
 
 ## Drawing and shaping offices
 
-Press **+ Office**, drag on the floor, type a name and press Enter. The size and the number of desks show while you drag, and the edges snap to half metres and to the rooms beside them. **Place it for me** finds a free spot instead. An office is at least 4 by 4 m, a room is at most 40 m across, and the whole floor 80 m. There can be 8 rooms.
+Press **+ Office**, on the usual screen or in Design. The floor takes the whole window: drag on it, type a name and press Enter, and you are back where you started. The size and the number of desks show while you drag, and the edges snap to half metres and to the rooms beside them. **Place it for me** finds a free spot instead. An office is at least 4 by 4 m, a room is at most 40 m across, and the whole floor 80 m. There can be 8 rooms.
 
 In Design, click a room, then drag its edges or corners to resize it, or its floor to move it. Rooms in the way move over. The main office stays at the back left, so you drag its right and front edges. You can also type a width and a depth, or move the picked room with the arrow keys. A gap between rooms becomes a hallway, and every room gets its own doorways. **Arrange for me** puts all rooms together in one block. A room grows by itself when more people work there than it holds.
 
