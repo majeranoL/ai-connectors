@@ -76,13 +76,14 @@ import { MAX_PAGES, PAGE_WIDTHS, type PageCheck, pageProblems, pagesToOpen, type
 import { bothVersions, clearPreview, filesToLookAt, findFrontend, mergeData, NO_DATA, packagesFirst, PREVIEW_BASE, PreviewData, previewServer, readData, sharedChange } from "../core/preview.js";
 import { probe, runCommand, testsToRun } from "../core/qa.js";
 import { envFiles, LeftBehind, missingToStart, type StartWith, suggestStart, type Trial, TryError, TryIt, type TryInstall } from "../core/tryit.js";
-import { pmBuildNotes, pmProblem, pmProblems, SIZES, usesPm, type PmState, type Size } from "../core/pm.js";
+import { pmBuildNotes, pmProblem, pmProblems, pmSettings, SIZES, usesPm, type PmStart, type PmState, type Size } from "../core/pm.js";
 import { type Away, AWAY_AT, AWAY_TICKETS, AwayError, awayStop, newAway } from "../core/away.js";
 import { builtOn, goalReady, type GoalDraft, loadDraft, MAX_PARTS, openBefore, readSplit, saveDraft, SPLIT_SCHEMA, splitPrompt } from "../core/goal.js";
 import { LiveSteps, type LiveView } from "../core/live.js";
 import { type Judged, scorecard } from "../core/scorecard.js";
+import { lastOf, picksModel, type Trial as HaikuTurn, trialOf, trialProblem, usualModel } from "../core/trial.js";
 import { lineNotesForBuilder, readLineNotes } from "../core/linenotes.js";
-import { answersFor, atBrake, AUTO_SHIPPED, chatTicket, chatTicketTask, checkTicket, type Column, columnOf, FINISHED, type TicketPm, inLine, leftBehind, mayGoOn, MAX_INFO_ROUNDS, nextUp, SENT_BACK, shipsItself, STATUS_LABEL, TicketError, ticketFor, ticketOfRun, ticketLabel, TicketStore, ticketTask, WAITS_ON_YOU, type Ticket, type TicketStatus, type Why, WHYS } from "../core/tickets.js";
+import { answersFor, atBrake, AUTO_SHIPPED, chatTicket, chatTicketTask, checkTicket, type Column, columnOf, FINISHED, type TicketPm, inLine, leftBehind, mayGoOn, MAX_INFO_ROUNDS, nextUp, pickedModel, SENT_BACK, shipsItself, STATUS_LABEL, TicketError, ticketFor, ticketOfRun, ticketLabel, TicketStore, ticketTask, WAITS_ON_YOU, type Ticket, type TicketStatus, type Why, WHYS } from "../core/tickets.js";
 
 /** What a run used so far, over everyone who worked on it. */
 function tokensOf(run: RunState): number {
@@ -112,6 +113,9 @@ export interface Learned {
 
 /** The names the app's page keeps things under. */
 const KEPT_NAME = /^aic\.[\w.-]+$/;
+/** Under this name: Haiku's turn on small tickets, "on:" and since when, or "no" when you turned it down. And the turn whose end you were told about. */
+const HAIKU = "aic.haiku", HAIKU_TOLD = "aic.haiku.told";
+
 /** Under this name and the project's id: its line of tickets is stopped. */
 const LINE_STOPPED = "aic.line-stopped.";
 
@@ -197,6 +201,8 @@ export interface TicketGlance {
 
 /** A ticket as the Tickets page shows it. */
 export type ShownTicket = Ticket & {
+  /** Haiku builds it, how its small tickets went so far, and which model checks it or would build it instead. */
+  haiku?: { n: number; well: number; check: boolean; usual: string };
   /** Its AI reached a usage limit: the other AI its office can move to, by name. */
   moveTo: string | null;
   /** The pictures you sent with it, like "T-12/1.png", until it closes. */
@@ -1032,7 +1038,7 @@ export class AppEngine {
 
   async projects(): Promise<
     Array<
-      Project & { exists: boolean; setUp: boolean; noAgents: boolean; needs: OfficeNeed; noHistory: boolean; isApp: boolean; deploys: boolean; running: string | null; stopping: boolean; error: string | null; waiting: Waiting | null; tickets: TicketGlance | null; offices: OfficeGlance[]; keep: string[]; unlisted: { id: string; stopping: boolean } | null; /** The other projects that keep their memory in the same folder. */ shares: string[]; /** Lines about you, and rules from your fixes, that a task here offers, waiting for Keep. */ learned: Learned[] }
+      Project & { exists: boolean; setUp: boolean; noAgents: boolean; needs: OfficeNeed; noHistory: boolean; isApp: boolean; deploys: boolean; running: string | null; stopping: boolean; error: string | null; waiting: Waiting | null; tickets: TicketGlance | null; offices: OfficeGlance[]; keep: string[]; unlisted: { id: string; stopping: boolean } | null; /** The other projects that keep their memory in the same folder. */ shares: string[]; /** Lines about you, and rules from your fixes, that a task here offers, waiting for Keep. */ learned: Learned[]; /** The offices where a ticket's model can be picked. */ picks: string[] }
     >
   > {
     const memories = new Map<string, string>();
@@ -1063,6 +1069,7 @@ export class AppEngine {
           ...p,
           exists,
           keep,
+          picks: recipe ? listOffices(recipe).filter((o) => o.flow !== "simple" && !emptyOffice(recipe, o) && picksModel(recipe.offices.length ? recipeForOffice(recipe, o.id) : recipe)).map((o) => o.id) : [],
           isApp: exists && isAppSource(p.path),
           setUp,
           noAgents,
@@ -1904,7 +1911,7 @@ export class AppEngine {
   }
 
   /** Start a run: in the office's own copy of the recipe when the project has offices, as before when it has none. */
-  private begin(runner: Runner, repoDir: string, task: string, recipe: Recipe, office?: string | null, ticket?: { pm: { size: Size | null; sketch?: boolean } | null; points: string[]; stack?: { ticket: string; commit: string }; outside?: boolean }): Promise<RunState> {
+  private begin(runner: Runner, repoDir: string, task: string, recipe: Recipe, office?: string | null, ticket?: { pm: PmStart | null; points: string[]; stack?: { ticket: string; commit: string }; outside?: boolean }): Promise<RunState> {
     const extra = ticket ? { ...ticket, ticket: true } : {};
     return office || recipe.offices.length ? startInOffice(runner, repoDir, task, recipe, office, extra) : runner.start(task, recipe, extra);
   }
@@ -2813,7 +2820,7 @@ export class AppEngine {
    * A chat message that asks for a change becomes a ticket, or joins the conversation's own ticket until you keep
    * that one. null: it's a question, something to remember, or an answer to a run that waits the old way.
    */
-  private async chatToTicket(p: Project, text: string, conversation: string | null, office: string | null, pictures: Attached[], now = false): Promise<{ conversation: string; run: null; ticket: string } | null> {
+  private async chatToTicket(p: Project, text: string, conversation: string | null, office: string | null, pictures: Attached[], now = false, model?: unknown): Promise<{ conversation: string; run: null; ticket: string } | null> {
     if (rememberRequest(text)) return null;
     const chats = new ConversationStore(p.path);
     const c = conversation ? await chats.load(conversation).catch(() => null) : null;
@@ -2902,7 +2909,7 @@ export class AppEngine {
     const same = (x: string) => x.replace(/(^|\s)\/(?:ask|do|plan)\b\s*/gi, "$1").trim();
     const yours = c?.turns.filter((x) => x.from === "you") ?? [];
     const before = yours.filter((x) => x.pictures && same(x.text) === same(text)).at(-1) ?? yours.at(-1);
-    return this.makeChatTicket(p, recipe, c ?? chats.create(text), text, r, where, said, async (ticket) => {
+    return this.makeChatTicket(p, recipe, c ?? chats.create(text), text, r, where, said, asApp(() => pickedModel(model)), async (ticket) => {
       if (before?.pictures && !before.ticket) await copyAttached(p.path, before.pictures, ticket);
       refs = await saveAttached(p.path, ticket, pictures);
     });
@@ -2945,6 +2952,7 @@ export class AppEngine {
     r: Route,
     where: OfficeRef,
     said: (chat: Conversation, ticket: string, reply: string) => Promise<{ conversation: string; run: null; ticket: string }>,
+    model: string | undefined,
     attach: (ticket: string) => Promise<void>,
   ): Promise<{ conversation: string; run: null; ticket: string }> {
     this.needTools(recipe);
@@ -2952,7 +2960,7 @@ export class AppEngine {
     const plan = /^(?:@.+\s)?\/plan\b/i.test(text);
     // The router reads it again when the work starts, by the usage at that time.
     const say = `/${plan || r.kind === "big" ? "plan" : "do"} ${text.replace(/^\/(?:do|plan)\b\s*/i, "")}`;
-    const t = await store.create({ ...chatTicket(r.text, where.hasOffices ? where.id : null), chat: { conversation: c.id, say, ...(plan ? { plan } : {}) } });
+    const t = await store.create({ ...chatTicket(r.text, where.hasOffices ? where.id : null), chat: { conversation: c.id, say, ...(plan ? { plan } : {}) }, ...(model ? { model } : {}) });
     await this.withPictures(p, t.id, () => attach(t.id));
     this.lineGoesOn(p.id);
     const done = await said(c, t.id, `This is ticket ${t.id} now.`);
@@ -2980,7 +2988,7 @@ export class AppEngine {
   }
 
   /** Send one chat message. `now` interrupts the conversation's ticket with it. Answers once the router has picked who handles it; the reply lands in the conversation. */
-  async chat(id: string, message: string, conversation?: string | null, office?: string | null, attached?: unknown, now = false): Promise<{ conversation: string; run: string | null; ticket?: string }> {
+  async chat(id: string, message: string, conversation?: string | null, office?: string | null, attached?: unknown, now = false, model?: unknown): Promise<{ conversation: string; run: string | null; ticket?: string }> {
     const pictures = asApp(() => readAttached(attached));
     const text = typeof message === "string" ? message.trim() : "";
     if (!text) throw new AppError(pictures.length ? "Say in a few words what you want with the pictures." : "Type a message first.");
@@ -2988,7 +2996,7 @@ export class AppEngine {
     const p = await this.project(id);
     const plain = "I'm still working on the last message in this project.";
     // One message at a time per conversation, so the second of two joins the ticket the first one made.
-    const asTicket = await inTurn(`${p.path}\u0000chat ${conversation ?? ""}`, () => this.chatToTicket(p, text, conversation ?? null, office ?? null, pictures, now));
+    const asTicket = await inTurn(`${p.path}\u0000chat ${conversation ?? ""}`, () => this.chatToTicket(p, text, conversation ?? null, office ?? null, pictures, now, model));
     if (asTicket) return asTicket;
     if (now) throw new AppError("There is no working ticket in this conversation to interrupt. Press Send instead.", 409);
     const offices = await this.listsOffices(p);
@@ -3440,7 +3448,7 @@ export class AppEngine {
   }
 
   /** Your tickets, newest first, the ones to do in the order they run (`line`), and whether finished tickets ship on their own. */
-  async tickets(id: string): Promise<{ away: ReturnType<AppEngine["awayView"]>; tickets: ShownTicket[]; line: string[]; autoShip: boolean; labels: typeof STATUS_LABEL; checkoutBusy: boolean }> {
+  async tickets(id: string): Promise<{ /** Haiku just lost small tickets, and you haven't pressed OK on that. */ haikuLost?: boolean; away: ReturnType<AppEngine["awayView"]>; tickets: ShownTicket[]; line: string[]; autoShip: boolean; labels: typeof STATUS_LABEL; checkoutBusy: boolean }> {
     const p = await this.project(id);
     const recipe = await loadRecipe(p.path).catch(() => defaultRecipe());
     const runs = new RunStore(p.path);
@@ -3455,6 +3463,7 @@ export class AppEngine {
       const on = this.away.has(id) ? null : all.find((x) => atBrake(x) && (x.office ?? mainId) === (t.office ?? mainId));
       return on ? `Waits for your answer on ${on.id}, which paused before using more of your limit.` : null;
     };
+    const trial = await this.haikuTrial().catch(() => null);
     const tickets = await Promise.all(
       all.map(async (t): Promise<ShownTicket> => {
         const run = t.run && !FINISHED.includes(t.status) ? await runs.load(t.run).catch(() => null) : null;
@@ -3467,17 +3476,18 @@ export class AppEngine {
         const first = on && !past.find((r) => r.id === on.run)?.changes?.kept ? on.id : null;
         const later = t.goal && !was?.kept ? builtOn(t, all, (x) => past.find((r) => r.id === x.run)).map((x) => x.id) : [];
         const moves = run && !slot ? this.moveTo(run) : null;
-        return { ...t, moveTo: moves && labelOf(moves), first, later, held: held(t), limit, undo, saved: saved.get(t.id) ?? [], column: columnOf(t, soon), shipsItself: shipsItself(t, soon), installing: t.status === "needs-install" && this.installing.has(id), goesOn: t.status === "failed" && !!((await this.unfinished(p, t)) ?? (await this.finishedWork(p, t))), kept: changes?.kept ? { target: changes.target, commit: changes.commit } : null, ...(run ? { tokens: tokensOf(run) } : {}), pictures: FINISHED.includes(t.status) ? [] : (await attachedTo(p.path, t.id)).map((f) => `${t.id}/${basename(f)}`) };
+        const part = run?.pm?.haiku, crew = part && !part.left && !t.model ? crewOf(run!.recipe) : null;
+        return { ...t, ...(crew ? { haiku: { n: trial?.n ?? 0, well: trial?.well ?? 0, check: part!.check, usual: usualModel(crew, pmSettings(run!.recipe)) } } : {}), moveTo: moves && labelOf(moves), first, later, held: held(t), limit, undo, saved: saved.get(t.id) ?? [], column: columnOf(t, soon), shipsItself: shipsItself(t, soon), installing: t.status === "needs-install" && this.installing.has(id), goesOn: t.status === "failed" && !!((await this.unfinished(p, t)) ?? (await this.finishedWork(p, t))), kept: changes?.kept ? { target: changes.target, commit: changes.commit } : null, ...(run ? { tokens: tokensOf(run) } : {}), pictures: FINISHED.includes(t.status) ? [] : (await attachedTo(p.path, t.id)).map((f) => `${t.id}/${basename(f)}`) };
       }),
     );
-    return { away: this.awayView(id), tickets, line: inLine(all).map((t) => t.id), autoShip: !!recipe.tickets?.autoShip, labels: STATUS_LABEL, checkoutBusy: this.mainBusy(id) };
+    const lost = trial?.stage === "back" && this.kept()[HAIKU_TOLD] !== this.haikuSince();
+    return { ...(lost ? { haikuLost: true } : {}), away: this.awayView(id), tickets, line: inLine(all).map((t) => t.id), autoShip: !!recipe.tickets?.autoShip, labels: STATUS_LABEL, checkoutBusy: this.mainBusy(id) };
   }
 
-  /** How your finished tickets went, in this project or in all of them. It only reads what is saved. */
-  async results(id: string, o: { all?: boolean; days?: number | null } = {}) {
-    const mine = await this.project(id);
+  /** Every ticket of these projects with its runs. */
+  private async judged(projects: Project[]): Promise<Judged[]> {
     const items: Judged[] = [];
-    for (const p of o.all ? await this.load() : [mine]) {
+    for (const p of projects) {
       const tickets = await new TicketStore(p.path).list(), byTicket = new Map<string, RunState[]>();
       for (const r of tickets.length ? await new RunStore(p.path).list().catch(() => [] as RunState[]) : []) {
         const t = ticketFor(r, tickets);
@@ -3485,10 +3495,105 @@ export class AppEngine {
       }
       for (const ticket of tickets) items.push({ project: p.id, ticket, runs: byTicket.get(ticket.id) ?? [] });
     }
-    const names = new Map((await this.load()).map((p) => [p.id, p.name]));
-    const card = scorecard(items, { days: o.days ?? null });
+    return items;
+  }
+
+  /** How your finished tickets went, in this project or in all of them. It only reads what is saved. */
+  async results(id: string, o: { all?: boolean; days?: number | null } = {}) {
+    const mine = await this.project(id), projects = await this.load();
+    const every = await this.judged(projects), own = every.filter((x) => x.project === mine.id);
+    const names = new Map(projects.map((p) => [p.id, p.name]));
+    const card = scorecard(o.all ? every : own, { days: o.days ?? null });
     const named = <T extends { project: string }>(l: T) => ({ ...l, name: names.get(l.project) ?? "" });
-    return { ...card, ask: card.ask.map(named), said: card.said.map(named) };
+    return { ...card, ask: card.ask.map(named), said: card.said.map(named), ...(await this.modelAdvice(mine, own, every)) };
+  }
+
+  /** The offices of a recipe where a ticket's model can be picked. */
+  private pickOffices(recipe: Recipe): Recipe[] {
+    const copies = recipe.offices.length ? listOffices(recipe).filter((x) => x.flow !== "simple" && !emptyOffice(recipe, x)).map((x) => recipeForOffice(recipe, x.id)) : [recipe];
+    return copies.filter(picksModel);
+  }
+
+  /** What Results says about which model builds: Haiku's turn on small tickets, and best quality when normal ones go badly. */
+  private async modelAdvice(p: Project, own: Judged[], every: Judged[]) {
+    const recipe = await loadRecipe(p.path).catch(() => null), offices = recipe ? this.pickOffices(recipe) : [];
+    const office = offices.find((r) => !trialProblem(r)) ?? offices[0];
+    const since = this.haikuSince(), settings = office && pmSettings(office), usual = office && usualModel(crewOf(office)!, settings!);
+    if (!office || !settings || !usual || usual === "Haiku") return { haiku: null, best: null };
+    const was = scorecard(every, { days: null }).models.find((m) => m.size === "small" && m.model === usual);
+    const trial = since ? trialOf(every, since) : null;
+    const normal = lastOf(own, "normal", usual);
+    const bad = normal.filter((well) => !well).length;
+    return {
+      haiku: { stage: trial?.stage ?? (this.kept()[HAIKU] === "no" ? ("quiet" as const) : ("offer" as const)), n: trial?.n ?? 0, well: trial?.well ?? 0, usual, was: was ? { n: was.n, well: was.well, percent: was.percent } : null, problem: trialProblem(office) },
+      best: !settings.best && bad >= 2 ? { n: normal.length, well: normal.length - bad, usual } : null,
+    };
+  }
+
+  /** Since when Haiku has its turn on small tickets, or null. */
+  private haikuSince(): string | null {
+    const v = this.kept()[HAIKU];
+    return v?.startsWith("on:") ? v.slice(3) : null;
+  }
+
+  private trialSeen: { at: number; since: string; trial: HaikuTurn } | null = null;
+
+  /** How Haiku's turn goes, in all your projects together. The board asks every few seconds, so a fresh answer is used again. */
+  private async haikuTrial(fresh = false): Promise<HaikuTurn | null> {
+    const since = this.haikuSince();
+    if (!since) return null;
+    if (fresh || !this.trialSeen || this.trialSeen.since !== since || Date.now() - this.trialSeen.at > 5000) this.trialSeen = { at: Date.now(), since, trial: trialOf(await this.judged(await this.load()), since) };
+    return this.trialSeen.trial;
+  }
+
+  /** What a new ticket's run hears of it. */
+  private async haikuFirst(): Promise<Pick<PmStart, "haiku">> {
+    const trial = await this.haikuTrial(true);
+    return trial && trial.stage !== "back" ? { haiku: { check: trial.stage === "checking" } } : {};
+  }
+
+  /** Your press on Haiku's box in Results. try: it gets small tickets from now on, counted from none. */
+  async setHaiku(id: string, body: { do?: unknown; usual?: unknown }): Promise<{ ok: true }> {
+    const p = await this.project(id);
+    if (body.do === "stop" || body.do === "no") return this.keepChoices({ [HAIKU]: "no" });
+    if (body.do === "seen") return this.keepChoices({ [HAIKU_TOLD]: this.haikuSince() });
+    if (body.do !== "try") throw new AppError("Pick Try Haiku or Not now.");
+    const recipe = await loadRecipe(p.path), offices = this.pickOffices(recipe);
+    if (!offices.length) throw new AppError("This works where one Claude session does the whole office's work.");
+    if (offices.every(trialProblem)) {
+      const problem = trialProblem(offices[0]!)!;
+      if (problem.kind === "qa") throw new AppError("Hire a QA worker first. The first 5 tickets need someone to check them.");
+      // Your own pick on the Team page wins, so it goes only when you say so.
+      if (body.usual !== true) throw new AppError(`${problem.name} has a model you picked on the Team page, and that wins.`);
+      const at = offices[0]!.team!.members.find((m) => m.name === problem.name)!, main = mainOffice(recipe).id;
+      for (const m of recipe.team!.members) if (m.name === at.name && (m.office ?? main) === (at.office ?? main)) m.model = null;
+      await this.saveRecipe(p, recipe, "That change");
+    }
+    return this.keepChoices({ [HAIKU]: `on:${new Date().toISOString()}`, [HAIKU_TOLD]: null });
+  }
+
+  /** The model you want on one ticket. It wins from its next step on, and work going on now hears it at once. */
+  async pickModel(id: string, ticket: string, raw: unknown): Promise<Ticket> {
+    const p = await this.project(id);
+    const { store, t } = await this.ticketOf(p, ticket);
+    if (FINISHED.includes(t.status)) throw new AppError("That ticket is finished.", 409);
+    this.refuseTaken(p.id, t.id);
+    let model: string | undefined;
+    if (raw === "usual") {
+      const recipe = t.run ? (await this.loadRun(p, t.run)).recipe : recipeForOffice(await loadRecipe(p.path), t.office), crew = crewOf(recipe);
+      if (!crew) throw new AppError("This ticket has no model to pick.");
+      model = usualModel(crew, pmSettings(recipe)).toLowerCase();
+    } else {
+      try {
+        model = pickedModel(raw);
+      } catch (err) {
+        throw new AppError((err as Error).message);
+      }
+    }
+    if (!model) throw new AppError("Pick a model.");
+    const moved = await store.move(t.id, t.status, `You picked ${model.replace(/^./, (c) => c.toUpperCase())} for it.`, { model });
+    if (WORKS.includes(t.status)) this.interrupt(p.id, t.id);
+    return moved ?? t;
   }
 
   /** Your answer to why a ticket was closed or undone. */
@@ -3498,6 +3603,7 @@ export class AppEngine {
     const { store } = await this.ticketOf(p, ticket);
     const t = await store.judge(ticket, why as Why);
     if (!t) throw new AppError("That ticket isn't closed.", 409);
+    this.trialSeen = null;
     // Your own sentence on what was wrong is offered as a rule, with no AI in between.
     if (why === "bad" && typeof said === "string" && !t.issue && (await loadRecipe(p.path)).brain.learn) new AboutYou().offer(said, basename(p.path), { ticket: t.id, path: p.path });
     return t;
@@ -4317,7 +4423,7 @@ export class AppEngine {
   private async startTicket(id: string, p: Project, store: TicketStore, t: Ticket, free: () => boolean): Promise<"started" | "refused" | "not now"> {
     let recipe: Recipe;
     let where: OfficeRef;
-    let pm: { size: Size | null } | null = null;
+    let pm: PmStart | null = null;
     let pmNote: string | null = null;
     let chat: { route: Route; planFirst: boolean; conversation: string; office: string | null; workDir: string | null } | null = null;
     try {
@@ -4362,7 +4468,7 @@ export class AppEngine {
       if (recipe.pm?.on && !simple) {
         const problem = pmProblem(recipe);
         if (problem) pmNote = `Project manager mode is on, but ${problem}, so the full team works this ticket.`;
-        else pm = { size: t.size ?? null };
+        else pm = { size: t.size ?? null, ...(t.model ? { model: t.model } : await this.haikuFirst()) };
       }
       // An issue's plan waits for your yes, so without a plan before the building there is nothing to say yes to.
       if (t.issue && !pm && recipe.phases.findIndex((x) => x.kind === "plan") !== 0) throw new Error("a ticket from an issue shows you its plan before anything is built, and this team starts without one. Add a plan step first.");
@@ -4459,6 +4565,14 @@ export class AppEngine {
         const p = slot.ticket ? await this.project(id).catch(() => null) : null;
         const store = p && new TicketStore(p.path), t = store && (await store.get(slot.ticket!));
         if (t && !FINISHED.includes(t.status)) await store.move(t.id, t.status, `${e.name}'s session couldn't be picked up again, so a new one goes on from the work so far.`);
+      });
+      return;
+    }
+    if (e.type === "model.changed") {
+      void this.queueTicket(async () => {
+        const p = slot.ticket ? await this.project(id).catch(() => null) : null;
+        const store = p && new TicketStore(p.path), t = store && (await store.get(slot.ticket!));
+        if (t && !FINISHED.includes(t.status)) await store.move(t.id, t.status, e.text);
       });
       return;
     }

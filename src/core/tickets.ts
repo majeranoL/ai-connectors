@@ -6,7 +6,7 @@ import { inTurn, readShared, writeAtomic } from "./files.js";
 import { MAIN_OFFICE_ID } from "./offices.js";
 import type { GoalPart } from "./goal.js";
 import type { InstallStep } from "./packages.js";
-import { SIZES, type Size } from "./pmsettings.js";
+import { PICKS, SIZES, type PickedModel, type Size } from "./pmsettings.js";
 import { asDescription, type IssueRef } from "./issues.js";
 import type { PullRequest } from "./pullrequest.js";
 import { STATE_DIR, type RunState } from "./store.js";
@@ -121,6 +121,8 @@ export interface TicketInput {
   size?: Size;
   /** PM mode: two or three quick designs to pick from before anything is built. */
   sketch?: true;
+  /** The model you picked to build it. Missing means Automatic. */
+  model?: string;
 }
 
 /** PM mode, as the ticket shows it: its size, the estimate, a running token total, and what the PM asks you. */
@@ -238,7 +240,14 @@ export function checkTicket(raw: unknown): TicketInput {
   const office = str(r.office);
   const size = SIZES.includes(r.size as Size) ? (r.size as Size) : null;
   if (r.size !== undefined && r.size !== null && r.size !== "" && r.size !== "auto" && !size) throw new TicketError("Pick a size: small, normal or big, or let the project manager pick.");
-  return { title, type: type!, description, acceptance, area, priority: priority!, ...(office ? { office } : {}), ...(size ? { size } : {}), ...(r.sketch === true ? { sketch: true as const } : {}) };
+  return { title, type: type!, description, acceptance, area, priority: priority!, ...(office ? { office } : {}), ...(size ? { size } : {}), ...(r.sketch === true ? { sketch: true as const } : {}), ...(pickedModel(r.model) ? { model: pickedModel(r.model) } : {}) };
+}
+
+/** The model picked in the Model box, or undefined for Automatic. */
+export function pickedModel(raw: unknown): PickedModel | undefined {
+  if (raw === undefined || raw === null || raw === "") return undefined;
+  if (!PICKS.includes(raw as PickedModel)) throw new TicketError("Pick Haiku, Sonnet or Opus, or leave it on Automatic.");
+  return raw as PickedModel;
 }
 
 /** A ticket from one chat message. Its first session writes the real title and the "done when" list. */

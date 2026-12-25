@@ -129,6 +129,8 @@ export function describeEvent(e: RunEvent): string | null {
       return null;
     case "session.lost":
       return `! ${e.name}'s session couldn't be picked up again, so a new one goes on from the work so far.`;
+    case "model.changed":
+      return `  ${e.text}`;
     case "pm.asked":
       return `? ${e.text}`;
   }

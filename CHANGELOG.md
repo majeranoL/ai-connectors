@@ -10,6 +10,11 @@ The whole office from the app, on any AI you bring.
 
 - Connect Claude Code and Codex from the app, with no terminal. **Connect** starts the program's own sign-in, which opens the official page in your browser, and each AI shows whether it's connected, on your plan or on a paid key. **Install** shows the maker's own command and runs it after your OK. The app never reads, keeps or shows a sign-in, a link or a code.
 
+### The model that builds
+- **Try Haiku on small tickets.** A press under Tickets, Results gives Haiku the first look at small tickets. When a ticket isn't small, or touches a login, a payment, deleting data or the database, your usual model builds it in a new session. Your usual model also checks Haiku's first 5. With 4 of 5 gone well the extra check stops, and 2 bad ones among the last 5 hand small tickets back, and the board tells you. It counts all your projects together, and starts from none when a new version of Haiku comes out. It works where one Claude session does an office's work.
+- **Pick a model for one ticket**, in the ticket form and under Options in the chat. It wins over the Team page, and the Team page wins over Automatic. A ticket Haiku builds says so, with **Use Sonnet instead**.
+- Results suggests Best quality when normal tickets go badly. Nothing ever moves to a dearer model by itself.
+
 ### Memory
 - **A rule from your fix.** When you ask for a fix, the AI that makes it may suggest one short rule from your words. It waits in the chat, where you can change it, and goes to this project or to every project only when you keep it. Closing a ticket as "Not good enough" with a sentence on what was wrong offers that sentence, with no AI in between. It takes no extra call: about 66 tokens with each fix (estimate).
 - **Each project keeps its own memory in an Obsidian vault.** A project you point at a vault gets a folder named after it, instead of one folder for all of them. Projects that already share one are named in the app, with **Give each its own copy** and **Keep sharing**. A copy leaves out what came from another project's tasks, and the shared folder stays as it is.

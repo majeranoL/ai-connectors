@@ -67,12 +67,21 @@ function endOf({ ticket: t, runs }: Judged): End | "auto" | "ask" | "unneeded" |
   return t.why === "elsewhere" ? kept : (t.why ?? "ask");
 }
 
+/** Whether a ticket went well by what you did with it. null when you haven't said, or there is nothing to judge. */
+export function wentWell(x: Judged): boolean | null {
+  const end = endOf(x);
+  return !end || end === "auto" || end === "ask" || end === "unneeded" ? null : WELL.includes(end);
+}
+
 const isPlan = (u: StepUse) => u.job === "sizing" || /^plan\b/i.test(u.job);
 const isMaker = (u: StepUse) => u.job === "the whole ticket" || u.job === "build" || isPlan(u) || (/ (author|fix)$/.test(u.job));
 
-/** The step that built it, and the one that planned it when a stronger model did. */
-function makers(run: RunState | undefined): { builder: StepUse; planner: StepUse | null } | null {
+/** The step that built it, the one that planned it when a stronger model did, and the one that finished it after Haiku. */
+export function makers(run: RunState | undefined): { builder: StepUse; planner: StepUse | null; after?: StepUse } | null {
   const uses = (run?.use ?? []).filter(isMaker);
+  // How a ticket goes counts for the model that built it, also when another one fixed it later.
+  const haiku = run?.pm?.haiku?.built ? uses.filter((u) => family(u) === "Haiku").at(-1) : undefined;
+  if (haiku) return { builder: haiku, planner: null, ...(uses.at(-1) !== haiku ? { after: uses.at(-1)! } : {}) };
   const builder = uses.filter((u) => !isPlan(u)).at(-1) ?? uses.at(-1);
   if (!builder) return null;
   const top = uses.reduce((a, b) => (modelWeight(b.model) > modelWeight(a.model) ? b : a));
@@ -80,11 +89,11 @@ function makers(run: RunState | undefined): { builder: StepUse; planner: StepUse
 }
 
 /** A model's name without its version, like "Sonnet" for sonnet and claude-sonnet-5-6. */
-const family = (u: StepUse) => {
+export const family = (u: StepUse) => {
   const m = u.model ?? u.ran ?? null;
   return /haiku|sonnet|opus|fable/i.exec(m ?? "")?.[0].replace(/^./, (c) => c.toUpperCase()) ?? modelShortName(u.agent, splitModel(m).model);
 };
-const version = (u: StepUse) => /^claude-\w+-(\d+)(?:-(\d{1,2}))?(?:-|$)/.exec(u.ran ?? u.model ?? "")?.slice(1).filter(Boolean).join(".") ?? null;
+export const version = (u: StepUse) => /^claude-\w+-(\d+)(?:-(\d{1,2}))?(?:-|$)/.exec(u.ran ?? u.model ?? "")?.slice(1).filter(Boolean).join(".") ?? null;
 
 const middle = (xs: Array<number | null>): number | null => {
   const s = xs.filter((x): x is number => x !== null).sort((a, b) => a - b), m = s.length / 2;
@@ -122,12 +131,12 @@ export function scorecard(items: readonly Judged[], o: { days: number | null; no
 
   // A version only shows once there are two of a model, so tickets from before versions were saved stay with the rest.
   const versions = new Map<string, Set<string>>();
-  for (const u of done.flatMap((d) => (d.by ? [d.by.builder, ...(d.by.planner ? [d.by.planner] : [])] : []))) {
+  for (const u of done.flatMap((d) => (d.by ? [d.by.builder, d.by.planner, d.by.after].filter((u): u is StepUse => !!u) : []))) {
     const v = version(u);
     if (v) versions.set(family(u), (versions.get(family(u)) ?? new Set()).add(v));
   }
   const name = (u: StepUse) => ((versions.get(family(u))?.size ?? 0) > 1 ? `${family(u)} ${version(u) ?? "(version not saved)"}` : family(u));
-  const label = (d: (typeof done)[number]) => (!d.by ? "Not saved" : d.by.planner ? `${name(d.by.planner)} plans, ${name(d.by.builder)} builds` : name(d.by.builder));
+  const label = (d: (typeof done)[number]) => (!d.by ? "Not saved" : d.by.after ? `${name(d.by.builder)} builds, ${name(d.by.after)} fixes` : d.by.planner ? `${name(d.by.planner)} plans, ${name(d.by.builder)} builds` : name(d.by.builder));
 
   const lines = new Map<string, { size: Size | null; model: string; all: typeof done }>();
   for (const d of done) {

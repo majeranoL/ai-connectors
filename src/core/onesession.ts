@@ -98,6 +98,8 @@ export function onePrompt(o: {
   writeUp?: boolean;
   /** Best quality: this is the first look, which builds only a small ticket. */
   look?: boolean;
+  /** What this model never builds, said beside that rule. */
+  never?: string;
 }): string {
   const s = o.settings;
   const builders = [...o.crew.devs, ...o.crew.extras].map((m) => m.desk);
@@ -119,6 +121,7 @@ export function onePrompt(o: {
       : o.planFirst
       ? "- Change no file yet, whatever the size: the person wants to see your plan first. Answer with outcome big, its real size, your plan and a guess at the tokens, or with outcome ask and your questions when the ticket leaves out something the work can't go on without."
       : "- Stop before you change any file only when the ticket leaves out something the work can't go on without (outcome ask, with your questions), or when it's big (outcome big, with your plan and a guess at the tokens): then it waits for the person.",
+    ...(o.never ? [o.never] : []),
     `- Sizes: small is a few lines in one or two files, normal is one feature or fix, big is several independent parts.${o.forced ? ` The person set this one to ${o.forced}.` : ""}`,
     `- touches: which of these it touches, if any: ${s.alwaysQa.join(", ") || "(none are listed)"}.`,
     o.testCommand

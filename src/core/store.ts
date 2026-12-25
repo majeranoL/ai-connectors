@@ -210,6 +210,7 @@ export type RunEvent = { at: string; run: string } & (
   | ({ type: "limit.used" } & LimitUsed)
   /** A session couldn't be picked up again, so its work goes on in a new one. */
   | { type: "session.lost"; name: string }
+  | { type: "model.changed"; text: string }
   /** What an agent is doing right now, in plain words. Told as it happens, and not kept in the run's log. */
   | ({ type: "live"; lead?: string } & LiveNote)
   /** PM mode: the ticket's running token total. */

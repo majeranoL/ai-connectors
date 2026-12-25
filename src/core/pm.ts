@@ -9,6 +9,7 @@ import { moreToolsLines, strongQa, type MoreTools } from "./best.js";
 import { splitModel } from "./models.js";
 import { moveModel } from "./solo.js";
 import type { Recipe } from "./recipe.js";
+import type { HaikuPart } from "./trial.js";
 import { PmSettings } from "./pmsettings.js";
 import { jsonSchemaFor, Tick, type AgentName } from "./schemas.js";
 import { formatTokens } from "./saving.js";
@@ -803,6 +804,20 @@ export interface PmState {
   start?: number;
   /** One session's commit text for everything the ticket changed so far. */
   commit?: string;
+  /** The model you picked for this ticket. */
+  model?: string;
+  /** Haiku took the first look at it. */
+  haiku?: HaikuPart;
+}
+
+/** What a ticket's run starts with from its form. */
+export interface PmStart {
+  size: Size | null;
+  sketch?: boolean;
+  /** The model you picked. */
+  model?: string;
+  /** Haiku may take a first look. check: a stronger model checks its work. */
+  haiku?: { check: boolean };
 }
 
 export function newPmState(forced: Size | null, planFirst = false): PmState {
