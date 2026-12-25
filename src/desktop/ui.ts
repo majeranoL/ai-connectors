@@ -158,9 +158,9 @@ ${LOOK_CSS}
   .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
   /* Save stays in sight while something isn't saved. */
   .setnote { margin-top: 6px; display: flex; gap: 10px; align-items: baseline; font-size: 13px; } .grid > .setnote { grid-column: 2; margin: 0; } .setnote .msg { margin: 0; }
-  .savebar .msg { margin: 0; } .savebar .msg:empty { display: none; } #teamoff { margin-left: auto; }
+  .savebar .msg { margin: 0; } .savebar .msg:empty { display: none; }
   .savebar.on { position: sticky; bottom: -18px; z-index: 5; margin: 0 -18px; padding: 12px 18px; background: var(--bg); border-top: 1px solid var(--line); }
-  .grid { display: grid; grid-template-columns: 190px 1fr; gap: 8px 14px; align-items: center; }
+  .grid { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 8px 14px; align-items: center; }
   .mpick { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; min-width: 0; }
   .mpick select { min-width: 0; flex: 1 1 110px; }
   .mpick select[data-k=eff] { flex: 1 1 130px; }
@@ -226,7 +226,7 @@ ${LOOK_CSS}
   table.team tr { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 12px 0 4px; }
   table.team td { border-bottom: none; padding: 0; }
   table.team td.lab { flex: 1 1 40%; min-width: 180px; } .lab label, .lab .lbl { display: block; font-size: 12.5px; color: var(--muted); } .lab input, .lab select { margin-top: 4px; font-size: 14px; color: var(--ink); width: 100%; }
-  table.team tr:not(.all) .mpick select[data-k=eff] { display: none; } table.team td.ends { flex: 1 1 100%; display: flex; gap: 14px; align-items: center; padding-bottom: 10px; }
+  table.team tr[data-i] { align-items: flex-start; } table.team tr:not(.all) .mpick select[data-k=eff], table.team tr:not(.all) .mpick select[data-k=ver] { display: none; } table.team td.ends { flex: 1 1 100%; display: flex; gap: 14px; align-items: center; padding-bottom: 10px; }
   .does { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 6px; font-size: 13px; } .does .lbl { color: var(--muted); } table.team tr.offhead { padding: 14px 0 6px; } table.team .offhead h3 { margin: 0; font-size: 14px; }
   table.team td select { width: 100%; min-width: 0; }
   table.team td .mpick { min-width: 0; } table.team td .mpick select { width: auto; }
@@ -515,7 +515,7 @@ ${LOOK_CSS}
     <h3 style="margin:18px 0 4px;font-size:15px">Then</h3>
     <ol class="help" style="margin-top:4px">
       <li>Press <b>Add a project folder</b> on the left.</li>
-      <li>Then open <b>Is everything ready</b> in Settings, under Help and this project.</li>
+      <li>Then open <b>Is everything ready</b> in Settings, under Help.</li>
     </ol>
     <div class="row" style="margin-top:14px">
       <button id="toolsagain" type="button">Check again</button>
@@ -709,7 +709,7 @@ ${LOOK_CSS}
         <span id="vaultmsg" class="msg" style="margin:0"></span>
       </div>
       <div class="grid">
-        <label for="vault">Obsidian vault</label><div class="row" style="flex-wrap:nowrap"><input id="vault" placeholder="Leave empty to keep it in the project" style="flex:1"><button id="vaultchoose" type="button">Choose…</button></div>
+        <label for="vault">Obsidian vault</label><div class="row" style="flex-wrap:nowrap"><input id="vault" placeholder="Leave empty to keep it in the project" style="flex:1;min-width:0"><button id="vaultchoose" type="button">Choose…</button></div>
         <label for="folder">Folder in the vault</label><input id="folder">
         <label for="agentFiles">Copy it into AGENTS.md and CLAUDE.md</label><input id="agentFiles" type="checkbox">
         <label for="learn">Learn from this project<span class="q" tabindex="0" role="img" aria-label="Help: Off, its tasks save no new lessons, also not about you. What you kept still helps here." data-tip="Off, its tasks save no new lessons, also not about you. What you kept still helps here.">?</span></label><input id="learn" type="checkbox">
@@ -5011,7 +5011,7 @@ ${LOOK_CSS}
       return "<li><b>" + esc(m.name) + '</b><span class="job">' + esc(m.title || "") + "</span>" + (sg || '<span class="sg off">no skills suggested</span>') + "</li>";
     }).join("");
     var intro = isLean
-      ? "One agent on Sonnet plans and builds, and a small check on Haiku follows. Using it also does what pressing Pro in Settings does."
+      ? "One worker on Sonnet plans and builds, and a small check on Haiku follows. Using it also does what pressing Pro in Settings does."
       : "Six workers, each with a job. Work goes to the one whose job fits.";
     return "<h3>" + (isLean ? "One worker for software" : "Software team") + ", not saved yet</h3>" +
       '<div class="help">' + intro + ' Ticked skills are on this computer. Untick any you don\'t want first.</div>' +

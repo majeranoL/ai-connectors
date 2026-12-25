@@ -250,11 +250,6 @@ export function teamNotes(recipe: Recipe): string[] {
       );
     }
   }
-  const clis = new Set(team.members.map((m) => m.cli));
-  for (const cli of clis) {
-    const n = team.members.filter((m) => m.cli === cli).length;
-    if (n > 3) notes.push(`${n} workers use ${toolName(cli)}; the office shows the first 3 at desks for now. They all share that account's usage.`);
-  }
   if (recipe.offices.length) notes.push(...officeNotes(recipe));
   return notes;
 }

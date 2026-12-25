@@ -952,6 +952,6 @@ describe("PM mode: the skills you tick on the Team page", () => {
 
   it("shows on the Team page about how many tokens each skill adds", () => {
     expect(APP_PAGE).toContain('class="sz"');
-    expect(APP_PAGE).toContain("how many tokens a skill adds each time this agent starts");
+    expect(APP_PAGE).toContain("how many tokens a skill adds each time this worker starts");
   });
 });
