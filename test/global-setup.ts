@@ -4,6 +4,17 @@ import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+// vitest's report of a failed test calls Map.groupBy, which Node 20 lacks: without it the reason is never shown.
+(Map as { groupBy?: unknown }).groupBy ??= <T, K>(items: Iterable<T>, by: (item: T, i: number) => K) => {
+  const out = new Map<K, T[]>();
+  let i = 0;
+  for (const item of items) {
+    const key = by(item, i++);
+    out.set(key, [...(out.get(key) ?? []), item]);
+  }
+  return out;
+};
+
 const VARS = ["TEMP", "TMP", "TMPDIR"] as const;
 const PREFIX = "ai-connectors-run-";
 const DAY_MS = 24 * 60 * 60 * 1000;

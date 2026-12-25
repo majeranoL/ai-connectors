@@ -590,7 +590,8 @@ describe("the tickets page", () => {
   it("keeps the approval card as it was otherwise", async () => {
     const { html } = await painted(ticket());
     expect(html).toContain('class="tk wait"');
-    expect(words(html)).toContain("Keep merges it into main . Keep Try it Throw it away");
+    expect(words(html)).toMatch(/Keep merges it into main ?\. Keep Throw it away .*More .*Try it/);
+    expect(html).toMatch(/<details class="more" data-more="T-1"><summary>More<\/summary>/);
   });
 
   it("shows a chat ticket's plan with a yes and a change, and its list only once it has one", async () => {
@@ -601,7 +602,7 @@ describe("the tickets page", () => {
     expect(said).not.toMatch(/project manager|Acceptance criteria|Done when/i);
     await p.press("tklist", { "data-act": "replan", "data-id": "T-1" });
     expect([p.sent, p.said["T-1"]]).toEqual([[], "Type what should change in the plan first."]);
-    expect(words((await painted(ticket({ chat: { conversation: "c1" } }))).html)).toMatch(/Keep Try it Throw it away .*Done when a/);
+    expect(words((await painted(ticket({ chat: { conversation: "c1" } }))).html)).toMatch(/Keep Throw it away More Try it .*Done when a/);
   });
 
   it("offers to bring a ticket up to date when it clashes with your branch", async () => {
@@ -1129,7 +1130,7 @@ describe("a ticket in the chat", () => {
     const p = await open(ticket(), [you("make the menu blue"), about("This is ticket T-1 now."), you("and the footer"), about("Added to T-1.")]);
     const html = p.$("messages").innerHTML, said = words(html);
     expect(html.match(/data-tk="T-1"/g)).toHaveLength(1);
-    expect(said).toMatch(/This is ticket T-1 now\. and the footer T-1 Blue menu Needs your approval 42k tokens The menu is blue\. Keep merges it into main ?\. Nothing else goes out unless you tick it\. Send to origin \(main\) .* Keep Try it Throw it away See what changed \(1 file\) menu\.css new/);
+    expect(said).toMatch(/This is ticket T-1 now\. and the footer T-1 Blue menu Needs your approval 42k tokens The menu is blue\. Keep merges it into main ?\. Nothing else goes out unless you tick it under More\. Keep Throw it away More Send to origin \(main\) .* Try it See what changed \(1 file\) menu\.css new/);
     expect(html).not.toContain(" checked");
     p.$("messages").fire("change", { target: { getAttribute: (k: string) => ({ "data-send": "push", "data-for": "T-1" })[k] ?? null, checked: true } });
     await p.press("messages", { "data-act": "approve", "data-id": "T-1" });

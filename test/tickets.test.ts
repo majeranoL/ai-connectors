@@ -424,5 +424,9 @@ describe("tickets in the app", () => {
       expect(APP_PAGE).toContain(id);
     }
     expect(APP_PAGE).toContain('"/tickets"');
+    // Three boxes to fill in; what has a sensible answer already sits behind More.
+    const form = APP_PAGE.slice(APP_PAGE.indexOf('id="tkform"'), APP_PAGE.indexOf('id="tksubmit"')), more = form.indexOf('id="tkmore"');
+    expect(form.slice(0, more).match(/<(?:input|textarea|select)\b/g)).toHaveLength(3);
+    for (const id of ["tktype", "tkpriority", "tksize", "tkarea", "tksketch", "tkissueopen"]) expect(form.indexOf(`id="${id}"`)).toBeGreaterThan(more);
   });
 });

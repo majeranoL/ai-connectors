@@ -32,7 +32,7 @@ async function open(ticket: Json, answer: (method: string, body: Json | undefine
 }
 
 describe("Try it on the ticket", () => {
-  it("sits beside Keep, asks once with the keys and the database named, and turns into Stop", async () => {
+  it("sits behind More, asks once with the keys and the database named, and turns into Stop", async () => {
     let state: Json | null = null;
     const w = await open(done, (method, body) => {
       if (method === "POST" && !body!.ok) return { trial: null, ask };
@@ -40,7 +40,7 @@ describe("Try it on the ticket", () => {
       if (method === "DELETE") state = null;
       return { trial: state, ask: null };
     });
-    expect(w.box()).toMatch(/>Keep<\/button><button type="button" data-try="start" data-run="r1"[^>]*>Try it</);
+    expect(w.box()).toMatch(/>Keep<\/button><button data-act="close"[^>]*>Throw it away<[^]*<summary>More<\/summary>[^]*data-try="start" data-run="r1"[^>]*>Try it</);
     await w.press("start");
     expect(w.$("trybox").hidden).toBe(false);
     const said = w.$("tryasks").innerHTML;
@@ -54,7 +54,7 @@ describe("Try it on the ticket", () => {
     expect(w.box()).toContain("Starting this version of your app");
     state = { ...state!, state: "running", files: ["backend/.env"] };
     await w.tick();
-    expect(w.box()).toMatch(/data-try="stop"[^>]*>Stop</);
+    expect(w.box()).toMatch(/>Keep<\/button><button type="button" data-try="stop"[^>]*>Stop</);
     expect(w.box()).toContain('Running at <a href="http://localhost:3000"');
     expect(w.box()).toContain("Borrowed until you stop it: <code>backend/.env</code>");
     await w.press("stop");
