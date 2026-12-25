@@ -17,7 +17,7 @@ import { type Browse, Runner } from "../src/core/runner.js";
 import type { RunEvent } from "../src/core/store.js";
 import { databasesOf, envMark, sameEnv, TestAccounts } from "../src/core/testaccount.js";
 import type { AppServer } from "../src/desktop/server.js";
-import { FakeAgent, officeOn, ok, review, tempDir, tempGitRepo, ticketForm } from "./helpers.js";
+import { FakeAgent, freePort, officeOn, ok, review, tempDir, tempGitRepo, ticketForm } from "./helpers.js";
 
 /** Another one each time, with what addresses, JSON and forms write in another way. */
 const START = randomBytes(6).toString("hex");
@@ -429,12 +429,6 @@ describe("the whole way through the app", () => {
       await a.engine.stopAll();
       await a.close();
     }
-  });
-  const freePort = () => new Promise<number>((done) => {
-    const s = createServer().listen(0, "127.0.0.1", () => {
-      const { port } = s.address() as { port: number };
-      s.close(() => done(port));
-    });
   });
 
   it("tests a ticket's own version when you ask, clicks only on confirmed test data, and leaves its copy clean", async () => {

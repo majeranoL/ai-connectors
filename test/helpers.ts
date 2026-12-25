@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentAdapter, StepOutcome, StepRequest } from "../src/adapters/types.js";
@@ -14,6 +15,20 @@ export function tempDir(prefix = "ai-connectors-test-"): string {
   // Windows' temp folder can come back in short form (C:\Users\RUNNER~1\...), while git
   // reports the long form, so tests use the long form too.
   return realpathSync.native(mkdtempSync(join(tmpdir(), prefix)));
+}
+
+/**
+ * A port nothing listens on, for a program a test starts a moment later. It stays below 32768: from there up the system
+ * hands ports out by itself, so another test could get the same one in between.
+ */
+export async function freePort(): Promise<number> {
+  for (;;) {
+    const port = 20_000 + Math.floor(Math.random() * 12_000);
+    const free = await new Promise<boolean>((done) => {
+      const s = createServer().once("error", () => done(false)).listen(port, "127.0.0.1", () => s.close(() => done(true)));
+    });
+    if (free) return port;
+  }
 }
 
 export function tempGitRepo(): string {

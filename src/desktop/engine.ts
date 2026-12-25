@@ -2800,8 +2800,6 @@ export class AppEngine {
       }
     }
     const recipe = await loadRecipe(p.path).catch(() => null);
-    const main = recipe ? mainOffice(recipe).id : "dev";
-    const members = recipe?.team ? recipe.team.members.map((m) => ({ name: m.name, cli: m.cli, roles: m.roles, office: m.office ?? main })) : null;
     // What each office's chat is busy with, by office id. A conversation doesn't record its office, so
     // the office it is working in right now is the one whose pending message belongs to it.
     const pre = this.slotKey(id, "");
@@ -2823,7 +2821,6 @@ export class AppEngine {
     return {
       conversations: list,
       current,
-      members,
       pending: slot?.chat ? { ...slot.chat, stopping: slot.stopping } : null,
       pendingByOffice: byOffice,
       error: slot?.error ?? null,
@@ -4670,6 +4667,7 @@ export class AppEngine {
     let where: OfficeRef;
     let pm: PmStart | null = null;
     let pmNote: string | null = null;
+    let named: string | null = null;
     let chat: { route: Route; planFirst: boolean; conversation: string; office: string | null; workDir: string | null } | null = null;
     try {
       recipe = await this.forWork(p, t.office);
@@ -4718,9 +4716,11 @@ export class AppEngine {
       // An issue's plan waits for your yes, so without a plan before the building there is nothing to say yes to.
       if (t.issue && !pm && recipe.phases.findIndex((x) => x.kind === "plan") !== 0) throw new Error("a ticket from an issue shows you its plan before anything is built, and this team starts without one. Add a plan step first.");
       if (chat) {
-        // Naming a member sends it to them, also in PM mode.
-        if (t.chat!.say.replace(/^\/\w+\s+/, "") !== chat.route.text) pm = null;
-        if (!pm) {
+        // The PM takes it, whoever you named, and hears the name.
+        if (pm) {
+          const said = t.chat!.say.replace(/^\/\w+\s+/, ""), at = /^@(.+?)[,:]?\s*(?:\/\w+\s*)?$/.exec(said.slice(0, said.length - chat.route.text.length))?.[1]?.toLowerCase();
+          named = recipe.team?.members.find((m) => m.name.toLowerCase() === at)?.name ?? null;
+        } else {
           pmNote = null;
           recipe = recipeForRoute(recipe, chat.route);
           recipe.phases = recipe.phases.map((x) => (x.kind === "build" ? { ...x, worktree: !simple } : x));
@@ -4749,7 +4749,7 @@ export class AppEngine {
           if ((await store.move(t.id, "planning", note, { more: [] }))?.status === "closed") throw new Error("You closed it.");
           const runner = new Runner({ repoDir: p.path, home: this.opts.home, others: (r: string) => this.othersAt(p, r), ...this.pagesOf(p), awayStopAt: this.awayStopAt(id), adapters: this.adaptersFor(recipe), onEvent, signal });
           if (!chat) return this.begin(runner, p.path, ticketTask(t), recipe, t.office, { pm: pm && t.sketch ? { ...pm, sketch: true } : pm, points: t.acceptance, ...(stack ? { stack } : {}), outside: !!t.issue });
-          const task = chatTicketTask(t) + (pm && chat.conversation ? `\n\nEarlier in the chat:\n${chat.conversation}` : "");
+          const task = chatTicketTask(t) + (named ? `\n\nThe person named ${named} for this.` : "") + (pm && chat.conversation ? `\n\nEarlier in the chat:\n${chat.conversation}` : "");
           return runner.start(task, recipe, {
             ticket: true,
             conversation: chat.conversation,

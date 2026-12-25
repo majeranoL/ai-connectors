@@ -11,7 +11,7 @@ import { defaultRecipe, parseRecipe, Recipe, RECIPE_FILE, recipeToYaml } from ".
 import { Runner } from "../src/core/runner.js";
 import { RunStore, type RunEvent } from "../src/core/store.js";
 import { AppEngine } from "../src/desktop/engine.js";
-import { FakeAgent, ok, review, tempDir, tempGitRepo, work } from "./helpers.js";
+import { FakeAgent, freePort, ok, review, tempDir, tempGitRepo, work } from "./helpers.js";
 
 const isReview = (req: StepRequest) => "findings" in ((req.schema as { properties?: object }).properties ?? {});
 const node = JSON.stringify(process.execPath);
@@ -169,7 +169,7 @@ describe("QA runs the tests by itself", () => {
 
   it("starts the app, checks its page answers, and stops it again", async () => {
     const dir = tempDir();
-    const port = 40000 + Math.floor(Math.random() * 20000);
+    const port = await freePort();
     writeFileSync(join(dir, "server.js"), `require("http").createServer((q,s)=>{s.end("hi")}).listen(${port});\n`);
     const res = await checkPage({ start: `${node} server.js`, url: `http://127.0.0.1:${port}/`, cwd: dir, waitMs: 15_000 });
     expect(res).toMatchObject({ ok: true, status: 200 });

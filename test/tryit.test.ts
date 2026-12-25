@@ -9,7 +9,7 @@ import { envFiles, missingToStart, suggestStart } from "../src/core/tryit.js";
 import { startApp, type AppServer } from "../src/desktop/server.js";
 import type { PageTaker } from "../src/core/pages.js";
 import { Recipe } from "../src/core/recipe.js";
-import { COMMUNITY, communityRepo, installCommunity, officeOn, ok, review, tempDir, tempGitRepo, ticketForm } from "./helpers.js";
+import { COMMUNITY, communityRepo, freePort, installCommunity, officeOn, ok, review, tempDir, tempGitRepo, ticketForm } from "./helpers.js";
 
 const { back, front } = COMMUNITY;
 const SECRET = "made-up-secret-42", MULTILINE = "made-up-second-line";
@@ -18,14 +18,6 @@ const until = async (ok: () => unknown, ms = 30_000) => {
   for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 50))) if (await ok()) return;
   throw new Error("It didn't happen in time.");
 };
-function freePort(): Promise<number> {
-  return new Promise((resolve) => {
-    const s = createServer().listen(0, "127.0.0.1", () => {
-      const { port } = s.address() as { port: number };
-      s.close(() => resolve(port));
-    });
-  });
-}
 const at = (port: number) => `http://127.0.0.1:${port}/`;
 
 const apps: AppServer[] = [];

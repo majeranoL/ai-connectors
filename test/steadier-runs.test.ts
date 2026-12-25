@@ -191,7 +191,8 @@ describe("a closed app", () => {
     await engine.tools();
     const p = await engine.addProject(repoDir);
     const { run } = await engine.start(p.id, { task: "add a greeting", full: true });
-    await new Promise((r) => setTimeout(r, 100));
+    // The planner is at work: stopped any earlier, it would never hear of it.
+    while (!claude.calls.length) await new Promise((r) => setTimeout(r, 10));
     await engine.stopAll();
     const saved = await new RunStore(repoDir).load(run);
     expect(saved.status).toBe("paused");
