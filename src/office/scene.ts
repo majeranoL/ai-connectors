@@ -2022,16 +2022,23 @@ ${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
     if (ui.shaping) plate(ctx, cam, b, (b.z0 + b.z1) / 2, [metres(b.x1 - b.x0) + " \u00d7 " + metres(b.z1 - b.z0) + " m"].concat(r && r.kind === "break" ? [] : [desksWord(main ? capacity(room) + 2 : roomSpots(b).length)]));
   }
 
-  // ui, when you're designing the office: { sel: { type: "item", i } or { type: "desk", id } }.
-  function draw(ctx, w, h, view, model, t, an, motion, ui) {
-    model = model || {};
-    // The seats first: a team that outgrows the room makes it grow before anything is drawn.
-    var seats = layout(model.agents), extra = extraSeats(seats);
-    var S = statics(), cam = makeCam(view, w, h), i;
-    syncAnim(an, model, t, motion);
-    var pulse = t < an.pulse ? 0 : Math.exp(-(t - an.pulse) * 2.2);
-    ctx.clearRect(0, 0, w, h);
-    ctx.lineJoin = "round";
+  // The floor, which only changes with the view or the design. While both stay put it is painted once, on a
+  // canvas of its own (still.canvas), and copied from there on every frame.
+  function ground(ctx, cam, S, still) {
+    var i;
+    if (still) {
+      var key = [cam.s, cam.ox, cam.oy, cam.cy, cam.sy, cam.cp, cam.sp, ctx.canvas.width, ctx.canvas.height].join(), same = still.S === S && still.key === key;
+      if (same) {
+        if (!still.ready) {
+          still.canvas.width = ctx.canvas.width; still.canvas.height = ctx.canvas.height;
+          var c = still.canvas.getContext("2d"); c.setTransform(ctx.getTransform()); c.lineJoin = "round";
+          ground(c, cam, S); still.ready = true;
+        }
+        ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(still.canvas, 0, 0); ctx.restore();
+        return;
+      }
+      still.S = S; still.key = key; still.ready = false;
+    }
     paint(ctx, cam, S.slab);
     for (i = 0; i < S.floor.length; i++) {
       var f = S.floor[i];
@@ -2043,6 +2050,18 @@ ${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
     });
     paint(ctx, cam, S.rugs, false);
     paint(ctx, cam, S.platform);
+  }
+  // ui, when you're designing the office: { sel: { type: "item", i } or { type: "desk", id } }.
+  function draw(ctx, w, h, view, model, t, an, motion, ui) {
+    model = model || {};
+    // The seats first: a team that outgrows the room makes it grow before anything is drawn.
+    var seats = layout(model.agents), extra = extraSeats(seats);
+    var S = statics(), cam = makeCam(view, w, h), i;
+    syncAnim(an, model, t, motion);
+    var pulse = t < an.pulse ? 0 : Math.exp(-(t - an.pulse) * 2.2);
+    ctx.clearRect(0, 0, w, h);
+    ctx.lineJoin = "round";
+    ground(ctx, cam, S, ui && ui.still);
     var ringA = 0.35 + 0.25 * pulse + (motion ? 0.1 * Math.sin(t * 2) : 0);
     ctx.save(); ctx.globalAlpha = Math.min(1, ringA);
     ellipse(ctx, cam, BRAIN.x, 0.062, BRAIN.z, 1.6, 1.6, "rgba(160,245,255,0.35)");
@@ -2663,6 +2682,7 @@ ${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
       if (drag || goal || designOn || drawing || now - lastInput < 1500) return 0;
       return quiet() ? 200 : 33;
     }
+    var still = { canvas: doc.createElement("canvas") };
     function frame(now) {
       var t = now / 1000;
       var due = seen() && now - lastDraw >= gapFor(now) - 4;
@@ -2670,7 +2690,7 @@ ${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
       if (due) {
         var cam;
         ease();
-        if (ctx) { ctx.setTransform(dpr, 0, 0, dpr, 0, 0); cam = draw(ctx, w, h, view, model, t, an, motion, designOn || drawing ? { sel: sel, room: roomSel, shaping: shaping, draft: draft, grid: drawing ? view.fit : null } : null); }
+        if (ctx) { ctx.setTransform(dpr, 0, 0, dpr, 0, 0); cam = draw(ctx, w, h, view, model, t, an, motion, { sel: sel, room: roomSel, shaping: shaping, draft: draft, grid: drawing ? view.fit : null, still: still }); }
         else cam = makeCam(view, w, h);
         var list = [], now = layout(model.agents);
         syncSigns();
