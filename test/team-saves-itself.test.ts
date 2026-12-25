@@ -83,9 +83,17 @@ describe("a Team page that saves itself", () => {
     const w = await app();
     await w.leave(1, "name", "");
     expect(w.puts).toHaveLength(0);
-    expect(w.$("teammsg").textContent).toContain("Give every agent a name");
+    expect(w.$("teammsg").textContent).toContain("Give every worker a name");
     await w.leave(1, "name", "Cody 2");
     expect(w.names()).toEqual(["Sage", "Cody 2"]);
+  });
+
+  it("keeps the main planner, backups and how many work at once that you saved before, and lets go of one who left", async () => {
+    const w = await app({ confirm: () => true, team: { members: [member("Sage", { roles: ["plan"] }), member("Cody"), member("Max")], leadPlanner: "Sage", mergePlans: "pick", maxAtOnce: 2, backups: { code: "Max", plan: "Cody" } } });
+    await w.leave(1, "name", "Cody 2");
+    expect(w.recipe().team).toMatchObject({ leadPlanner: "Sage", mergePlans: "pick", maxAtOnce: 2, backups: { code: "Max" } });
+    await w.drop(2);
+    expect(w.recipe().team).toMatchObject({ leadPlanner: "Sage", mergePlans: "pick", maxAtOnce: 2, backups: {} });
   });
 
   it("asks before it removes an agent or turns the team off", async () => {
@@ -100,7 +108,7 @@ describe("a Team page that saves itself", () => {
     expect(w.names()).toEqual(["Sage", "Cody"]);
     yes = false;
     await w.click("teamoff");
-    expect([w.asked.at(-1), w.names()]).toEqual([expect.stringContaining("Turn the team off? Its 2 agents"), ["Sage", "Cody"]]);
+    expect([w.asked.at(-1), w.names()]).toEqual([expect.stringContaining("Turn the team off? Its 2 workers"), ["Sage", "Cody"]]);
     yes = true;
     await w.click("teamoff");
     expect(w.recipe().team).toBeNull();

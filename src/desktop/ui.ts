@@ -225,14 +225,15 @@ ${LOOK_CSS}
   table.team, table.team tbody { display: block; }
   table.team tr { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 12px 0 4px; }
   table.team td { border-bottom: none; padding: 0; }
-  table.team td:nth-child(-n+2) { flex: 1 1 200px; min-width: 0; }
-  table.team td[data-k=modelcell] { flex: 1 1 100%; min-width: 0; }
+  table.team td.lab { flex: 1 1 40%; min-width: 180px; } .lab label, .lab .lbl { display: block; font-size: 12.5px; color: var(--muted); } .lab input, .lab select { margin-top: 4px; font-size: 14px; color: var(--ink); width: 100%; }
+  table.team tr:not(.all) .mpick select[data-k=eff] { display: none; } table.team td.ends { flex: 1 1 100%; display: flex; gap: 14px; align-items: center; padding-bottom: 10px; }
+  .does { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 6px; font-size: 13px; } .does .lbl { color: var(--muted); } table.team tr.offhead { padding: 14px 0 6px; } table.team .offhead h3 { margin: 0; font-size: 14px; }
   table.team td select { width: 100%; min-width: 0; }
   table.team td .mpick { min-width: 0; } table.team td .mpick select { width: auto; }
-  table.team td.role::after { content: attr(data-label); margin-left: 4px; font-size: 12.5px; color: var(--muted); }
   table.team tr.memhead { padding: 0; border-top: 1px solid var(--line); } table.team tr.memhead td { flex: 1 1 100%; }
   table.team tr.memmore { padding: 0 0 16px; } table.team tr.memmore td { flex: 1 1 100%; }
   [data-line] { display: flex; flex-wrap: wrap; gap: 0 12px; align-items: baseline; width: 100%; border: 0; border-radius: 0; padding: 12px 24px 12px 4px; background: transparent; text-align: left; position: relative; overflow-wrap: anywhere; }
+  [data-line] i.main { background: var(--panel2); border-radius: 6px; padding: 1px 7px; color: var(--ink); }
   [data-line]:hover { background: var(--panel2); } [data-line] i { font-style: normal; color: var(--muted); font-size: 12.5px; } [data-line] small { color: var(--muted); font-size: 12.5px; margin-left: auto; }
   [data-line]::after { content: ""; position: absolute; right: 8px; top: 16px; width: 6px; height: 6px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
   [data-line][aria-expanded=true]::after { top: 19px; transform: rotate(225deg); }
@@ -514,7 +515,7 @@ ${LOOK_CSS}
     <h3 style="margin:18px 0 4px;font-size:15px">Then</h3>
     <ol class="help" style="margin-top:4px">
       <li>Press <b>Add a project folder</b> on the left.</li>
-      <li>Then open <b>Is everything ready</b> in Settings, under Advanced.</li>
+      <li>Then open <b>Is everything ready</b> in Settings, under Help and this project.</li>
     </ol>
     <div class="row" style="margin-top:14px">
       <button id="toolsagain" type="button">Check again</button>
@@ -631,61 +632,40 @@ ${LOOK_CSS}
   </section>
 
   <section id="view-team" class="view">
-    <p class="tabline">Your AI workers and what each one does.</p>
+    <p class="tabline">Who works for you, and on which AI.</p>
     <div class="card">
-      <h2>Your team<span class="q" tabindex="0" role="img" aria-label="Help: Press an agent to change its AI, model, job and skills." data-tip="Press an agent to change its AI, model, job and skills.">?</span></h2>
-      <details class="more"><summary>How agents share the work</summary><p class="help" style="margin:4px 0 8px">Agents with the same role share its steps. The job title decides who gets what.</p></details>
+      <h2>Your team</h2>
       <div id="noteam" class="help" hidden>No team yet: Claude and Codex share the work.</div>
-      <div id="emptyteam" class="emptyteam" hidden><b>No AI agents yet, only the brain.</b><span class="help">Add your first agent, or start with a ready-made team below.</span></div>
+      <div id="emptyteam" class="emptyteam" hidden><b>Nobody works here yet.</b><span class="help">Add your first worker, like a project manager, or start with a ready-made team below.</span></div>
       <div id="rolepick" class="rolepick" hidden></div>
       <div id="presetinfo" class="preset" hidden></div>
-      <div><table class="team"><tbody id="members"></tbody></table></div>
+      <div><table class="team"><tbody id="members"></tbody></table><datalist id="joblist"></datalist></div>
       <div class="row" style="margin-top:10px">
-        <button id="addmember" type="button" class="primary">Add an AI agent</button>
+        <button id="addmember" type="button" class="primary">Add a worker</button>
         <button id="addfive" type="button" hidden>Add the five offices</button>
         <span id="addfivesay" class="help" hidden></span>
       </div>
-      <details id="presets" class="advanced">
-        <summary>Start with a ready-made team</summary>
-        <div class="row">
-          <button id="fromagents" type="button">Start from my current agents</button>
-          <button id="presetsoftware" type="button">Use the software team</button>
-          <button id="presetlean" type="button">Use one agent (Claude Pro)</button>
-        </div>
-        <div class="row" id="officerow" style="margin-top:8px"></div>
-      </details>
       <div id="oneagent" class="banner" hidden><div id="oneagenttext" style="flex:1"></div><button id="oneagentgo" type="button">Put each on one agent</button></div>
       <ul id="teamnotes" class="help"></ul>
+      <details id="presets" class="inner">
+        <summary><span id="presetsword">Start with a ready-made team</span><small>One worker for Pro, the software team, or all on another AI.</small></summary>
+        <div class="row">
+          <button id="fromagents" type="button">Start from Claude and Codex</button>
+          <button id="presetlean" type="button">One worker, for Claude Pro</button>
+          <button id="presetsoftware" type="button">The software team</button>
+        </div>
+        <div class="row" id="officerow" style="margin-top:8px"></div>
+        <button id="teamoff" type="button" style="margin-top:12px">Turn the team off</button>
+      </details>
     </div>
-    <details id="team-advanced" class="advanced">
-      <summary>Advanced</summary>
-    <div class="card">
-      <h2>How they work together</h2>
-      <div class="grid">
-        <label for="teamoffice" id="teamofficelbl" hidden>Settings for</label><select id="teamoffice" hidden></select>
-        <label for="leadplanner">Main planner</label><select id="leadplanner"></select>
-        <label for="mergeplans">When several plans are written</label><select id="mergeplans"><option value="auto">The main planner merges them</option><option value="pick">I pick one myself</option></select>
-        <label for="maxatonce">Most agents working at once</label><input id="maxatonce" type="number" min="1" max="12">
-      </div>
-      <h3 style="margin:16px 0 4px;font-size:14px">Backups when usage runs low</h3>
-      <div class="help">Takes over when a role runs low. Pick one on another AI.</div>
-      <div class="grid" id="backups">
-        <label for="backup-plan">Plans</label><select id="backup-plan" data-backup="plan"></select>
-        <label for="backup-code">Builds</label><select id="backup-code" data-backup="code"></select>
-        <label for="backup-review">Checks</label><select id="backup-review" data-backup="review"></select>
-        <label for="backup-answer">Answers questions</label><select id="backup-answer" data-backup="answer"></select>
-      </div>
+    <div class="card" id="noteamcard" hidden>
+      <h2>Claude and Codex</h2>
+      <p class="help">How each one works while there is no team.</p>
+      <fieldset class="sides" id="sides"></fieldset>
     </div>
-      <div class="card">
-        <h2>Claude and Codex defaults</h2>
-        <div id="teamon" class="banner" hidden><div style="flex:1">With a team, each member's model above wins. These defaults return if the team is off.</div></div>
-        <fieldset class="sides" id="sides"></fieldset>
-      </div>
-    </details>
     <div id="teambar" class="row savebar">
       <span id="teammsg" class="msg" role="status"></span>
       <button id="teamundo" class="link" type="button" hidden>Undo</button>
-      <button id="teamoff" type="button">Turn the team off</button>
     </div>
   </section>
 
@@ -4134,7 +4114,7 @@ ${LOOK_CSS}
     });
     $("view-team").addEventListener(type, function (e) {
       if (e.target.closest("#sides")) { unsavedAgents = true; showUnsaved(); if (type === "change") saveAgents(); }
-      else if (e.target.id !== "teamoffice") { teamTouched(); if (type === "change") saveTeam(); }
+      else { teamTouched(); if (type === "change") saveTeam(); }
     });
   });
   $("setundo").addEventListener("click", undoLast);
@@ -4188,7 +4168,6 @@ ${LOOK_CSS}
   // How a member's program reads in its menu: "Claude Code", "Codex", or "DeepSeek Pro (Claude Code on DeepSeek)".
   function cliLabel(a) { return a.id === "claude" || a.id === "codex" ? a.tool : a.label + " (" + a.tool + ")"; }
   function renderAgents() {
-    $("teamon").hidden = !settings.recipe.team;
     $("sides").disabled = !!settings.recipe.team;
     if (!unsavedAgents) $("sides").innerHTML = ["claude", "codex"].map(function (a) {
       var s = settings.recipe.agents[a], hm = s.helperModels || [];
@@ -4219,7 +4198,7 @@ ${LOOK_CSS}
     }));
     return '<div class="profile" id="' + esc(id) + '"><label class="gitpick"><input type="checkbox" data-k="git"' + (p && p.git ? " checked" : "") + "> Writes the commit message when you keep changes. Pushing to GitHub always waits for your press.</label>" +
       '<label>What it does and may do<textarea data-k="about" maxlength="600" placeholder="For example: Plans the database changes and writes the migrations. Leaves the payment code alone.">' + esc((p && p.about) || "") + "</textarea></label>" +
-      '<div class="skillpick"><span class="lbl">Skills</span>' + (chips.length ? chips.join("") + '<span class="help">The number is about how many tokens a skill adds each time this agent starts.' + (anyCut ? " One marked too long goes in shortened, and the agent reads all of it only when the work needs it." : "") + "</span>" :
+      '<div class="skillpick"><span class="lbl">Skills</span>' + (chips.length ? chips.join("") + '<span class="help">The number is about how many tokens a skill adds each time this worker starts.' + (anyCut ? " One marked too long goes in shortened, and the worker reads all of it only when the work needs it." : "") + "</span>" :
         '<span class="help">No skills found yet. Put one in ~/.claude/skills, or install a Claude Code plugin that has some.</span>') + "</div></div>";
   }
   function readProfile(box) {
@@ -4565,39 +4544,49 @@ ${LOOK_CSS}
     return hit.fam + (v ? " " + v.label : "");
   }
   function lineHtml(m) {
-    var a = memberAgentById(m.cli), office = teamOffices().length > 1 && officeName(m.office);
+    var a = memberAgentById(m.cli), main = mainOf(m.office);
     var rests = settings.limiter && settings.limiter.resting.indexOf(m.name) >= 0;
-    return "<b>" + esc(m.name || "New agent") + "</b><span>" + esc(jobOf(m)) + "</span>" + (rests ? "<i>rests</i>" : "") + "<small>" + esc([a ? cliLabel(a) : m.cli, modelWord(m.cli, m.model), office].filter(Boolean).join(", ")) + "</small>";
+    return "<b>" + esc(m.name || "New worker") + "</b><span>" + esc(m.title || jobOf(m)) + "</span>" + (main && main.name === m.name ? '<i class="main">Main agent</i>' : "") + (rests ? "<i>rests</i>" : "") + "<small>" + esc([a ? cliLabel(a) : m.cli, modelWord(m.cli, m.model)].filter(Boolean).join(", ")) + "</small>";
   }
   function officeName(id) { return (teamOffices().filter(function (o) { return o.id === id; })[0] || teamOffices()[0]).name; }
-  function memberRow(m, i, open) {
-    open = open || !m.name;
-    var cli = memberAgentById(m.cli) ? m.cli : "claude";
+  // all: also what sits behind More. It opens by itself for one that has no job yet.
+  function memberRow(m, i, open, all) {
+    open = open || !m.name; all = all || !m.roles.length;
+    var cli = memberAgentById(m.cli) ? m.cli : "claude", lab = function (word, inside) { return '<td class="lab"><label>' + word + inside + "</label></td>"; };
     // The member's office rides along on the row, so saving the team keeps it.
     return '<tr class="memhead"><td colspan="8"><button type="button" data-line aria-expanded="' + !!open + '">' + lineHtml(m) + "</button></td></tr>" +
-      '<tr data-i="' + i + '"' + (open ? "" : " hidden") + (m.office ? ' data-office="' + esc(m.office) + '"' : "") + ">" +
-      '<td><input data-k="name" value="' + esc(m.name) + '" placeholder="Give it a name, like Nova" aria-label="Agent name"></td>' +
-      '<td><select data-k="cli" aria-label="AI that runs it">' + agentOptions(cli, m) + "</select></td>" +
-      '<td data-k="modelcell">' + pickerHtml(cli, m.model, "member-model-" + i, "Default model", "Model for " + (m.name || "this member")) + pmModelNote(m) + "</td>" +
-      ROLES.map(function (r) { return '<td class="role" data-label="' + { plan: "Plans", code: "Builds", review: "Checks", answer: "Answers" }[r] + '"><input type="checkbox" data-role="' + r + '"' + (m.roles.indexOf(r) >= 0 ? " checked" : "") + ' aria-label="' + r + '"></td>'; }).join("") +
-      '<td><button type="button" data-drop>Remove</button></td></tr>' +
-      '<tr class="memmore" data-more="' + i + '"' + (open ? "" : " hidden") + '><td colspan="8">' +
+      '<tr data-i="' + i + '"' + (open ? "" : " hidden") + (all ? ' class="all"' : "") + (m.office ? ' data-office="' + esc(m.office) + '"' : "") + ">" +
+      lab("Name", '<input data-k="name" value="' + esc(m.name) + '" placeholder="Give it a name, like Nova">') +
+      lab("Job", '<input data-k="title" list="joblist" maxlength="40" value="' + esc(m.title || "") + '" placeholder="Like: Front-end developer"><span class="rolehint" data-hint hidden></span>') +
+      lab("AI", '<select data-k="cli">' + agentOptions(cli, m) + "</select>") +
+      '<td class="lab" data-k="modelcell"><span class="lbl">Model</span>' + pickerHtml(cli, m.model, "member-model-" + i, "Picked by your plan", "Model for " + (m.name || "this worker")) + pmModelNote(m) + "</td>" +
+      '<td class="ends"><button type="button" class="link" data-all aria-expanded="' + !!all + '">' + (all ? "Less" : "More") + '</button><button type="button" data-drop>Remove ' + esc(m.name) + "</button></td></tr>" +
+      '<tr class="memmore" data-more="' + i + '"' + (open && all ? "" : " hidden") + '><td colspan="8">' +
+      '<div class="does"><span class="lbl">Does</span>' + ROLES.map(function (r) { return '<label><input type="checkbox" data-role="' + r + '"' + (m.roles.indexOf(r) >= 0 ? " checked" : "") + "> " + { plan: "Plans", code: "Builds", review: "Checks", answer: "Answers" }[r] + "</label>"; }).join("") + "</div>" +
       '<div class="jobline">' +
-      '<label>Job title<input data-k="title" maxlength="40" value="' + esc(m.title || "") + '" placeholder="For example: Front-end developer"><span class="rolehint" data-hint hidden></span></label>' +
-      '<label>Also handles (words, separated by commas)<input data-k="focus" value="' + esc((m.focus || []).join(", ")) + '" placeholder="For example: payments, src/admin"></label>' +
-      (teamOffices().length > 1 ? '<label>Works in<select data-k="office">' + officeOptions(teamOffices(), m.office && m.office !== teamOffices()[0].id ? m.office : "") + "</select></label>" : "") + "</div>" +
+      (teamOffices().length > 1 ? '<label>Works in<select data-k="office">' + officeOptions(teamOffices(), m.office && m.office !== teamOffices()[0].id ? m.office : "") + "</select></label>" : "") +
+      '<label>Also handles (words, separated by commas)<input data-k="focus" value="' + esc((m.focus || []).join(", ")) + '" placeholder="For example: payments, src/admin"></label></div>' +
       profileHtml(m, "member-" + i) + "</td></tr>";
+  }
+  function officeHead(id) { return '<tr class="offhead"><td colspan="8"><h3>' + esc(officeName(id)) + "</h3></td></tr>"; }
+  // Each office's workers under its name, in the order they were in.
+  function rowsHtml(members, open, all) {
+    var offs = teamOffices(), at = function (m) { var n = 0; offs.forEach(function (o, k) { if (o.id === m.office) n = k; }); return n; }, last = -1;
+    return members.map(function (m, i) { return { m: m, i: i, at: at(m) }; }).sort(function (a, b) { return a.at - b.at || a.i - b.i; }).map(function (x) {
+      var head = offs.length > 1 && x.at !== last ? officeHead(offs[x.at].id) : ""; last = x.at;
+      return head + memberRow(x.m, x.i, open.indexOf(x.m.name) >= 0, all.indexOf(x.m.name) >= 0);
+    }).join("");
   }
   function readMembers() {
     return Array.prototype.map.call($("members").querySelectorAll("tr[data-i]"), function (tr) {
-      var q = function (k) { return tr.querySelector("[data-k=" + k + "]"); };
       var more = tr.nextElementSibling && tr.nextElementSibling.classList.contains("memmore") ? tr.nextElementSibling : null;
+      var find = function (sel) { return tr.querySelector(sel) || (more && more.querySelector(sel)); }, q = function (k) { return find("[data-k=" + k + "]"); };
       var pr = readProfile(more);
-      var title = more ? blank(more.querySelector("[data-k=title]").value) : null;
+      var title = q("title") ? blank(q("title").value) : null;
       var focus = more ? more.querySelector("[data-k=focus]").value.split(",").map(function (w) { return w.trim(); }).filter(Boolean).slice(0, 12) : [];
       return {
         name: q("name").value.trim(), title: title, focus: focus, cli: q("cli").value, model: pickerValue(tr.querySelector(".mpick")),
-        roles: ROLES.filter(function (r) { return tr.querySelector("[data-role=" + r + "]").checked; }),
+        roles: ROLES.filter(function (r) { return find("[data-role=" + r + "]").checked; }),
         skills: pr.skills, about: pr.about, git: pr.git,
         office: more && more.querySelector("[data-k=office]") ? more.querySelector("[data-k=office]").value || undefined : tr.getAttribute("data-office") || undefined
       };
@@ -4608,65 +4597,32 @@ ${LOOK_CSS}
     if (more && more.classList.contains("memmore")) more.remove();
     tr.previousElementSibling.remove();
     tr.remove();
+    // An office that lost its last worker has no name over nobody.
+    Array.prototype.forEach.call($("members").querySelectorAll("tr.offhead"), function (h) { if (h.nextElementSibling && h.nextElementSibling.classList.contains("memhead")) return; if (h.remove) h.remove(); });
   }
-  // ---- how each office works together: lead planner, most at once and backups ----
-  // The team's own values are the main office's; other offices keep theirs on the office in ai-connectors.yaml.
+  // ---- how each office works together: main planner, most at once and backups, as ai-connectors.yaml has them ----
+  // The team's own values are the main office's; other offices keep theirs on the office. The page saves them back unchanged.
   function teamOffices() { return (settings && settings.recipe.offices) || []; }
-  var officeSets = {}, setsFor = "";
-  function here(members) {
-    var list = teamOffices(); if (list.length < 2) return members;
-    var want = setsFor || list[0].id;
-    return members.filter(function (m) { return (m.office || list[0].id) === want; });
-  }
-  function stashSets() { officeSets[setsFor] = { leadPlanner: $("leadplanner").value || null, maxAtOnce: $("maxatonce").value, backups: readBackups() }; }
-  function showSets() {
-    var s = officeSets[setsFor] || { leadPlanner: null, maxAtOnce: "", backups: {} }, ms = here(readMembers());
-    renderLead(ms, s.leadPlanner); renderBackups(ms, s.backups || {});
-    $("maxatonce").value = s.maxAtOnce || (setsFor ? "" : 4);
-    $("maxatonce").placeholder = setsFor ? "Same as " + teamOffices()[0].name : "";
-  }
+  var officeSets = {};
   function startSets() {
-    var list = teamOffices();
     officeSets = { "": { leadPlanner: draft.leadPlanner, maxAtOnce: draft.maxAtOnce, backups: draft.backups || {} } };
-    list.slice(1).forEach(function (o) { officeSets[o.id] = { leadPlanner: o.leadPlanner || null, maxAtOnce: o.maxAtOnce || "", backups: o.backups || {} }; });
-    if (!officeSets[setsFor]) setsFor = "";
-    $("teamoffice").innerHTML = officeOptions(list, setsFor);
-    $("teamoffice").hidden = $("teamofficelbl").hidden = list.length < 2;
+    teamOffices().slice(1).forEach(function (o) { officeSets[o.id] = { leadPlanner: o.leadPlanner || null, maxAtOnce: o.maxAtOnce || "", backups: o.backups || {} }; });
   }
-  // The offices with the values picked for each; a lead planner or backup who left that office is let go.
+  // A main planner or backup who left that office is let go.
+  function setsWith(id, members) {
+    var s = officeSets[id] || {}, list = teamOffices(), here = members.filter(function (m) { return list.length < 2 || (m.office || list[0].id) === (id || list[0].id); }), b = {};
+    var is = function (name, plans) { return here.some(function (m) { return m.name === name && (!plans || m.roles.indexOf("plan") >= 0); }); };
+    Object.keys(s.backups || {}).forEach(function (k) { if (is(s.backups[k])) b[k] = s.backups[k]; });
+    return { leadPlanner: s.leadPlanner && is(s.leadPlanner, true) ? s.leadPlanner : null, maxAtOnce: s.maxAtOnce, backups: b };
+  }
   function officesWithSets(r, members) {
-    stashSets();
-    var list = r.offices || [];
-    return list.map(function (o, i) {
+    return (r.offices || []).map(function (o, i) {
       if (!i) return o;
-      var s = officeSets[o.id] || {}, names = members.filter(function (m) { return m.office === o.id; }).map(function (m) { return m.name; });
-      var q = clone(o), b = {};
-      q.leadPlanner = s.leadPlanner && names.indexOf(s.leadPlanner) >= 0 ? s.leadPlanner : null;
-      Object.keys(s.backups || {}).forEach(function (k) { if (names.indexOf(s.backups[k]) >= 0) b[k] = s.backups[k]; });
-      q.backups = b;
+      var s = setsWith(o.id, members), q = clone(o);
+      q.leadPlanner = s.leadPlanner; q.backups = s.backups;
       if (Number(s.maxAtOnce) > 0) q.maxAtOnce = Number(s.maxAtOnce); else delete q.maxAtOnce;
       return q;
     });
-  }
-  $("teamoffice").addEventListener("change", function () { stashSets(); setsFor = $("teamoffice").value; showSets(); });
-  function renderLead(members, lead) {
-    var planners = members.filter(function (m) { return m.name && m.roles.indexOf("plan") >= 0; });
-    $("leadplanner").innerHTML = '<option value="">The first planner</option>' + planners.map(function (m) {
-      return '<option' + (m.name === lead ? " selected" : "") + ">" + esc(m.name) + "</option>";
-    }).join("");
-  }
-  function renderBackups(members, backups) {
-    ROLES.forEach(function (r) {
-      var sel = $("backup-" + r), keep = backups ? backups[r] : sel.value;
-      sel.innerHTML = '<option value="">No backup: anyone with usage left stands in</option>' + members.filter(function (m) { return m.name; }).map(function (m) {
-        return "<option" + (m.name === keep ? " selected" : "") + ">" + esc(m.name) + "</option>";
-      }).join("");
-    });
-  }
-  function readBackups() {
-    var out = {};
-    ROLES.forEach(function (r) { var v = $("backup-" + r).value; if (v) out[r] = v; });
-    return out;
   }
   function renderTeam(fresh) {
     if (!settings) return;
@@ -4680,17 +4636,22 @@ ${LOOK_CSS}
     if (!fresh || fresh !== presetShown) { $("presetinfo").hidden = true; presetShown = null; }
     $("noteam").hidden = !!t;
     $("emptyteam").hidden = !t || draft.members.length > 0;
-    $("teamoff").hidden = !settings.recipe.team;
+    showNoTeam();
     if (!fresh) closeRolePick();
     // Drawing the team again leaves the agents you had open as they were.
-    var open = Array.prototype.map.call($("members").querySelectorAll('[data-line][aria-expanded="true"] b'), function (b) { return b.textContent; });
-    $("members").innerHTML = draft.members.map(function (m, i) { return memberRow(m, i, open.indexOf(m.name) >= 0); }).join("");
+    var names = function (sel) { return Array.prototype.map.call($("members").querySelectorAll(sel), function (b) { return b.value || b.textContent; }); };
+    $("members").innerHTML = rowsHtml(draft.members, names('[data-line][aria-expanded="true"] b'), names("tr.all [data-k=name]"));
+    $("joblist").innerHTML = roles().map(function (x) { return '<option value="' + esc(x.title) + '">'; }).join("");
     startSets();
-    showSets();
-    $("mergeplans").value = draft.mergePlans;
     showTeamNotes(fresh);
     renderOffices();
     if (!fresh) teamSeen = teamShown();
+  }
+  // How Claude and Codex work by themselves counts only without a team.
+  function showNoTeam() {
+    var team = settings.recipe.team, some = !!team && team.members.length > 0;
+    $("noteamcard").hidden = !!team; $("teamoff").hidden = !team; $("fromagents").hidden = some;
+    $("presetsword").textContent = (some ? "Start over" : "Start") + " with a ready-made team";
   }
   $("oneagentgo").addEventListener("click", function () {
     var from = current;
@@ -4719,23 +4680,23 @@ ${LOOK_CSS}
     var mixed = (!fresh && settings.mixed) || [];
     $("oneagent").hidden = !mixed.length;
     $("oneagenttext").textContent = mixed.join(" and ") + (mixed.length === 1 ? " doesn't" : " don't") + " run on one main agent yet. The project manager can run the office, with the others working for it on the same AI.";
-    $("teamnotes").innerHTML = (fresh ? [] : settings.teamNotes || []).map(function (n) { return "<li>" + esc(n) + "</li>"; }).join(""); }
+    $("teamnotes").innerHTML = (fresh || !draft.members.length ? [] : settings.teamNotes || []).map(function (n) { return "<li>" + esc(n) + "</li>"; }).join(""); }
   // ---- the team saves itself: a tick or a menu right away, a box when you leave it ----
   // teamSeen: the team on the page when it was last the saved one.
   var teamSeen = "";
-  function teamShown() { stashSets(); return JSON.stringify([readMembers(), officeSets, $("mergeplans").value]); }
+  function teamShown() { return JSON.stringify(readMembers()); }
   function teamSay(text, good) {
     say("teammsg", text, good);
     $("teamundo").hidden = !text || !((undoTo && undoTo.id === "team") || ((unsavedTeam || unsavedAgents) && !presetShown));
     $("teambar").classList.toggle("on", !!text);
   }
   function teamRecipe(members, base) {
-    var offs = officesWithSets(settings.recipe, members), main = officeSets[""];
-    var r = recipeWithTeam(members, { leadPlanner: main.leadPlanner, mergePlans: $("mergeplans").value, maxAtOnce: main.maxAtOnce, backups: main.backups }, base);
+    var offs = officesWithSets(settings.recipe, members), main = setsWith("", members);
+    var r = recipeWithTeam(members, { leadPlanner: main.leadPlanner, mergePlans: draft.mergePlans, maxAtOnce: main.maxAtOnce, backups: main.backups }, base);
     if (offs.length) r.offices = offs;
     return r;
   }
-  function unnamed(members) { return members.some(function (m) { return !m.name; }) ? "Give every agent a name, and the team is saved." : ""; }
+  function unnamed(members) { return members.some(function (m) { return !m.name; }) ? "Give every worker a name, and the team is saved." : ""; }
   // Call it in turn, like every save. done: what to forget once it's saved.
   function putTeam(recipe, said, done) {
     var from = current, was = settings.recipe, p = proj();
@@ -4747,8 +4708,8 @@ ${LOOK_CSS}
       if (recipe.team && settings.recipe.team && JSON.stringify(recipe.team.members.map(function (m) { return [m.name, m.cli]; })) !== JSON.stringify(settings.recipe.team.members.map(function (m) { return [m.name, m.cli]; }))) { forgetTeam(); renderTeam(); }
       // The office seats a changed team right away.
       try { $("office").contentWindow.postMessage({ type: "ai-connectors:team" }, location.origin); } catch (e) {}
-      teamChanged(); showTeamNotes();
-      $("noteam").hidden = !!settings.recipe.team; $("teamoff").hidden = !settings.recipe.team;
+      teamChanged(); showTeamNotes(); drawLines();
+      $("noteam").hidden = !!settings.recipe.team; showNoTeam();
       teamSay(said + (busy ? " The ticket that's running keeps the team it started with. This counts from the next one." : ""), true);
       return true;
     }, function (err) {
@@ -4776,29 +4737,42 @@ ${LOOK_CSS}
     // Another CLI has other models: start its menu over, keeping the effort.
     if (e.target.getAttribute("data-k") === "cli") {
       var tr = e.target.closest("tr"), cell = tr.querySelector("[data-k=modelcell]"), eff = splitSpec(pickerValue(cell.querySelector(".mpick"))).effort;
-      cell.innerHTML = pickerHtml(e.target.value, eff ? ":" + eff : null, "member-model-" + tr.getAttribute("data-i"), "Default model", "Model for " + (tr.querySelector("[data-k=name]").value || "this member"));
+      cell.innerHTML = '<span class="lbl">Model</span>' + pickerHtml(e.target.value, eff ? ":" + eff : null, "member-model-" + tr.getAttribute("data-i"), "Picked by your plan", "Model for " + (tr.querySelector("[data-k=name]").value || "this worker"));
     }
-    renderLead(here(readMembers()), $("leadplanner").value);
-    renderBackups(here(readMembers()), readBackups());
+    // It moves under its new office once that is saved.
+    if (e.target.getAttribute("data-k") === "office") setTimeout(function () { inTurn(function () { if (!unsavedTeam) renderTeam(); }); }, 0);
   });
   $("members").addEventListener("click", function (e) {
     if (!e.target.hasAttribute("data-drop")) return;
     var tr = e.target.closest("tr"), name = tr.querySelector("[data-k=name]").value.trim();
     if (name && !presetShown && !confirm("Remove " + name + " from the team? Its job, skills and description go too.")) return;
     dropMember(tr); teamTouched();
-    renderLead(here(readMembers()), $("leadplanner").value); renderBackups(here(readMembers()), readBackups());
     saveTeam(name && "Removed " + name + ".");
   });
   // Press an agent's line to open or close it. What you change shows on the line right away.
   $("members").addEventListener("click", function (e) {
     var b = e.target.closest("[data-line]"); if (!b) return;
     var tr = b.closest("tr").nextElementSibling, open = tr.hidden;
-    tr.hidden = tr.nextElementSibling.hidden = !open; b.setAttribute("aria-expanded", String(open));
+    tr.hidden = !open; tr.nextElementSibling.hidden = !open || !tr.classList.contains("all"); b.setAttribute("aria-expanded", String(open));
   });
-  ["input", "change"].forEach(function (type) { $("members").addEventListener(type, function () {
-    var lines = $("members").querySelectorAll("[data-line]");
-    readMembers().forEach(function (m, i) { lines[i].innerHTML = lineHtml(m); });
-  }); });
+  $("members").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-all]"); if (!b) return;
+    var tr = b.closest("tr"), all = tr.classList.toggle("all");
+    tr.nextElementSibling.hidden = !all; b.textContent = all ? "Less" : "More"; b.setAttribute("aria-expanded", String(all));
+  });
+  function drawLines() {
+    var lines = $("members").querySelectorAll("[data-line]"), drops = $("members").querySelectorAll("[data-drop]");
+    readMembers().forEach(function (m, i) { if (lines[i]) lines[i].innerHTML = lineHtml(m); if (drops[i]) drops[i].textContent = "Remove " + m.name; });
+  }
+  ["input", "change"].forEach(function (type) { $("members").addEventListener(type, drawLines); });
+  // A new worker's row goes under its office's name.
+  function placeRow(html, office) {
+    var box = $("members"), list = teamOffices();
+    if (list.length < 2) return box.insertAdjacentHTML("beforeend", html);
+    var id = office || list[0].id, main = id === list[0].id, same = Array.prototype.filter.call(box.querySelectorAll("tr[data-i]"), function (tr) { return (tr.getAttribute("data-office") || list[0].id) === id; }).pop();
+    if (same) same.nextElementSibling.insertAdjacentHTML("afterend", html);
+    else box.insertAdjacentHTML(main ? "afterbegin" : "beforeend", officeHead(id) + html);
+  }
   // ---- adding an agent: pick a job and the app fills in its roles, skills and how it works ----
   function roles() { return (settings && settings.roles) || []; }
   function roleById(id) { return roles().filter(function (r) { return r.id === id; })[0] || null; }
@@ -4835,7 +4809,7 @@ ${LOOK_CSS}
   function openRolePick() {
     var members = readMembers(), next = nextRoleId(members), list = jobsFor(roles(), officeMembers(members, ""), true);
     var sugg = roleById(next);
-    $("rolepick").innerHTML = "<h3>What should the new agent do?</h3>" +
+    $("rolepick").innerHTML = "<h3>What should the new worker do?</h3>" +
       '<div class="help">Pick a job; its roles and skills are filled in.</div>' +
       '<div class="rolegrid">' + (sugg ? roleCard(sugg, true) : "") + list.filter(function (r) { return r.id !== next; }).map(function (r) { return roleCard(r, false); }).join("") + "</div>" +
       '<div class="row"><button type="button" data-role-id="">Start blank</button><button type="button" id="rolecancel">Cancel</button></div>';
@@ -4864,13 +4838,11 @@ ${LOOK_CSS}
       ? { name: freeName(r, taken), title: r.title, focus: (r.focus || []).slice(), cli: startCli(), model: null, roles: r.roles.slice(),
           skills: (r.skills || []).filter(function (k) { return k.ticked; }).map(function (k) { return k.name; }), about: r.about, git: !!r.git }
       : { name: "", title: null, focus: [], cli: startCli(), model: null, roles: [], skills: [], about: null };
-    $("members").insertAdjacentHTML("beforeend", memberRow(m, n, true));
+    placeRow(memberRow(m, n, true), m.office);
     $("emptyteam").hidden = true; teamTouched();
     var row = $("members").querySelector('tr[data-i="' + n + '"]');
-    renderLead(here(readMembers()), $("leadplanner").value);
-    renderBackups(here(readMembers()), readBackups());
     if (row) { var box = row.querySelector("[data-k=name]"); box.focus(); box.select(); }
-    if (!r) return teamSay("Name the new agent and pick its roles. It's saved once it has a name.", true);
+    if (!r) return teamSay("Name the new worker and pick what it does. It's saved once it has a name.", true);
     if (!presetShown) saveTeam("Added " + m.name + ", the " + r.title + ". Rename it or change what runs it here.");
   }
   $("addmember").addEventListener("click", function () { if ($("rolepick").hidden) openRolePick(); else closeRolePick(); });
@@ -4988,7 +4960,7 @@ ${LOOK_CSS}
       settings = s;
       var t = settings.recipe.team || {};
       var r = recipeWithTeam(starterMembers(pick.id), { leadPlanner: null, mergePlans: t.mergePlans || "auto", maxAtOnce: t.maxAtOnce || 4, backups: {} });
-      return save(r, "gMsg").then(function (ok) { if (ok) teamReady((r.team.members.length === 1 ? "Your agent is ready: " : "Your team is ready: ") + r.team.members.map(function (m) { return m.name; }).join(", ") + "."); });
+      return save(r, "gMsg").then(function (ok) { if (ok) teamReady((r.team.members.length === 1 ? "Your worker is ready: " : "Your team is ready: ") + r.team.members.map(function (m) { return m.name; }).join(", ") + "."); });
     }).catch(function (err) { say("gMsg", err.message); }).then(done);
   });
   $("rolepick").addEventListener("click", function (e) {
@@ -5003,23 +4975,23 @@ ${LOOK_CSS}
   $("members").addEventListener("input", function (e) {
     if (e.target.getAttribute("data-k") !== "title") return;
     var hint = e.target.parentNode.querySelector("[data-hint]"), r = matchRole(e.target.value);
-    var more = e.target.closest("tr.memmore"), about = more ? more.querySelector("[data-k=about]").value.trim() : "";
+    var more = e.target.closest("tr").nextElementSibling, about = more ? more.querySelector("[data-k=about]").value.trim() : "";
     if (!hint) return;
     // Nothing to offer once that job's description is already filled in.
     if (!r || about === r.about) { hint.hidden = true; hint.innerHTML = ""; return; }
-    hint.innerHTML = 'Sounds like a ' + esc(r.title) + '. <button type="button" data-fill-role="' + esc(r.id) + '">Fill in its skills and how it works</button>';
+    hint.innerHTML = 'Sounds like a ' + esc(r.title) + '. <button type="button" data-fill-role="' + esc(r.id) + '">Fill in what that job does and its skills</button>';
     hint.hidden = false;
   });
   $("members").addEventListener("click", function (e) {
     var id = e.target.getAttribute && e.target.getAttribute("data-fill-role");
     if (!id) return;
-    var r = roleById(id), more = e.target.closest("tr.memmore"), tr = more && more.previousElementSibling;
+    var r = roleById(id), tr = e.target.closest("tr"), more = tr && tr.nextElementSibling;
     if (!r || !tr) return;
     var i = tr.getAttribute("data-i"), cur = readMembers().filter(function (_, k) { return $("members").querySelectorAll("tr[data-i]")[k] === tr; })[0];
     var m = { name: cur.name || freeName(r, readMembers().map(function (x) { return x.name; })), title: r.title, focus: cur.focus, cli: cur.cli, model: cur.model, roles: r.roles.slice(),
       skills: (r.skills || []).filter(function (k) { return k.ticked; }).map(function (k) { return k.name; }), about: r.about, git: !!r.git, office: cur.office };
     var holder = document.createElement("tbody");
-    holder.innerHTML = memberRow(m, i, true);
+    holder.innerHTML = memberRow(m, i, true, tr.classList.contains("all"));
     while (holder.lastChild) more.parentNode.insertBefore(holder.lastChild, more.nextSibling);
     dropMember(tr); teamTouched();
     saveTeam("Filled in " + m.name + " as the " + r.title + ".");
@@ -5040,8 +5012,8 @@ ${LOOK_CSS}
     }).join("");
     var intro = isLean
       ? "One agent on Sonnet plans and builds, and a small check on Haiku follows. Using it also does what pressing Pro in Settings does."
-      : "Six agents, each with a job. Work goes to the one whose job fits.";
-    return "<h3>" + (isLean ? "One agent for software" : "Software team") + ", not saved yet</h3>" +
+      : "Six workers, each with a job. Work goes to the one whose job fits.";
+    return "<h3>" + (isLean ? "One worker for software" : "Software team") + ", not saved yet</h3>" +
       '<div class="help">' + intro + ' Ticked skills are on this computer. Untick any you don\'t want first.</div>' +
       "<ul>" + rows + "</ul>" +
       ((changes || []).length ? "<b>Using it changes this too:</b><ul>" + changes.map(function (c) { return "<li>" + esc(c) + "</li>"; }).join("") + "</ul>" : "") +
@@ -5087,7 +5059,7 @@ ${LOOK_CSS}
   });
   $("fromagents").addEventListener("click", function () {
     if (!settings) return;
-    lookAt(settings.fromAgents, '<h3>Your current agents as a team, not saved yet</h3><div class="help" style="margin-bottom:8px">Claude and Codex as they work now, each with a line of its own. Change anything first.</div>' + PRESET_ROW);
+    lookAt(settings.fromAgents, '<h3>Claude and Codex as a team, not saved yet</h3><div class="help" style="margin-bottom:8px">Claude and Codex as they work now, each with a line of its own. Change anything first.</div>' + PRESET_ROW);
   });
   // The recipe's team object, from members and how they work together.
   function buildTeam(members, opts) {
@@ -5108,7 +5080,7 @@ ${LOOK_CSS}
     return r;
   }
   // ---- quick add: the office's + Worker button ----
-  // Members as saved, or, with no team yet, the ones "Start from my current agents" would make.
+  // Members as saved, or, with no team yet, the ones "Start from Claude and Codex" would make.
   var qa = { members: [], role: null, guess: "" };
   function quickMembers() {
     var t = settings.recipe.team;
@@ -5201,7 +5173,7 @@ ${LOOK_CSS}
     save(recipe, "qamsg").then(function (ok) {
       if (ok) {
         // A team you're still changing on the Team page gets the new worker too, so saving it keeps them.
-        if (unsavedTeam) $("members").insertAdjacentHTML("beforeend", memberRow(m, nextRow()));
+        if (unsavedTeam) placeRow(memberRow(m, nextRow()), m.office);
         closeQuickAdd();
         // What you typed before there was anyone waits in the box.
         var at = teamOffices().length ? officeName(m.office) : "", waits = $("message").value.trim(), can = (proj() || {}).needs !== "pm" || !!m.office;
@@ -5215,7 +5187,7 @@ ${LOOK_CSS}
     });
   });
   $("teamoff").addEventListener("click", function () {
-    if (!settings || !settings.recipe.team || !confirm("Turn the team off? Its " + settings.recipe.team.members.length + " agents go from this project, and Claude and Codex share the work again.")) return;
+    if (!settings || !settings.recipe.team || !confirm("Turn the team off? Its " + settings.recipe.team.members.length + " workers go from this project, and Claude and Codex share the work again.")) return;
     var r = clone(settings.recipe);
     r.team = null;
     r.phases = r.phases.map(function (p) {

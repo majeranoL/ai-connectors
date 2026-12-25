@@ -236,9 +236,9 @@ export function teamNotes(recipe: Recipe): string[] {
   const main = mainOffice(recipe), hiring = recipe.offices.length > 0 && !team.members.some((m) => officeOfMember(recipe, m) === main.id);
   const notes: string[] = hiring ? [] : [...teamGaps(recipe)];
   if (!hiring && !team.members.some((m) => m.roles.includes("review"))) notes.push("Nobody in the team reviews, so steps go unchecked.");
-  if (!team.members.some((m) => m.roles.includes("answer"))) notes.push("Nobody in the team answers questions, so the chat asks the first member with usage left.");
+  if (!team.members.some((m) => m.roles.includes("answer"))) notes.push("Nobody in the team answers questions, so the chat asks the first worker with usage left.");
   const planners = membersFor(team, "plan").length;
-  if (planners > team.maxAtOnce) notes.push(`${planners} members plan, but at most ${team.maxAtOnce} work at once, so ${planners - team.maxAtOnce} of them sit plans out.`);
+  if (planners > team.maxAtOnce) notes.push(`${planners} workers plan, but at most ${team.maxAtOnce} work at once, so ${planners - team.maxAtOnce} of them sit plans out.`);
   for (const role of ["plan", "code", "review", "answer"] as const) {
     const backup = backupFor(team, role);
     if (!backup) continue;
@@ -253,7 +253,7 @@ export function teamNotes(recipe: Recipe): string[] {
   const clis = new Set(team.members.map((m) => m.cli));
   for (const cli of clis) {
     const n = team.members.filter((m) => m.cli === cli).length;
-    if (n > 3) notes.push(`${n} members use ${toolName(cli)}; the office shows the first 3 at desks for now. They all share that account's usage.`);
+    if (n > 3) notes.push(`${n} workers use ${toolName(cli)}; the office shows the first 3 at desks for now. They all share that account's usage.`);
   }
   if (recipe.offices.length) notes.push(...officeNotes(recipe));
   return notes;

@@ -10,7 +10,7 @@ function lastScript(page: string): string {
 describe("offices in the app's menus", () => {
   it("serves an app page whose script parses, with an office menu in the chat, the ticket form, the Team page and + Worker", () => {
     expect(() => new Function(lastScript(APP_PAGE))).not.toThrow();
-    for (const id of ["toOffice", "tkoffice", "teamoffice", "qaoffice"]) expect(APP_PAGE).toContain(`id="${id}"`);
+    for (const id of ["toOffice", "tkoffice", "qaoffice"]) expect(APP_PAGE).toContain(`id="${id}"`);
     const s = lastScript(APP_PAGE);
     // The chat sends the office; the ticket form adds it; saving the team writes each office's own settings.
     expect(s).toMatch(/\/chat", \{ message: prefix \+ text, conversation: conv \? conv\.id : null, office: office, pictures: /);

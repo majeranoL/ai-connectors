@@ -33,11 +33,10 @@ describe("simpler app tabs", () => {
   it("keeps the agents and checks controls, folded", () => {
     expect(markup).not.toContain('id="view-agents"');
     expect(markup).not.toContain('id="view-checks"');
-    for (const id of ["sides", "teamon", "runchecks", "livechecks", "checklines"]) expect(count(markup, `id="${id}"`)).toBe(1);
-    expect(openTag("team-advanced")).not.toMatch(/\bopen\b/);
-    expect(block("team-advanced")).toContain('id="sides"');
+    for (const id of ["sides", "runchecks", "livechecks", "checklines"]) expect(count(markup, `id="${id}"`)).toBe(1);
+    expect(block("noteamcard")).toContain('id="sides"');
+    expect(openTag("noteamcard")).toContain("hidden");
     expect(block("view-settings")).toContain('id="runchecks"');
-    expect(block("view-team")).toContain('id="team-advanced"');
   });
 
   it("sends old tab names to their new home", () => {
@@ -54,19 +53,17 @@ describe("simpler app tabs", () => {
   });
 
   it("puts presets in one menu and folds team details", () => {
-    const view = block("view-team"), presets = block("presets"), adv = block("team-advanced");
+    const view = block("view-team"), presets = block("presets");
     expect(openTag("presets")).toMatch(/^<details\b/);
     expect(openTag("presets")).not.toMatch(/\bopen\b/);
-    expect(presets).toContain("<summary>Start with a ready-made team</summary>");
-    for (const id of ["fromagents", "presetsoftware", "presetlean", "officerow"]) expect(presets).toContain(`id="${id}"`);
+    expect(presets).toContain("Start with a ready-made team</span>");
+    for (const id of ["fromagents", "presetsoftware", "presetlean", "officerow", "teamoff"]) expect(presets).toContain(`id="${id}"`);
     expect(presets).not.toContain('id="addmember"');
     expect(view).toContain('id="addmember"');
-    for (const id of ["leadplanner", "mergeplans", "maxatonce", "backups"]) expect(adv).toContain(`id="${id}"`);
     // How the last save went stays in sight below all of it.
-    for (const id of ["teammsg", "teamundo", "teamoff"]) { expect(adv).not.toContain(`id="${id}"`); expect(view).toContain(`id="${id}"`); }
+    for (const id of ["teammsg", "teamundo"]) { expect(presets).not.toContain(`id="${id}"`); expect(view).toContain(`id="${id}"`); }
     // Warnings like "nobody writes code yet" stay in sight.
     expect(count(markup, 'id="teamnotes"')).toBe(1);
-    expect(adv).not.toContain('id="teamnotes"');
     expect(presets).not.toContain('id="teamnotes"');
   });
 
