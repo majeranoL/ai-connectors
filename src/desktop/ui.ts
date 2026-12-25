@@ -3050,7 +3050,7 @@ ${LOOK_CSS}
     var p = t.pm; if (!p) return "";
     var bits = [];
     if (p.size) bits.push(p.size.charAt(0).toUpperCase() + p.size.slice(1) + (p.sizeBy === "you" ? " (your pick)" : ""));
-    if (p.estimate != null) bits.push("estimate " + tokWord(p.estimate));
+    if (p.estimate != null) bits.push("estimate about " + tokWord(p.estimate));
     bits.push(tokWord(p.tokens) + (p.limit ? " of " + tokWord(p.limit) : "") + " tokens");
     return '<div class="tknote tkpm">' + esc(bits.join(" · ")) + "</div>";
   }

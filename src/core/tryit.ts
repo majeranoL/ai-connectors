@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { inTurn, readShared, writeAtomic } from "./files.js";
 import { putBack, snapshot } from "./git.js";
 import { linkDependencies, missingPackages, packageManager, projectFolders, readPackage, unlinkDependencies, type InstallStep, type PackageJson } from "./packages.js";
-import { launchApp, probe, type StartedApp, suitesCommand, waitForPage } from "./qa.js";
+import { launchApp, prepareCopy, probe, type StartedApp, suitesCommand, waitForPage } from "./qa.js";
 
 /** How to start a project's app, and where its page answers. */
 export interface StartWith {
@@ -186,6 +186,8 @@ export class TryIt {
     if ((await probe(t.url, 1500)) !== null) throw new TryError(`Something is already running at ${t.url}, probably your own copy. Stop it first, then press Try it again. I never close it for you.`);
     t.files = await this.lend(t.repo, t.copy);
     await linkDependencies(t.copy, t.repo);
+    // When it fails the app says so itself, in its own words.
+    await prepareCopy(t.copy).catch(() => null);
     if (t.over) return;
     t.app = launchApp(t.start, t.copy);
     const seen = await waitForPage(t.app, t.url, this.waitMs, () => t.over || !!t.stopped?.());

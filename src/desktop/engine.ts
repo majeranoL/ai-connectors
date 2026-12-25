@@ -4934,7 +4934,7 @@ export function pmView(pm: PmState | null | undefined): TicketPm | null {
   return {
     size: pm.size,
     sizeBy: pm.sizeBy,
-    estimate: pm.sizing?.estimateTokens ?? null,
+    estimate: pm.sizing?.estimateTokens ?? pm.start ?? null,
     tokens: pm.tokens,
     limit: pm.limit,
     workers: { ...pm.workers },

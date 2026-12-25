@@ -35,7 +35,7 @@ type Kinds = Pick<TokenUse, "fresh" | "saved5m" | "saved1h" | "read" | "output">
 export const noUse = (): TokenUse => ({ fresh: 0, saved5m: 0, saved1h: 0, read: 0, output: 0, weighted: 0, turns: 0, start: 0 });
 
 /** Input price against Sonnet's. A model this doesn't know, like a provider's own, counts as Sonnet. */
-function modelWeight(model: string | null | undefined): number {
+export function modelWeight(model: string | null | undefined): number {
   const m = model ?? "";
   return /fable/i.test(m) ? 4 : /opus/i.test(m) ? 2 : /haiku/i.test(m) ? 0.05 : 1;
 }

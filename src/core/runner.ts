@@ -22,16 +22,16 @@ import {
 } from "./git.js";
 import { linkDependencies, unlinkDependencies } from "./packages.js";
 import { brokenForBuilder, brokenPoints, type BrowserTest, newTokens, notTested, type QaTools, RETEST_TOKENS, TEST_ANSWER, TEST_TOKENS, testPrompt, type TestSession, testWords } from "./browsertest.js";
-import { browserTicks, failedPoints, renumbered, settledTicks, ticksFor, worstTicks } from "./ticks.js";
+import { browserTicks, failedPoints, missedAsks, renumbered, setupFiles, settledTicks, ticksFor, worstTicks } from "./ticks.js";
 import { attachedTo, canSee, picturesNote } from "./attached.js";
 import { pageProblems, pagesForBuilder, pagesForQa, touchesPages, type PageCheck } from "./pages.js";
-import { checkPage, detectSuites, qaFinding, runSuites, suitesCommand, testNote, type CommandResult, type QaResult, type TestSuite } from "./qa.js";
-import { agentLabel, buildPrompt, followUpPrompt, withWriteUp, WRITE_UP, type OtherWork, type Profile, type PromptContext } from "./prompts.js";
+import { checkPage, detectSuites, prepareCopy, qaFinding, runSuites, suitesCommand, testNote, type CommandResult, type QaResult, type TestSuite } from "./qa.js";
+import { agentLabel, buildPrompt, COPY_NOTE, followUpPrompt, withWriteUp, WRITE_UP, type OtherWork, type Profile, type PromptContext } from "./prompts.js";
 import { findOffice, needsGit, ownBranchOffice } from "./offices.js";
 import { findSkills, skillsForPrompt, type Skill } from "./skills.js";
 import { agentSettings, SavingSettings, type Phase, type Recipe, type TeamRole } from "./recipe.js";
 import { assignParts } from "./presets.js";
-import { describeEstimate, estimateFix, estimateRun, fitOrder, formatTokens, lean, LEAN, overBudget, spentSoFar, tokensPerStep } from "./saving.js";
+import { describeEstimate, estimateRun, fitOrder, formatTokens, honestEstimate, lean, LEAN, overBudget, spentSoFar, startEstimate, ticketFloor, tokensPerStep } from "./saving.js";
 import {
   crewOf,
   limitFor,
@@ -455,7 +455,7 @@ export class Runner {
     const pm = state.pm;
     if (pm) {
       const settings = pmSettings(state.recipe);
-      Object.assign(pm, { stage: "work", tries: 0, qaNudged: false, testFails: 0, qaRounds: 0, browserFails: 0, handoffFails: 0, note: added, nextPrompt: null });
+      Object.assign(pm, { stage: "work", tries: 0, qaNudged: false, asksNudged: false, testFails: 0, qaRounds: 0, browserFails: 0, handoffFails: 0, note: added, nextPrompt: null });
       pm.limit = Math.max(pm.limit ?? 0, pm.tokens) + limitFor(pm.size ?? "normal", settings, null);
       if (pm.planFirst) Object.assign(pm, { stage: "size", sizing: null, planOk: false, announced: false });
       return;
@@ -582,6 +582,8 @@ export class Runner {
     const brain = new Brain(this.opts.repoDir, state.recipe.brain);
     const crew = crewOf(state.recipe);
     const one = !!crew && worksAsOne(state.recipe, crew);
+    // An estimate to see while it works, from numbers alone.
+    if (crew && !pm.tokens) pm.start ??= startEstimate(await this.store.list().catch(() => []), state.recipe, this.floorOf(state));
     while (state.status === "running") {
       if (this.stopped) {
         await this.finish(state, "paused", STOPPED_REASON);
@@ -1050,7 +1052,7 @@ export class Runner {
       // Shown its plan first because you want every plan: the size is what it says.
       const shown = (!!pm.planFirst && !pm.planOk) || phase === "plan";
       const size: Size = r.outcome === "big" && !shown ? "big" : r.size;
-      pm.sizing = { size, why: r.why, questions: r.outcome === "ask" ? r.questions : [], plan: r.plan, files: r.filesChanged, findings: [], estimateTokens: await this.corrected(state, pm, r.estimateTokens), touches, needs: [], summary: r.summary, feature: r.feature };
+      pm.sizing = { size, why: r.why, questions: r.outcome === "ask" ? r.questions : [], plan: r.plan, files: r.filesChanged, findings: [], estimateTokens: waits ? await this.corrected(state, pm, r.estimateTokens) : (pm.sizing?.estimateTokens ?? pm.start ?? 0), touches, needs: [], summary: r.summary, feature: r.feature };
       if (phase === "look" && (r.outcome === "big" || r.size !== "small")) {
         pm.deep = true;
         // A stronger look at it comes next, in the same session.
@@ -1076,6 +1078,17 @@ export class Runner {
       const fails = r.outcome === "done" ? forPerson(state, r.forPerson) : null;
       if (fails) {
         await this.pmAsk(state, pm, "stuck", `${boss.name} says it isn't right yet: ${fails.replace(/\.$/, "")}. Go ahead for another try, or close the ticket.`);
+        return false;
+      }
+      // It says itself that a line of the ticket isn't done: it goes on once, and then you decide.
+      const missed = r.outcome === "done" ? missedAsks(r.asks) : [];
+      if (missed.length) {
+        if (!pm.asksNudged) {
+          pm.asksNudged = true;
+          pm.nextPrompt = `You answered done, but by your own check the ticket isn't:\n${missed.map((f) => `- ${f.note}`).join("\n")}\n\nDo what is missing, then answer.`;
+          return true;
+        }
+        await this.pmAsk(state, pm, "stuck", `${boss.name} left something out: ${missed.slice(0, 3).map((f) => f.note).join(" ")} Go ahead for another try, or close the ticket.`);
         return false;
       }
       // Its own word, until QA gives theirs. On a small ticket nobody else checks.
@@ -1106,7 +1119,14 @@ export class Runner {
   /** The PM's guess, corrected by what this project's finished tickets really used. */
   private async corrected(state: RunState, pm: PmState, guess: number): Promise<number> {
     pm.guess = guess;
-    return Math.round(guess * estimateFix(await this.store.list().catch(() => []), state.recipe));
+    return honestEstimate(guess, await this.store.list().catch(() => []), state.recipe, this.floorOf(state));
+  }
+
+  /** The least this ticket likely comes to, by the models its builder and QA run on. */
+  private floorOf(state: RunState): number {
+    const crew = crewOf(state.recipe)!;
+    const settings = pmSettings(state.recipe);
+    return ticketFloor(state.recipe, [this.bossModel(state, crew), ...(crew.qa && settings.qa ? [crew.qa.desk.model ?? settings.qaModel ?? settings.workerModel] : [])]);
   }
 
   /** Asks you for a worker's missing key once the size says who works, before anyone builds. */
@@ -1506,7 +1526,9 @@ export class Runner {
     onStop();
     this.opts.signal?.addEventListener("abort", onStop, { once: true });
     try {
-      return await runSuites(suites, this.workDir(state), timeoutMinutes * 60_000, end.signal);
+      const wrong = branch ? await prepareCopy(branch, end.signal).catch(() => null) : null;
+      const res = await runSuites(suites, this.workDir(state), timeoutMinutes * 60_000, end.signal);
+      return wrong && !res.passed ? { ...res, output: `${res.output}\n\n${wrong}` } : res;
     } finally {
       this.opts.signal?.removeEventListener("abort", onStop);
       if (branch) await unlinkDependencies(branch);
@@ -1534,7 +1556,7 @@ export class Runner {
       const crew = crewOf(state.recipe);
       const one = !!crew && worksAsOne(state.recipe, crew);
       const who = one || !crew || pmEdits(pm.size, settings, crew) ? "Fix the code yourself" : "Have the dev fix the code";
-      pm.nextPrompt = `The app ran \`${command}\` on the branch and it failed:\n${tail}\n\n${who} (not the tests)${one ? "" : ", call QA again"}, then answer.`;
+      pm.nextPrompt = `The app ran \`${command}\` on the branch and it failed:\n${tail}\n\n${who} (not the tests)${one ? "" : ", call QA again"}, then answer. ${COPY_NOTE}`;
       pm.qaNudged = false;
       pm.stage = "work";
       return "again";
@@ -2313,7 +2335,7 @@ export class Runner {
         splitInto: phase.kind === "plan" && !isReview ? this.splitInto(state) : null,
         ...(phase.kind === "plan" && !isReview && state.recipe.team ? { splitCoders: this.splitCoders(state) } : {}),
         profile: this.profileFor(state, agent, desk.name),
-        ...(isReview && phase.kind === "build" ? { points: this.pointsOf(state).length } : {}),
+        ...(isReview && phase.kind === "build" ? { points: this.pointsOf(state).length, ...(state.worktree ? { setup: setupFiles(state.baton.filesChanged) } : {}) } : {}),
         ...(desk.name ? { name: desk.name } : {}),
         ...(state.recipe.saving?.on ? { lean: true } : {}),
         replies: state.recipe.chat.replies,
@@ -2410,7 +2432,8 @@ export class Runner {
         const r = parsed.data as ReviewReport;
         r.findings = settled(r.findings);
         r.ticks = phase.kind === "build" ? settledTicks(r.ticks) : [];
-        r.findings.push(...failedPoints(this.pointsOf(state), r.ticks));
+        const points = this.pointsOf(state);
+        r.findings.push(...failedPoints(points, r.ticks), ...(phase.kind === "build" && points.length ? missedAsks(r.asks) : []));
       }
       if (writes) {
         const r = parsed.data as ChatWorkReport;

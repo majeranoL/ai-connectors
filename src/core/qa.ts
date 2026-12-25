@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
-import { packageManager, projectFolders, readPackage } from "./packages.js";
+import { packageManager, prismaClients, projectFolders, readPackage } from "./packages.js";
 import type { BrowserTest } from "./browsertest.js";
 import type { PageCheck } from "./pages.js";
 import type { Finding } from "./schemas.js";
@@ -198,6 +198,24 @@ export async function runSuites(suites: readonly TestSuite[], root: string, time
     output: show.map(({ r, dir }) => `In ${dir}, ${r.command}:\n${tail(r.output, show.length > 1 ? Math.floor(FOR_BUILDER_CHARS / show.length) - 100 : KEEP_CHARS)}`).join("\n\n"),
     suites: results.map((r, i) => ({ dir: suites[i]!.dir, command: r.command, code: r.code, passed: r.passed, missing: r.missing, timedOut: r.timedOut, ms: r.ms })),
   };
+}
+
+/** Prisma reads its settings but opens no database to write the client, so it gets an address where nothing answers. */
+const NO_DATABASE = "postgresql://nobody:none@127.0.0.1:1/none";
+const PREPARE_MS = 2 * 60_000;
+
+/**
+ * Write what git ignores but the code needs, in a branch's folder with its packages linked, so nobody edits your project
+ * to get it. Answers with what went wrong, or null.
+ */
+export async function prepareCopy(root: string, signal?: AbortSignal): Promise<string | null> {
+  const wrong: string[] = [];
+  for (const { dir, bin, env } of await prismaClients(root)) {
+    if (signal?.aborted) break;
+    const res = await runCommand(`"${bin}" generate`, dir, PREPARE_MS, Object.fromEntries(["DATABASE_URL", ...env].map((n) => [n, NO_DATABASE])), signal);
+    if (!res.passed) wrong.push(`prisma generate failed before the tests:\n${tail(res.output, 1_000)}`);
+  }
+  return wrong.join("\n") || null;
 }
 
 /** How a test run went, in one line: each folder's command, and what came of it. */

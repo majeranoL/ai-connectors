@@ -9,8 +9,8 @@ import { crewOf, forPersonLine, inPmSession, LEAN_LINES, pmHasSubagents, rulesLi
 import { SIZES, type PmSettings, type Size } from "./pmsettings.js";
 import type { Recipe } from "./recipe.js";
 import { formatTokens } from "./saving.js";
-import { LEARN_NOTE, WRITE_UP } from "./prompts.js";
-import { jsonSchemaFor, Tick, WriteUp } from "./schemas.js";
+import { ASKS_NOTE, LEARN_NOTE, WRITE_UP } from "./prompts.js";
+import { Ask, jsonSchemaFor, Tick, WriteUp } from "./schemas.js";
 import type { TeamDesk } from "./team.js";
 
 /** What the session answers each time. One format for every call: another one would throw its cache away. */
@@ -36,6 +36,7 @@ export const OneReport = z.object({
   forPerson: z.array(z.string()).default([]),
   pages: z.array(z.string()).default([]).describe("The pages this change shows on, when it touches page files: up to 3 addresses in the running app, like /pricing, with a real id where one is needed. Empty otherwise."),
   ticks: z.array(Tick).default([]).describe("For a small ticket: an answer for each numbered point that says it's done. Empty otherwise."),
+  asks: z.array(Ask).default([]).describe("With outcome done: each thing the ticket's own text asks for. Empty otherwise."),
   commit: z.string().default("").describe("The commit message's body for the whole ticket so far, not only this answer: what changed and why, in a few lines. Leave out what was run and whether it's committed. Empty when no file changed."),
 });
 export type OneReport = z.infer<typeof OneReport>;
@@ -127,6 +128,7 @@ export function onePrompt(o: {
     `- The limit is ${formatTokens(o.limit)} tokens${s.countBy === "cost" ? ", counted by price (one read again from the cache counts a twentieth)" : ""}.`,
     forPersonLine(),
     `- ticks: only when it's small, one for each numbered ${o.writeUp ? "check in your doneWhen" : "acceptance criterion"}: passed when you saw that it's met, failed when it isn't, with why in note, or person when it's for forPerson, with that line in note. Leave out one you can't tell.`,
+    `- Before you answer done, check your change against the ticket and do what is missing. ${ASKS_NOTE}`,
     `- Put anything the team should remember next time in lessons. ${LEARN_NOTE}`,
     ...LEAN_LINES.map((l) => `- ${l}`),
   ];

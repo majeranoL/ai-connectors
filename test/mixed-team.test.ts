@@ -54,7 +54,7 @@ describe("a ticket worked by three AIs", () => {
     const o = office();
     o.codex.then(ok(sizing()), ok(handout), ok(report()));
     o.claude.then(writes("login.js"), ok(review()));
-    o.ds.then(writes("deploy.yml", 5_000));
+    o.ds.then(writes("deploy.yml", 500_000));
     let s = await o.goOn(await o.start(mixed({ limits: { small: 4_000, normal: 4_000 } })));
     expect(s.pm!.ask).toMatchObject({ kind: "limit" });
     s = await o.goOn(s);
@@ -157,21 +157,22 @@ describe("a ticket worked by three AIs", () => {
   });
 
   it("stops a worker on Claude Code at the token limit while it works, and goes on in its session", async () => {
+    // A big ticket's limit is its estimate and a quarter more, here about 150k.
     const o = office();
     o.codex.then(ok(sizing()), ok(handout), ok(report()));
     let read = 0;
     o.claude.then((req) => {
-      // Each line is one more answer in the session: 1,500 tokens.
+      // Each line is one more answer in the session: 150,000 tokens.
       while (!req.signal!.aborted && read < 10) {
         read += 1;
-        req.onLine?.(JSON.stringify({ type: "assistant", message: { id: `m${read}`, usage: { input_tokens: 1_500 } } }));
+        req.onLine?.(JSON.stringify({ type: "assistant", message: { id: `m${read}`, usage: { input_tokens: 150_000 } } }));
       }
-      return { kind: "error", message: "Stopped.", sessionId: "dev-1", use: { ...noUse(), fresh: read * 1_500 } };
+      return { kind: "error", message: "Stopped.", sessionId: "dev-1", use: { ...noUse(), fresh: read * 150_000 } };
     }, writes("login.js"), ok(review()));
     o.ds.then(writes("deploy.yml"));
     let s = await o.goOn(await o.start(mixed({ limits: { small: 4_000, normal: 4_000 } })));
-    expect(read).toBe(3);
-    expect(s.pm).toMatchObject({ tokens: 4_500, ask: { kind: "limit" } });
+    expect(read).toBe(2);
+    expect(s.pm).toMatchObject({ tokens: 300_000, ask: { kind: "limit" } });
     expect(o.ds.calls).toHaveLength(0);
     s = await o.goOn(s);
     expect(o.claude.calls[1]!.sessionId).toBe("dev-1");
