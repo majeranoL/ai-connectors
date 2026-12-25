@@ -4873,7 +4873,9 @@ export interface OfficeDesign {
   /** Rooms around the main office, named and described by you, each on the side you chose. At most one is the break room. */
   rooms: OfficeRoom[];
   /** Your name for the main office, what happens there, and its look. */
-  main: { name: string; about: string; look?: OfficeLook };
+  main: { name: string; about: string; look?: OfficeLook; size?: [number, number] };
+  /** The look of the whole office, for every room without its own. */
+  look?: OfficeLook;
 }
 
 /** A room's own look. Only what you changed is kept. */
@@ -4881,6 +4883,10 @@ export interface OfficeLook {
   color?: string;
   floor?: string;
   desk?: string;
+  /** Any color, like "#aabbcc": the walls, the floor and the desk tops. */
+  wall?: string;
+  ground?: string;
+  top?: string;
 }
 
 /** The sides a room can stand on; "right" is left off, since it's where rooms always stood. */
@@ -4888,7 +4894,7 @@ const OFFICE_SIDES = ["right", "left", "front", "back"];
 /** The size you can pick for a room, in metres out from the office. */
 export const OFFICE_ROOM_SIZE = { min: 6, max: 20 };
 const OFFICE_COLORS = ["sky", "mint", "lemon", "peach", "rose", "lilac", "slate", "sand"];
-const OFFICE_FLOORS = ["carpet", "wood", "tiles", "stone"];
+const OFFICE_FLOORS = ["carpet", "wood", "tiles", "stone", "parquet", "checker", "concrete", "grass"];
 const OFFICE_DESKS = ["oak", "walnut", "white", "black"];
 const OFFICE_GAMES = ["pickleball", "videogame", "chess", "pingpong", "foosball", "darts", "arcade"];
 
@@ -4899,6 +4905,10 @@ function officeLook(raw: unknown): OfficeLook | null {
   if (typeof l.color === "string" && OFFICE_COLORS.includes(l.color)) out.color = l.color;
   if (typeof l.floor === "string" && OFFICE_FLOORS.includes(l.floor)) out.floor = l.floor;
   if (typeof l.desk === "string" && OFFICE_DESKS.includes(l.desk)) out.desk = l.desk;
+  for (const k of ["wall", "ground", "top"] as const) {
+    const v = l[k];
+    if (typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v)) out[k] = v.toLowerCase();
+  }
   return Object.keys(out).length ? out : null;
 }
 
@@ -4906,6 +4916,19 @@ function officeSize(v: unknown): number | null {
   if (v === null || v === undefined || v === "" || v === "auto") return null;
   const n = Number(v);
   return Number.isFinite(n) && n > 0 ? Math.min(OFFICE_ROOM_SIZE.max, Math.max(OFFICE_ROOM_SIZE.min, Math.round(n))) : null;
+}
+
+/** A place on the floor, on its half-metre grid. */
+const half = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= 400 ? Math.round(v * 2) / 2 : null);
+const between = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
+
+/** The box of a room you drew. The page also checks that no two rooms share floor. */
+function officeBox(raw: unknown, kind: string): [number, number, number, number] | null {
+  if (!Array.isArray(raw) || raw.length !== 4) return null;
+  const [x0, z0, x1, z1] = raw.map(half);
+  if (x0 == null || z0 == null || x1 == null || z1 == null) return null;
+  const w = x1 - x0, d = z1 - z0, min = kind === "break" ? [9.5, 5.5] : [4, 4];
+  return w < min[0]! || d < min[1]! || w > 40 || d > 40 ? null : [x0, z0, x1, z1];
 }
 
 /** The games you picked for the break room, each once; left off when it's only the arcade machines it always had. */
@@ -4929,6 +4952,8 @@ export interface OfficeRoom {
   /** How far the room reaches out from the office, in metres. Left off when it grows by itself. */
   size?: number;
   look?: OfficeLook;
+  /** Where it stands on a floor you shaped yourself: left, back, right and front edge, in metres. */
+  box?: [number, number, number, number];
   /** The break room's games. Left off when it's only the arcade machines. */
   games?: string[];
   /** The company's office this room is, by its id in ai-connectors.yaml. Its name, purpose and people come from there. */
@@ -4974,6 +4999,8 @@ export function cleanOfficeRooms(raw: unknown): OfficeRoom[] {
     if (typeof r.side === "string" && OFFICE_SIDES.indexOf(r.side) > 0) room.side = r.side as OfficeRoom["side"];
     const size = officeSize(r.size), look = officeLook(r.look), games = kind === "break" ? officeGames(r.games) : null;
     if (size) room.size = size;
+    const box = officeBox(r.box, kind);
+    if (box) room.box = box;
     if (look) room.look = look;
     if (games) room.games = games;
     out.push(room);
@@ -5004,6 +5031,10 @@ export function cleanOfficeDesign(raw: unknown): OfficeDesign {
   out.main = { name: officeWords(main.name, 40), about: officeWords(main.about, 200) };
   const mainLook = officeLook(main.look);
   if (mainLook) out.main.look = mainLook;
+  const [w, depth] = Array.isArray(main.size) ? main.size.map(half) : [];
+  if (w != null && depth != null) out.main.size = [between(w, 12, 40), between(depth, 10, 40)];
+  const look = officeLook(d.look);
+  if (look) out.look = look;
   const roomIds = new Set(out.rooms.map((r) => r.id));
   for (const it of Array.isArray(d.items) ? d.items.slice(0, 150) : []) {
     if (!it || typeof it !== "object") continue;

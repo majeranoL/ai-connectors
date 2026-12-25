@@ -87,7 +87,7 @@ describe("office scene", () => {
 
   it("draws every theme and every piece of furniture, turned every way", () => {
     const scene = load();
-    expect(scene.themes.map((t) => t.id)).toEqual(["classic", "night", "mint", "sakura", "ocean"]);
+    expect(scene.themes.map((t) => t.id)).toEqual(["classic", "night", "mint", "sakura", "ocean", "paper", "forest", "desert", "plum", "steel"]);
     expect(scene.kinds.length).toBeGreaterThanOrEqual(10);
     for (const t of scene.themes) {
       const items = scene.kinds.flatMap((k, i) => [0, 1, 2, 3].map((r) => ({ k: k.id, x: -4 + (i % 8), z: -3 + r, r })));
@@ -135,7 +135,7 @@ describe("office scene", () => {
     expect(OFFICE_PAGE).toContain("window.OfficeScene.mount");
     expect(OFFICE_PAGE).toContain("root.OfficeScene =");
     expect(OFFICE_PAGE).not.toContain("${");
-    for (const id of ["designOpen", "expand", "dsThemes", "dsRooms", "dsCorners", "dsKinds", "dsTurn", "dsRemove", "dsClassic", "dsReset"]) expect(OFFICE_PAGE).toContain(`id="${id}"`);
+    for (const id of ["designOpen", "expand", "dsThemes", "dsPick", "dsCorners", "dsKinds", "dsTurn", "dsRemove", "dsClassic", "dsReset"]) expect(OFFICE_PAGE).toContain(`id="${id}"`);
   });
 
   describe("a room that grows", () => {

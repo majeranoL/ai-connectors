@@ -1,9 +1,11 @@
 // The 3D office: a small low-poly renderer drawn on a 2D canvas, so the office needs no
 // 3D library, no download and no network. It is plain browser JavaScript kept in a string
 // and inlined into the office page. It defines window.OfficeScene.
+import { FLOOR_PLAN } from "./floorplan.js";
+
 export const OFFICE_SCENE = String.raw`(function (root) {
   "use strict";
-  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
+${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
   // The room grows to the right and to the front, so the back wall, the left wall and the brain stay put.
   // BASE is the room as it came; everything first drawn for it keeps its place when the room grows.
   var BASE = { x0: -6, x1: 6, z0: -5, z1: 5 };
@@ -19,7 +21,9 @@ export const OFFICE_SCENE = String.raw`(function (root) {
   // off by low dividers, and R is the whole floor: the main office and every room you added.
   var M = { x0: BASE.x0, x1: BASE.x1, z0: BASE.z0, z1: BASE.z1 };
   var PLAN = { rooms: [], key: "" };
-  function roomBounds(k) { var s = ROOMS[k] || ROOMS.cozy; return { x0: BASE.x0, x1: BASE.x0 + s.w, z0: BASE.z0, z1: BASE.z0 + s.d }; }
+  // The main office's size once you shaped the floor yourself: any width and depth (room is then "own", unless it is one of the sizes above).
+  var OWN = { w: 12, d: 10 };
+  function roomBounds(k) { var s = k === "own" ? OWN : ROOMS[k] || ROOMS.cozy; return { x0: BASE.x0, x1: BASE.x0 + s.w, z0: BASE.z0, z1: BASE.z0 + s.d }; }
   var DEF = { yaw: 0.62, pitch: 0.68, zoom: 1, panX: 0, panY: 0 };
   var TAU = Math.PI * 2;
   var LIGHT = norm([-0.45, 1, 0.55]);
@@ -82,6 +86,22 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     return true;
   }
 
+  // A floor you shaped yourself: every room has its own box, and the main office the size you gave it.
+  function isFree() { return !!DESIGN.main.size; }
+  // The main office at your size, deeper only when more people work there than it has desks for.
+  function ownSize(extra, mains) {
+    var was = OWN, s = { w: DESIGN.main.size[0], d: DESIGN.main.size[1] };
+    OWN = s;
+    while (capacity("own") + (2 - mains) < extra && s.d < MAX_ROOM_W) s.d += 0.5;
+    OWN = was;
+    return s;
+  }
+  function useOwn(extra, mains) {
+    OWN = ownSize(extra, mains);
+    room = ROOM_ORDER.filter(function (k) { return ROOMS[k].w === OWN.w && ROOMS[k].d === OWN.d; })[0] || "own";
+    M.x1 = BASE.x0 + OWN.w; M.z1 = BASE.z0 + OWN.d;
+  }
+
   // ---------- rooms you add: named by you, on the side of the main office you choose ----------
   // Rooms on the right or the left are as deep as the main office and stand side by side going outwards.
   // Rooms at the front or the back run the whole width of the floor, one after another going outwards,
@@ -115,6 +135,9 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     for (var i = 0; i < n; i++) out.push(r2(a + i * ROW + 3.9));
     return out;
   }
+  // In a floor you shaped, a room with another room or a hallway behind it keeps an aisle along its back, where its doorway is.
+  function aisle(b, back) { return b.z0 > back + 0.01 ? Math.min(0.8, Math.max(0, b.z1 - b.z0 - 3.6)) : 0; }
+  function backOf(pr) { return pr.back != null ? pr.back : pr.z0; }
   function doorZ() { return M.z0 + (M.z1 - M.z0) * 0.5; }
   // Desk columns in a room: clear of the dividers and, at the front or the back, clear of the lane of doorways.
   function deskCols(pr) {
@@ -127,7 +150,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     var out = [], mid = (M.x0 + M.x1) / 2, cols = deskCols(pr).sort(function (a, b) {
       return pr.side === "left" ? b - a : across(pr.side) ? Math.abs(a - mid) - Math.abs(b - mid) || a - b : a - b;
     });
-    rowsIn(pr.z0, pr.z1).forEach(function (dz) { cols.forEach(function (x) { out.push([r2(x), dz, EXTRA_HW]); }); });
+    rowsIn(backOf(pr), pr.z1).forEach(function (dz) { cols.forEach(function (x) { out.push([r2(x), dz, EXTRA_HW]); }); });
     return out;
   }
   // How far a work room reaches out when it grows with its desks: n is how many agents work there.
@@ -147,8 +170,15 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     return q;
   }
   function overlaps(a, b) { return a.x0 < b.x1 && a.x1 > b.x0 && a.z0 < b.z1 && a.z1 > b.z0; }
+  // The floor in front of and behind each doorway of a room, in a floor you shaped (0 is the main office).
+  function doorsOf(i) {
+    return PLAN.walls.filter(function (w) { return w.door && (w.a === i || w.b === i); }).map(function (w) {
+      return w.vert ? { x0: w.v - 1.2, x1: w.v + 1.2, z0: w.door[0], z1: w.door[1] } : { x0: w.door[0], x1: w.door[1], z0: w.v - 1.2, z1: w.v + 1.2 };
+    });
+  }
   // Floor kept clear in a room: the way in from each doorway.
   function clearZones(pr) {
+    if (pr.free) return doorsOf(pr.i + 1);
     if (across(pr.side)) return [{ x0: DOOR_X - LANE, x1: DOOR_X + LANE, z0: pr.z0, z1: pr.z1 }];
     var z = doorZ();
     return [{ x0: pr.x0, x1: pr.x0 + 1.9, z0: z - 0.4, z1: z + DOOR_W + 0.4 }, { x0: pr.x1 - 1.9, x1: pr.x1, z0: z - 0.4, z1: z + DOOR_W + 0.4 }];
@@ -160,7 +190,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
   }
   // The games you picked, set out in rows in front of the lounge. A game with no room left is left out.
   function packGames(pr, games) {
-    var area = { x0: pr.x0 + 0.5, x1: pr.x1 - 0.5, z0: pr.z0 + 4.9, z1: pr.z1 - 0.4 }, clear = clearZones(pr), out = { placed: [], left: [] };
+    var area = { x0: pr.x0 + 0.5, x1: pr.x1 - 0.5, z0: backOf(pr) + 4.9, z1: pr.z1 - 0.4 }, clear = clearZones(pr), out = { placed: [], left: [] };
     var x = area.x0, z = area.z0, rowD = 0;
     // One try at a game, standing as it comes (r 0) or turned a quarter (r 1): true when it found a place.
     function put(g, f, r) {
@@ -199,6 +229,35 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     lenMemo[key] = Math.min(L, MAX_ROOM_W);
     return lenMemo[key];
   }
+  function mainBox(w, d) { return { x0: BASE.x0, x1: BASE.x0 + w, z0: BASE.z0, z1: BASE.z0 + d }; }
+  function boxOf(r) { return { x0: r.box[0], z0: r.box[1], x1: r.box[2], z1: r.box[3] }; }
+  function deskCount(b, back) { return roomSpots({ side: "right", x0: b.x0, x1: b.x1, z1: b.z1, back: b.z0 + aisle(b, back) }).length; }
+  // The smallest a room can be: one desk, or the break room's lounge.
+  function minOf(kind) { return kind === "main" ? [12, 10] : kind === "break" ? [9.5, 5.5] : [4, 4]; }
+  // The rooms of a floor you shaped. A room with more people than desks gets deeper, and moves what stands in its way.
+  function freeRooms(counts) {
+    var boxes = FP.push([mainBox(DESIGN.main.size[0], DESIGN.main.size[1])].concat(DESIGN.rooms.map(boxOf)), 0, M, "s");
+    DESIGN.rooms.forEach(function (r, i) {
+      if (r.kind === "break") return;
+      for (var n = 0; n < 80; n++) {
+        var b = boxes[i + 1];
+        if (deskCount(b, FP.around(boxes).z0) >= (counts[r.id] || 0) || b.z1 - b.z0 >= MAX_ROOM_W) break;
+        var ways = b.z1 <= M.z0 ? ["n", "s"] : ["s", "n"], next = null;
+        ways.forEach(function (w) { if (!next) { var c = FP.copy(b); if (w === "s") c.z1 += 0.5; else c.z0 -= 0.5; next = FP.push(boxes, i + 1, c, w); } });
+        if (!next) break;
+        boxes = next;
+      }
+    });
+    var floor = FP.around(boxes), things = DESIGN.classic ? mainShadows() : [];
+    PLAN.walls = FP.walls(boxes, floor, function (w, u, wide) {
+      var z = w.vert ? { x0: w.v - 1, x1: w.v + 1, z0: u - wide / 2, z1: u + wide / 2 } : { x0: u - wide / 2, x1: u + wide / 2, z0: w.v - 1, z1: w.v + 1 };
+      return (w.a === 0 || w.b === 0) && things.some(function (q) { return overlaps(z, { x0: q[0] - q[2], x1: q[0] + q[2], z0: q[1] - q[3], z1: q[1] + q[3] }); }) ? 1 : 0;
+    });
+    return DESIGN.rooms.map(function (r, i) {
+      var b = boxes[i + 1], was = r.box;
+      return { id: r.id, i: i, kind: r.kind, side: "right", free: true, fixed: true, x0: b.x0, x1: b.x1, z0: b.z0, z1: b.z1, back: b.z0 + aisle(b, floor.z0), sx: b.x0 - was[0], sz: b.z0 - was[1] };
+    });
+  }
   // counts says how many agents work in each room. Sets where every room stands and how big the floor is.
   function fitRooms(counts, force) {
     var rx = M.x1, lx = M.x0, fz = M.z1, bz = M.z0, rooms = [];
@@ -207,8 +266,12 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       return r.size || workLen(pr, counts[r.id] || 0);
     }
     function start(r, i) { return { id: r.id, i: i, kind: r.kind, side: r.side || "right", fixed: !!r.size }; }
+    if (isFree()) {
+      rooms = freeRooms(counts);
+      rooms.forEach(function (p) { lx = Math.min(lx, p.x0); rx = Math.max(rx, p.x1); bz = Math.min(bz, p.z0); fz = Math.max(fz, p.z1); });
+    } else PLAN.walls = null;
     // The rooms on the right and the left first, then the rooms at the front and the back across the whole floor.
-    DESIGN.rooms.forEach(function (r, i) {
+    if (!isFree()) DESIGN.rooms.forEach(function (r, i) {
       if (across(r.side)) return;
       var pr = start(r, i);
       pr.z0 = M.z0; pr.z1 = M.z1;
@@ -217,7 +280,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       if (pr.side === "left") { pr.x0 = r2(lx - w); lx = pr.x0; } else { pr.x1 = r2(rx + w); rx = pr.x1; }
       rooms.push(pr);
     });
-    DESIGN.rooms.forEach(function (r, i) {
+    if (!isFree()) DESIGN.rooms.forEach(function (r, i) {
       if (!across(r.side)) return;
       var pr = start(r, i);
       pr.x0 = lx; pr.x1 = rx;
@@ -264,7 +327,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
   // Where agents wait out a usage limit in the break room: playing the games you picked first, then on the
   // sofa, at the arcade machines, at the snack counter and on beanbags, then standing about on free floor.
   function breakSpots(pr) {
-    var x0 = pr.lounge != null ? pr.lounge : loungeX(pr), z0 = pr.z0, out = [], games = pr.games || [], picked = gamesOf(designRoom(pr.id));
+    var x0 = pr.lounge != null ? pr.lounge : loungeX(pr), z0 = backOf(pr), out = [], games = pr.games || [], picked = gamesOf(designRoom(pr.id));
     games.forEach(function (p) {
       GAMES[p.g].spots.forEach(function (s) { var q = at(p, s.x, s.z); out.push({ x: r2(q[0]), z: r2(q[1]), sit: !!s.sit, face: s.face || 1, game: p.g }); });
     });
@@ -297,7 +360,9 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       ids = all.filter(function (id) { return !inRoom[id]; });
       off = ["claude", "codex"].filter(function (a) { return isUnused(agents, a) || inRoom[a]; });
       if (people == null) people = ids.length + 2 - off.length;
-      useRoom(DESIGN.room === "auto" ? autoRoom(ids.length, 2 - off.length, people) : DESIGN.room);
+      PLAN.main = [ids.length, 2 - off.length];
+      if (isFree()) useOwn(ids.length, 2 - off.length);
+      else useRoom(DESIGN.room === "auto" ? autoRoom(ids.length, 2 - off.length, people) : DESIGN.room);
       fitRooms(counts);
     }
     settle();
@@ -347,7 +412,8 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     });
     Object.keys(seats).forEach(function (id) {
       var o = DESIGN.desks[id], st = seats[id];
-      if (o) seats[id] = { a: st.a, x: clamp(o[0], DESK_X[0], DESK_X[1]), dz: o[1], hw: st.hw, n: st.n, moved: true, room: st.room };
+      var mv = deskShift(st.room);
+      if (o) seats[id] = { a: st.a, x: clamp(o[0] + mv[0], DESK_X[0], DESK_X[1]), dz: o[1] + mv[1], hw: st.hw, n: st.n, moved: true, room: st.room };
     });
     if (brk) {
       var bp = planRoom(brk.id), spots = bp ? breakSpots(bp) : [];
@@ -362,6 +428,8 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     layoutMemo = { key: key, seats: seats };
     return seats;
   }
+  // How far a room stands from where it was saved, because a busy room pushed it over: a desk you moved goes along.
+  function deskShift(roomId) { var pr = roomId ? planRoom(roomId) : null; return pr && pr.free ? [pr.sx, pr.sz] : [0, 0]; }
   function extraSeats(seats) { return Object.keys(seats).filter(function (id) { return id.indexOf("#") > 0; }); }
   var BRAIN = { x: 0, z: 0.9, orbY: 1.6 };
   var LEVEL = { ok: "#3fd07a", warn: "#f3b33d", high: "#ef5b5b", unknown: "#8a93a6" };
@@ -375,15 +443,31 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     night: { name: "Night shift", floor: ["#2f3752", "#2a314a", "#353e5b", "#2c344e"], grout: "rgba(8,10,22,0.6)", wallLo: "#222941", wallHi: "#3b4565", cap: "#59648a", rail: "#7f8fd0", slab: "#0b0e1b", wood: "#56617f", woodTop: "#67739a", leg: "#1f2436", chair: "#1d2335", chairTop: "#2a3150", bg: "#141a33" },
     mint: { name: "Mint studio", floor: ["#cdd8cd", "#c4cfc4", "#d5ded4", "#c8d2c7"], grout: "rgba(70,95,80,0.35)", wallLo: "#5a8a7b", wallHi: "#d8e6de", cap: "#eef4f0", rail: "#93bba9", slab: "#1b3832", wood: "#e8e0cf", woodTop: "#f3eee2", leg: "#86978b", chair: "#3e6e63", chairTop: "#4e8477", bg: "#1d3f3a" },
     sakura: { name: "Sakura", floor: ["#e6c6c1", "#e0bdb8", "#ebcfca", "#e3c2bd"], grout: "rgba(120,70,70,0.3)", wallLo: "#b46a7b", wallHi: "#f5dde1", cap: "#fff0f2", rail: "#e3a3b1", slab: "#381c29", wood: "#f0d7c3", woodTop: "#f7e5d4", leg: "#9d7767", chair: "#994d64", chairTop: "#b2617a", bg: "#3d2333" },
-    ocean: { name: "Deep sea", floor: ["#1f4f60", "#1b4858", "#245667", "#1d4c5c"], grout: "rgba(4,24,34,0.55)", wallLo: "#0f3441", wallHi: "#2a6a7c", cap: "#3e8697", rail: "#5ab7c9", slab: "#05141b", wood: "#d6b889", woodTop: "#e3c99e", leg: "#6a5134", chair: "#17313c", chairTop: "#20414e", bg: "#0c2a36" }
+    ocean: { name: "Deep sea", floor: ["#1f4f60", "#1b4858", "#245667", "#1d4c5c"], grout: "rgba(4,24,34,0.55)", wallLo: "#0f3441", wallHi: "#2a6a7c", cap: "#3e8697", rail: "#5ab7c9", slab: "#05141b", wood: "#d6b889", woodTop: "#e3c99e", leg: "#6a5134", chair: "#17313c", chairTop: "#20414e", bg: "#0c2a36" },
+    paper: { name: "White paper", floor: ["#dcdfe3", "#d5d9de", "#e3e6e9", "#d9dce1"], grout: "rgba(70,80,95,0.28)", wallLo: "#a9b1bc", wallHi: "#eef0f3", cap: "#ffffff", rail: "#c5ccd5", slab: "#2b323d", wood: "#cfd5dc", woodTop: "#f7f8fa", leg: "#8d96a3", chair: "#5b6675", chairTop: "#6d7888", bg: "#27313c" },
+    forest: { name: "Forest cabin", floor: ["#7d5c3e", "#755639", "#866446", "#795a3c"], grout: "rgba(40,26,14,0.55)", wallLo: "#2f4636", wallHi: "#5f7f62", cap: "#8fae8c", rail: "#b08a5a", slab: "#16211a", wood: "#a97c4f", woodTop: "#bd8f5f", leg: "#4c3622", chair: "#33503f", chairTop: "#41634f", bg: "#1b3026" },
+    desert: { name: "Desert clay", floor: ["#d9b48a", "#d2ab80", "#dfbd95", "#d5af85"], grout: "rgba(110,70,35,0.35)", wallLo: "#a4553a", wallHi: "#e2a277", cap: "#f2c9a4", rail: "#c9764f", slab: "#33190f", wood: "#8a5638", woodTop: "#9c6645", leg: "#4c2c1b", chair: "#4f6b6c", chairTop: "#618081", bg: "#3d2418" },
+    plum: { name: "Plum lounge", floor: ["#5a3d5c", "#533855", "#624464", "#573b59"], grout: "rgba(28,14,32,0.55)", wallLo: "#3e2442", wallHi: "#8d6391", cap: "#b48ab6", rail: "#d9a25f", slab: "#190d1c", wood: "#c89c6e", woodTop: "#d8ae82", leg: "#55392a", chair: "#2f2440", chairTop: "#3e3154", bg: "#2a1830" },
+    steel: { name: "Steel works", floor: ["#6b7178", "#656b72", "#72787f", "#686e75"], grout: "rgba(20,24,30,0.5)", wallLo: "#3b4149", wallHi: "#7d858f", cap: "#a9b0b8", rail: "#e0a33a", slab: "#14171b", wood: "#4a5058", woodTop: "#5a616a", leg: "#23272c", chair: "#2b3036", chairTop: "#393f47", bg: "#1f252b" }
   };
   var T = THEMES.classic;
+  // Ready-made looks for a room or the whole office: walls, floor and desks in one go, each still yours to change.
+  var STYLES = {
+    studio: { name: "Studio", wall: "#f0c9b5", ground: "#e9dccb", top: "#ffffff", floor: "wood" },
+    library: { name: "Library", wall: "#3f5a4c", ground: "#7a5236", top: "#6b4630", floor: "parquet" },
+    garden: { name: "Garden", wall: "#6d9a7c", ground: "#7fb069", top: "#d9b98a", floor: "grass" },
+    neon: { name: "Neon", wall: "#7d6bd6", ground: "#2b2748", top: "#59d6ee", floor: "tiles" },
+    beach: { name: "Beach", wall: "#7fb8d8", ground: "#ead9b0", top: "#fbfaf5", floor: "wood" },
+    diner: { name: "Diner", wall: "#c9584f", ground: "#e8e4dc", top: "#f2d46b", floor: "checker" },
+    loft: { name: "Loft", wall: "#b5694d", ground: "#a3a7ad", top: "#3a3f4c", floor: "concrete" },
+    plain: { name: "Plain", wall: "#d9dde3", ground: "#b8bec7", top: "#8f98a4", floor: "carpet" }
+  };
   // Each room's own look: a colour for its floor and dividers (for the main office, its walls too), a floor and desks.
   var ROOM_COLORS = {
     sky: { name: "Sky", hex: "#7fb8e6" }, mint: { name: "Mint", hex: "#8fd6b0" }, lemon: { name: "Lemon", hex: "#f2d46b" }, peach: { name: "Peach", hex: "#f2a37a" },
     rose: { name: "Rose", hex: "#e88aa6" }, lilac: { name: "Lilac", hex: "#b49ae6" }, slate: { name: "Slate", hex: "#7f8aa3" }, sand: { name: "Sand", hex: "#d8c39a" }
   };
-  var FLOORS = { same: "Same as the office", carpet: "Carpet", wood: "Wood", tiles: "Tiles", stone: "Stone" };
+  var FLOORS = { same: "Same as the office", carpet: "Carpet", wood: "Wood", tiles: "Tiles", stone: "Stone", parquet: "Parquet", checker: "Checkerboard", concrete: "Concrete", grass: "Grass" };
   var DESK_LOOKS = {
     same: { name: "Same as the office" },
     oak: { name: "Oak", wood: "#c08a5a", top: "#d09a6a", leg: "#5b3f2c" },
@@ -399,6 +483,8 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     if (typeof l.color === "string" && ROOM_COLORS.hasOwnProperty(l.color)) out.color = l.color;
     if (typeof l.floor === "string" && FLOORS.hasOwnProperty(l.floor) && l.floor !== "same") out.floor = l.floor;
     if (typeof l.desk === "string" && DESK_LOOKS.hasOwnProperty(l.desk) && l.desk !== "same") out.desk = l.desk;
+    // Any colour you like: the walls, the ground under you and the desk tops.
+    ["wall", "ground", "top"].forEach(function (k) { if (typeof l[k] === "string" && /^#[0-9a-f]{6}$/i.test(l[k])) out[k] = l[k].toLowerCase(); });
     return Object.keys(out).length ? out : null;
   }
   // The games you picked for the break room, each once. Left off when it is just the arcade machines it always had.
@@ -415,6 +501,13 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     return isFinite(v) && v > 0 ? clamp(Math.round(v), MIN_SIZE, MAX_SIZE) : null;
   }
   function lookOf(roomId) { var r = roomId ? designRoom(roomId) : null; return (r ? r.look : DESIGN.main.look) || {}; }
+  // What a room looks like: its own look first, then the whole office's.
+  function wallOf(id) { var o = lookOf(id), all = DESIGN.look || {}; return o.wall || colorOf(o) || all.wall || null; }
+  function lowOf(id) { var o = lookOf(id), all = DESIGN.look || {}, c = o.wall || (colorOf(o) ? null : all.wall); return c ? shade(c, 0.66) : T.wallLo; }
+  function deskLook(id) {
+    var o = lookOf(id), all = DESIGN.look || {}, top = o.top || (o.desk ? null : all.top);
+    return top ? { wood: shade(top, 0.88), top: top, leg: shade(top, 0.45) } : DESK_LOOKS[o.desk || all.desk] || {};
+  }
   function colorOf(look) { return look && look.color ? ROOM_COLORS[look.color].hex : null; }
   var MAX_ITEMS = 150, MAX_DESKS = 80;
   var SEAT_ID = /^(claude|codex)(#[1-9][0-9]?)?$/;
@@ -444,23 +537,53 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       if (typeof r.side === "string" && SIDES.indexOf(r.side) > 0) room.side = r.side;
       var size = cleanSize(r.size), look = cleanLook(r.look), games = kind === "break" ? cleanGames(r.games) : null;
       if (size) room.size = size;
+      var spot = cleanBox(r.box, kind);
+      if (spot) room.box = spot;
       if (look) room.look = look;
       if (games) room.games = games;
       out.push(room);
     });
     return out;
   }
+  // Shapes you drew: on the half-metre grid, no smaller than what stands inside.
+  function half(v) { v = typeof v === "number" ? v : NaN; return isFinite(v) && Math.abs(v) <= 400 ? FP.snap(v) : null; }
+  function cleanMainSize(v) {
+    if (!Array.isArray(v)) return null;
+    var w = half(v[0]), d = half(v[1]);
+    return w == null || d == null ? null : [clamp(w, 12, MAX_ROOM_W), clamp(d, 10, MAX_ROOM_W)];
+  }
+  function cleanBox(v, kind) {
+    if (!Array.isArray(v) || v.length !== 4) return null;
+    var b = v.map(half), min = minOf(kind);
+    if (b.some(function (n) { return n == null; }) || b[2] - b[0] < min[0] || b[3] - b[1] < min[1] || b[2] - b[0] > MAX_ROOM_W || b[3] - b[1] > MAX_ROOM_W) return null;
+    return b;
+  }
+  // Every room of a floor you shaped has a place: the one it was saved with, or the next free one that keeps the office compact.
+  function giveBoxes(d) {
+    var boxes = [mainBox(d.main.size[0], d.main.size[1])];
+    d.rooms.forEach(function (r) {
+      if (r.box && FP.free(boxOf(r), boxes)) boxes.push(boxOf(r)); else delete r.box;
+    });
+    d.rooms.forEach(function (r) {
+      if (r.box) return;
+      var b = r.kind === "break" ? FP.place(boxes, 12, 8) : FP.place(boxes, 8, 7);
+      r.box = [b.x0, b.z0, b.x1, b.z1]; boxes.push(b);
+    });
+  }
   // Everything the page saves comes back through here, so a bad file can't break the room.
   function cleanDesign(d) {
     d = d && typeof d === "object" ? d : {};
-    var out = { theme: THEMES[d.theme] ? d.theme : "classic", classic: d.classic !== false, room: ROOMS[d.room] ? d.room : "auto", items: [], desks: {}, rooms: cleanRooms(d.rooms), main: { name: "", about: "" } };
+    var out = { theme: THEMES[d.theme] ? d.theme : "classic", classic: d.classic !== false, room: ROOMS.hasOwnProperty(d.room) ? d.room : "auto", items: [], desks: {}, rooms: cleanRooms(d.rooms), main: { name: "", about: "" } };
     var mn = d.main && typeof d.main === "object" ? d.main : {};
     out.main = { name: words(mn.name, 40), about: words(mn.about, 200) };
+    var all = cleanLook(d.look), own = cleanMainSize(mn.size);
+    if (all) out.look = all;
+    if (own) { out.main.size = own; giveBoxes(out); }
     var ml = cleanLook(mn.look);
     if (ml) out.main.look = ml;
     var roomIds = {}; out.rooms.forEach(function (r) { roomIds[r.id] = true; });
     // A room that grows by itself may grow as far as the biggest one.
-    var B = roomBounds(out.room === "auto" ? ROOM_ORDER[ROOM_ORDER.length - 1] : out.room);
+    var B = own ? mainBox(own[0], own[1]) : roomBounds(out.room === "auto" ? ROOM_ORDER[ROOM_ORDER.length - 1] : out.room);
     (Array.isArray(d.items) ? d.items : []).slice(0, MAX_ITEMS).forEach(function (it) {
       if (!it || !KINDS[it.k]) return;
       // A piece in a room you added keeps its place in that room (x counts from the room's left divider),
@@ -521,7 +644,8 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     DESIGN = cleanDesign(d);
     T = THEMES[DESIGN.theme];
     STATIC = null; layoutMemo.key = null;
-    if (DESIGN.room !== "auto") useRoom(DESIGN.room);
+    if (isFree()) useOwn(0, 2);
+    else if (DESIGN.room !== "auto") useRoom(DESIGN.room);
     fitRooms(PLAN.counts || {}, true);
     return DESIGN;
   }
@@ -547,8 +671,10 @@ export const OFFICE_SCENE = String.raw`(function (root) {
   // ---------- camera ----------
   function makeCam(view, w, h) {
     var c = { cy: Math.cos(view.yaw), sy: Math.sin(view.yaw), cp: Math.cos(view.pitch), sp: Math.sin(view.pitch), s: 1, ox: 0, oy: 0 };
-    var minx = 1e9, maxx = -1e9, miny = 1e9, maxy = -1e9;
-    [R.x0 - 0.4, R.x1 + 0.4].forEach(function (x) { [R.z0 - 0.4, R.z1 + 0.4].forEach(function (z) { [-0.4, R.h + 0.5].forEach(function (y) {
+    var minx = 1e9, maxx = -1e9, miny = 1e9, maxy = -1e9, F = view.fit || R;
+    // A panel over the right side of the office leaves the rest of the width to it.
+    w = Math.max(1, w - (view.right || 0));
+    [F.x0 - 0.4, F.x1 + 0.4].forEach(function (x) { [F.z0 - 0.4, F.z1 + 0.4].forEach(function (z) { [-0.4, R.h + 0.5].forEach(function (y) {
       var p = proj(c, [x, y, z]); minx = Math.min(minx, p[0]); maxx = Math.max(maxx, p[0]); miny = Math.min(miny, p[1]); maxy = Math.max(maxy, p[1]);
     }); }); });
     var pad = 24;
@@ -655,8 +781,8 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     out = out.filter(function (f) { return f.n[1] === 1 || dot(f.n, W.n) === 0 || height < 1; });
     if (height < 1) return out;
     var lo = 0.6;
-    face(out, [W.pt(W.a, 0, 0), W.pt(W.b, 0, 0), W.pt(W.b, lo, 0), W.pt(W.a, lo, 0)], W.n, T.wallLo, WHOLE);
-    face(out, [W.pt(W.a, lo, 0), W.pt(W.b, lo, 0), W.pt(W.b, height, 0), W.pt(W.a, height, 0)], W.n, colorOf(DESIGN.main.look) || T.wallHi, WHOLE);
+    face(out, [W.pt(W.a, 0, 0), W.pt(W.b, 0, 0), W.pt(W.b, lo, 0), W.pt(W.a, lo, 0)], W.n, colorOf(DESIGN.main.look) || !DESIGN.look || !DESIGN.look.wall ? T.wallLo : shade(DESIGN.look.wall, 0.66), WHOLE);
+    face(out, [W.pt(W.a, lo, 0), W.pt(W.b, lo, 0), W.pt(W.b, height, 0), W.pt(W.a, height, 0)], W.n, colorOf(DESIGN.main.look) || (DESIGN.look && DESIGN.look.wall) || T.wallHi, WHOLE);
     return out;
   }
   function win(out, W, u0, u1, v0, v1) {
@@ -678,6 +804,16 @@ export const OFFICE_SCENE = String.raw`(function (root) {
   }
   function buildDecor() {
     var d = { n: [], s: [], w: [], e: [] }, N = WALLS.n, S = WALLS.s, Wl = WALLS.w, E = WALLS.e;
+    // A room with its own wall colour paints its stretch of the outer walls too.
+    regions().forEach(function (g) {
+      if (!g.look.wall) return;
+      ["n", "s", "w", "e"].forEach(function (k) {
+        var W = WALLS[k], b = g.b, along = k === "n" || k === "s", edge = { n: "z0", s: "z1", w: "x0", e: "x1" }[k];
+        if (Math.abs(b[edge] - R[edge]) > 0.01) return;
+        var u0 = along ? b.x0 : b.z0, u1 = along ? b.x1 : b.z1;
+        wq(d[k], W, u0, 0, u1, 0.6, 0.004, lowOf(g.pr && g.pr.id)); wq(d[k], W, u0, 0.6, u1, R.h, 0.004, g.look.wall);
+      });
+    });
     ["n", "s", "w", "e"].forEach(function (k) { var W = WALLS[k]; wq(d[k], W, W.a, 0.58, W.b, 0.64, 0.01, T.rail); });
     win(d.n, N, -2.7, -1.3, 1.2, 2.3);
     win(d.n, N, 3.4, 4.8, 1.2, 2.3);
@@ -715,9 +851,9 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     blob(out, x + 0.1 * s, 1.32 * s, z - 0.06 * s, 0.33 * s, 0.3 * s, 0.33 * s, "#4dc27c", x + z * 2);
     blob(out, x - 0.15 * s, 1.17 * s, z + 0.13 * s, 0.28 * s, 0.26 * s, 0.28 * s, "#379a5d", x * 2 - z);
   }
-  function desk(out, x, dz, hw, style) {
+  function desk(out, x, dz, hw, look) {
     dz = dz || 0; hw = hw || 1;
-    var s = DESK_LOOKS[style] || {}, z0 = DESK.z0 + dz, z1 = DESK.z1 + dz, y = DESK.top, wood = s.wood || T.wood, leg = s.leg || T.leg;
+    var s = look || {}, z0 = DESK.z0 + dz, z1 = DESK.z1 + dz, y = DESK.top, wood = s.wood || T.wood, leg = s.leg || T.leg;
     box(out, x - hw, y - 0.06, z0, x + hw, y, z1, wood, { top: s.top || T.woodTop });
     [[-hw + 0.05, z0 + 0.05], [hw - 0.12, z0 + 0.05], [-hw + 0.05, z1 - 0.12], [hw - 0.12, z1 - 0.12]].forEach(function (l) {
       box(out, x + l[0], 0, l[1], x + l[0] + 0.07, y - 0.06, l[1] + 0.07, leg);
@@ -823,7 +959,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     } },
     // A carpet in the colour of the room it lies in.
     carpet: { name: "Carpet", rad: 1.5, rug: true, build: function (o, it) {
-      var c = colorOf(lookOf(it.in)) || "#6f86c6";
+      var c = wallOf(it.in) || "#6f86c6";
       flatRect(o, it, -1.6, -1.1, 1.6, 1.1, 0.008, shade(c, 0.7));
       flatRect(o, it, -1.45, -0.95, 1.45, 0.95, 0.011, c);
       flatRect(o, it, -1.05, -0.55, 1.05, 0.55, 0.014, shade(c, 1.15));
@@ -837,7 +973,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     } },
     // A spare desk with a monitor and a chair, in the room's own desk style.
     desk: { name: "Desk", rad: 0.9, sh: [0.95, 0.55], build: function (o, it) {
-      var lk = DESK_LOOKS[lookOf(it.in).desk] || {}, wood = lk.wood || T.wood, leg = lk.leg || T.leg;
+      var lk = deskLook(it.in), wood = lk.wood || T.wood, leg = lk.leg || T.leg;
       rb(o, it, -0.85, 0.7, -0.42, 0.85, 0.76, 0.38, wood, { top: lk.top || T.woodTop });
       [[-0.8, -0.37], [0.73, -0.37], [-0.8, 0.26], [0.73, 0.26]].forEach(function (l) { rb(o, it, l[0], 0, l[1], l[0] + 0.07, 0.7, l[1] + 0.07, leg); });
       rb(o, it, -0.36, 0.84, -0.34, 0.36, 1.22, -0.29, "#2a2f3b");
@@ -947,27 +1083,53 @@ export const OFFICE_SCENE = String.raw`(function (root) {
   function buildPlaced() { var out = []; placedItems().forEach(function (it) { if (!KINDS[it.k].rug) KINDS[it.k].build(out, it); }); return out; }
   function buildRugs() { var out = []; placedItems().forEach(function (it) { if (KINDS[it.k].rug) KINDS[it.k].build(out, it); }); return out; }
   // The dividers between the rooms, each with a doorway, the break room's lounge and the games you picked.
-  function divider(out, x0, z0, x1, z1, hi) {
-    box(out, x0, 0, z0, x1, 0.6, z1, T.wallLo, { whole: true });
+  function divider(out, x0, z0, x1, z1, hi, lo) {
+    box(out, x0, 0, z0, x1, 0.6, z1, lo, { whole: true });
     box(out, x0, 0.6, z0, x1, DIV_H, z1, hi, { top: T.cap, whole: true });
+  }
+  // The walls of a floor you shaped, each side in the colour of the room it faces, in short pieces so they sort well.
+  function buildWalls(out) {
+    PLAN.walls.forEach(function (w) {
+      function side(i) { var id = i > 0 ? DESIGN.rooms[i - 1].id : null; return i < 0 ? [(DESIGN.look || {}).wall || T.wallHi, DESIGN.look && DESIGN.look.wall ? shade(DESIGN.look.wall, 0.66) : T.wallLo] : [wallOf(id) || T.wallHi, lowOf(id)]; }
+      var a = side(w.a), b = side(w.b);
+      (w.door ? [[w.u0, w.door[0]], [w.door[1], w.u1]] : [[w.u0, w.u1]]).forEach(function (q) {
+        for (var u = q[0]; u < q[1] - 0.01; u += 2) {
+          var e = Math.min(q[1], u + 2), t = 0.08;
+          if (w.vert) {
+            box(out, w.v - t, 0, u, w.v + t, 0.4, e, b[1], { left: a[1], whole: true });
+            box(out, w.v - t, 0.4, u, w.v + t, DIV_H, e, b[0], { left: a[0], top: T.cap, whole: true });
+          } else {
+            box(out, u, 0, w.v - t, e, 0.4, w.v + t, b[1], { back: a[1], whole: true });
+            box(out, u, 0.4, w.v - t, e, DIV_H, w.v + t, b[0], { back: a[0], top: T.cap, whole: true });
+          }
+        }
+      });
+      if (w.door) w.door.forEach(function (u) {
+        if (w.vert) box(out, w.v - 0.11, 0, u - 0.06, w.v + 0.11, DIV_H + 0.06, u + 0.06, T.rail, { whole: true });
+        else box(out, u - 0.06, 0, w.v - 0.11, u + 0.06, DIV_H + 0.06, w.v + 0.11, T.rail, { whole: true });
+      });
+    });
   }
   function buildRooms() {
     var out = [], hasBack = PLAN.rooms.some(function (p) { return p.side === "back"; }), hasFront = PLAN.rooms.some(function (p) { return p.side === "front"; });
+    if (PLAN.walls) buildWalls(out);
     PLAN.rooms.forEach(function (pr) {
-      var hi = colorOf(lookOf(pr.id)) || T.wallHi;
-      if (across(pr.side)) {
+      var hi = wallOf(pr.id) || T.wallHi, lo = lowOf(pr.id);
+      if (pr.free) {
+        // Its walls are drawn above, with everyone else's.
+      } else if (across(pr.side)) {
         // Across the whole floor, at the room's inner edge, with a doorway in the lane in line with the brain.
         var z = pr.side === "back" ? pr.z1 : pr.z0, a = R.x0 + R.t, b = R.x1 - R.t, d0 = DOOR_X - DOOR_W / 2, d1 = DOOR_X + DOOR_W / 2;
-        [[a, d0], [d1, b]].forEach(function (s) { if (s[1] > s[0]) divider(out, s[0], z - 0.08, s[1], z + 0.08, hi); });
+        [[a, d0], [d1, b]].forEach(function (s) { if (s[1] > s[0]) divider(out, s[0], z - 0.08, s[1], z + 0.08, hi, lo); });
         [d0, d1].forEach(function (x) { box(out, x - 0.06, 0, z - 0.11, x + 0.06, DIV_H + 0.06, z + 0.11, T.rail, { whole: true }); });
       } else {
         // Along the main office's depth, at the room's inner edge, with a doorway halfway along.
         var x = pr.side === "left" ? pr.x1 : pr.x0, z0 = M.z0 + (hasBack ? 0 : R.t), z1 = M.z1 - (hasFront ? 0 : R.t), e0 = doorZ(), e1 = e0 + DOOR_W;
-        [[z0, e0], [e1, z1]].forEach(function (s) { divider(out, x - 0.08, s[0], x + 0.08, s[1], hi); });
+        [[z0, e0], [e1, z1]].forEach(function (s) { divider(out, x - 0.08, s[0], x + 0.08, s[1], hi, lo); });
         [e0, e1].forEach(function (zz) { box(out, x - 0.11, 0, zz - 0.06, x + 0.11, DIV_H + 0.06, zz + 0.06, T.rail, { whole: true }); });
       }
       if (pr.kind !== "break") return;
-      var bx = pr.lounge, bz = pr.z0, picked = gamesOf(designRoom(pr.id));
+      var bx = pr.lounge, bz = backOf(pr), picked = gamesOf(designRoom(pr.id));
       if (DESIGN.classic) {
         KINDS.roundrug.build(out, { k: "roundrug", x: bx + 2.6, z: bz + 2.3, r: 0 });
         KINDS.sofa.build(out, { k: "sofa", x: bx + 2.6, z: bz + 0.75, r: 0 });
@@ -1168,6 +1330,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     [-3.55, 4.35, 0.32, 0.32], [5.4, -0.8, 0.5, 1.0], [5.35, 1.05, 0.3, 0.3], [5.3, 2.25, 0.32, 0.32], [5.15, 4.35, 0.42, 0.42],
     [3.0, 4.25, 0.55, 0.4], [1.6, 4.4, 0.22, 0.22], [-5.4, 4.45, 0.22, 0.22]
   ];
+  function mainShadows() { return SHADOWS.map(function (q) { return [q[0] + (q[0] > 4.5 ? M.x1 - BASE.x1 : 0), q[1] + (q[1] > 4 ? M.z1 - BASE.z1 : 0), q[2], q[3]]; }); }
   // The floors you picked for the main office and each room, laid over the office's own floor.
   function regions() {
     return [{ b: M, look: DESIGN.main.look || {}, main: true }].concat(PLAN.rooms.map(function (pr) { return { b: pr, look: lookOf(pr.id), pr: pr }; }));
@@ -1176,33 +1339,53 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     return "#" + rgb(h).map(function (v) { var t = Math.max(0, Math.min(255, Math.round(v * k))).toString(16); return t.length < 2 ? "0" + t : t; }).join("");
   }
   function flat(out, x0, z0, x1, z1, color, line) { out.push({ p: [[x0, 0.004, z0], [x1, 0.004, z0], [x1, 0.004, z1], [x0, 0.004, z1]], f: lit(color, [0, 1, 0]), s: line || null }); }
-  function buildLookFloors() {
-    var out = [];
-    regions().forEach(function (g) {
-      var lk = g.look, b = g.b, c = colorOf(lk);
-      if (!lk.floor) return;
-      var x0 = Math.max(b.x0, R.x0), x1 = Math.min(b.x1, R.x1), z0 = Math.max(b.z0, R.z0), z1 = Math.min(b.z1, R.z1), x, z, k = 0;
-      if (lk.floor === "carpet") {
-        var cc = c || "#6f86c6";
-        flat(out, x0 + 0.25, z0 + 0.25, x1 - 0.25, z1 - 0.25, shade(cc, 0.72));
-        flat(out, x0 + 0.45, z0 + 0.45, x1 - 0.45, z1 - 0.45, cc);
-      } else if (lk.floor === "tiles" || lk.floor === "stone") {
-        var step = lk.floor === "tiles" ? 1 : 2, tones = lk.floor === "tiles" ? ["#e8ecf0", "#c9d1da"] : ["#9aa0a8", "#8b929b", "#a6acb4"];
-        for (z = z0; z < z1 - 0.01; z += step, k++) for (x = x0; x < x1 - 0.01; x += step) {
-          var j = Math.round((x - x0) / step);
-          flat(out, x, z, Math.min(x1, x + step), Math.min(z1, z + step), tones[(k + j) % tones.length], "rgba(40,48,60,0.35)");
-        }
-      } else if (lk.floor === "wood") {
-        var w = 0.5, wood = THEMES.classic.floor;
-        for (var r = 0; z0 + r * w < z1 - 0.01; r++) {
-          var za = z0 + r * w, zb = Math.min(z1, za + w), cur = x0, n = 0;
-          while (cur < x1 - 0.01) {
-            var len = n === 0 ? 0.8 + ((r * 1.7) % 2.4) : 2.2 + ((r * 7 + n * 3) % 5) * 0.4, nx = Math.min(x1, cur + len);
-            flat(out, cur, za, nx, zb, wood[(r * 3 + n) % wood.length], THEMES.classic.grout);
-            cur = nx; n++;
-          }
+  // The floors you can lay, in the colours they come in. With a colour of your own, the same pattern in its shades.
+  var LAID = {
+    tiles: { step: 1, tones: ["#e8ecf0", "#c9d1da"], shades: [1, 0.88], line: "rgba(40,48,60,0.35)" },
+    stone: { step: 2, tones: ["#9aa0a8", "#8b929b", "#a6acb4"], shades: [1, 0.92, 1.07], line: "rgba(40,48,60,0.35)" },
+    checker: { step: 1, tones: ["#eceff2", "#3a3f4c"], shades: [1, 0.5], line: "rgba(40,48,60,0.25)" },
+    concrete: { step: 4, tones: ["#a3a7ad", "#9da1a7"], shades: [1, 0.96], line: "rgba(40,48,60,0.3)" },
+    grass: { step: 1, tones: ["#74ad5f", "#6da659", "#7bb466"], shades: [1, 0.95, 1.05], line: null }
+  };
+  function lay(out, b, floor, ground, c) {
+    var x0 = Math.max(b.x0, R.x0), x1 = Math.min(b.x1, R.x1), z0 = Math.max(b.z0, R.z0), z1 = Math.min(b.z1, R.z1), x, z, k = 0, L = LAID[floor];
+    if (floor === "carpet") {
+      var cc = ground || c || "#6f86c6", rim = ground ? 0 : 0.25;
+      flat(out, x0 + rim, z0 + rim, x1 - rim, z1 - rim, shade(cc, 0.72));
+      flat(out, x0 + 0.45, z0 + 0.45, x1 - 0.45, z1 - 0.45, cc);
+    } else if (L) {
+      var step = L.step, tones = ground ? L.shades.map(function (v) { return shade(ground, v); }) : L.tones;
+      for (z = z0; z < z1 - 0.01; z += step, k++) for (x = x0; x < x1 - 0.01; x += step) {
+        var j = Math.round((x - x0) / step);
+        flat(out, x, z, Math.min(x1, x + step), Math.min(z1, z + step), tones[(k + j) % tones.length], L.line);
+      }
+    } else if (floor === "parquet") {
+      // Pairs of short boards, every other pair turned.
+      var pw = ground || "#b07f55";
+      for (z = z0; z < z1 - 0.01; z += 1, k++) for (x = x0; x < x1 - 0.01; x += 1) {
+        var on = (k + Math.round(x - x0)) % 2, xe = Math.min(x1, x + 1), ze = Math.min(z1, z + 1), xm = Math.min(xe, x + 0.5), zm = Math.min(ze, z + 0.5);
+        flat(out, x, z, on ? xm : xe, on ? ze : zm, shade(pw, on ? 0.92 : 1), "rgba(40,24,14,0.3)");
+        if (on ? xm < xe : zm < ze) flat(out, on ? xm : x, on ? z : zm, xe, ze, shade(pw, on ? 0.97 : 1.05), "rgba(40,24,14,0.3)");
+      }
+    } else {
+      var w = 0.5, wood = ground ? [1, 0.93, 1.05, 0.97].map(function (v) { return shade(ground, v); }) : THEMES.classic.floor, grout = ground ? "rgba(30,24,30,0.28)" : THEMES.classic.grout;
+      for (var r = 0; z0 + r * w < z1 - 0.01; r++) {
+        var za = z0 + r * w, zb = Math.min(z1, za + w), cur = x0, n = 0;
+        while (cur < x1 - 0.01) {
+          var len = n === 0 ? 0.8 + ((r * 1.7) % 2.4) : 2.2 + ((r * 7 + n * 3) % 5) * 0.4, nx = Math.min(x1, cur + len);
+          flat(out, cur, za, nx, zb, wood[(r * 3 + n) % wood.length], grout);
+          cur = nx; n++;
         }
       }
+    }
+  }
+  function allFloor() { var a = DESIGN.look || {}; return a.floor || a.ground ? a : null; }
+  function buildLookFloors() {
+    var out = [], all = allFloor();
+    if (all) lay(out, R, all.floor || "wood", all.ground);
+    regions().forEach(function (g) {
+      var lk = g.look;
+      if (lk.floor || lk.ground) lay(out, g.b, lk.floor || (all && all.floor) || "wood", lk.ground, colorOf(lk));
     });
     return out;
   }
@@ -1210,6 +1393,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     var out = [];
     regions().forEach(function (g) {
       var c = colorOf(g.look), b = g.b, f = null;
+      if (g.look.ground) return;
       if (c && g.look.floor !== "carpet") { var v = rgb(c); f = "rgba(" + v[0] + "," + v[1] + "," + v[2] + ",0.3)"; }
       else if (!c && g.pr) f = g.pr.kind === "break" ? "rgba(255,186,110,0.13)" : ["rgba(120,200,255,0.09)", "rgba(160,255,190,0.08)", "rgba(220,170,255,0.09)"][g.pr.i % 3];
       if (f) out.push({ x0: b.x0, x1: b.x1, z0: b.z0, z1: b.z1, f: f });
@@ -1221,14 +1405,14 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     if (STATIC) return STATIC;
     var slab = []; box(slab, R.x0 - 0.3, -0.32, R.z0 - 0.3, R.x1 + 0.3, 0, R.z1 + 0.3, T.slab, { whole: true });
     STATIC = {
-      slab: slab, floor: buildFloor(), platform: buildPlatform(), items: buildItems().concat(buildPlaced(), buildRooms()), rugs: buildRugs(), mounts: buildMounts(), decor: buildDecor(),
+      slab: slab, floor: allFloor() ? [] : buildFloor(), platform: buildPlatform(), items: buildItems().concat(buildPlaced(), buildRooms()), rugs: buildRugs(), mounts: buildMounts(), decor: buildDecor(),
       // A tint on each room's floor, so you can tell the rooms apart: warm for the break room.
       looks: buildLookFloors(),
       // A tint on each room's floor, so you can tell the rooms apart: warm for the break room, or the colour you picked.
       tints: tints(),
-      shadows: (DESIGN.classic ? SHADOWS.map(function (q) { return [q[0] + (q[0] > 4.5 ? M.x1 - BASE.x1 : 0), q[1] + (q[1] > 4 ? M.z1 - BASE.z1 : 0), q[2], q[3]]; }) : []).concat(DESIGN.classic ? [].concat.apply([], PLAN.rooms.filter(function (pr) { return pr.kind === "break"; }).map(function (pr) {
+      shadows: (DESIGN.classic ? mainShadows() : []).concat(DESIGN.classic ? [].concat.apply([], PLAN.rooms.filter(function (pr) { return pr.kind === "break"; }).map(function (pr) {
         var arcade = gamesOf(designRoom(pr.id)).indexOf("arcade") >= 0;
-        return BREAK_SHADOWS.filter(function (q) { return arcade || q[4] !== "arcade"; }).map(function (q) { return [pr.lounge + q[0], pr.z0 + q[1], q[2], q[3]]; });
+        return BREAK_SHADOWS.filter(function (q) { return arcade || q[4] !== "arcade"; }).map(function (q) { return [pr.lounge + q[0], backOf(pr) + q[1], q[2], q[3]]; });
       })) : []).concat([].concat.apply([], PLAN.rooms.map(function (pr) {
         return (pr.games || []).filter(function (p) { return p.g !== "pickleball" && p.g !== "darts"; }).map(function (p) { return [p.x, p.z, (p.x1 - p.x0) * 0.34, (p.z1 - p.z0) * 0.3]; });
       }))).concat(placedItems().filter(function (it) { return KINDS[it.k].sh; }).map(function (it) {
@@ -1318,6 +1502,16 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     var pts = [[seat.x, cz], [sx, cz], [sx, fz]];
     // From a room you added, the way to the brain goes through the doorways, which all line up.
     var pr = seat.room && toBrain ? planRoom(seat.room) : null;
+    if (pr && pr.free) {
+      // In a floor you shaped, the way is looked for: around the furniture to the nearest side of the brain.
+      var end = null, far = 1e9;
+      for (var k = 0; k < 12; k++) {
+        var q = [to.x + Math.cos(k * TAU / 12) * to.r, to.z + Math.sin(k * TAU / 12) * to.r], e = Math.abs(q[0] - sx) + Math.abs(q[1] - fz);
+        if (e < far) { far = e; end = q; }
+      }
+      pts = pts.concat(route([sx, fz], end, null, layoutMemo.seats || {}).slice(1));
+      return { pts: pts, len: lengthOf(pts) };
+    }
     if (pr && across(pr.side)) {
       // From the front or the back, along the lane of doorways in line with the brain.
       var ez = pr.side === "back" ? M.z0 + 0.8 : M.z1 - 0.8;
@@ -1408,7 +1602,12 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     var WALL = 500, PIECE = 25, DESKS = 12, g = 0.15;
     mark(R.x0, R.z0, R.x0 + 0.4, R.z1, WALL); mark(R.x1 - 0.4, R.z0, R.x1, R.z1, WALL);
     mark(R.x0, R.z0, R.x1, R.z0 + 0.4, WALL); mark(R.x0, R.z1 - 0.4, R.x1, R.z1, WALL);
-    PLAN.rooms.forEach(function (pr) {
+    if (PLAN.walls) PLAN.walls.forEach(function (w) {
+      (w.door ? [[w.u0 - 0.3, w.door[0] + 0.15], [w.door[1] - 0.15, w.u1 + 0.3]] : [[w.u0 - 0.3, w.u1 + 0.3]]).forEach(function (s) {
+        if (w.vert) mark(w.v - 0.3, s[0], w.v + 0.3, s[1], WALL); else mark(s[0], w.v - 0.3, s[1], w.v + 0.3, WALL);
+      });
+    });
+    else PLAN.rooms.forEach(function (pr) {
       if (across(pr.side)) {
         var z = pr.side === "back" ? pr.z1 : pr.z0;
         mark(R.x0, z - 0.3, DOOR_X - DOOR_W / 2 + 0.15, z + 0.3, WALL); mark(DOOR_X + DOOR_W / 2 - 0.15, z - 0.3, R.x1, z + 0.3, WALL);
@@ -1784,16 +1983,62 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     wcirc(out, N, cu, cv, 0.025, 0.055, "#ff8a3d", 10);
   }
 
-  // ui, when you're designing the office: { sel: { type: "item", i } or { type: "desk", id } }.
-  function draw(ctx, w, h, view, model, t, an, motion, ui) {
-    model = model || {};
-    // The seats first: a team that outgrows the room makes it grow before anything is drawn.
-    var seats = layout(model.agents), extra = extraSeats(seats);
-    var S = statics(), cam = makeCam(view, w, h), i;
-    syncAnim(an, model, t, motion);
-    var pulse = t < an.pulse ? 0 : Math.exp(-(t - an.pulse) * 2.2);
-    ctx.clearRect(0, 0, w, h);
-    ctx.lineJoin = "round";
+  function outline(ctx, cam, b, y) { return [[b.x0, b.z0], [b.x1, b.z0], [b.x1, b.z1], [b.x0, b.z1]].map(function (q) { return proj(cam, [q[0], y, q[1]]); }); }
+  // The places you can grab on a picked room: its edges and corners. The main office's back left corner stays put.
+  function handles(b, main) {
+    var mx = (b.x0 + b.x1) / 2, mz = (b.z0 + b.z1) / 2, all = [["e", b.x1, mz], ["s", mx, b.z1], ["es", b.x1, b.z1]];
+    return main ? all : all.concat([["w", b.x0, mz], ["n", mx, b.z0], ["ws", b.x0, b.z1], ["en", b.x1, b.z0], ["wn", b.x0, b.z0]]);
+  }
+  function metres(v) { return String(Math.round(v * 10) / 10); }
+  function plate(ctx, cam, b, y, lines) {
+    var p = proj(cam, [(b.x0 + b.x1) / 2, 0, y]), wide = 0;
+    ctx.font = "600 13px system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    lines.forEach(function (l) { wide = Math.max(wide, ctx.measureText(l).width); });
+    var h = lines.length * 18 + 8, x = p[0] - wide / 2 - 10, y0 = p[1] - h / 2;
+    ctx.fillStyle = "rgba(13,22,28,.94)"; ctx.fillRect(x, y0, wide + 20, h);
+    ctx.fillStyle = "#ffffff"; lines.forEach(function (l, i) { ctx.fillText(l, p[0], y0 + 13 + i * 18); });
+  }
+  function desksWord(n) { return n + (n === 1 ? " desk" : " desks"); }
+  // Over the office while you shape it: the room you picked with its edges to grab, or the room you are drawing.
+  function drawShape(ctx, cam, ui) {
+    var g = ui.grid;
+    if (g) {
+      ctx.strokeStyle = "rgba(140,160,175,.28)"; ctx.lineWidth = 1; ctx.beginPath();
+      function line(a, b) { var p = proj(cam, a), q = proj(cam, b); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); }
+      for (var x = Math.ceil(g.x0); x <= g.x1; x++) { if (x <= R.x0 || x >= R.x1) line([x, 0, g.z0], [x, 0, g.z1]); else { line([x, 0, g.z0], [x, 0, R.z0]); line([x, 0, R.z1], [x, 0, g.z1]); } }
+      for (var z = Math.ceil(g.z0); z <= g.z1; z++) { if (z <= R.z0 || z >= R.z1) line([g.x0, 0, z], [g.x1, 0, z]); else { line([g.x0, 0, z], [R.x0, 0, z]); line([R.x1, 0, z], [g.x1, 0, z]); } }
+      ctx.stroke();
+    }
+    var d = ui.draft;
+    if (d) {
+      poly(ctx, outline(ctx, cam, d, 0.02), d.ok ? "rgba(255,138,61,.32)" : "rgba(239,91,91,.3)", d.ok ? "#ff8a3d" : "#ef5b5b", 3);
+      plate(ctx, cam, d, (d.z0 + d.z1) / 2, [metres(d.x1 - d.x0) + " \u00d7 " + metres(d.z1 - d.z0) + " m", d.ok ? "room for " + desksWord(d.desks) : "too small"]);
+    }
+    var b = ui.room && (ui.room === "main" ? M : planRoom(ui.room));
+    if (!b) return;
+    var main = ui.room === "main", list = handles(b, main), r = main ? null : designRoom(ui.room);
+    poly(ctx, outline(ctx, cam, b, 0.02), "rgba(255,138,61,.10)", "#ff8a3d", 3);
+    list.forEach(function (q) { var p = proj(cam, [q[1], 0.02, q[2]]); ctx.fillStyle = "#ffffff"; ctx.fillRect(p[0] - 6, p[1] - 6, 12, 12); ctx.strokeStyle = "#d9641c"; ctx.lineWidth = 2; ctx.strokeRect(p[0] - 6, p[1] - 6, 12, 12); });
+    if (ui.shaping) plate(ctx, cam, b, (b.z0 + b.z1) / 2, [metres(b.x1 - b.x0) + " \u00d7 " + metres(b.z1 - b.z0) + " m"].concat(r && r.kind === "break" ? [] : [desksWord(main ? capacity(room) + 2 : roomSpots(b).length)]));
+  }
+
+  // The floor, which only changes with the view or the design. While both stay put it is painted once, on a
+  // canvas of its own (still.canvas), and copied from there on every frame.
+  function ground(ctx, cam, S, still) {
+    var i;
+    if (still) {
+      var key = [cam.s, cam.ox, cam.oy, cam.cy, cam.sy, cam.cp, cam.sp, ctx.canvas.width, ctx.canvas.height].join(), same = still.S === S && still.key === key;
+      if (same) {
+        if (!still.ready) {
+          still.canvas.width = ctx.canvas.width; still.canvas.height = ctx.canvas.height;
+          var c = still.canvas.getContext("2d"); c.setTransform(ctx.getTransform()); c.lineJoin = "round";
+          ground(c, cam, S); still.ready = true;
+        }
+        ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(still.canvas, 0, 0); ctx.restore();
+        return;
+      }
+      still.S = S; still.key = key; still.ready = false;
+    }
     paint(ctx, cam, S.slab);
     for (i = 0; i < S.floor.length; i++) {
       var f = S.floor[i];
@@ -1805,6 +2050,18 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     });
     paint(ctx, cam, S.rugs, false);
     paint(ctx, cam, S.platform);
+  }
+  // ui, when you're designing the office: { sel: { type: "item", i } or { type: "desk", id } }.
+  function draw(ctx, w, h, view, model, t, an, motion, ui) {
+    model = model || {};
+    // The seats first: a team that outgrows the room makes it grow before anything is drawn.
+    var seats = layout(model.agents), extra = extraSeats(seats);
+    var S = statics(), cam = makeCam(view, w, h), i;
+    syncAnim(an, model, t, motion);
+    var pulse = t < an.pulse ? 0 : Math.exp(-(t - an.pulse) * 2.2);
+    ctx.clearRect(0, 0, w, h);
+    ctx.lineJoin = "round";
+    ground(ctx, cam, S, ui && ui.still);
     var ringA = 0.35 + 0.25 * pulse + (motion ? 0.1 * Math.sin(t * 2) : 0);
     ctx.save(); ctx.globalAlpha = Math.min(1, ringA);
     ellipse(ctx, cam, BRAIN.x, 0.062, BRAIN.z, 1.6, 1.6, "rgba(160,245,255,0.35)");
@@ -1846,7 +2103,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     });
     far.forEach(function (k) { list = list.concat(S.mounts[k]); });
     function person(id, a, st, seat) {
-      desk(list, seat.x, seat.dz, seat.hw, lookOf(seat.room).desk); chair(list, seat.x, seat.dz);
+      desk(list, seat.x, seat.dz, seat.hw, deskLook(seat.room)); chair(list, seat.x, seat.dz);
       if (seat.away && !away[id]) {
         // Waiting out a usage limit in the break room: on the sofa or a beanbag, or on its feet at the arcade or the snacks.
         var b = seat.away;
@@ -1882,6 +2139,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
         halo(ctx, cam, at, 0.18 - q * 0.02, "150,240,255", 0.9 - q * 0.13);
       }
     });
+    if (ui && (ui.room || ui.draft || ui.grid)) drawShape(ctx, cam, ui);
     return cam;
   }
 
@@ -1952,10 +2210,11 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     if (!roomId) add(BRAIN.x - 2.5, BRAIN.z - 2.5, BRAIN.x + 2.5, BRAIN.z + 2.5);
     if (pr && !K.rug) clearZones(pr).forEach(function (c) { add(c.x0, c.z0, c.x1, c.z1); });
     if (pr && pr.kind === "break") {
-      add(pr.lounge, pr.z0, pr.lounge + BREAK_W, pr.z0 + 4.6);
+      add(pr.lounge, pr.z0, pr.lounge + BREAK_W, backOf(pr) + 4.6);
       (pr.games || []).forEach(function (g) { add(g.x0, g.z0, g.x1, g.z1); });
     }
-    if (!roomId) PLAN.rooms.forEach(function (q) { if (!across(q.side)) clearZones(q).forEach(function (c) { add(c.x0 - 0.5, c.z0, c.x1 + 0.5, c.z1); }); });
+    if (!roomId && PLAN.walls) doorsOf(0).forEach(function (c) { add(c.x0, c.z0, c.x1, c.z1); });
+    else if (!roomId) PLAN.rooms.forEach(function (q) { if (!across(q.side)) clearZones(q).forEach(function (c) { add(c.x0 - 0.5, c.z0, c.x1 + 0.5, c.z1); }); });
     if (!roomId && PLAN.rooms.some(function (q) { return across(q.side); })) add(DOOR_X - LANE, M.z0, DOOR_X + LANE, M.z1);
     var cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2, best = null, bestScore = 1e9;
     for (var z = b.z0 + edge + rad; z <= b.z1 - edge - rad; z += 0.5) for (var x = b.x0 + edge + rad; x <= b.x1 - edge - rad; x += 0.5) {
@@ -1983,6 +2242,8 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     function rank(t) { return t.talks ? 0 : t.walks ? 3 : t.sign ? 2 : 1; }
     function hits(b, list, gap) { return list.some(function (o) { return b.x0 < o.x1 + gap && b.x1 > o.x0 - gap && b.y0 < o.y1 + gap && b.y1 > o.y0 - gap; }); }
     tags.slice().sort(function (p, q) { return rank(p) - rank(q) || q.y - p.y; }).forEach(function (t) {
+      // A sign with floor of its own (t.on) stays on it.
+      if (t.on) { var own = onFloor(t, w, h, function (b) { return hits(b, placed, 3) || hits(b, heads, 0); }); out[t.id] = own; placed.push(own); return; }
       function at(d) { var x = t.x + d[0], y = t.y + d[1]; return { x0: x - t.w / 2, x1: x + t.w / 2, y0: y - t.h, y1: y }; }
       var home = at([0, 0]), box = home;
       if (!t.talks && t.x > 0 && t.x < w && t.y > 0 && t.y < h) {
@@ -1997,6 +2258,19 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       out[t.id] = box; placed.push(box);
     });
     return out;
+  }
+  // The spot for a sign on its own floor (t.on, on the screen): the free one nearest its place (t.x, and t.y for its
+  // top), or that place itself when none is free. The part of the floor in view counts, when the sign fits there.
+  function onFloor(t, w, h, taken) {
+    var f = t.on, x0 = Math.max(0, f.x0), x1 = Math.min(w, f.x1), y0 = Math.max(0, f.y0), y1 = Math.min(h, f.y1);
+    if (x1 - x0 < t.w) { x0 = f.x0; x1 = f.x1; }
+    if (y1 - y0 < t.h) { y0 = f.y0; y1 = f.y1; }
+    function box(x, y) { return { x0: x, x1: x + t.w, y0: y, y1: y + t.h }; }
+    var fx = Math.max(x0, x1 - t.w), fy = Math.max(y0, y1 - t.h), hx = x1 - x0 < t.w ? (x0 + x1 - t.w) / 2 : clamp(t.x - t.w / 2, x0, fx), hy = clamp(t.y, y0, fy), best = null, bd = 1e9;
+    for (var y = y0; y <= fy; y += 8) for (var x = x0; x <= fx; x += 8) {
+      [box(x, hy), box(hx, y), box(x, y)].forEach(function (b) { var d = Math.hypot(b.x0 - hx, (b.y0 - hy) * 1.5); if (d < bd && !taken(b)) { bd = d; best = b; } });
+    }
+    return taken(box(hx, hy)) && best ? best : box(hx, hy);
   }
   // A thin line from a tag that had to move back to its person's head.
   function stem(ctx, t, b) {
@@ -2022,7 +2296,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     var canvas = doc.createElement("canvas");
     canvas.className = "room"; canvas.tabIndex = 0;
     canvas.setAttribute("role", "img");
-    canvas.setAttribute("aria-label", "The AI Office: Claude and Codex at their desks with the brain in the middle. Drag or use the arrow keys to turn the room, Shift and drag or Shift and the arrow keys to move it, and scroll or press plus and minus to zoom. Click a desk to see who sits there.");
+    canvas.setAttribute("aria-label", "The AI Office: Claude and Codex at their desks with the brain in the middle. Drag or use the arrow keys to move it, Shift and drag or Shift and the arrow keys to turn it, and scroll or press plus and minus to zoom. Double-click a room to go there, and press 0 to see everything. Click a desk to see who sits there.");
     host.appendChild(canvas);
     var layer = doc.createElement("div"); layer.className = "labels"; host.appendChild(layer);
     var ctx = null;
@@ -2033,8 +2307,21 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     var tags = {}, compact = false, autoCompact = true, goal = null, extraCount = 0;
     // Designing: armed is a piece waiting to be put down; sel is what you picked to move, turn or take away.
     var designOn = false, armed = null, sel = null;
+    // Shaping: roomSel is the room you picked ("main" or its id), and drawing is on while you draw a new one.
+    var roomSel = null, drawing = false, draft = null, shaping = false, undrawn = null;
     if (opts.design) setDesign(opts.design);
     function saved() { if (opts.onDesign) opts.onDesign(cleanDesign(DESIGN)); }
+    function selectRoom(id) { roomSel = id; if (id && sel) select(null); if (opts.onRoom) opts.onRoom(id); }
+    // A handle of the picked room under the pointer, or null.
+    function hitHandle(sx, sy) {
+      var b = roomSel && (roomSel === "main" ? M : planRoom(roomSel)), cam = makeCam(view, w, h), best = null, bd = 15;
+      if (b) handles(b, roomSel === "main").forEach(function (q) {
+        var p = proj(cam, [q[1], 0.02, q[2]]), d = Math.max(Math.abs(p[0] - sx), Math.abs(p[1] - sy));
+        if (d < bd) { bd = d; best = q[0]; }
+      });
+      return best;
+    }
+    function roomUnder(p) { var pr = roomAt(p[0], p[1]); return pr ? pr.id : p[0] > M.x0 && p[0] < M.x1 && p[1] > M.z0 && p[1] < M.z1 ? "main" : null; }
     function selInfo() {
       if (!sel) return null;
       if (sel.type === "item") { var it = DESIGN.items[sel.i]; return it ? { type: "item", name: KINDS[it.k].name } : null; }
@@ -2117,6 +2404,8 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       }).join("") + "</span>";
     }
     layer.addEventListener("click", function (e) {
+      var go = e.target.closest("[data-go]");
+      if (go) { var room = go.getAttribute("data-go"); if (designOn) selectRoom(room); else flyTo(room); return; }
       var b = e.target.closest("button[data-hire]");
       if (b && opts.onHire) opts.onHire(b.getAttribute("data-hire"), b.getAttribute("data-job"));
     });
@@ -2124,7 +2413,8 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       var key = JSON.stringify([hiring, DESIGN.main, DESIGN.rooms.map(function (r) { return [r.id, r.name, r.about, r.kind, r.office]; })]);
       if (key === signKey) return;
       signKey = key;
-      tags.office.innerHTML = DESIGN.main.name ? esc(DESIGN.main.name) + (hiring.main ? hireRow("main", hiring.main) : DESIGN.main.about ? "<small>" + esc(clip(DESIGN.main.about, 60)) + "</small>" : "") : "THE OFFICE";
+      function named(id, name) { return '<button type="button" class="go" data-go="' + esc(id) + '" title="Go to this room">' + esc(name) + "</button>"; }
+      tags.office.innerHTML = DESIGN.main.name ? named("main", DESIGN.main.name) + (hiring.main ? hireRow("main", hiring.main) : DESIGN.main.about ? "<small>" + esc(clip(DESIGN.main.about, 60)) + "</small>" : "") : "THE OFFICE";
       Object.keys(tags).forEach(function (id) {
         if (id.indexOf("room:") === 0 && !designRoom(id.slice(5))) { tags[id].remove(); delete tags[id]; delete ANCHORS[id]; }
       });
@@ -2134,7 +2424,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
         tags[id].className = "lbl sign room" + (r.kind === "break" ? " break" : "");
         var need = r.office && hiring[r.office];
         var sub = r.about ? clip(r.about, 60) : r.kind === "break" && r.name !== "Break room" ? "Break room" : "";
-        tags[id].innerHTML = esc(r.name || "Room " + (i + 1)) + (need ? hireRow(r.office, need) : sub ? "<small>" + esc(sub) + "</small>" : "");
+        tags[id].innerHTML = named(r.id, r.name || "Room " + (i + 1)) + (need ? hireRow(r.office, need) : sub ? "<small>" + esc(sub) + "</small>" : "");
       });
     }
     function clip(s, n) { s = String(s || ""); return s.length > n ? s.slice(0, n - 1) + "\u2026" : s; }
@@ -2149,22 +2439,35 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       canvas.style.width = w + "px"; canvas.style.height = h + "px";
       autoSet();
     }
-    // Drag turns the room; Shift-drag, or the right or middle button, moves it. A press that
-    // hardly moves is a click, which opens the desk under it.
+    // Drag moves the office, like a map; the right button, or Shift, turns it. A press that hardly moves
+    // is a click, which opens the desk under it, or picks a room while you design.
     var drag = null;
+    function grab(e, d) {
+      drag = d; drag.x = e.clientX; drag.y = e.clientY; drag.moved = 0; goal = null;
+      try { canvas.setPointerCapture(e.pointerId); } catch (x) {}
+      canvas.classList.add("dragging");
+    }
     canvas.addEventListener("pointerdown", function (e) {
+      var r0 = canvas.getBoundingClientRect(), sx = e.clientX - r0.left, sy = e.clientY - r0.top, p = floorAt(sx, sy);
+      if (drawing && !e.button && !e.shiftKey) {
+        p = onYard(p);
+        draft = SHAPE.draw(p, p);
+        if (opts.onDraft) opts.onDraft(null, !draft);
+        if (draft) grab(e, { what: "draw", from: p });
+        return;
+      }
       if (designOn && e.button === 0 && !e.shiftKey) {
-        var r0 = canvas.getBoundingClientRect(), sx = e.clientX - r0.left, sy = e.clientY - r0.top, p = floorAt(sx, sy);
         if (armed) {
-          if (inRoom(p)) {
+          if (inRoom(p) && DESIGN.items.length < MAX_ITEMS) {
             var piece = { k: armed, x: 0, z: 0, r: 0 }; placeAt(piece, p[0], p[1]);
             DESIGN.items.push(piece);
-            if (DESIGN.items.length > 60) DESIGN.items.shift();
             STATIC = null; armed = null; canvas.classList.remove("placing");
             saved(); select({ type: "item", i: DESIGN.items.length - 1 });
           }
           return;
         }
+        var hh = hitHandle(sx, sy);
+        if (hh) { if (!isFree()) SHAPE.settle(); return grab(e, { what: "edge", edge: hh, was: JSON.stringify(DESIGN) }); }
         var hi = hitItem(p);
         if (hi >= 0) {
           select({ type: "item", i: hi });
@@ -2178,16 +2481,12 @@ export const OFFICE_SCENE = String.raw`(function (root) {
             drag = { what: "desk", off: [st0.x - p[0], st0.dz - p[1]], moved: 0, x: e.clientX, y: e.clientY };
           } else select(null);
         }
-        if (drag) {
-          try { canvas.setPointerCapture(e.pointerId); } catch (x) {}
-          canvas.classList.add("dragging");
-          return;
-        }
+        if (drag) { if (roomSel) selectRoom(null); return grab(e, drag); }
+        // The room you picked moves with your drag; anywhere else a drag moves the view.
+        if (roomSel && roomSel !== "main" && roomUnder(p) === roomSel) { if (!isFree()) SHAPE.settle(); return grab(e, { what: "room", from: p, was: JSON.stringify(DESIGN) }); }
+        return grab(e, { pan: true, pick: roomUnder(p) || "" });
       }
-      drag = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, pan: e.shiftKey || e.button === 1 || e.button === 2, moved: 0 };
-      goal = null;
-      try { canvas.setPointerCapture(e.pointerId); } catch (x) {}
-      canvas.classList.add("dragging");
+      grab(e, { pan: !(e.shiftKey || e.button === 2) });
     });
     canvas.addEventListener("pointermove", function (e) {
       if (!drag) return;
@@ -2195,32 +2494,61 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       drag.moved += Math.abs(dx) + Math.abs(dy);
       if (drag.what) {
         var rr = canvas.getBoundingClientRect(), p = floorAt(e.clientX - rr.left, e.clientY - rr.top);
-        if (drag.what === "item") moveItem(sel.i, p[0] + drag.off[0], p[1] + drag.off[1]);
+        if (drag.what === "draw") draft = SHAPE.draw(drag.from, onYard(p)) || draft;
+        else if (drag.what === "edge" || drag.what === "room") {
+          // Each step starts from the office as it was, so rooms pushed aside come back when you drag back.
+          // One that can't be made leaves the last that could.
+          var now = JSON.stringify(DESIGN);
+          DESIGN = JSON.parse(drag.was); redo(); shaping = true;
+          if (!(drag.what === "edge" ? SHAPE.edge(roomSel, drag.edge, p[0], p[1]) : SHAPE.move(roomSel, p[0] - drag.from[0], p[1] - drag.from[1]))) { DESIGN = JSON.parse(now); redo(); }
+        }
+        else if (drag.what === "item") moveItem(sel.i, p[0] + drag.off[0], p[1] + drag.off[1]);
         else moveDesk(sel.id, p[0] + drag.off[0], p[1] + drag.off[1]);
         drag.x = e.clientX; drag.y = e.clientY;
         return;
       }
-      if (drag.pan) { view.panX += dx; view.panY += dy; }
+      if (drag.pan) { view.panX += dx; view.panY += dy; keepIn(); }
       else { view.yaw += dx * 0.0085; view.pitch = clamp(view.pitch + dy * 0.006, 0.32, 1.45); }
       drag.x = e.clientX; drag.y = e.clientY;
     });
     function end(e) {
       var was = drag; drag = null; canvas.classList.remove("dragging");
+      shaping = false;
+      if (was && was.what === "draw") { if (opts.onDraft && draft) opts.onDraft(draft.ok ? draftSpot() : null, false); return; }
+      if (was && (was.what === "edge" || was.what === "room")) { if (JSON.stringify(DESIGN) !== was.was) { saved(); selectRoom(roomSel); roomForAll(); } return; }
       if (was && was.what) { if (was.moved > 2) { saved(); select(sel); } return; }
-      if (was && e && e.type === "pointerup" && was.moved < 6 && !was.pan && !designOn) {
+      if (was && was.pick != null && was.moved < 6) return selectRoom(was.pick || null);
+      if (was && e && e.type === "pointerup" && was.moved < 6 && !designOn && !drawing) {
         var r = canvas.getBoundingClientRect();
         pick(pickSeat(makeCam(view, w, h), model, e.clientX - r.left, e.clientY - r.top));
       }
     }
     canvas.addEventListener("pointerup", end); canvas.addEventListener("pointercancel", end);
     canvas.addEventListener("contextmenu", function (e) { e.preventDefault(); });
-    canvas.addEventListener("wheel", function (e) {
+    canvas.addEventListener("dblclick", function (e) {
+      if (designOn || drawing) return;
+      var r = canvas.getBoundingClientRect(), id = roomUnder(floorAt(e.clientX - r.left, e.clientY - r.top));
+      if (id) flyTo(id);
+    });
+    // The signs and name tags lie over the office, so a scroll on one of them zooms as well.
+    host.addEventListener("wheel", function (e) {
+      if (e.target !== canvas && !layer.contains(e.target)) return;
       e.preventDefault();
       var r = canvas.getBoundingClientRect();
       zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top);
     }, { passive: false });
     canvas.addEventListener("keydown", function (e) {
       var k = e.key, used = true;
+      if (drawing && k === "Escape") { if (opts.onDraft) opts.onDraft(null, false, true); e.preventDefault(); return; }
+      if (designOn && roomSel && !sel && !armed) {
+        if (k === "Escape") { selectRoom(null); e.preventDefault(); return; }
+        // Half a metre at a time, the way the room is turned.
+        if (!e.shiftKey && k.indexOf("Arrow") === 0 && roomSel !== "main") {
+          var side = Math.round(view.yaw / (Math.PI / 2)), way = [[0.5, 0], [0, 0.5], [-0.5, 0], [0, -0.5]], at0 = { ArrowRight: 0, ArrowDown: 1, ArrowLeft: 2, ArrowUp: 3 }[k], v0 = way[(((at0 - side) % 4) + 4) % 4];
+          if (SHAPE.move(roomSel, v0[0], v0[1])) { saved(); selectRoom(roomSel); }
+          e.preventDefault(); return;
+        }
+      }
       if (designOn && (sel || armed)) {
         if (k === "Escape") { armed = null; canvas.classList.remove("placing"); select(null); e.preventDefault(); return; }
         if (sel && (k === "Delete" || k === "Backspace")) { removeSel(); e.preventDefault(); return; }
@@ -2233,36 +2561,107 @@ export const OFFICE_SCENE = String.raw`(function (root) {
           nudge(mx * step, mz * step); e.preventDefault(); return;
         }
       }
-      if (e.shiftKey && k.indexOf("Arrow") === 0) {
+      if (k.indexOf("Arrow") === 0 && !e.shiftKey) {
         goal = null;
         if (k === "ArrowLeft") view.panX += 40; else if (k === "ArrowRight") view.panX -= 40;
         else if (k === "ArrowUp") view.panY += 40; else view.panY -= 40;
+        keepIn();
       }
       else if (k === "ArrowLeft") view.yaw -= 0.15; else if (k === "ArrowRight") view.yaw += 0.15;
       else if (k === "ArrowUp") view.pitch = clamp(view.pitch + 0.08, 0.32, 1.45);
       else if (k === "ArrowDown") view.pitch = clamp(view.pitch - 0.08, 0.32, 1.45);
       else if (k === "+" || k === "=") zoomBy(1.15); else if (k === "-") zoomBy(1 / 1.15);
-      else if (k === "0") reset(); else used = false;
+      else if (k === "0") seeAll(); else used = false;
       if (used) e.preventDefault();
     });
-    var ZMIN = 0.6, ZMAX = 4;
-    function zoomBy(f) { zoomAt(f, w / 2, h / 2); }
+    var ZMIN = 0.6;
+    function zoomBy(f) { zoomAt(f, (w - (view.right || 0)) / 2, h / 2); }
+    // As close as 120 pixels to a metre, however big the office is.
+    function zoomMost() { return Math.max(4, 120 / (makeCam(view, w, h).s / view.zoom)); }
     // Zoom so the point under the pointer stays put.
     function zoomAt(f, sx, sy) {
       goal = null;
-      var z = clamp(view.zoom * f, ZMIN, ZMAX), k = z / view.zoom;
-      view.panX = sx - w / 2 - (sx - w / 2 - view.panX) * k;
+      var z = clamp(view.zoom * f, ZMIN, zoomMost()), k = z / view.zoom, cx = (w - (view.right || 0)) / 2;
+      view.panX = sx - cx - (sx - cx - view.panX) * k;
       view.panY = sy - h / 2 - (sy - h / 2 - view.panY) * k;
       view.zoom = z;
+      keepIn();
     }
-    function reset() { goal = null; view.yaw = DEF.yaw; view.pitch = DEF.pitch; view.zoom = DEF.zoom; view.panX = 0; view.panY = 0; }
+    // A floor you made too big for the picture is shown whole again, unless you had zoomed in.
+    function roomForAll() {
+      if (view.zoom > 1.05) return;
+      var cam = makeCam(view, w, h);
+      if ([R.x0, R.x1].some(function (x) { return [R.z0, R.z1].some(function (z) { var p = proj(cam, [x, 0, z]); return p[0] < 4 || p[0] > w - (view.right || 0) - 4 || p[1] < 4 || p[1] > h - 4; }); })) seeAll();
+    }
+    // The office never leaves the screen: a part of it always stays in view.
+    function keepIn() {
+      var cam = makeCam(view, w, h), q = [], F = view.fit || R;
+      [F.x0, F.x1].forEach(function (x) { [F.z0, F.z1].forEach(function (z) { q.push(proj(cam, [x, 0, z])); }); });
+      function off(i, len) { var a = Math.min.apply(null, q.map(function (p) { return p[i]; })), b = Math.max.apply(null, q.map(function (p) { return p[i]; })), keep = Math.min(len * 0.35, (b - a) / 2); return b < keep ? keep - b : a > len - keep ? len - keep - a : 0; }
+      view.panX += off(0, w - (view.right || 0)); view.panY += off(1, h);
+    }
+    // Another floor to fit on screen, or another width, with the picture staying where it is.
+    function refit(fit, right) {
+      var was = makeCam(view, w, h);
+      view.fit = fit; view.right = right || 0; view.zoom *= was.s / makeCam(view, w, h).s;
+      var now = makeCam(view, w, h);
+      view.panX += was.ox - now.ox; view.panY += was.oy - now.oy;
+    }
+    function glide(g) {
+      goal = g;
+      if (g.yaw != null) { // the short way round
+        view.yaw = view.yaw % TAU; var d = g.yaw - view.yaw; if (d > Math.PI) view.yaw += TAU; else if (d < -Math.PI) view.yaw -= TAU;
+      }
+      if (!motion) { Object.keys(g).forEach(function (k) { view[k] = g[k]; }); goal = null; }
+    }
+    var ABOVE = { yaw: 0, pitch: 1.18 };
+    function isAbove() { var v = goal && goal.yaw != null ? goal : view; return Math.abs(v.yaw) < 0.01 && Math.abs(v.pitch - ABOVE.pitch) < 0.01; }
+    function floorBox() { return { x0: R.x0, x1: R.x1, z0: R.z0, z1: R.z1 }; }
+    function whole(yaw, pitch) { return { yaw: yaw, pitch: pitch, zoom: 1, panX: 0, panY: 0 }; }
+    // Everything in view, turned as it is.
+    function seeAll() { if (view.fit) refit(drawing ? yard() : floorBox(), view.right); var v = goal && goal.yaw != null ? goal : view; glide(whole(v.yaw, v.pitch)); told(); }
+    function above(on) { var v = on == null ? !isAbove() : on; glide(v ? whole(ABOVE.yaw, ABOVE.pitch) : whole(DEF.yaw, DEF.pitch)); told(); }
+    function turnBy(n) { var y = (goal && goal.yaw != null ? goal.yaw : view.yaw) + n * Math.PI / 4, g = { yaw: y }; if (goal) ["zoom", "panX", "panY", "pitch"].forEach(function (k) { if (goal[k] != null) g[k] = goal[k]; }); goal = g; if (!motion) { view.yaw = y; goal = null; } told(); }
+    function told() { if (opts.onView) opts.onView({ above: isAbove() }); }
+    // Fly to a room, close enough to fill most of the screen.
+    function flyTo(id) {
+      var b = id === "main" ? M : planRoom(id); if (!b) return false;
+      var v = { yaw: view.yaw, pitch: view.pitch, zoom: 1, panX: 0, panY: 0, fit: view.fit, right: view.right }, cam = makeCam(v, w, h), ww = w - (view.right || 0), x = [], y = [];
+      [b.x0, b.x1].forEach(function (bx) { [b.z0, b.z1].forEach(function (bz) { [0, 1.6].forEach(function (by) { var p = proj(cam, [bx, by, bz]); x.push(p[0]); y.push(p[1]); }); }); });
+      var x0 = Math.min.apply(null, x), x1 = Math.max.apply(null, x), y0 = Math.min.apply(null, y), y1 = Math.max.apply(null, y);
+      var z = clamp(Math.min(ww * 0.8 / (x1 - x0), h * 0.7 / (y1 - y0)), 1, zoomMost());
+      glide({ zoom: z, panX: -((x0 + x1) / 2 - ww / 2) * z, panY: -((y0 + y1) / 2 - h / 2) * z });
+      return true;
+    }
+    function reset() { glide(whole(DEF.yaw, DEF.pitch)); told(); }
+    // The floor and a strip around it, to draw a new room on.
+    function yard() { var g = 9; return { x0: R.x0 - 2, x1: R.x1 + g, z0: R.z0 - 2, z1: R.z1 + g }; }
+    function onYard(p) { var y = view.fit; return [clamp(p[0], y.x0, y.x1), clamp(p[1], y.z0, y.z1)]; }
+    // Drawing a new room: the view from above, with free ground around the office. Ends with the room kept or the office as it was.
+    function setDrawing(on) {
+      if (!!on === drawing) return;
+      drawing = !!on; draft = null; canvas.classList.toggle("placing", drawing);
+      if (drawing) {
+        undrawn = JSON.stringify(DESIGN); if (sel) select(null); if (roomSel) selectRoom(null); armed = null;
+        if (!isFree()) SHAPE.settle();
+        refit(yard(), view.right); above(true);
+      } else {
+        if (undrawn) { DESIGN = JSON.parse(undrawn); redo(); undrawn = null; }
+        refit(designOn ? floorBox() : null, view.right); above(designOn);
+      }
+    }
+    // Where the room you drew is on screen, for the box that asks its name.
+    function draftSpot() {
+      var q = outline(null, makeCam(view, w, h), draft, 0), x = q.map(function (p) { return p[0]; }), y = q.map(function (p) { return p[1]; });
+      return { x0: Math.min.apply(null, x), x1: Math.max.apply(null, x), y0: Math.min.apply(null, y), y1: Math.max.apply(null, y) };
+    }
     // Glide in on one desk, keeping how the room is turned.
     // dx moves the desk right of the middle, to clear a panel on the left.
     function focus(id, dx) {
       var seat = layout(model.agents)[id];
       if (!seat) return false;
       dx = dx || 0;
-      var z = Math.max(view.zoom, 1.9), cam = makeCam({ yaw: view.yaw, pitch: view.pitch, zoom: z, panX: 0, panY: 0 }, w, h);
+      var z = Math.max(view.zoom, 1.9), cam = makeCam({ yaw: view.yaw, pitch: view.pitch, zoom: z, panX: 0, panY: 0, fit: view.fit, right: view.right }, w, h);
       var p = proj(cam, [seat.x, 1.0, -2.85 + seat.dz]);
       goal = { zoom: z, panX: w / 2 + dx - p[0], panY: h / 2 - p[1] };
       if (!motion) { view.zoom = goal.zoom; view.panX = goal.panX; view.panY = goal.panY; goal = null; }
@@ -2270,11 +2669,9 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     }
     function ease() {
       if (!goal) return;
-      var k = 0.16;
-      view.zoom += (goal.zoom - view.zoom) * k; view.panX += (goal.panX - view.panX) * k; view.panY += (goal.panY - view.panY) * k;
-      if (Math.abs(goal.zoom - view.zoom) < 0.002 && Math.abs(goal.panX - view.panX) < 0.5 && Math.abs(goal.panY - view.panY) < 0.5) {
-        view.zoom = goal.zoom; view.panX = goal.panX; view.panY = goal.panY; goal = null;
-      }
+      var near = { zoom: 0.002, panX: 0.5, panY: 0.5, yaw: 0.002, pitch: 0.002 }, there = true;
+      Object.keys(goal).forEach(function (k) { view[k] += (goal[k] - view[k]) * 0.16; if (Math.abs(goal[k] - view[k]) >= near[k]) there = false; });
+      if (there) { Object.keys(goal).forEach(function (k) { view[k] = goal[k]; }); goal = null; }
     }
     // Short labels (name and usage only), for big teams. On by itself past four extra desks, or in a small office, until you choose.
     function setCompact(on) { autoCompact = false; compact = !!on; layer.classList.toggle("compact", compact); }
@@ -2297,8 +2694,15 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       return !Object.keys(agents).some(function (id) { return agents[id] && agents[id].state === "working"; }) && !(an.walks && an.walks.length);
     }
     function gapFor(now) {
-      if (drag || goal || designOn || now - lastInput < 1500) return 0;
+      if (drag || goal || designOn || drawing || now - lastInput < 1500) return 0;
       return quiet() ? 200 : 33;
+    }
+    var still = { canvas: doc.createElement("canvas") };
+    // The floor a sign belongs to: the room it names, or the main office for the office's own signs.
+    function floorOf(id) { return id === "office" || id === "brain" ? M : id.indexOf("room:") === 0 ? planRoom(id.slice(5)) : null; }
+    function onScreen(cam, b) {
+      var q = [[b.x0, b.z0], [b.x1, b.z0], [b.x1, b.z1], [b.x0, b.z1]].map(function (c) { return proj(cam, [c[0], 0, c[1]]); }), x = q.map(function (p) { return p[0]; }), y = q.map(function (p) { return p[1]; });
+      return { x0: Math.min.apply(null, x), x1: Math.max.apply(null, x), y0: Math.min.apply(null, y), y1: Math.max.apply(null, y) };
     }
     function frame(now) {
       var t = now / 1000;
@@ -2307,25 +2711,34 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       if (due) {
         var cam;
         ease();
-        if (ctx) { ctx.setTransform(dpr, 0, 0, dpr, 0, 0); cam = draw(ctx, w, h, view, model, t, an, motion, designOn ? { sel: sel } : null); }
+        if (ctx) { ctx.setTransform(dpr, 0, 0, dpr, 0, 0); cam = draw(ctx, w, h, view, model, t, an, motion, { sel: sel, room: roomSel, shaping: shaping, draft: draft, grid: drawing ? view.fit : null, still: still }); }
         else cam = makeCam(view, w, h);
         var list = [], now = layout(model.agents);
         syncSigns();
         ANCHORS.office[0] = (M.x0 + M.x1) / 2; ANCHORS.office[2] = M.z0 + R.t; ANCHORS.board[2] = R.z0 + R.t;
-        PLAN.rooms.forEach(function (pr) { ANCHORS["room:" + pr.id] = [(pr.x0 + pr.x1) / 2, R.h + 0.45, pr.z0 + R.t]; });
+        PLAN.rooms.forEach(function (pr) { ANCHORS["room:" + pr.id] = [(pr.x0 + pr.x1) / 2, pr.free && pr.z0 > R.z0 + 0.01 ? DIV_H + 0.5 : R.h + 0.45, pr.z0 + R.t]; });
         ["claude", "codex"].forEach(function (a) { if (now[a]) ANCHORS[a] = anchorOf(now[a]); });
         Object.keys(now).forEach(function (id) { if (id.indexOf("#") > 0) ANCHORS[id] = anchorOf(now[id]); });
         // The break timers count down once a second.
         if (Math.floor(t) !== lastTick) { lastTick = Math.floor(t); tickTimers(); }
         Object.keys(tags).forEach(function (id) { if (tags[id].classList.contains("agent")) sayAloud(tags[id], (an.talk && an.talk[id]) || ""); });
+        var high = view.pitch > 1, straight = Math.abs(Math.sin(view.yaw * 2)) < 0.2;
+        layer.classList.toggle("shaping", high || designOn || drawing); layer.classList.toggle("high", high);
         Object.keys(ANCHORS).forEach(function (id) {
           if (!tags[id]) return;
           var el = tags[id], walks = !!(an.at && an.at[id]), p = proj(cam, walks ? an.at[id] : ANCHORS[id]);
+          // Seen from above, a sign lies on its own room's floor, no wider than the room.
+          var on = high && floorOf(id), box = on && onScreen(cam, on);
+          if (el.classList.contains("sign")) { var most = box ? Math.max(48, Math.round(box.x1 - box.x0 - 6)) + "px" : ""; if (el.style.maxWidth !== most) el.style.maxWidth = most; }
+          if (box) {
+            if (!el.hidden && el.offsetWidth) list.push({ id: id, on: box, x: id === "brain" ? p[0] : (box.x0 + box.x1) / 2, y: id === "brain" ? proj(cam, [BRAIN.x, 0, BRAIN.z])[1] + 0.9 * cam.s * cam.sp : straight ? box.y0 + 3 : (box.y0 + box.y1 - el.offsetHeight) / 2, w: el.offsetWidth, h: el.offsetHeight, sign: true });
+            return;
+          }
           // The brain's own sign goes under it, clear of the people around it.
           if (id === "brain") p[1] = proj(cam, [BRAIN.x, 0, BRAIN.z])[1] + 1.75 * cam.s * cam.sp + el.offsetHeight;
           if (!el.hidden && el.offsetWidth) list.push({ id: id, x: p[0], y: p[1], w: el.offsetWidth, h: el.offsetHeight, sign: !el.classList.contains("agent"), walks: walks, talks: !!(an.talk && an.talk[id]) });
         });
-        var boxes = placeTags(list, w, h, cam.s * 0.3);
+        var boxes = placeTags(list, w - (view.right || 0), h, cam.s * 0.3);
         list.forEach(function (t) {
           var b = boxes[t.id];
           tags[t.id].style.transform = "translate(" + b.x0.toFixed(1) + "px," + b.y0.toFixed(1) + "px)";
@@ -2422,17 +2835,33 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       tags.board.innerHTML = esc(model.phaseTitle || "");
       tags.board.hidden = !model.phaseTitle;
     }
-    function setDesignMode(on) {
-      designOn = !!on; armed = null; sel = null;
+    // right is how much of the office's right side the design panel covers.
+    function setDesignMode(on, right) {
+      if (drawing) setDrawing(false);
+      designOn = !!on; armed = null; sel = null; roomSel = null;
+      layout(model.agents); refit(designOn ? floorBox() : null, designOn ? right : 0); above(designOn);
       canvas.classList.toggle("designing", designOn); canvas.classList.remove("placing");
       if (opts.onSelect) opts.onSelect(null, null);
     }
+    // Shape changes from the panel: true when the change could be made.
+    function shape(what, a, b, c) { layout(model.agents); var ok = SHAPE[what](a, b, c); if (ok !== false) { if (what === "arrange") seeAll(); else roomForAll(); saved(); } return ok !== false; }
+    // A place for the new room without drawing it.
+    function placeDraft() { var b = FP.place(boxesNow(), 8, 7); draft = SHAPE.draw([b.x0 + 0.1, b.z0 + 0.1], [b.x1, b.z1]); if (opts.onDraft && draft) opts.onDraft(draftSpot(), false); }
+    // The room you drew, kept: a new room, or the office just made for it.
+    function keepDraft(id) {
+      if (!draft) return null;
+      var b = draft; undrawn = null;
+      layout(model.agents);
+      var ok = id ? SHAPE.put(id, b) : (id = SHAPE.add(b));
+      setDrawing(false); saved();
+      return ok ? id : null;
+    }
     function arm(kind) {
-      armed = KINDS[kind] ? kind : null; sel = null;
+      armed = KINDS[kind] ? kind : null; sel = null; if (armed && roomSel) selectRoom(null);
       canvas.classList.toggle("placing", !!armed);
       if (opts.onSelect) opts.onSelect(null, armed);
     }
-    function useDesign(d) { setDesign(d); sel = null; if (opts.onSelect && designOn) opts.onSelect(null, armed); return cleanDesign(DESIGN); }
+    function useDesign(d) { setDesign(d); layout(model.agents); sel = null; if (roomSel && indexOf(roomSel) < 0) selectRoom(null); if (opts.onSelect && designOn) opts.onSelect(null, armed); return cleanDesign(DESIGN); }
     // A piece added from a room's card in the design panel: put down at a free spot in that room and picked.
     function addItem(kind, roomId) {
       if (!KINDS[kind] || DESIGN.items.length >= MAX_ITEMS) return null;
@@ -2442,12 +2871,12 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       var it = { k: kind, x: 0, z: 0, r: 0 };
       placeAt(it, spot[0], spot[1]);
       DESIGN.items.push(it); STATIC = null;
-      if (designOn) select({ type: "item", i: DESIGN.items.length - 1 });
+      if (designOn && !roomSel) select({ type: "item", i: DESIGN.items.length - 1 });
       saved();
       return cleanDesign(DESIGN);
     }
     return {
-      update: update, reset: reset, zoomBy: zoomBy, focus: focus, setCompact: setCompact, isCompact: isCompact,
+      update: update, reset: reset, seeAll: seeAll, above: above, turnBy: turnBy, flyTo: flyTo, pickRoom: selectRoom, draw: setDrawing, placeDraft: placeDraft, keepDraft: keepDraft, shape: shape, zoomBy: zoomBy, focus: focus, setCompact: setCompact, isCompact: isCompact,
       hiring: function (needs) { hiring = needs || {}; }, setDesign: useDesign, design: function () { return cleanDesign(DESIGN); }, setDesignMode: setDesignMode, arm: arm, turn: turnSel, remove: removeSel, addItem: addItem, plan: plan,
       themeBackground: function () { return T.bg; }, room: function () { return room; }
     };
@@ -2455,12 +2884,12 @@ export const OFFICE_SCENE = String.raw`(function (root) {
 
   var KIND_LIST = Object.keys(KINDS).map(function (k) { return { id: k, name: KINDS[k].name, group: KINDS[k].group || "furniture" }; });
   var ROOM_LIST = ROOM_ORDER.map(function (k) { return { id: k, name: ROOMS[k].name, w: ROOMS[k].w, d: ROOMS[k].d, desks: capacity(k) + 2 }; });
-  var THEME_LIST = Object.keys(THEMES).map(function (k) { return { id: k, name: THEMES[k].name, swatch: [THEMES[k].floor[0], THEMES[k].wallHi, THEMES[k].wallLo] }; });
+  var THEME_LIST = Object.keys(THEMES).map(function (k) { return { id: k, name: THEMES[k].name, swatch: [THEMES[k].floor[0], THEMES[k].wallHi, THEMES[k].wallLo], top: THEMES[k].woodTop }; });
   // plan: where each room you added stands now, left to right, after the main office (main).
   // cap is how many desks a work room holds now, and over how many of its agents didn't fit and work in the main office.
   function plan() {
     return {
-      main: { x0: M.x0, x1: M.x1, z0: M.z0, z1: M.z1 }, floor: { x0: R.x0, x1: R.x1, z0: R.z0, z1: R.z1 },
+      main: { x0: M.x0, x1: M.x1, z0: M.z0, z1: M.z1 }, floor: { x0: R.x0, x1: R.x1, z0: R.z0, z1: R.z1 }, walls: PLAN.walls,
       rooms: PLAN.rooms.map(function (pr) {
         var o = copySeat(pr);
         if (pr.kind !== "break") o.cap = roomSpots(pr).length;
@@ -2469,12 +2898,143 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       })
     };
   }
+  // ---------- shaping the floor: every change answers whether it could be made, and leaves the office as it was when not ----------
+  var FLOOR_MAX = 80;
+  function boxesNow() { return [mainBox(M.x1 - M.x0, M.z1 - M.z0)].concat(PLAN.rooms.map(FP.copy)); }
+  function indexOf(id) { if (id === "main") return 0; for (var i = 0; i < DESIGN.rooms.length; i++) if (DESIGN.rooms[i].id === id) return i + 1; return -1; }
+  function redo() { STATIC = null; layoutMemo.key = null; if (isFree()) useOwn.apply(null, PLAN.main || [0, 2]); fitRooms(PLAN.counts || {}, true); }
+  function write(boxes) {
+    DESIGN.main.size = [boxes[0].x1 - boxes[0].x0, boxes[0].z1 - boxes[0].z0];
+    DESIGN.rooms.forEach(function (r, i) { var b = boxes[i + 1]; r.box = [b.x0, b.z0, b.x1, b.z1]; });
+  }
+  // Desks you moved in a room go with the room.
+  function moveDesks(roomId, dx, dz) {
+    var seats = layoutMemo.seats || {};
+    Object.keys(DESIGN.desks).forEach(function (id) { if (seats[id] && seats[id].room === roomId) { var v = DESIGN.desks[id]; DESIGN.desks[id] = [r2(v[0] + dx), r2(v[1] + dz)]; } });
+  }
+  // The office as it stands now becomes the floor you shape: every room keeps its place, on the half-metre grid.
+  function settle() {
+    if (isFree()) PLAN.rooms.forEach(function (pr) { if (pr.sx || pr.sz) moveDesks(pr.id, pr.sx, pr.sz); });
+    var boxes = boxesNow().map(function (b) { return { x0: FP.snap(b.x0), x1: FP.snap(b.x1), z0: FP.snap(b.z0), z1: FP.snap(b.z1) }; });
+    DESIGN.rooms.forEach(function (r, i) {
+      var b = FP.copy(boxes[i + 1]), min = minOf(r.kind);
+      if (b.x1 - b.x0 < min[0]) { b.x1 = b.x0 + min[0]; boxes = FP.push(boxes, i + 1, b, "e") || boxes; }
+    });
+    write(boxes); DESIGN.room = "auto";
+    redo();
+  }
+  function attempt(boxes, before) {
+    if (!boxes) return false;
+    var f = FP.around(boxes);
+    if (f.x1 - f.x0 > FLOOR_MAX || f.z1 - f.z0 > FLOOR_MAX) return false;
+    var was = JSON.stringify(DESIGN);
+    if (before) before();
+    write(boxes); redo();
+    // A room too small for its people would only grow back.
+    var fits = M.x1 - M.x0 === DESIGN.main.size[0] && M.z1 - M.z0 === DESIGN.main.size[1] && PLAN.rooms.every(function (p, i) { return Math.abs(p.z1 - p.z0 - (boxes[i + 1].z1 - boxes[i + 1].z0)) < 0.01; });
+    if (!fits) { DESIGN = JSON.parse(was); redo(); }
+    return fits;
+  }
+  // Room i becomes b, its changed edges pushing whatever stands in their way. Its furniture stays where it is on the floor.
+  function reshape(i, b, edges) {
+    var boxes = boxesNow(), was = boxes[i];
+    edges.split("").forEach(function (e) {
+      if (!boxes) return;
+      var c = FP.copy(boxes[i]), k = { e: "x1", w: "x0", s: "z1", n: "z0" }[e];
+      c[k] = b[k];
+      if (i && FP.hit(c, boxes[0])) c[k] = boxes[0][{ e: "x0", w: "x1", s: "z0", n: "z1" }[e]];
+      boxes = FP.push(boxes, i, c, e);
+    });
+    return attempt(boxes, function () {
+      if (!i) return;
+      var id = DESIGN.rooms[i - 1].id, dx = was.x0 - boxes[i].x0, dz = was.z0 - boxes[i].z0;
+      DESIGN.items.forEach(function (it) { if (it.in === id) { it.x = r2(it.x + dx); it.z = r2(it.z + dz); } });
+      boxes.forEach(function (o, j) { if (j && j !== i) moveDesks(DESIGN.rooms[j - 1].id, o.x0 - PLAN.rooms[j - 1].x0, o.z0 - PLAN.rooms[j - 1].z0); });
+    });
+  }
+  var SHAPE = {
+    design: function () { return cleanDesign(DESIGN); },
+    settle: settle,
+    // An edge or a corner ("e", "se") dragged to a spot on the floor. The main office's back left corner stays put.
+    edge: function (id, edges, x, z) {
+      var i = indexOf(id); if (i < 0) return false;
+      if (!isFree()) settle();
+      if (!i) edges = edges.replace(/[nw]/g, "");
+      var boxes = boxesNow(), b = FP.copy(boxes[i]), min = minOf(i ? DESIGN.rooms[i - 1].kind : "main"), xs = FP.lines(boxes, i, "x"), zs = FP.lines(boxes, i, "z");
+      if (edges.indexOf("e") >= 0) b.x1 = clamp(FP.near(x, xs, 0.4), b.x0 + min[0], b.x0 + MAX_ROOM_W);
+      if (edges.indexOf("w") >= 0) b.x0 = clamp(FP.near(x, xs, 0.4), b.x1 - MAX_ROOM_W, b.x1 - min[0]);
+      if (edges.indexOf("s") >= 0) b.z1 = clamp(FP.near(z, zs, 0.4), b.z0 + min[1], b.z0 + MAX_ROOM_W);
+      if (edges.indexOf("n") >= 0) b.z0 = clamp(FP.near(z, zs, 0.4), b.z1 - MAX_ROOM_W, b.z1 - min[1]);
+      return reshape(i, b, edges);
+    },
+    // A size you typed: to the right and the front first, the other way when the main office stands there.
+    size: function (id, w, d) {
+      var i = indexOf(id); if (i < 0) return false;
+      if (!isFree()) settle();
+      var b = boxesNow()[i], min = minOf(i ? DESIGN.rooms[i - 1].kind : "main");
+      w = clamp(FP.snap(w), min[0], MAX_ROOM_W); d = clamp(FP.snap(d), min[1], MAX_ROOM_W);
+      return (i ? ["es", "ws", "en", "wn"] : ["es"]).some(function (way) {
+        var c = FP.copy(b);
+        if (way[0] === "e") c.x1 = c.x0 + w; else c.x0 = c.x1 - w;
+        if (way[1] === "s") c.z1 = c.z0 + d; else c.z0 = c.z1 - d;
+        if (!reshape(i, c, way)) return false;
+        var n = boxesNow()[i];
+        return n.x1 - n.x0 === w && n.z1 - n.z0 === d;
+      });
+    },
+    move: function (id, dx, dz) {
+      var i = indexOf(id); if (i < 1) return false;
+      if (!isFree()) settle();
+      var boxes = boxesNow(), b = boxes[i], w = b.x1 - b.x0, d = b.z1 - b.z0, xs = FP.lines(boxes, i, "x"), zs = FP.lines(boxes, i, "z");
+      // Either edge of the room may catch on another room's.
+      function to(v, len, ls) { var p = FP.near(v, ls, 0.8), q = FP.near(v + len, ls, 0.8) - len; return ls.indexOf(p) >= 0 || ls.indexOf(q + len) < 0 ? p : q; }
+      var x = to(b.x0 + dx, w, xs), z = to(b.z0 + dz, d, zs), sx = x - b.x0, sz = z - b.z0;
+      boxes[i] = { x0: x, x1: x + w, z0: z, z1: z + d };
+      if (!FP.free(boxes[i], boxes, i)) return false;
+      return attempt(boxes, function () { moveDesks(id, sx, sz); });
+    },
+    add: function (b) {
+      if (!isFree()) settle();
+      if (DESIGN.rooms.length >= MAX_ROOMS || !FP.free(b, boxesNow())) return null;
+      DESIGN.rooms.push({ name: "", about: "", kind: "work", agents: [], box: [b.x0, b.z0, b.x1, b.z1] });
+      DESIGN.rooms = cleanRooms(DESIGN.rooms); redo();
+      return DESIGN.rooms[DESIGN.rooms.length - 1].id;
+    },
+    // A room that exists already, like an office just made, goes to the box you drew for it.
+    put: function (id, b) {
+      var i = indexOf(id); if (i < 1) return false;
+      if (!isFree()) settle();
+      var boxes = boxesNow(); boxes[i] = FP.copy(b);
+      return FP.free(boxes[i], boxes, i) && attempt(boxes);
+    },
+    // The room you draw from a to b, with how many desks fit. ok is false while it is too small to keep.
+    draw: function (a, b) {
+      var boxes = boxesNow(), tap = Math.abs(a[0] - b[0]) < 1 && Math.abs(a[1] - b[1]) < 1, r = FP.draw(a, tap ? [a[0] + 8, a[1] + 7] : b, boxes);
+      if (!r) return null;
+      r.x1 = Math.min(r.x1, r.x0 + MAX_ROOM_W); r.z1 = Math.min(r.z1, r.z0 + MAX_ROOM_W);
+      r.ok = r.x1 - r.x0 >= 4 && r.z1 - r.z0 >= 4;
+      r.desks = r.ok ? deskCount(r, Math.min(R.z0, r.z0)) : 0;
+      return r;
+    },
+    arrange: function () {
+      settle();
+      var main = boxesNow()[0], rows = main.z1 - main.z0 >= 14 ? 1 : 2, want = DESIGN.rooms.map(function (r) {
+        if (r.kind !== "break") return { w: Math.max(8, FP.snap(Math.ceil(((PLAN.counts || {})[r.id] || 0) / rows) * COL + 1.2)) };
+        var w = 12, games = gamesOf(r);
+        while (w < 30 && packGames({ side: "right", free: true, i: 98, x0: 0, x1: w, z0: 0, back: 0.8, z1: 8 }, games).left.length) w += 1;
+        return { w: w, wide: true };
+      });
+      DESIGN.rooms.forEach(function (r) { var seats = layoutMemo.seats || {}; Object.keys(DESIGN.desks).forEach(function (id) { if (seats[id] && seats[id].room === r.id) delete DESIGN.desks[id]; }); });
+      write([main].concat(FP.arrange(main, want))); redo();
+    }
+  };
   var GAME_LIST = GAME_ORDER.map(function (k) { return { id: k, name: GAMES[k].name }; });
   var LOOKS = {
     colors: Object.keys(ROOM_COLORS).map(function (k) { return { id: k, name: ROOM_COLORS[k].name, hex: ROOM_COLORS[k].hex }; }),
     floors: Object.keys(FLOORS).map(function (k) { return { id: k, name: FLOORS[k] }; }),
     desks: Object.keys(DESK_LOOKS).map(function (k) { return { id: k, name: DESK_LOOKS[k].name }; })
   };
-  root.OfficeScene = { draw: draw, mount: mount, setDesign: setDesign, cleanDesign: cleanDesign, followOffices: followOffices, kinds: KIND_LIST, themes: THEME_LIST, rooms: ROOM_LIST, room: function () { return room; }, extraSpots: extraSpots, placeTags: placeTags, makeCam: makeCam, project: proj, newAnim: newAnim, layout: layout, pickSeat: pickSeat, walkPath: walkPath, batonPos: batonPos, walkAt: walkAt, rounded: rounded, legTime: legTime, legGo: legGo, DEF: DEF, ANCHORS: ANCHORS, plan: plan, breakText: breakText, limitOf: limitOf, placed: placedItems, breakSpots: breakSpots, maxRooms: MAX_ROOMS, games: GAME_LIST, looks: LOOKS, sides: SIDES, sizes: { min: MIN_SIZE, max: MAX_SIZE }, freeSpot: freeSpot, roomSpots: roomSpots };
+  root.OfficeScene = { draw: draw, mount: mount, setDesign: setDesign, cleanDesign: cleanDesign, followOffices: followOffices, kinds: KIND_LIST, themes: THEME_LIST, rooms: ROOM_LIST, room: function () { return room; }, extraSpots: extraSpots, placeTags: placeTags, makeCam: makeCam, project: proj, newAnim: newAnim, layout: layout, pickSeat: pickSeat, walkPath: walkPath, batonPos: batonPos, walkAt: walkAt, rounded: rounded, legTime: legTime, legGo: legGo, DEF: DEF, ANCHORS: ANCHORS, plan: plan, breakText: breakText, limitOf: limitOf, placed: placedItems, breakSpots: breakSpots, maxRooms: MAX_ROOMS, games: GAME_LIST, looks: LOOKS, sides: SIDES, sizes: { min: MIN_SIZE, max: MAX_SIZE }, freeSpot: freeSpot, roomSpots: roomSpots, shape: SHAPE,
+    styles: Object.keys(STYLES).map(function (k) { var o = copySeat(STYLES[k]); o.id = k; return o; }) };
 })(typeof window !== "undefined" ? window : globalThis);
 `;

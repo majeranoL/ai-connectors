@@ -264,7 +264,7 @@ describe("rooms you add to the office", () => {
   });
 
   it("lets you name rooms, say what happens there, pick who works there and make one the break room", () => {
-    for (const id of ["dsRoomList", "dsAddRoom", "dsMainName", "dsMainAbout"]) expect(OFFICE_PAGE).toContain(`id="${id}"`);
+    for (const id of ["dsRoomList", "addRoomBtn", "dsMainName", "dsMainAbout"]) expect(OFFICE_PAGE).toContain(`id="${id}"`);
     expect(OFFICE_PAGE).toContain("What work happens here");
     expect(OFFICE_PAGE).toContain("Break room for agents at a usage limit");
     expect(OFFICE_PAGE).toContain("OfficeScene.limitOf(");

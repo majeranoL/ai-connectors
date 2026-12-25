@@ -73,6 +73,10 @@ The whole office from the app, on any AI you bring.
 - New low-usage teams no longer get the caveman skill, since short replies are built in. Saved teams keep theirs.
 
 ### The AI Office
+- **Draw your offices.** Press + Office and drag on the floor: the size and the number of desks show as you draw, and edges snap. In Design, click a room, then drag its edges to resize it or its floor to move it. Undo and Redo cover shapes, colors and furniture, and **Arrange for me** packs the rooms in one block. Offices you made before look the same until you change them.
+- **Any color** for walls, floors and desks, for one room or the whole office, plus five new themes, four new floors and eight ready-made styles.
+- **The office moves like a map**: drag moves it, right-drag turns it, scroll zooms, and a double-click on a room or a click on its sign goes there. Six buttons turn, zoom, show it from above and show everything.
+- Adding furniture past 60 pieces no longer removes the oldest one.
 - Usage shown as a share of your plan, and cost only for members on a paid key (#4).
 - Design the office: room sizes, rooms and corners, a break room where agents wait out a usage limit, rooms on any side, colours, floors, plants and games, with + buttons right on the office (#5, #7, #9, #11).
 - Fewer, simpler tabs in the app (#12).

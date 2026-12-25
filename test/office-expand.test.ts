@@ -300,15 +300,12 @@ describe("growing the office on the side you choose", () => {
     scene.setDesign({});
   });
 
-  it("asks which way the office grows when you add a room, and lets you size, decorate and fill each one", () => {
-    expect(OFFICE_PAGE).toContain("Which way should the office grow?");
-    for (const side of ["right", "left", "front", "back"]) expect(OFFICE_PAGE).toContain(`data-side="${side}"`);
-    for (const id of ["dsAddPick", "dsAddSize", "dsAddCancel", "dsMainLook"]) expect(OFFICE_PAGE).toContain(`id="${id}"`);
-    for (const f of ["side", "size", "game", "color"]) expect(OFFICE_PAGE).toContain(`data-f="${f}"`);
-    expect(OFFICE_PAGE).toContain(`sel("floor"`);
-    expect(OFFICE_PAGE).toContain(`sel("desk"`);
+  it("lets you draw a new office and size, color and fill each room", () => {
+    for (const id of ["addRoomBtn", "addBox", "placeIt", "dsAddGo", "dsAddCancel", "dsMainSize", "dsMainLook", "dsAllLook", "dsArrange", "dsUndo", "dsRedo"]) expect(OFFICE_PAGE).toContain(`id="${id}"`);
+    expect(OFFICE_PAGE).toContain("Drag on the floor");
+    expect(OFFICE_PAGE).toContain('type="color"');
+    for (const f of ["w", "d", "game"]) expect(OFFICE_PAGE).toContain(`data-f="${f}"`);
     expect(OFFICE_PAGE).toContain("Games in the break room");
     expect(OFFICE_PAGE).toContain("scene.addItem(");
-    expect(OFFICE_PAGE).toContain("The biggest a room can be is ");
   });
 });
