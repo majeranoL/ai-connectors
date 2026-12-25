@@ -7,14 +7,14 @@ import { PROVIDER_PRESETS, resolveProvider } from "../core/providers.js";
 import { KeyError, KeyStore } from "../core/keys.js";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir, homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { execFileCapture, type Exec } from "../adapters/process.js";
 import type { Adapters, AgentAdapter } from "../adapters/types.js";
 import { applyQuick, describeEvent, deskList, doctorCommand, initCommand, makeAdapters, memoryCommand, repoDirFor } from "../cli/commands.js";
 import { syncAgentFiles } from "../core/agentfiles.js";
-import { Brain, stripFrontmatter } from "../core/brain.js";
+import { Brain, CONVENTIONS_FILE, stripFrontmatter } from "../core/brain.js";
 import { CLAUDE_ALIASES, CODEX_SHORT_NAMES, EFFORTS, MODEL_CATALOG } from "../core/models.js";
 import { NO_AGENTS_APP_MESSAGE, readyToRun, teamFromAgents, teamNotes } from "../core/team.js";
 import { findSkills, SKILL_BUDGET } from "../core/skills.js";
@@ -82,6 +82,7 @@ import { builtOn, goalReady, type GoalDraft, loadDraft, MAX_PARTS, openBefore, r
 import { LiveSteps, type LiveView } from "../core/live.js";
 import { dropSent, savingSent, sentFor, sentView, sweepSent } from "../core/sent.js";
 import { PICKS } from "../core/pmsettings.js";
+import { MEANING_SCHEMA, meaningPrompt, readMeaning, RuleBook } from "../core/rules.js";
 import { type Judged, scorecard } from "../core/scorecard.js";
 import { CHECKER, choices, type Choice, compare, LimitReached, MAX_PRACTICE, practise, type Practised, practiceEstimate, practiceRules, PracticeStore, type Round, startOf, tooOld } from "../core/practice.js";
 import { lastOf, picksModel, type Trial as HaikuTurn, trialOf, trialProblem, usualModel } from "../core/trial.js";
@@ -1642,7 +1643,8 @@ export class AppEngine {
       folder: dir,
       agentFiles: recipe.brain.agentFiles,
       files: files.map((f) => ({ ...f, lines: countLines(f.text) })),
-      disagree: (await brain.disagreements()).map(describeDisagreement),
+      // Pairs with a rule in them are settled on the rules card.
+      disagree: (await brain.disagreements()).filter((d) => ![d.yes.file, d.no.file].includes(CONVENTIONS_FILE)).map(describeDisagreement),
       history: await brain.history(30),
       size: await brain.memorySize(),
       // What every AI gets of the code, before it looks at any.
@@ -3612,6 +3614,72 @@ export class AppEngine {
   async sent(id: string, ticket: string) {
     const p = await this.project(id), { t } = await this.ticketOf(p, ticket);
     return { ticket: t.id, title: t.title, on: (await loadRecipe(p.path)).brain.keepSent, steps: (await sentFor(p.path, t.id)).map(sentView) };
+  }
+
+  // ---- Your rules, kept short -------------------------------------------------------------------
+
+  private async ruleBook(p: Project): Promise<{ book: RuleBook; recipe: Recipe; brain: Brain }> {
+    const recipe = await loadRecipe(p.path), brain = new Brain(p.path, recipe.brain);
+    const book = new RuleBook(p.path, brain, {
+      read: async () => pmSettings(await loadRecipe(p.path)).rules,
+      save: async (rules) => {
+        const now = await loadRecipe(p.path);
+        await this.saveRecipe(p, { ...now, pm: { ...pmSettings(now), rules } }, "That rule");
+      },
+    });
+    return { book, recipe, brain };
+  }
+
+  /** The adapter that looks at the rules' meaning: Claude's own, on Haiku. */
+  private lookAdapter(recipe: Recipe): AgentAdapter | null {
+    return this.adaptersFor(recipe).claude ?? null;
+  }
+
+  /** What your rules take in every session, and the ones that say the same or clash. It uses no AI. */
+  async rules(id: string) {
+    const p = await this.project(id), { book } = await this.ruleBook(p);
+    return { ...(await book.view()), looking: this.looking.has(p.id) };
+  }
+
+  /** The projects whose rules an AI looks at now. */
+  private looking = new Set<string>();
+
+  /** Your press on the rules card: settle a pair, take the last one back, or ask an AI to look at their meaning. */
+  async setRules(id: string, body: { do?: unknown; key?: unknown; text?: unknown }) {
+    const p = await this.project(id), { book, recipe, brain } = await this.ruleBook(p);
+    const how = body.do;
+    if (how === "look") await this.lookAtRules(p, book, recipe);
+    else {
+      if (how !== "first" && how !== "second" && how !== "write" && how !== "both" && how !== "undo") throw new AppError("Pick what to do.");
+      try {
+        await (how === "undo" ? book.undo() : book.settle(String(body.key ?? ""), how, String(body.text ?? "")));
+      } catch (err) {
+        throw err instanceof AppError ? err : new AppError((err as Error).message, 409);
+      }
+      if (how !== "both" && recipe.brain.agentFiles) await syncAgentFiles(p.path, brain).catch((err: Error) => logProblem("rules", err));
+    }
+    return this.rules(id);
+  }
+
+  private async lookAtRules(p: Project, book: RuleBook, recipe: Recipe): Promise<void> {
+    const adapter = this.lookAdapter(recipe), lines = await book.forLook();
+    if (lines.length < 2) throw new AppError("There are fewer than 2 rules, so nothing to compare.", 409);
+    if (this.looking.has(p.id)) throw new AppError("An AI is looking at them already.", 409);
+    this.looking.add(p.id);
+    // An empty folder of its own: it gets the rules and none of your code.
+    const cwd = await mkdtemp(join(tmpdir(), "ai-connectors-rules-"));
+    try {
+      const check = adapter && (await adapter.check());
+      if (!check?.ok) throw new AppError("This needs Claude Code. Connect it in Settings first.", 409);
+      const out = await adapter!.run({ prompt: meaningPrompt(lines), cwd, access: "read", schema: MEANING_SCHEMA, model: "haiku", signal: this.quit.signal, ...(tooOld(check.version) ? { light: true } : { practice: true }) });
+      if (out.limits) await new UsageStore(join(p.path, STATE_DIR)).record("claude", out.limits).catch(() => undefined);
+      const pairs = out.kind === "ok" ? readMeaning(lines, out.output) : null;
+      if (!pairs) throw new AppError(out.kind === "ok" ? "The answer didn't fit, so nothing changed. Try again." : `It couldn't look: ${out.message}`, 409);
+      await book.saveLook(lines, pairs);
+    } finally {
+      this.looking.delete(p.id);
+      await rm(cwd, { recursive: true, force: true }).catch(() => undefined);
+    }
   }
 
   // ---- Practice ---------------------------------------------------------------------------------

@@ -42,7 +42,7 @@ export function refuseSecret(text: string): void {
 
 const words = (t: string) => new Set(t.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 2));
 /** The same thing in nearly the same words. */
-function alike(a: string, b: string): boolean {
+export function alike(a: string, b: string): boolean {
   const x = words(a), y = words(b), both = [...x].filter((w) => y.has(w)).length;
   return both > 0 && both / (x.size + y.size - both) >= 0.6;
 }
@@ -114,6 +114,14 @@ export class AboutYou {
     const a = this.all();
     // An AI that sees the same habit again doesn't bring back what you took out.
     this.save({ ...a, lines: a.lines.filter((l) => l.text !== text), refused: [...a.refused, text].slice(-MAX_REFUSED) });
+  }
+
+  /** Changes the list line by line. What you take out isn't offered again, and what comes back may be. */
+  edit(change: (lines: string[]) => string[]): void {
+    const a = this.all(), texts = change(a.lines.map((l) => l.text)), was = new Map(a.lines.map((l) => [l.text, l]));
+    if (texts.length > a.lines.length && (texts.length > MAX_LINES || texts.join("").length > MAX_CHARS)) throw new Error(`The list about you is full, at ${MAX_LINES} lines or ${MAX_CHARS} letters. Remove one first.`);
+    const gone = a.lines.map((l) => l.text).filter((t) => !texts.includes(t));
+    this.save({ ...a, lines: texts.map((text) => was.get(text) ?? { text, project: "", at: new Date().toISOString() }), refused: [...a.refused.filter((r) => !texts.includes(r)), ...gone].slice(-MAX_REFUSED) });
   }
 
   forPrompt(): string {

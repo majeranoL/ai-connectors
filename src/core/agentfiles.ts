@@ -4,6 +4,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import type { Brain } from "./brain.js";
 import { inTurn } from "./files.js";
+import { stripSource } from "./memory.js";
 
 /**
  * Claude Code reads CLAUDE.md and Codex reads AGENTS.md at the start of every session,
@@ -101,11 +102,46 @@ async function syncNow(repoDir: string, brain: Brain): Promise<SyncResult> {
   return result;
 }
 
+/**
+ * The memory for a prompt without the notes the session reads by itself from an older copy, so no rule goes out twice.
+ * rules: the project's rules now. One that was taken out since is named, as the older copy still has it.
+ */
+export function withoutRead(memory: string, read: { rules: string[]; all: string[] }, rules: string[], file: string): string {
+  if (!read.all.length) return memory;
+  const has = new Set(read.all), old = read.rules.filter((r) => !rules.includes(r));
+  const rest = memory.split(/\n\n(?=### )/).flatMap((part) => {
+    const lines = part.split("\n"), left = lines.filter((l) => !/^\s*[-*]\s/.test(l) || !has.has(stripSource(l)));
+    return left.length === lines.length ? [part] : left.some((l) => /^\s*[-*]\s/.test(l)) ? [left.join("\n")] : [];
+  });
+  return [
+    `The team's memory notes are in ${file} in this folder, which you've already read. Follow them, and the newer ones below.${old.length ? " These rules in it no longer hold:" : ""}`,
+    ...old.map((r) => `- ${r}`),
+  ].join("\n") + (rest.length ? `\n\n${rest.join("\n\n")}` : "");
+}
+
 /** The memory block in a file, or null when it has none. */
 function blockIn(text: string): string | null {
   const start = text.indexOf(START);
   const end = text.indexOf(END);
   return start >= 0 && end > start ? text.slice(start, end + END.length) : null;
+}
+
+/** The copy of the memory that a session in `cwd` reads by itself: Claude Code from CLAUDE.md, Codex from AGENTS.md. */
+async function blockRead(cwd: string, reads: "claude" | "codex"): Promise<string | null> {
+  if (reads === "claude") {
+    const text = await readFile(join(cwd, "CLAUDE.md"), "utf8").catch(() => null);
+    if (text === null) return null;
+    if (!importsAgents(text)) return blockIn(text);
+  }
+  return blockIn(await readFile(join(cwd, "AGENTS.md"), "utf8").catch(() => ""));
+}
+
+/** The notes in that copy, one line each and as plain text, also when it is older than the memory. */
+export async function linesRead(cwd: string, reads: "claude" | "codex"): Promise<{ rules: string[]; all: string[] }> {
+  // A copy that was cut short ends in half a line.
+  const notes = ((await blockRead(cwd, reads)) ?? "").replace(/[^\n]*\n…\(more in the brain\)/, "").split(/^### /m).slice(1);
+  const lines = (part: string) => part.split("\n").slice(1).filter((l) => /^\s*[-*]\s+\S/.test(l)).map(stripSource);
+  return { rules: notes.filter((n) => n.startsWith("Conventions")).flatMap(lines), all: notes.flatMap(lines) };
 }
 
 /**
@@ -117,17 +153,7 @@ export async function agentFilesCurrent(cwd: string, repoDir: string, brain: Bra
   try {
     const notes = await brain.memoryNotes(NOTES_BUDGET);
     if (notes.endsWith("(more in the brain)")) return false;
-    const want = await memoryBlock(repoDir, brain);
-    const agents = join(cwd, "AGENTS.md");
-    const claude = join(cwd, "CLAUDE.md");
-    const file = agents;
-    if (reads === "claude") {
-      if (!existsSync(claude)) return false;
-      const text = await readFile(claude, "utf8");
-      if (!importsAgents(text)) return blockIn(text) === want;
-    }
-    if (!existsSync(file)) return false;
-    return blockIn(await readFile(file, "utf8")) === want;
+    return (await blockRead(cwd, reads)) === (await memoryBlock(repoDir, brain));
   } catch {
     return false;
   }

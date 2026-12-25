@@ -5,7 +5,8 @@ import { isAbsolute, join, join as join_, relative } from "node:path";
 import type { Adapters, AgentAdapter, StepOutcome, StepRequest } from "../adapters/types.js";
 import { capabilitiesOf, looksTransient } from "../adapters/types.js";
 import { applyReview, applyWork, blockingFindings, emptyBaton, forPerson, renderFinding, settled, type StepInfo } from "./baton.js";
-import { agentFilesCurrent, syncAgentFiles } from "./agentfiles.js";
+import { agentFilesCurrent, linesRead, syncAgentFiles, withoutRead } from "./agentfiles.js";
+import { stripSource } from "./memory.js";
 import { Brain } from "./brain.js";
 import { brakeHit, brakeText, goOnBrake, limitUsed, newBrake, readBrake, restBrake, startBrake, ticketBrake } from "./brake.js";
 import { toolName } from "./agents.js";
@@ -974,7 +975,7 @@ export class Runner {
     const settings = pmSettings(state.recipe);
     const stepNo = state.step + 1;
     await this.emit(state, { type: "step.started", step: stepNo, phase: "plan", role: "author", agent: crew.pm.agent, round: 0, worker: crew.pm.worker, name: crew.pm.name, lead: true, ...this.pmModelOf(state, crew) });
-    const memory = await this.readMemory(state, brain);
+    const memory = await this.pmMemory(state, crew, brain);
     const cap = pm.limit ?? (pm.forced ? limitFor(pm.forced, settings, null) : settings.limits.normal);
     const more = await this.more(state);
     let formatIssue: string | null = null;
@@ -1074,7 +1075,7 @@ export class Runner {
           note: pm.haiku?.left ? [HANDED_NOTE, pm.note].filter(Boolean).join("\n") : pm.note,
           about: (name) => state.recipe.team?.members.find((m) => m.name === name)?.about ?? null,
           skills: this.teamSkills(state),
-          memory: await this.readMemory(state, brain),
+          memory: await this.pmMemory(state, crew, brain),
           appRunsTests: !!state.recipe.qa?.tests,
           ...(pm.planFirst && !pm.planOk ? { planFirst: true } : {}),
           ...(state.writeUp ? { writeUp: true } : {}),
@@ -2426,7 +2427,7 @@ export class Runner {
     if (!found) {
       found = (async () => {
         const brain = new Brain(this.opts.repoDir, state.recipe.brain);
-        if (!(await agentFilesCurrent(cwd, this.opts.repoDir, brain, reads))) return shared.memory;
+        if (!(await agentFilesCurrent(cwd, this.opts.repoDir, brain, reads))) return withoutRead(shared.memory, await linesRead(cwd, reads), (await brain.ruleLines()).map(stripSource), reads === "codex" ? "AGENTS.md" : "CLAUDE.md");
         const rest = await this.withYou(state, brain.readMemory({ ...(state.recipe.saving?.on ? { focus: this.workText(state) } : {}), notes: false }));
         const where = reads === "codex" ? "AGENTS.md" : "CLAUDE.md";
         return [`The team's memory notes (rules and lessons) are in ${where} in this folder, which you've already read. Follow them.`, rest].filter(Boolean).join("\n\n");
@@ -2434,6 +2435,12 @@ export class Runner {
       shared.memo.set(key, found);
     }
     return found;
+  }
+
+  /** The memory for the session that leads a ticket. It reads CLAUDE.md by itself like any other. */
+  private async pmMemory(state: RunState, crew: PmCrew, brain: Brain): Promise<string> {
+    const memory = await this.readMemory(state, brain), adapter = this.opts.adapters[crew.pm.agent];
+    return adapter ? this.memoryFor(state, adapter, this.workDir(state), { memory }) : memory;
   }
 
   private skillCache: Skill[] | null = null;

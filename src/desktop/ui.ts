@@ -344,6 +344,7 @@ ${LOOK_CSS}
   .hits li, .changes li { padding: 6px 0; border-top: 1px solid var(--line); display: flex; gap: 10px; align-items: baseline; }
   .hits code, .changes small { color: var(--muted); white-space: nowrap; }
   .changes li span { flex: 1; } .changes li.undone span { text-decoration: line-through; color: var(--muted); }
+  .rulepair { border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin-bottom: 12px; } .rulepair ol { margin: 8px 0; padding-left: 20px; } .rulepair li { padding: 4px 0; overflow-wrap: anywhere; } .rulepair small { display: block; color: var(--muted); font-size: 13px; } .rulepair p { margin: 0 0 8px; color: var(--muted); } .rulepair input { flex: 1; min-width: 240px; } .rulepair .row + small { margin-top: 8px; }
   .disagree { border-left: 3px solid var(--warn); padding: 6px 10px; margin-bottom: 12px; font-size: 13px; }
   .note textarea { min-height: 180px; font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; }
   .lines div { font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; padding: 3px 0; }
@@ -706,6 +707,13 @@ ${LOOK_CSS}
         <button class="primary" type="submit">Save</button>
       </form>
       <div id="remembermsg" class="msg"></div>
+    </div>
+    <div class="card">
+      <h2>Your rules</h2>
+      <p class="help" id="rulesum"></p>
+      <div id="rulepairs"></div>
+      <div class="row"><button id="rulelook" type="button">Check the meaning with AI</button><span id="rulesmsg" class="msg" style="margin:0" role="status"></span></div>
+      <p class="help" id="rulelast" style="margin:8px 0 0"></p>
     </div>
     <div class="card">
       <h2>About you</h2>
@@ -5538,10 +5546,47 @@ ${LOOK_CSS}
   function shownHtml(lines) {
     return lines.length ? '<ul class="notelines">' + lines.map(function (l) { return "<li>" + esc(l) + "</li>"; }).join("") + "</ul>" : '<p class="help">Nothing saved yet.</p>';
   }
+  // ---- your rules: what they take, and the ones that repeat or clash. Only your press changes one. ----
+  var rulesNow = null, ruleWrite = null, PLACES = { project: "This project", you: "About you, every project", settings: "The rules box in Settings", lesson: "A lesson" };
+  function loadRules() {
+    var id = current; ruleWrite = null; say("rulesmsg", "");
+    return api("GET", "/api/projects/" + id + "/rules").then(function (r) { if (id === current) drawRules(r); }).catch(function (e) { if (id === current) say("rulesmsg", e.message); });
+  }
+  function drawRules(r) {
+    if (!r || !r.pairs) return; rulesNow = r;
+    $("rulesum").textContent = r.n ? r.n + (r.n === 1 ? " line" : " lines") + ", about " + r.tokens + " tokens in every session." : "No rules yet. Add one above, and every session follows it.";
+    $("rulepairs").innerHTML = (r.undo ? '<div class="rulepair row"><span style="flex:1">Changed.' + (r.undo.saved > 0 ? " Every session is about " + r.undo.saved + " tokens shorter." : "") + '</span><button type="button" data-rule="undo">Undo</button></div>' : "") + r.pairs.map(function (p) {
+      var line = function (l) { return "<li>" + esc(l.text) + "<small>" + PLACES[l.where] + "</small></li>"; }, b = function (what, word) { return '<button type="button" data-rule="' + what + '" data-key="' + esc(p.key) + '">' + word + "</button>"; };
+      var open = ruleWrite === p.key;
+      return '<div class="rulepair"><b>' + (p.kind === "clash" ? "These two clash" : "These two say the same") + "</b><ol>" + line(p.a) + line(p.b) + "</ol>" + (p.why ? "<p>" + esc(p.why) + "</p>" : "") +
+        (open ? '<div class="row"><input id="ruletext" maxlength="200" aria-label="Your one line" value="' + esc(p.a.text) + '">' + b("write", "Save") + b("nowrite", "Cancel") + '</div><small>It takes the place of both. Kept in: ' + PLACES[p.a.where] + ".</small>"
+          : '<div class="row">' + b("first", "Keep the first") + b("second", "Keep the second") + b("openwrite", "Write one line") + b("both", "Both are right") + "</div>") + "</div>";
+    }).join("");
+    $("rulelook").disabled = r.looking || r.n < 2; $("rulelook").textContent = r.looking ? "Looking..." : "Check the meaning with AI";
+    $("rulelast").textContent = r.look ? "Last checked " + timeOf(r.look.at) + (r.look.fresh ? "" : ", and your rules changed since") + "." + (r.pairs.length ? "" : " Nothing repeats or clashes.") : (r.pairs.length || r.n < 2 ? "" : "No two rules repeat or clash by their words. ") + "The check reads the meaning too. Haiku gets only your rules, about 2k tokens by price.";
+  }
+  function sendRule(what, key, text) {
+    var id = current; say("rulesmsg", "");
+    if (what === "look") { $("rulelook").disabled = true; $("rulelook").textContent = "Looking..."; }
+    return api("POST", "/api/projects/" + id + "/rules", { do: what, key: key, text: text }).then(function (r) {
+      if (id !== current) return;
+      ruleWrite = null; if (what === "both" || what === "look") return drawRules(r);
+      return loadMemory();
+    }, function (e) { if (id === current) { drawRules(rulesNow); say("rulesmsg", e.message); } });
+  }
+  $("rulelook").addEventListener("click", function () { sendRule("look"); });
+  $("rulepairs").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-rule]"); if (!b) return;
+    var what = b.getAttribute("data-rule"), key = b.getAttribute("data-key");
+    if (what === "openwrite" || what === "nowrite") { ruleWrite = what === "openwrite" ? key : null; drawRules(rulesNow); if (ruleWrite) $("ruletext").focus(); return; }
+    sendRule(what, key, what === "write" ? $("ruletext").value : undefined);
+  });
+  $("rulepairs").addEventListener("keydown", function (e) { if (e.key === "Enter" && e.target.id === "ruletext") { e.preventDefault(); sendRule("write", ruleWrite, e.target.value); } });
   function lineCount(lines) { return lines.length + " line" + (lines.length === 1 ? "" : "s"); }
   function noteTouched() { return Array.prototype.some.call(document.querySelectorAll("#notes textarea"), function (t) { return t.value !== t.defaultValue; }); }
   function loadMemory() {
     var id = current;
+    loadRules();
     api("GET", "/api/about").then(drawAbout, function (err) { say("aboutmsg", err.message); });
     return api("GET", "/api/projects/" + id + "/memory").then(function (m) {
       if (id !== current) return;
