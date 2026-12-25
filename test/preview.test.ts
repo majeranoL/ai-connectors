@@ -67,7 +67,7 @@ describe("a safe preview's pages", () => {
       const front = findFrontend(repo, await changedFiles(repo, base))!;
       expect(front).toEqual({ dir: "web", kind: "vite" });
       const v = await bothVersions({ repo, copy: repo, base, front, folder });
-      expect([readFileSync(join(v.before!.files!, "login.js"), "utf8"), readFileSync(join(v.after.files!, "login.js"), "utf8")].map((t) => t.slice(-4).trim())).toEqual(["old", "new"]);
+      expect([readFileSync(join(v.before!.files!, "login.js"), "utf8"), readFileSync(join(v.after.files!, "login.js"), "utf8")].map((t) => t.trim().slice(-3))).toEqual(["old", "new"]);
       const said = JSON.parse(readFileSync(join(folder, "after", "said.json"), "utf8"));
       expect([said.net, said.program, said.shell]).toEqual(["ai-connectors: a preview is built without a network", "refused", "refused"]);
       expect(calls).toBe(0);
@@ -367,7 +367,7 @@ describe("the preview on a ticket", () => {
     expect(t.status).toBe("needs-approval");
     const pages = (await plain.engine.changes(plain.id, t.run!)).qa!.pages!;
     expect(pages).toMatchObject({ preview: true, pages: [{ page: "/", errors: ["Real error"], before: [{ width: 1280 }] }] });
-    expect(String(await plain.engine.pagePicture(plain.id, t.run!, 1, 1280))).toBe("// <b>new</b>\n");
+    expect(String(await plain.engine.pagePicture(plain.id, t.run!, 1, 1280)).trim()).toBe("// <b>new</b>");
     expect(String(await plain.engine.pagePicture(plain.id, t.run!, 1, 1280, "before"))).toContain("// old");
     await app!.close();
 
