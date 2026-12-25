@@ -255,6 +255,7 @@ function findingsList(b: Baton): string {
 /** For every AI that hands back lessons: which ones are about the person, and what never goes in one. */
 export const LEARN_NOTE =
   'A lesson about the person that holds in all their projects (how they want work done, the kind of work they do, what they keep correcting) starts with "You: ", and comes only from their own words. ' +
+  'End one about the project with a few other words for the same thing, like "(also: sign in, access)", so a later task finds it. ' +
   "Never put a password, a key, someone's name or contact details, health or money in a lesson.";
 
 const LESSONS_NOTE =
