@@ -211,7 +211,7 @@ export type RunEvent = { at: string; run: string } & (
   /** PM mode: the ticket's running token total. */
   | { type: "pm.tokens"; tokens: number; limit: number | null }
   /** PM mode: the ticket stopped to ask you. */
-  | { type: "pm.asked"; kind: "plan" | "limit" | "bigger" | "stuck"; text: string }
+  | { type: "pm.asked"; kind: "plan" | "limit" | "bigger" | "stuck" | "sketch"; text: string }
 );
 
 /** Distributes Omit over a union, so each event variant keeps its own fields. */

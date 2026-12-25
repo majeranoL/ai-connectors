@@ -272,7 +272,7 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
           }
           case "GET picture": {
             const n = (k: string) => Number(url.searchParams.get(k));
-            const png = await engine.pagePicture(id, url.searchParams.get("run") ?? "", n("page"), n("width"), url.searchParams.get("when") === "before");
+            const png = await engine.pagePicture(id, url.searchParams.get("run") ?? "", n("page"), n("width"), url.searchParams.get("when"));
             res.writeHead(200, { "content-type": "image/png", "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" });
             return void res.end(png);
           }

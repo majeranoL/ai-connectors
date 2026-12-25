@@ -716,7 +716,7 @@ export function memberOf(crew: Crew, subagent: string): CrewMember | null {
 // ---- Where a PM ticket stands, saved with its run ---------------------------------------------
 
 /** Why a PM ticket stopped to ask you. */
-export type PmAskKind = "plan" | "limit" | "bigger" | "stuck";
+export type PmAskKind = "plan" | "limit" | "bigger" | "stuck" | "sketch";
 
 export interface PmState {
   /** size: the PM reads and plans. work: the PM and its crew build and check. check: the app runs the tests. qa: QA on another AI checks the change. browser: QA uses the app. */
@@ -749,6 +749,8 @@ export interface PmState {
   testFails: number;
   /** The pages the builder says its change shows on. */
   pages?: string[];
+  /** Sketches first. draw: the next call makes them. pick: they wait for you. done: you picked one, or none (null). */
+  sketch?: { stage: "draw" | "pick" | "done"; titles: string[]; pick: number | null; file?: string };
   /** The builder looked at its own pages this many times: once, and once more when the first look had no picture. */
   looks?: number;
   /** That first look had no picture. */

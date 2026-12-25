@@ -992,6 +992,7 @@ ${LOOK_CSS}
       <button type="button" data-addpic="tkdesc" title="Up to 3. You can also paste or drag them in">Add a picture</button>
       <label class="tklabel" for="tkacceptance">Done when, one per line</label>
       <textarea id="tkacceptance" rows="4" placeholder="A member gets a reset email within a minute&#10;The old password stops working"></textarea>
+      <label class="row" style="margin-top:10px"><input id="tksketch" type="checkbox"> Show me sketches first <span class="help" style="margin:0">Two or three designs to pick from before it builds. Uses about 40k to 80k more tokens.</span></label>
       <div class="row" style="margin-top:10px"><button id="tksubmit" class="primary" type="submit">Submit ticket</button><span id="tkmsg" class="msg"></span></div>
     </form>
   </div>
@@ -3269,11 +3270,11 @@ ${LOOK_CSS}
     } else if (t.status === "needs-go-ahead") {
       var plan = t.pm && t.pm.ask && t.pm.ask.kind === "plan";
       h += '<div class="tkbox"><b>' + (t.pm && t.pm.ask ? asker : "The plan is ready.") + "</b> " + esc(t.pm && t.pm.ask ? t.pm.ask.text : "Nothing in your files has changed yet.") +
-        (t.plan ? '<div class="md">' + md(t.plan) + "</div>" : "") +
+        (t.plan ? '<div class="md">' + md(t.plan) + "</div>" : "") + sketchesHtml(t) +
         '<textarea data-answer="' + esc(t.id) + '" placeholder="' + (t.plan ? "What to change in the plan, or a note to go with it" : "A note for the team (optional)") + '" aria-label="Your note">' + esc(kept[t.id] || "") + "</textarea>" +
         '<div class="row" style="margin-top:8px">' +
         (plan ? '<select data-size="' + esc(t.id) + '"><option value="">Keep it big</option><option value="normal">Make it normal</option><option value="small">Make it small</option></select>' : "") +
-        '<button class="primary" data-act="go" data-id="' + esc(t.id) + '">Go ahead</button>' +
+        '<button class="' + (t.pm && t.pm.sketches ? "" : "primary") + '" data-act="go" data-id="' + esc(t.id) + '">' + (t.pm && t.pm.sketches ? "Build without a sketch" : "Go ahead") + "</button>" +
         (t.plan ? '<button data-act="replan" data-id="' + esc(t.id) + '">Change the plan</button>' : "") +
         '<span class="msg" data-msg="' + esc(t.id) + '"></span></div></div>';
     }
@@ -3284,6 +3285,15 @@ ${LOOK_CSS}
     if (t.status === "needs-approval") h += tkApproveHtml(t);
     if (t.status === "on-github" && t.pr) h += onGitHubHtml(t);
     return h;
+  }
+  // The designs to pick from before anything is built, each at both widths.
+  function sketchesHtml(t) {
+    var all = t.pm && t.pm.sketches; if (!all || !t.run) return "";
+    return '<ul class="pages sketches">' + all.map(function (name, i) {
+      return "<li><b>" + esc(name) + '</b><div class="shots">' + [375, 1280].map(function (w) {
+        return '<button type="button" aria-expanded="false" title="Show it bigger or smaller" class="' + (w < 600 ? "phone" : "desk") + '" data-shot><img src="' + esc("/api/projects/" + current + "/picture?run=" + encodeURIComponent(t.run) + "&page=" + (i + 1) + "&width=" + w + "&when=sketch") + '" alt="' + esc(name + (w < 600 ? " on a phone" : " on a desktop")) + '"></button>';
+      }).join("") + '</div><button class="primary" data-act="go" data-sketch="' + (i + 1) + '" data-id="' + esc(t.id) + '">Build this one</button></li>';
+    }).join("") + "</ul>";
   }
   // Work a closed or started-over ticket left on its branches.
   function tkSavedHtml(t) {
@@ -3569,6 +3579,7 @@ ${LOOK_CSS}
       var note = document.querySelector(tkRoot() + ' textarea[data-answer="' + id + '"]'), size = document.querySelector(tkRoot() + ' select[data-size="' + id + '"]');
       if (note && note.value.trim()) body.note = note.value.trim();
       if (size && size.value) body.size = size.value;
+      if (b.getAttribute("data-sketch")) body.sketch = Number(b.getAttribute("data-sketch"));
     }
     if (act === "pull" || (act === "approve" && !kept)) {
       // The second half of a double click may land on a box that was just drawn again with something new in it.
@@ -3670,13 +3681,14 @@ ${LOOK_CSS}
     if (tkIssue) body.issue = tkIssue;
     if ($("tkoffice").value) body.office = $("tkoffice").value;
     if ($("tksize").value) body.size = $("tksize").value;
+    if ($("tksketch").checked) body.sketch = true;
     var shots = pics.tkdesc.slice(); if (shots.length) body.pictures = shots;
     $("tksubmit").disabled = true;
     var id = current, was = boxesNow(["tktitle", "tkarea", "tkdesc", "tkacceptance"]);
     api("POST", "/api/projects/" + id + "/tickets", body).then(function (t) {
       sent(id, was); picsSent(id, "tkdesc", shots); if (typed[id]) typed[id].issue = null;
       if (id !== current) return loadProjects();
-      $("tkpriority").value = "normal"; $("tksize").value = ""; dropIssue();
+      $("tkpriority").value = "normal"; $("tksize").value = ""; $("tksketch").checked = false; dropIssue();
       closeTicketForm();
       tkNew = t.id;
       say("tkdone", t.id + " is in. " + (t.status === "new" ? "It starts once the work before it is done." : "The project manager is on it."), true);

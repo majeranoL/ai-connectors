@@ -145,6 +145,16 @@ export function onePrompt(o: {
   return lines.join("\n");
 }
 
+/** Where a session leaves its sketches, in the ticket's copy. The app takes them out before anything else happens there. */
+export const SKETCH_DIR = "ticket-sketches";
+
+export const SKETCH_LINES = [
+  "Before you build: the person wants to pick from sketches first. In this answer change no file of the project, whatever the lines above say.",
+  `Look at the page as it is now and at the project's own colors and fonts. Then write 2 or 3 sketches of the page the ticket asks for, as ${SKETCH_DIR}/1.html, 2.html and 3.html.`,
+  "Each is one plain HTML file of up to about 120 lines with its CSS inside: no script, no other file, no address on the web, and made-up names and numbers. It has to work at 375 and 1280 pixels wide. Make them really different in layout, and each true to the project's look.",
+  "Then answer with outcome ask. Put in questions a short name for each sketch, in order, like Split screen. The person sees pictures of them, so nothing else is needed.",
+].join("\n");
+
 /** Any later call: the session has the ticket and the rules already. */
 export function goOnPrompt(o: { planOk: boolean; size: Size | null; note: string | null; planFirst?: boolean }): string {
   return [

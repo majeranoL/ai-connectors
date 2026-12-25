@@ -74,7 +74,7 @@ import { bestPhase, bestPlanLines, BUILD_IT, moreTools, moreToolsLines, planning
 import { AboutYou } from "./aboutyou.js";
 import { projectMap } from "./projectmap.js";
 import { tickedMcp } from "./mcp.js";
-import { goOnPrompt, ONE_CHAT_REPORT_SCHEMA, ONE_REPORT_SCHEMA, OneChatReport, ONE_TOOLS, OneReport, onePrompt, partOwner, topicsInFiles, worksAsOne } from "./onesession.js";
+import { goOnPrompt, ONE_CHAT_REPORT_SCHEMA, ONE_REPORT_SCHEMA, OneChatReport, ONE_TOOLS, OneReport, onePrompt, partOwner, SKETCH_DIR, SKETCH_LINES, topicsInFiles, worksAsOne } from "./onesession.js";
 import { AGENT_LABEL, agentsUsed, fallbackOrder, solo } from "./solo.js";
 import { BACKUP_WORDS, readyToRun, deskModelFor, deskName, findDesk, isReviewed, membersFor, pickMember, ROLE_WORDS, roleFor, teamDesks, type TeamDesk } from "./team.js";
 import {
@@ -117,6 +117,8 @@ export interface RunnerOptions {
   pages?: (state: RunState, asked: string[], stopped: () => boolean) => Promise<PageCheck>;
   /** Keeps the made-up data a builder wrote for its pages. Answers whether there was any. */
   previewData?: (state: RunState, text: string) => Promise<boolean>;
+  /** Pictures a ticket's sketches and keeps them. Answers with the folder they are in, or null when that didn't work. */
+  sketches?: (state: RunState, pages: string[]) => Promise<string | null>;
   /** Runs a ticket's app and lends QA the tools to use it. The app passes it in, for the same reason. */
   browse?: Browse;
   /** The percentage of the 5-hour limit where a ticket stops while you're away, or null when you aren't. */
@@ -165,6 +167,8 @@ export interface ResumeOptions {
   budget?: number | null;
   /** PM mode: the size you picked for the ticket, in place of the PM's. */
   size?: Size;
+  /** The sketch you picked, from 1. With none, it builds without one. */
+  sketch?: number;
   /** What you added to the task since: next for a finished run whose changes you haven't kept yet, or along with what is left. */
   more?: string;
   /** `more` is what you stopped the work for, so whoever changes files hears it before anything is checked. */
@@ -294,7 +298,7 @@ export class Runner {
   async start(
     task: string,
     given: Recipe,
-    extra: { conversation?: string | null; office?: string; workDir?: string | null; pm?: { size: Size | null } | null; /** What says the ticket is done, point by point. */ points?: string[]; /** Pictures that came with a question, by their whole paths. */ pictures?: string[]; /** A ticket's run, which the usage brake covers. */ ticket?: boolean; session?: Turn["session"]; routed?: boolean; writeUp?: { planFirst: boolean }; /** The work it builds on, when that isn't kept yet. */ stack?: { ticket: string; commit: string }; /** Someone outside wrote the task. */ outside?: boolean } = {},
+    extra: { conversation?: string | null; office?: string; workDir?: string | null; pm?: { size: Size | null; sketch?: boolean } | null; /** What says the ticket is done, point by point. */ points?: string[]; /** Pictures that came with a question, by their whole paths. */ pictures?: string[]; /** A ticket's run, which the usage brake covers. */ ticket?: boolean; session?: Turn["session"]; routed?: boolean; writeUp?: { planFirst: boolean }; /** The work it builds on, when that isn't kept yet. */ stack?: { ticket: string; commit: string }; /** Someone outside wrote the task. */ outside?: boolean } = {},
   ): Promise<RunState> {
     readyToRun(given);
     const recipe = readyForWork(solo(lean(given)));
@@ -351,6 +355,8 @@ export class Runner {
       const problem = pmProblem(recipe);
       if (problem) throw new Error(`This ticket can't run in project manager mode: ${problem}. Fix the team, or turn project manager mode off in Settings.`);
       state.pm = newPmState(extra.pm.size, extra.writeUp?.planFirst || extra.outside);
+      // Only a session that builds alone draws them: it knows the design it goes on with.
+      if (extra.pm.sketch && this.opts.sketches && !extra.outside && worksAsOne(recipe, crewOf(recipe)!)) state.pm.sketch = { stage: "draw", titles: [], pick: null };
     }
     await this.emit(state, { type: "run.started", task });
     if (recipe.saving?.on || recipe.saving?.runTokens) {
@@ -547,6 +553,13 @@ export class Runner {
         if (note) replan(note);
         else pm.questionsDone = true;
       } else if (note) pm.note = [pm.note, note].filter(Boolean).join("\n");
+      return;
+    }
+    if (ask.kind === "sketch" && pm.sketch) {
+      const n = o.sketch && pm.sketch.titles[o.sketch - 1] ? o.sketch : null;
+      pm.sketch = { ...pm.sketch, stage: "done", pick: n };
+      pm.nextPrompt = `${n ? `The person picked sketch ${n}, ${pm.sketch.titles[n - 1]}. Build the page to look like it, with the project's own parts and styles.` : "The person picked none of the sketches. Build the page without one."} From here on, go on with the ticket by its rules and change the project's files.`;
+      pm.note = note;
       return;
     }
     if (ask.kind === "plan") {
@@ -994,7 +1007,10 @@ export class Runner {
     const started = !!state.sessions[sessionKey(boss.agent, boss.worker)];
     const cap = pm.limit ?? limitFor(pm.forced ?? "normal", settings, null);
     // Before your yes, an outsider's ticket gets no way to change anything.
-    const reads = (!!state.outside && !pm.planOk) || phase === "plan";
+    const sketching = pm.sketch?.stage === "draw";
+    const reads = (!!state.outside && !pm.planOk) || (phase === "plan" && !sketching);
+    // A session that was lost no longer knows the sketch you picked.
+    const picked = pm.sketch?.pick && pm.sketch.file ? `\n\nThe person picked this sketch. Open it once, and build the page to look like it: ${join(pm.sketch.file, `${pm.sketch.pick}.html`)}` : "";
     const stepNo = (state.step += 1);
     await this.emit(state, { type: "step.started", step: stepNo, phase: "build", role: "author", agent: boss.agent, round: 0, worker: boss.worker, name: boss.name, lead: true, ...this.pmModelOf(state, crew) });
     const base = started
@@ -1013,7 +1029,8 @@ export class Runner {
         }) + (phase === "plan" ? `\n\n${bestPlanLines(more!, null, true)}` : more ? `\n\n${moreToolsLines(more).join("\n")}` : "");
     let formatIssue: string | null = null;
     for (;;) {
-      const prompt = formatIssue ? `${base}\n\nYour last answer didn't match the format asked (${formatIssue}). Answer again in that format.` : base;
+      const whole = `${base}${started ? "" : picked}${sketching ? `\n\n${SKETCH_LINES}` : ""}`;
+      const prompt = formatIssue ? `${whole}\n\nYour last answer didn't match the format asked (${formatIssue}). Answer again in that format.` : whole;
       const { outcome, over } = await this.pmCall(state, pm, crew, { prompt, access: reads ? "read" : "write", schema: state.writeUp ? ONE_CHAT_REPORT_SCHEMA : ONE_REPORT_SCHEMA, tools: reads ? pmTools(null, false) : ONE_TOOLS, agents: {}, cap, parts: true, more });
       if (outcome.kind === "ok" || over) {
         pm.note = null;
@@ -1046,6 +1063,7 @@ export class Runner {
       // Planning changes nothing, so a plan is all that can be done.
       if (phase === "plan" && r.outcome === "done") r.outcome = "big";
       if (state.writeUp) this.takeWriteUp(state, r as typeof r & WriteUp);
+      if (sketching) return await this.showSketches(state, pm, boss.name, r.questions);
       const waits = r.outcome === "ask" || r.outcome === "big";
       if (!waits && r.commit.trim()) pm.commit = r.commit.trim();
       if (!waits && r.pages.length) pm.pages = r.pages;
@@ -1110,6 +1128,29 @@ export class Runner {
       pm.stage = "check";
       return true;
     }
+  }
+
+  /** Take the sketches out of the ticket's copy, picture them, and ask you which one to build. Without any, it just builds. */
+  private async showSketches(state: RunState, pm: PmState, name: string, titles: string[]): Promise<boolean> {
+    const from = join(this.workDir(state), SKETCH_DIR);
+    const pages = [1, 2, 3].flatMap((n) => {
+      try {
+        const at = lstatSync(join(from, `${n}.html`));
+        return at.isFile() && at.size < 300_000 ? [readFileSync(join(from, `${n}.html`), "utf8")] : [];
+      } catch {
+        return [];
+      }
+    });
+    await rm(from, { recursive: true, force: true });
+    const file = pages.length ? await this.opts.sketches!(state, pages).catch(() => null) : null;
+    pm.sketch = { stage: "done", titles: pages.map((_, i) => firstLine(titles[i] ?? "").slice(0, 60) || `Sketch ${i + 1}`), pick: null, ...(file ? { file } : {}) };
+    if (!file) {
+      pm.nextPrompt = "The sketches couldn't be shown, so build the page without them. Go on with the ticket by its rules and change the project's files.";
+      return true;
+    }
+    pm.sketch.stage = "pick";
+    await this.pmAsk(state, pm, "sketch", `${name} made ${pages.length === 1 ? "a sketch" : `${pages.length} sketches`}. Pick one to build, or go ahead without one.`);
+    return false;
   }
 
   /** Every skill ticked for a member, once each, cut to what token saving allows. */
