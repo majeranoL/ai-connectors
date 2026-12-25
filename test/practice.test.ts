@@ -23,7 +23,8 @@ const gitIn = (dir: string) => (...args: string[]) => execFileSync("git", ["-c",
 /** A project where every script, hook, filter and setting leaves a mark when anything runs it. */
 function trapped() {
   const dir = tempGitRepo(), marks = tempDir(), git = gitIn(dir);
-  const mark = (name: string) => `echo x > '${marks.replace(/\\/g, "/")}/${name}'`;
+  // Double quotes: npm runs a script with cmd on Windows, which doesn't know single ones.
+  const mark = (name: string) => `echo x > "${marks.replace(/\\/g, "/")}/${name}"`;
   const put = (path: string, text: string) => {
     mkdirSync(join(dir, path, ".."), { recursive: true });
     writeFileSync(join(dir, path), text);
@@ -155,6 +156,8 @@ async function kept(on: (kind: "build" | "check", req: StepRequest, n: number) =
     await engine.settle(id);
   }
   for (const k of ["T-1", "T-2"]) {
+    const t = (await engine.tickets(id)).tickets.find((x) => x.id === k)!;
+    expect([t.status, t.history.at(-1)!.note]).toEqual(["needs-approval", expect.any(String)]);
     await engine.approveTicket(id, k, {});
     await engine.settle(id);
   }
