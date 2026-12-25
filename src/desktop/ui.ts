@@ -508,6 +508,11 @@ ${LOOK_CSS}
       <button type="button" class="primary" data-gitstart>Start git</button>
       <button id="nohistorylater" type="button">Got it</button>
     </div>
+    <div id="shares" class="banner" hidden>
+      <div style="flex:1"><span id="sharestext"></span><span id="sharesmsg" class="msg" role="status"></span></div>
+      <button id="sharessplit" type="button" class="primary">Give each its own copy</button>
+      <button id="shareskeep" type="button">Keep sharing</button>
+    </div>
     <div id="setup" class="banner" hidden>
       <div style="flex:1">This project isn't set up yet. Setup adds <code>ai-connectors.yaml</code>, the memory, <code>AGENTS.md</code> and <code>CLAUDE.md</code>.</div>
       <button id="dosetup" class="primary">Set it up</button>
@@ -1216,6 +1221,9 @@ ${LOOK_CSS}
       $("deployopen").hidden = !p.deploys; $("setup").hidden = p.setUp; $("isapp").hidden = !p.isApp; if (p.noAgents && p.setUp && !p.isApp) keep("aic.hire." + p.id, "on"); showGuide();
       $("gitopen").hidden = !p.noHistory || p.isApp;
       $("nohistory").hidden = !p.noHistory || p.noAgents || p.isApp || !!localStorage.getItem("aic.nohistory." + p.id);
+      // Asked once for the projects that share now; one more that joins them asks again.
+      $("shares").hidden = !(p.shares || []).length || p.isApp || localStorage.getItem("aic.shares." + p.id) === p.shares.join("\n");
+      if (!$("shares").hidden) $("sharestext").innerHTML = "<b>This project shares its memory with " + esc(wordList(p.shares)) + ".</b> A note from one reaches the AI in the others. Each copy starts with every note, except those from another project's tasks.";
       // Right after the first-run guide, the box suggests a first task until you send one.
       $("message").placeholder = firstTask === p.id ? "Try: Add a contact page" : "Ask about " + p.name + " or say what to change. Enter sends, Shift+Enter adds a line.";
     } else if (!firstrun) startStatus();
@@ -1334,6 +1342,14 @@ ${LOOK_CSS}
       pushSeen = ""; lookPush();
       say("chatmsg", elsewhere(mine.id, name) + (r.problem || "Published as " + (r["public"] ? "public" : "private") + " at " + r.url), !r.problem);
     }).catch(function (err) { if (pub === mine) say("pubmsg", err.message); else say("chatmsg", elsewhere(mine.id, name) + err.message); }).then(function () { $("pubgo").disabled = false; });
+  });
+  $("shareskeep").addEventListener("click", function () { var p = proj(); if (p) keep("aic.shares." + p.id, p.shares.join("\n")); $("shares").hidden = true; });
+  $("sharessplit").addEventListener("click", function () {
+    var from = current; $("sharessplit").disabled = true; say("sharesmsg", "");
+    api("POST", "/api/projects/" + from + "/memory/split").then(function (d) {
+      settings = null; say("vaultmsg", d.lines.join(" "), true);
+      return loadProjects().then(function () { if (current === from) show("memory"); });
+    }).catch(function (err) { say("sharesmsg", " " + err.message); }).then(function () { $("sharessplit").disabled = false; });
   });
   $("nohistorylater").addEventListener("click", function () { keep("aic.nohistory." + current, "seen"); $("nohistory").hidden = true; });
   // Enter or Space on a row does what a click does.
@@ -2919,7 +2935,7 @@ ${LOOK_CSS}
     var go = settings ? Promise.resolve(settings) : api("GET", "/api/projects/" + current + "/settings");
     go.then(function (s) {
       settings = s;
-      var r = clone(s.recipe); r.brain.vault = path;
+      var r = clone(s.recipe); moveBrain(r, path);
       return save(r, where, function () { delete unsaved.vault; }).then(function () {
         if (!settings || settings.recipe.brain.vault !== path) return;
         $("vault").value = path; paintVault();
@@ -4058,6 +4074,12 @@ ${LOOK_CSS}
     var q = qaOf(r); q.start = text("qaStart"); q.url = text("qaUrl");
     if (!q.start !== !q.url) throw new Error("The start command and the page address save together, once both are filled in or both are empty.");
   }
+  // In a vault each project gets a folder of its own, unless you named one. Back in the project it is the usual one.
+  function moveBrain(r, vault) {
+    r.brain.vault = vault;
+    if (vault && r.brain.folder === "AI Office" && settings.ownFolder) r.brain.folder = settings.ownFolder;
+    else if (!vault && r.brain.folder === settings.ownFolder) r.brain.folder = "AI Office";
+  }
   // What each box changes in the saved settings. One that can't be read throws what's wrong with it.
   var SET = {
     replies: function (r) { r.chat.replies = $("replies").value; },
@@ -4073,7 +4095,7 @@ ${LOOK_CSS}
     testcmd: function (r) { r.test = text("testcmd"); },
     deploycmd: function (r) { r.deploy = r.deploy || {}; r.deploy.command = text("deploycmd"); },
     autoship: function (r) { r.tickets = r.tickets || {}; r.tickets.autoShip = tick("autoship"); },
-    vault: function (r) { r.brain.vault = text("vault"); },
+    vault: function (r) { moveBrain(r, text("vault")); },
     folder: function (r) { r.brain.folder = text("folder") || "AI Office"; },
     budget: function (r) { r.brain.memoryBudget = whole("budget", 0, 1000000); },
     agentFiles: function (r) { r.brain.agentFiles = tick("agentFiles"); },

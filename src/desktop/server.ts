@@ -171,7 +171,7 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
         // The window only looks by itself. Anything else is a press of yours.
         if (method !== "GET") engine.here(id);
         // Memory notes always end in .md, so "search" and "undo" can't be a note's name.
-        const named = what === "memory" && (extra === "search" || extra === "undo");
+        const named = what === "memory" && ["search", "undo", "split"].includes(extra ?? "");
         const route = `${method} ${what ?? ""}${extra ? (named ? `/${extra}` : "/*") : ""}`;
         switch (route) {
           case "DELETE ":
@@ -226,6 +226,8 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
           }
           case "GET memory/search":
             return send(200, await engine.searchMemory(id, url.searchParams.get("q") ?? ""));
+          case "POST memory/split":
+            return send(200, await engine.splitMemory(id));
           case "POST memory/undo": {
             const b = await readJson(req);
             return send(200, { lines: await engine.undoMemory(id, Number(b.id)) });

@@ -4,12 +4,13 @@ import { deployInfo, deploySummary, runDeploy } from "../core/deploy.js";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { ClaudeAdapter } from "../adapters/claude.js";
 import { CodexAdapter } from "../adapters/codex.js";
 import type { Adapters, AgentAdapter } from "../adapters/types.js";
 import { renderFinding } from "../core/baton.js";
 import { syncAgentFiles } from "../core/agentfiles.js";
+import { ownFolder } from "../core/apart.js";
 import { Brain, CONVENTIONS_FILE, LESSONS_FILE } from "../core/brain.js";
 import { describeDisagreement } from "../core/memory.js";
 import { gitRoot, hasCommits } from "../core/git.js";
@@ -216,14 +217,14 @@ export async function initCommand(cwd: string, opts: InitOptions, print: Print):
   } else if (!opts.classic) {
     // A new project starts with only the shared brain; you add each agent with its own name and job.
     recipe = starterRecipe();
-    if (opts.vault) recipe.brain.vault = opts.vault;
+    if (opts.vault) recipe.brain = { ...recipe.brain, vault: opts.vault, folder: ownFolder(basename(repoDir)) };
     await writeFile(recipePath, recipeToYaml(recipe));
     print(`Wrote ${RECIPE_FILE} with five offices and no AI agents yet, only the shared brain.`);
     print("Add your first agent on the Team page of the app, or here. See the jobs it can take with: ai-connectors team jobs");
     print('For example: ai-connectors team add "Pixel" --as frontend --cli claude');
   } else {
     recipe = defaultRecipe();
-    if (opts.vault) recipe.brain.vault = opts.vault;
+    if (opts.vault) recipe.brain = { ...recipe.brain, vault: opts.vault, folder: ownFolder(basename(repoDir)) };
     const only = opts.check ? await onlyInstalled(opts.check) : null;
     if (only) recipe = setOnly(recipe, only).recipe;
     await writeFile(recipePath, recipeToYaml(recipe));

@@ -404,6 +404,8 @@ Files changed in a build come from `git`, not only from what the agent says it c
 
 The brain is a folder of plain Markdown notes with YAML frontmatter and `[[wikilinks]]`, so Obsidian's graph, search and Dataview work on it. By default it lives in `.ai-connectors/brain`; open that folder as a vault, or set `brain.vault` to a vault you already use.
 
+In a vault, each project has a folder of its own, named after the project (`AI Office/<project>`), so notes from one project never reach the AI in another. Projects set up before that may share the `AI Office` folder: the app names them and offers **Give each its own copy**. To share one memory on purpose, give the projects the same folder in Settings, Shared memory.
+
 ```
 AI Office/
   Office.md                   every run, with status and a link to its baton
