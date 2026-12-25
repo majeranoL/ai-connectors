@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { appendFile, mkdir, readdir, readFile, symlink, unlink } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 
 const exec = promisify(execFile);
@@ -117,6 +117,72 @@ export async function linkDependencies(worktreeDir: string, repoDir: string): Pr
     linked = true;
   }
   return linked;
+}
+
+/** Where Prisma's schema stands when package.json doesn't say. */
+const SCHEMAS = ["prisma/schema.prisma", "schema.prisma", "prisma/schema", "prisma"];
+
+/** A Prisma client that git ignores: the folder of the project it belongs to, and the program that writes it. */
+export interface PrismaClient {
+  dir: string;
+  bin: string;
+  /** Names of settings its files read. */
+  env: string[];
+}
+
+/**
+ * The Prisma clients a branch's folder needs written before its code can run. Prisma 7 and older write the client from the
+ * schema, and a project that keeps it in a folder git ignores has none in a fresh checkout. One written into node_modules
+ * is left alone: that link leads to your project's own packages. Prisma 8 has no such step.
+ */
+export async function prismaClients(root: string): Promise<PrismaClient[]> {
+  const found: PrismaClient[] = [];
+  for (const at of projectFolders(root)) {
+    const dir = join(root, at);
+    const pkg = readPackage(dir) as (PackageJson & { prisma?: { schema?: unknown } }) | null;
+    if (!pkg) continue;
+    const own = typeof pkg.prisma?.schema === "string" ? [pkg.prisma.schema] : SCHEMAS;
+    const schema = own.map((s) => join(dir, s)).find((s) => schemaFiles(s).length);
+    const bin = schema && prismaBin(dir);
+    if (!bin) continue;
+    let ignored = false;
+    const texts = schemaFiles(schema).map((f) => ({ f, text: readFileSync(f, "utf8") }));
+    for (const { f, text } of texts) {
+      const block = /^\s*generator\s+\w+\s*\{[^}]*provider\s*=\s*"prisma-client(?:-js)?"[^}]*\}/gm;
+      for (const [body] of text.matchAll(block)) {
+        const output = /^\s*output\s*=\s*"([^"]+)"/m.exec(body)?.[1];
+        if (!output) continue;
+        const to = relative(root, resolve(dirname(f), output));
+        if (!to || to.startsWith("..") || isAbsolute(to) || to.split(/[\\/]/).includes("node_modules")) continue;
+        ignored ||= await exec("git", ["check-ignore", "-q", join(to, "x")], { cwd: root }).then(() => true, () => false);
+      }
+    }
+    if (!ignored) continue;
+    const configs = ["ts", "js", "mts", "mjs", "cts", "cjs"].map((e) => join(dir, `prisma.config.${e}`)).filter((f) => existsSync(f)).map((f) => readFileSync(f, "utf8"));
+    const names = [...texts.map((t) => t.text), ...configs].flatMap((t) => [...t.matchAll(/\benv(?:<\w+>)?\(\s*["'](\w+)["']|process\.env\.(\w+)/g)].map((m) => (m[1] ?? m[2])!));
+    found.push({ dir, bin, env: [...new Set(names)] });
+  }
+  return found;
+}
+
+/** A schema's files: the file itself, or the ones in its folder. */
+function schemaFiles(at: string): string[] {
+  try {
+    return lstatSync(at).isDirectory() ? readdirSync(at).filter((n) => n.endsWith(".prisma")).map((n) => join(at, n)) : at.endsWith(".prisma") ? [at] : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Prisma's own program from this folder or one above, when its version still writes a client. */
+function prismaBin(dir: string): string | null {
+  for (let at = dir; ; at = dirname(at)) {
+    const modules = join(at, "node_modules");
+    if (existsSync(join(modules, "@prisma", "prisma7"))) return join(modules, ".bin", "prisma7");
+    const version = (readPackage(join(modules, "prisma")) as { version?: string } | null)?.version;
+    if (version) return Number.parseInt(version, 10) < 8 ? join(modules, ".bin", "prisma") : null;
+    if (dirname(at) === at) return null;
+  }
 }
 
 /** Take those links away again before the branch's folder is deleted, so nothing can follow one and delete your packages. */

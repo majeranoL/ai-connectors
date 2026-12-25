@@ -3,6 +3,7 @@ import { classify } from "./router.js";
 import { focusScore, focusWords } from "./presets.js";
 import { isReviewed, membersFor } from "./team.js";
 import type { RunState } from "./store.js";
+import { modelWeight } from "./tokens.js";
 
 /**
  * Token saving: settings that keep each run small, an estimate of what a run will use, and a
@@ -74,14 +75,45 @@ export function tokensPerStep(runs: ReadonlyArray<Pick<RunState, "cost" | "recip
   return steps ? Math.round(tokens / steps) : null;
 }
 
+/** Whether the PM was asked for a guess. One session that builds right away isn't, and before Dec 25 its number was kept as if it were one. */
+const gaveGuess = ({ pm, recipe }: Finished) =>
+  pm!.start === undefined ? !recipe.saving?.oneSession || pm!.size === "big" || !!pm!.planFirst || !!pm!.deep : pm!.guess !== undefined;
+
+type Finished = Pick<RunState, "status" | "recipe" | "pm">;
+const middle = (xs: readonly number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
+/** What this project's ten newest finished tickets used, counted the way this recipe counts. */
+const usedBefore = (runs: readonly Finished[], recipe: Recipe) =>
+  runs.filter((r) => r.status === "done" && r.recipe.pm?.countBy === recipe.pm?.countBy && (r.pm?.tokens ?? 0) > 0).map((r) => r.pm!.tokens).slice(0, 10);
+
+/**
+ * About the least a PM ticket comes to: the building session and QA's. By price a session's start is saved to the cache
+ * at twice a fresh token's price, and reading files and writing come on top. Set by the login ticket measured Dec 25,
+ * on Opus: 106k for its first building call and 24k for QA on Sonnet. models: the builder's, then QA's when it checks.
+ */
+export function ticketFloor(recipe: Recipe, models: ReadonlyArray<string | null | undefined>): number {
+  const start = START_TOKENS[startsLight(recipe) ? "light" : "full"];
+  const byPrice = recipe.pm?.countBy === "cost";
+  return Math.round(models.reduce((n, m, i) => n + start * (byPrice ? modelWeight(m) * (i ? 1.75 : 3.5) : i ? 2 : CALLS_PER_STEP), 0));
+}
+
+/** What a ticket will likely use before any AI has read it: the middle one of this project's finished tickets, else the least one comes to. */
+export function startEstimate(runs: readonly Finished[], recipe: Recipe, floor: number): number {
+  return Math.round(middle(usedBefore(runs, recipe)) ?? floor);
+}
+
+/** The PM's guess, corrected, and never below what a ticket comes to at least: here, when a cheaper one has finished, else by the measured floor. */
+export function honestEstimate(guess: number, runs: readonly Finished[], recipe: Recipe, floor: number): number {
+  return Math.round(Math.max(guess * estimateFix(runs, recipe), Math.min(floor, ...usedBefore(runs, recipe))));
+}
+
 /**
  * What to multiply the PM's own guess by: how far this project's newest finished tickets came from it, the middle one
  * of ten. With none yet, the two tickets measured Dec 24 came to 2.2 and 2.6 times the guess, counted by price.
  */
-export function estimateFix(runs: ReadonlyArray<Pick<RunState, "status" | "recipe" | "pm">>, recipe: Recipe): number {
+export function estimateFix(runs: readonly Finished[], recipe: Recipe): number {
   const by = recipe.pm?.countBy;
   const off = runs
-    .filter((r) => r.status === "done" && r.recipe.pm?.countBy === by)
+    .filter((r) => r.status === "done" && r.recipe.pm?.countBy === by && r.pm && gaveGuess(r))
     .map((r) => (r.pm ? r.pm.tokens / (r.pm.guess ?? r.pm.sizing?.estimateTokens ?? 0) : 0))
     .filter((x) => x > 0 && Number.isFinite(x))
     .slice(0, 10)

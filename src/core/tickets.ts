@@ -119,6 +119,8 @@ export interface TicketInput {
   office?: string;
   /** PM mode: the size you picked. Missing lets the PM pick. */
   size?: Size;
+  /** PM mode: two or three quick designs to pick from before anything is built. */
+  sketch?: true;
 }
 
 /** PM mode, as the ticket shows it: its size, the estimate, a running token total, and what the PM asks you. */
@@ -131,6 +133,8 @@ export interface TicketPm {
   /** Tokens by member. */
   workers: Record<string, number>;
   ask: { kind: string; text: string } | null;
+  /** The sketches to pick from, by name, while it asks for that. */
+  sketches?: string[];
 }
 
 export interface TicketEntry {
@@ -224,7 +228,7 @@ export function checkTicket(raw: unknown): TicketInput {
   const office = str(r.office);
   const size = SIZES.includes(r.size as Size) ? (r.size as Size) : null;
   if (r.size !== undefined && r.size !== null && r.size !== "" && r.size !== "auto" && !size) throw new TicketError("Pick a size: small, normal or big, or let the project manager pick.");
-  return { title, type: type!, description, acceptance, area, priority: priority!, ...(office ? { office } : {}), ...(size ? { size } : {}) };
+  return { title, type: type!, description, acceptance, area, priority: priority!, ...(office ? { office } : {}), ...(size ? { size } : {}), ...(r.sketch === true ? { sketch: true as const } : {}) };
 }
 
 /** A ticket from one chat message. Its first session writes the real title and the "done when" list. */

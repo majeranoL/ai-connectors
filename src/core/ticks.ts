@@ -1,7 +1,7 @@
 // The "done when" list, ticked: for each point of a ticket, whether it's met and who says so.
 import { forPerson, isFailure, lineKey } from "./baton.js";
 import type { TestPoint } from "./browsertest.js";
-import type { Finding, Tick } from "./schemas.js";
+import type { Ask, Finding, Tick } from "./schemas.js";
 
 /** One point's answer. No answer is null: it reads "Not checked", never passed. */
 export interface PointTick {
@@ -23,6 +23,18 @@ export function settledTicks(ticks: readonly Tick[]): Tick[] {
 /** The points that aren't met, as findings, so they go back to the builder like any blocking problem. */
 export function failedPoints(points: readonly string[], ticks: readonly Tick[]): Finding[] {
   return ticks.flatMap((t) => (t.result === "failed" && points[t.point - 1] ? [{ severity: "blocking" as const, file: null, note: `Not met: ${points[t.point - 1]!.replace(/\.$/, "")}. ${t.note}`.trim() }] : []));
+}
+
+/** What the ticket's own text asks for and the change doesn't do, as findings. A list the builder wrote can leave a line out, so the text counts too. */
+export function missedAsks(asks: readonly Ask[]): Finding[] {
+  return asks.flatMap((a) => (a.met || !clean(a.ask) ? [] : [{ severity: "blocking" as const, file: null, note: `The ticket asks for this and it isn't done: "${clean(a.ask)}". ${clean(a.where)}`.trim() }]));
+}
+
+/** Files that set a project up: a ticket about something else has no business in them. */
+const SETUP = /(^|\/)(package(-lock)?\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|bun\.lockb?|tsconfig[^/]*\.json|[^/]+\.config\.[cm]?[jt]s|\.npmrc|\.gitignore|Dockerfile|docker-compose[^/]*\.ya?ml)$|^\.github\//;
+
+export function setupFiles(files: readonly string[]): string[] {
+  return files.filter((f) => SETUP.test(f));
 }
 
 /** One answer for each point. What only you can check goes on your checklist too. */

@@ -72,7 +72,8 @@ import { type BrowserTest, brokenForBuilder, brokenPoints, EXPECTED_TOKENS, notT
 import { withoutPassword } from "../core/pagegate.js";
 import { portsInUse } from "../core/ports.js";
 import { AccountError, databasesOf, envMark, sameEnv, TestAccounts } from "../core/testaccount.js";
-import { MAX_PAGES, PAGE_WIDTHS, type PageCheck, pageProblems, pagesToOpen, type PageTaker, tidyErrors } from "../core/pages.js";
+import { MAX_PAGES, PAGE_WIDTHS, type PageCheck, pageProblems, pagesToOpen, type PageShot, type PageTaker, tidyErrors } from "../core/pages.js";
+import { bothVersions, clearPreview, filesToLookAt, findFrontend, mergeData, NO_DATA, packagesFirst, PREVIEW_BASE, PreviewData, previewServer, readData, sharedChange } from "../core/preview.js";
 import { probe, runCommand, testsToRun } from "../core/qa.js";
 import { envFiles, LeftBehind, missingToStart, type StartWith, suggestStart, type Trial, TryError, TryIt, type TryInstall } from "../core/tryit.js";
 import { pmBuildNotes, pmProblem, pmProblems, SIZES, usesPm, type PmState, type Size } from "../core/pm.js";
@@ -1867,7 +1868,7 @@ export class AppEngine {
   }
 
   /** Start a run: in the office's own copy of the recipe when the project has offices, as before when it has none. */
-  private begin(runner: Runner, repoDir: string, task: string, recipe: Recipe, office?: string | null, ticket?: { pm: { size: Size | null } | null; points: string[]; stack?: { ticket: string; commit: string }; outside?: boolean }): Promise<RunState> {
+  private begin(runner: Runner, repoDir: string, task: string, recipe: Recipe, office?: string | null, ticket?: { pm: { size: Size | null; sketch?: boolean } | null; points: string[]; stack?: { ticket: string; commit: string }; outside?: boolean }): Promise<RunState> {
     const extra = ticket ? { ...ticket, ticket: true } : {};
     return office || recipe.offices.length ? startInOffice(runner, repoDir, task, recipe, office, extra) : runner.start(task, recipe, extra);
   }
@@ -1986,9 +1987,9 @@ export class AppEngine {
   }
 
   /** What a run needs to have its pages pictured, where the app can. */
-  private pagesOf(p: Project): Pick<RunnerOptions, "pages" | "browse"> {
+  private pagesOf(p: Project): Pick<RunnerOptions, "pages" | "browse" | "previewData" | "sketches"> {
     return {
-      ...(this.opts.takePictures ? { pages: (state: RunState, asked: string[], stopped: () => boolean) => this.takePages(p, state, asked, stopped) } : {}),
+      ...(this.opts.takePictures ? { pages: (state: RunState, asked: string[], stopped: () => boolean) => this.takePages(p, state, asked, stopped), previewData: (state: RunState, text: string) => this.keepPreviewData(p, state, text), sketches: (state: RunState, pages: string[]) => this.drawSketches(p, state, pages) } : {}),
       ...(this.opts.openHands ? { browse: (...a: Parameters<Browse>) => this.browse(p, ...a) } : {}),
     };
   }
@@ -2085,6 +2086,8 @@ export class AppEngine {
    * Throws when something borrowed is still in the copy.
    */
   private async takePages(p: Project, state: RunState, asked: string[], stopped: () => boolean): Promise<PageCheck> {
+    const safe = await this.previewPages(p, state, asked, stopped);
+    if (safe) return safe;
     const none = (note: string, failed = false): PageCheck => ({ pages: [], note, ...(failed ? { failed } : {}) });
     const testData = await this.onTestData(p, state), account = await this.testAccounts.get(p.id);
     const folder = this.picturesOf(p, state.id);
@@ -2107,12 +2110,128 @@ export class AppEngine {
     }
   }
 
-  /** One of a run's page pictures, as the ticket shows it. */
-  async pagePicture(id: string, run: string, page: number, width: number): Promise<Buffer> {
+  /** A project's previews: outside the project, so nothing there finds its way back to your .env files by looking in the folders above. */
+  private previewFolder(p: Project, run?: string): string {
+    return join(this.opts.configDir, "preview", p.id.replace(/[^\w-]/g, "_"), ...(run ? [basename(run)] : []));
+  }
+
+  /** The made-up data this project's pages get. */
+  private async previewData(p: Project): Promise<PreviewData> {
+    const text = await readFile(join(this.previewFolder(p), "data.json"), "utf8").catch(() => "");
+    return (text && readData(text)) || NO_DATA;
+  }
+
+  /** Keep what a builder made up. Not from a ticket that someone else wrote: the next tickets would show it. */
+  private async keepPreviewData(p: Project, state: RunState, text: string): Promise<boolean> {
+    const more = state.outside ? null : readData(text);
+    if (!more) return false;
+    const file = join(this.previewFolder(p), "data.json");
+    await inTurn(file, async () => {
+      await mkdir(dirname(file), { recursive: true });
+      await writeAtomic(file, JSON.stringify(mergeData(await this.previewData(p), more), null, 2) + "\n");
+    });
+    return true;
+  }
+
+  /** One preview is made at a time, whichever office asks. */
+  private previewing: Promise<unknown> = Promise.resolve();
+
+  /**
+   * The pages a ticket changed, before and after, with made-up data. No .env file, backend or database takes part, so it
+   * needs no yes from you, but for files that run on your computer while it is made. looked: you saw those.
+   * null when this project's pages can't be drawn this way.
+   */
+  private async previewPages(p: Project, state: RunState, asked: string[], stopped: () => boolean, looked = false): Promise<PageCheck | null> {
+    const copy = state.worktree!.path, base = state.worktree!.base;
+    const changed = await changedFiles(copy, base).catch(() => [] as string[]);
+    const front = findFrontend(copy, changed);
+    if (!front) return null;
+    const none = (note: string, more: Partial<PageCheck> = {}): PageCheck => ({ pages: [], note, preview: true, ...more });
+    const look = looked || front.kind === "files" ? [] : filesToLookAt(copy, front.dir, changed);
+    if (look.length) return none(`No preview yet: this ticket changes ${look.slice(0, 5).join(", ")}, which ${look.length === 1 ? "runs" : "run"} on your computer while a preview is made. Look at ${look.length === 1 ? "it" : "them"} first, then press Show preview.`, { look });
+    const shared = front.kind === "files" ? null : sharedChange(p.path, front.dir, changed);
+    if (shared) return none(`No preview: ${shared} belongs to a package that your pages share, and the preview would show its old version.`);
+    const first = packagesFirst(copy, p.path, front);
+    if (first) return none(`No preview: packages are missing. Run \`${first.command}\`${first.dir ? ` in ${first.dir}` : " in your project's folder"}, then press Show preview.`);
+    const turn = this.previewing.then(() => this.drawPreview(p, state, asked, stopped, { copy, base, front }));
+    this.previewing = turn.catch(() => undefined);
+    return turn;
+  }
+
+  private async drawPreview(p: Project, state: RunState, asked: string[], stopped: () => boolean, o: { copy: string; base: string; front: NonNullable<ReturnType<typeof findFrontend>> }): Promise<PageCheck> {
+    const folder = this.previewFolder(p, state.id), pictures = this.picturesOf(p, state.id);
+    const end = new AbortController();
+    const watch = setInterval(() => stopped() && end.abort(), 500);
+    try {
+      const { before, after } = await bothVersions({ repo: p.path, copy: o.copy, base: o.base, front: o.front, folder, signal: end.signal });
+      if (stopped()) return { pages: [], note: "The preview was stopped.", preview: true };
+      const pages = pagesToOpen(PREVIEW_BASE, asked);
+      const said = after.output.split(o.copy).join("").split(folder).join("").trim();
+      if (!after.files) {
+        // Broken by the ticket when the version before it could be made; otherwise it says nothing about the change.
+        return before?.files
+          ? { pages: pages.slice(0, 1).map((page): PageShot => ({ page, login: false, problem: "can't be shown: the frontend doesn't build", sideways: 0, errors: [], pictures: [] })), note: null, preview: true, output: said }
+          : { pages: [], note: "No preview: the frontend couldn't be built, before the ticket's change either.", failed: true, preview: true, output: said };
+      }
+      const data = await this.previewData(p);
+      const take = async (files: string, name: string) => {
+        const server = previewServer(files, data);
+        const seen = await this.opts.takePictures!({ base: PREVIEW_BASE, pages, folder: pictures, privately: pictures, stopped, own: [], before: null, account: null, clicks: false, preview: { answer: server.answer, storage: data.storage }, name });
+        return { seen, missing: server.missing };
+      };
+      const now = await take(after.files, "");
+      const was = before?.files && !stopped() ? await take(before.files, "b").catch(() => null) : null;
+      const shots = await Promise.all(now.seen.map(async (s, i) => {
+        const old = was?.seen[i];
+        const same = !!old && s.pictures.length > 0 && s.pictures.length === old.pictures.length && (await Promise.all(s.pictures.map(async (x, n) => (await readFile(x.file)).equals(await readFile(old.pictures[n]!.file))))).every(Boolean);
+        return { ...s, errors: tidyErrors(s.errors.filter((e) => !/Failed to load resource|^[A-Z]+ \S+ answered \d+$/.test(e))), ...(old?.pictures.length && !same ? { before: old.pictures } : {}), ...(same ? { same } : {}) };
+      }));
+      return { pages: shots, note: null, preview: true, ...(now.missing.length ? { missing: now.missing } : {}) };
+    } catch (err) {
+      return { pages: [], note: `No preview: ${(err as Error).message.split("\n")[0]}`, failed: true, preview: true };
+    } finally {
+      clearInterval(watch);
+      for (const name of ["after", "after-code", "before-code"]) await clearPreview(join(folder, name)).catch(() => undefined);
+    }
+  }
+
+  /** Picture a ticket's sketches, in the same window as a preview: they reach nothing. */
+  private async drawSketches(p: Project, state: RunState, pages: string[]): Promise<string | null> {
+    const folder = join(this.previewFolder(p, state.id), "sketches"), pictures = this.picturesOf(p, state.id);
+    await rm(folder, { recursive: true, force: true });
+    await mkdir(folder, { recursive: true });
+    for (const [i, html] of pages.entries()) await writeFile(join(folder, `${i + 1}.html`), html);
+    const server = previewServer(folder, NO_DATA);
+    const seen = await this.opts.takePictures!({ base: PREVIEW_BASE, pages: pages.map((_, i) => `/${i + 1}.html`), folder: pictures, privately: pictures, stopped: () => false, own: [], before: null, account: null, clicks: false, preview: { answer: server.answer, storage: {} }, name: "s" });
+    return seen.every((s) => s.pictures.length) ? folder : null;
+  }
+
+  /** Show preview: draw a finished ticket's pages again, also when it changed files that run while that is done. You looked at them. */
+  async showPreview(id: string, ticket: string): Promise<Ticket> {
+    const p = await this.project(id);
+    const { store, t } = await this.ticketOf(p, ticket);
+    if (t.status !== "needs-approval" || !t.run) throw new AppError("Only a ticket that waits for your approval has a preview.", 409);
+    if (!this.opts.takePictures) throw new AppError("A preview needs the desktop app.", 409);
+    const saved = await this.loadRun(p, t.run);
+    if (!saved.worktree || saved.changes) throw new AppError("That ticket has no changes left to show.", 409);
+    const where = await this.officeOfRun(p, saved);
+    if (this.busyIn(id, where)) throw this.busyError(id, where, "Another task is running in this project. Show the preview once that finishes.");
+    await this.endTrial(saved);
+    for (const mine of [true, false]) await rm(this.picturesOf(p, saved.id, mine), { recursive: true, force: true });
+    const pages = await this.previewPages(p, saved, saved.pm?.pages ?? [], () => false, true);
+    if (!pages) throw new AppError("The preview works for Vite and plain HTML pages, and this ticket changed neither.", 409);
+    // Read again: you may have closed the ticket meanwhile.
+    const now = await this.loadRun(p, t.run);
+    if (now.worktree && !now.changes) await new RunStore(p.path).save({ ...now, qa: { ...(now.qa ?? { tests: null, page: null }), pages } });
+    return (await store.get(t.id))!;
+  }
+
+  /** One of a run's page pictures, as the ticket shows it. when: before for the page as it was, sketch for a design to pick from. */
+  async pagePicture(id: string, run: string, page: number, width: number, when: string | null = null): Promise<Buffer> {
     const p = await this.project(id);
     const saved = await this.loadRun(p, run);
     if (!Number.isInteger(page) || page < 1 || page > MAX_PAGES || !(PAGE_WIDTHS as readonly number[]).includes(width)) throw new AppError("There is no such picture.", 404);
-    const name = `${page}-${width}.png`;
+    const name = `${when === "before" ? "b" : when === "sketch" ? "s" : ""}${page}-${width}.png`;
     return readFile(join(this.picturesOf(p, saved.id, true), name)).catch(() => readFile(join(this.picturesOf(p, saved.id), name))).catch(() => {
       throw new AppError("There is no such picture.", 404);
     });
@@ -2568,6 +2687,7 @@ export class AppEngine {
     if (state.qa?.pages) delete state.qa.pages;
     for (const point of state.qa?.browser?.points ?? []) delete point.picture;
     for (const mine of [true, false]) await rm(this.picturesOf(p, state.id, mine), { recursive: true, force: true }).catch(() => undefined);
+    await clearPreview(this.previewFolder(p, state.id)).catch(() => undefined);
     state.baton = { ...state.baton, next: outcome.kept ? `The changes are merged into ${outcome.target}.` : "The changes were thrown away." };
     state.updatedAt = new Date().toISOString();
     await new RunStore(p.path).save(state);
@@ -3553,7 +3673,8 @@ export class AppEngine {
   }
 
   async goAheadTicket(id: string, ticket: string, raw: unknown): Promise<Ticket> {
-    const body = (raw ?? {}) as { note?: unknown; size?: unknown; change?: unknown };
+    const body = (raw ?? {}) as { note?: unknown; size?: unknown; change?: unknown; sketch?: unknown };
+    const sketch = [1, 2, 3].includes(body.sketch as number) ? (body.sketch as number) : undefined;
     const note = typeof body.note === "string" ? body.note.trim() : "";
     if (note.length > MAX_TASK) throw new AppError(`Keep it under ${MAX_TASK} characters.`);
     const size = SIZES.includes(body.size as Size) ? (body.size as Size) : undefined;
@@ -3566,7 +3687,7 @@ export class AppEngine {
     this.refuseTaken(p.id, t.id);
     // A note that changes the plan has it written again; any other note goes along with your yes.
     const change = body.change === true && !!note;
-    const said = change ? "You asked for changes to the plan." : size ? `You said go ahead as a ${size} ticket.` : "You said go ahead.";
+    const said = change ? "You asked for changes to the plan." : size ? `You said go ahead as a ${size} ticket.` : sketch ? `You picked sketch ${sketch}.` : "You said go ahead.";
     try {
       await this.launch(
         id,
@@ -3577,7 +3698,7 @@ export class AppEngine {
           const { runner } = await this.runnerFor(p, t.run!, onEvent, signal);
           // What you said while it worked waited for this too.
           const more = [...(await store.takeMore(t.id)), ...(note ? [note] : [])].join("\n\n");
-          return runner.resume(t.run!, { ...(change ? {} : { approve: true }), ...(more === note ? {} : { more }), ...(note ? { feedback: note } : {}), ...(size ? { size } : {}) });
+          return runner.resume(t.run!, { ...(change ? {} : { approve: true }), ...(more === note ? {} : { more }), ...(note ? { feedback: note } : {}), ...(size ? { size } : {}), ...(sketch ? { sketch } : {}) });
         },
         { ticket: t.id },
       );
@@ -4210,7 +4331,7 @@ export class AppEngine {
         async (onEvent, signal) => {
           if ((await store.move(t.id, "planning", note, { more: [] }))?.status === "closed") throw new Error("You closed it.");
           const runner = new Runner({ repoDir: p.path, home: this.opts.home, others: (r: string) => this.othersAt(p, r), ...this.pagesOf(p), awayStopAt: this.awayStopAt(id), adapters: this.adaptersFor(recipe), onEvent, signal });
-          if (!chat) return this.begin(runner, p.path, ticketTask(t), recipe, t.office, { pm, points: t.acceptance, ...(stack ? { stack } : {}), outside: !!t.issue });
+          if (!chat) return this.begin(runner, p.path, ticketTask(t), recipe, t.office, { pm: pm && t.sketch ? { ...pm, sketch: true } : pm, points: t.acceptance, ...(stack ? { stack } : {}), outside: !!t.issue });
           const task = chatTicketTask(t) + (pm && chat.conversation ? `\n\nEarlier in the chat:\n${chat.conversation}` : "");
           return runner.start(task, recipe, {
             ticket: true,
@@ -4965,10 +5086,11 @@ export function pmView(pm: PmState | null | undefined): TicketPm | null {
   return {
     size: pm.size,
     sizeBy: pm.sizeBy,
-    estimate: pm.sizing?.estimateTokens ?? null,
+    estimate: pm.sizing?.estimateTokens ?? pm.start ?? null,
     tokens: pm.tokens,
     limit: pm.limit,
     workers: { ...pm.workers },
     ask: pm.ask ? { ...pm.ask } : null,
+    ...(pm.ask?.kind === "sketch" && pm.sketch ? { sketches: pm.sketch.titles } : {}),
   };
 }
