@@ -564,6 +564,11 @@ ${LOOK_CSS}
           <div id="pushcard" class="review" hidden></div>
           <div id="deploycard" class="review" hidden></div>
         </div>
+        <div id="learned" class="review" style="flex:none" hidden>
+          <h3>Learned about you</h3><div id="learnedtext"></div>
+          <div class="row" style="margin-top:8px"><button type="button" class="primary" id="learnedkeep">Keep</button><button type="button" id="learnedno">No thanks</button><span class="help" style="margin:0">Then every project's AI knows it.</span></div>
+          <div id="learnedmsg" class="msg" role="status"></div>
+        </div>
         <form id="composer">
           <div id="messagepics" class="att"></div>
           <textarea id="message" placeholder="Ask a question or say what to change. Enter sends, Shift+Enter adds a line." aria-label="Message"></textarea>
@@ -665,6 +670,16 @@ ${LOOK_CSS}
         <button class="primary" type="submit">Save</button>
       </form>
       <div id="remembermsg" class="msg"></div>
+    </div>
+    <div class="card">
+      <h2>About you</h2>
+      <p class="help">How you like work done. The AI in every project reads it. It is kept outside your projects.</p>
+      <ul id="aboutlist" class="changes"></ul>
+      <form id="aboutadd" class="row" style="margin-top:12px">
+        <input id="aboutline" maxlength="200" placeholder="For example: Show me the plan before big changes" style="flex:1;min-width:240px" aria-label="Line about you">
+        <button type="submit">Add</button>
+      </form>
+      <div id="aboutmsg" class="msg" role="status"></div>
     </div>
     <div class="card">
       <h2>Memory notes</h2>
@@ -869,6 +884,7 @@ ${LOOK_CSS}
         <label for="folder">Folder in the vault</label><input id="folder">
         <label for="budget">How much memory each step reads</label><span class="row"><input id="budget" type="number" min="0"><span class="help" style="margin:0">characters</span></span>
         <label for="agentFiles">Copy it into AGENTS.md and CLAUDE.md</label><input id="agentFiles" type="checkbox">
+        <label for="learn">Learn from this project<span class="q" tabindex="0" role="img" aria-label="Help: Off, nothing new is saved from its tasks. What you kept about yourself still helps here." data-tip="Off, nothing new is saved from its tasks. What you kept about yourself still helps here.">?</span></label><input id="learn" type="checkbox">
       </div>
     </details>
       <details class="card fold">
@@ -1221,6 +1237,7 @@ ${LOOK_CSS}
       $("deployopen").hidden = !p.deploys; $("setup").hidden = p.setUp; $("isapp").hidden = !p.isApp; if (p.noAgents && p.setUp && !p.isApp) keep("aic.hire." + p.id, "on"); showGuide();
       $("gitopen").hidden = !p.noHistory || p.isApp;
       $("nohistory").hidden = !p.noHistory || p.noAgents || p.isApp || !!localStorage.getItem("aic.nohistory." + p.id);
+      var learned = (p.learned || [])[0]; $("learned").hidden = !learned; $("learnedtext").textContent = learned || "";
       // Asked once for the projects that share now; one more that joins them asks again.
       $("shares").hidden = !(p.shares || []).length || p.isApp || localStorage.getItem("aic.shares." + p.id) === p.shares.join("\n");
       if (!$("shares").hidden) $("sharestext").innerHTML = "<b>This project shares its memory with " + esc(wordList(p.shares)) + ".</b> A note from one reaches the AI in the others. Each copy starts with every note, except those from another project's tasks.";
@@ -1343,12 +1360,26 @@ ${LOOK_CSS}
       say("chatmsg", elsewhere(mine.id, name) + (r.problem || "Published as " + (r["public"] ? "public" : "private") + " at " + r.url), !r.problem);
     }).catch(function (err) { if (pub === mine) say("pubmsg", err.message); else say("chatmsg", elsewhere(mine.id, name) + err.message); }).then(function () { $("pubgo").disabled = false; });
   });
+  function aboutYou(what, line, msg) {
+    say(msg, "");
+    return api("POST", "/api/about", { do: what, text: line }).then(function (d) { drawAbout(d); return loadProjects().then(function () { return true; }); })
+      .catch(function (err) { say(msg, err.message); });
+  }
+  function drawAbout(d) {
+    var row = function (l, buttons) { return "<li><span>" + esc(l.text) + "</span>" + buttons.map(function (b) { return '<button type="button" data-about="' + b[0] + '" data-text="' + esc(l.text) + '">' + b[1] + "</button>"; }).join("") + "</li>"; };
+    $("aboutlist").innerHTML = (d.waiting || []).map(function (l) { return row(l, [["keep", "Keep"], ["refuse", "No thanks"]]); }).join("") +
+      (d.lines || []).map(function (l) { return row(l, [["remove", "Remove"]]); }).join("") || "<li><span>Nothing yet. The AI offers a line when it learns one, and you decide.</span></li>";
+  }
+  $("learnedkeep").addEventListener("click", function () { aboutYou("keep", $("learnedtext").textContent, "learnedmsg"); });
+  $("learnedno").addEventListener("click", function () { aboutYou("refuse", $("learnedtext").textContent, "learnedmsg"); });
+  $("aboutlist").addEventListener("click", function (e) { var b = e.target.closest("[data-about]"); if (b) aboutYou(b.getAttribute("data-about"), b.getAttribute("data-text"), "aboutmsg"); });
+  $("aboutadd").addEventListener("submit", function (e) { e.preventDefault(); aboutYou("add", $("aboutline").value, "aboutmsg").then(function (ok) { if (ok) $("aboutline").value = ""; }); });
   $("shareskeep").addEventListener("click", function () { var p = proj(); if (p) keep("aic.shares." + p.id, p.shares.join("\n")); $("shares").hidden = true; });
   $("sharessplit").addEventListener("click", function () {
     var from = current; $("sharessplit").disabled = true; say("sharesmsg", "");
     api("POST", "/api/projects/" + from + "/memory/split").then(function (d) {
-      settings = null; say("vaultmsg", d.lines.join(" "), true);
-      return loadProjects().then(function () { if (current === from) show("memory"); });
+      settings = null;
+      return loadProjects().then(function () { if (current === from) { show("memory"); say("vaultmsg", d.lines.join(" "), true); } });
     }).catch(function (err) { say("sharesmsg", " " + err.message); }).then(function () { $("sharessplit").disabled = false; });
   });
   $("nohistorylater").addEventListener("click", function () { keep("aic.nohistory." + current, "seen"); $("nohistory").hidden = true; });
@@ -3973,7 +4004,7 @@ ${LOOK_CSS}
     $("pmmodel").value = pm.pmModel || ""; $("pmworkermodel").value = pm.workerModel || ""; $("pmqamodel").value = pm.qaModel || ""; $("pmlight").checked = pm.lightStart !== false; $("pmdiff").checked = pm.qaDiffOnly !== false;
     var sv = r.saving || { on: false, runTokens: null };
     $("savingOn").checked = !!sv.on; $("savingLight").checked = !!sv.lightStart; $("savingOne").checked = !!sv.oneSession; $("runTokens").value = sv.runTokens ? String(sv.runTokens) : "";
-    $("vault").value = r.brain.vault || ""; $("folder").value = r.brain.folder; $("budget").value = r.brain.memoryBudget; $("agentFiles").checked = r.brain.agentFiles;
+    $("vault").value = r.brain.vault || ""; $("folder").value = r.brain.folder; $("budget").value = r.brain.memoryBudget; $("agentFiles").checked = r.brain.agentFiles; $("learn").checked = r.brain.learn !== false;
     putUnsavedBack(); showUnsaved();
     showPmNote();
     showPlan(boxesPlan());
@@ -4099,6 +4130,7 @@ ${LOOK_CSS}
     folder: function (r) { r.brain.folder = text("folder") || "AI Office"; },
     budget: function (r) { r.brain.memoryBudget = whole("budget", 0, 1000000); },
     agentFiles: function (r) { r.brain.agentFiles = tick("agentFiles"); },
+    learn: function (r) { r.brain.learn = tick("learn"); },
     savingOn: function (r) { savingOf(r).on = tick("savingOn"); },
     savingLight: function (r) { savingOf(r).lightStart = tick("savingLight"); },
     savingOne: function (r) { savingOf(r).oneSession = tick("savingOne"); },
@@ -5067,6 +5099,7 @@ ${LOOK_CSS}
   function noteTouched() { return Array.prototype.some.call(document.querySelectorAll("#notes textarea"), function (t) { return t.value !== t.defaultValue; }); }
   function loadMemory() {
     var id = current;
+    api("GET", "/api/about").then(drawAbout, function (err) { say("aboutmsg", err.message); });
     return api("GET", "/api/projects/" + id + "/memory").then(function (m) {
       if (id !== current) return;
       $("memwhere").innerHTML = "Saved in <code>" + esc(m.folder) + "</code>" + (m.agentFiles ? ", and copied into AGENTS.md and CLAUDE.md." : ". The copy in AGENTS.md is turned off in Settings.") +

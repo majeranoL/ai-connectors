@@ -199,6 +199,7 @@ brain:
   folder: AI Office
   memoryBudget: 12000   # characters of memory notes put in each prompt
   agentFiles: true      # keep a copy of the memory in AGENTS.md and CLAUDE.md
+  learn: true           # save what the agents learn while they work here
 chat:
   answer: claude        # who answers questions: claude, codex, or auto (whoever has more usage left)
   change: codex         # who makes changes: claude, codex, or auto
@@ -431,6 +432,14 @@ The copy is refreshed by `init`, at the end of every run, by `memory add`, and b
 Because Claude Code and Codex read that copy by themselves, a step whose folder already holds today's whole memory gets only the decisions in its prompt, plus a line pointing to the file, so the notes aren't sent twice. A step in a branch copy made before the memory last changed, or memory too long to copy whole, still gets the notes in the prompt, and an API-only agent (DeepSeek, Kimi and the like) always does.
 
 When the memory outgrows `memoryBudget`, your rules (`Conventions.md`) stay whole and the oldest lines of the other notes are the ones left out, never the newest lessons. The Memory page says when that's happening, so you can tidy the lines you no longer need.
+
+### What it knows about you
+
+An AI that learns something about you that holds in all your projects (how you want work done, the kind of work you do) hands it back as a line that starts with `You:`. It isn't used until you press **Keep**, in the chat or under **About you** on the Memory page, where you can also add and remove lines yourself. What you keep goes to every AI, in every project, up to 20 lines. It lives in `~/.ai-connectors/about-you.json`, next to your keys, so it is never in a project, a vault, `AGENTS.md` or git. A task made from someone else's words, like a GitHub issue, neither adds to it nor sees it.
+
+Turn off **Learn from this project** (Settings, Shared memory, or `brain.learn: false`) and nothing its tasks learn is saved, about the project or about you. No lesson is saved that holds a key, a password, an email address, a phone number or a long number. A person's name can still slip through, so look at the lines now and then: **Undo** takes one back.
+
+### How the memory grows
 
 Both agents can add to the memory:
 

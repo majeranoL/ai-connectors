@@ -70,6 +70,7 @@ import {
 import type { Turn } from "./conversation.js";
 import { readyForWork } from "./officeai.js";
 import { bestPhase, bestPlanLines, BUILD_IT, moreTools, moreToolsLines, planningModel, strongQa, type MoreTools } from "./best.js";
+import { AboutYou } from "./aboutyou.js";
 import { tickedMcp } from "./mcp.js";
 import { goOnPrompt, ONE_CHAT_REPORT_SCHEMA, ONE_REPORT_SCHEMA, OneChatReport, ONE_TOOLS, OneReport, onePrompt, partOwner, topicsInFiles, worksAsOne } from "./onesession.js";
 import { AGENT_LABEL, agentsUsed, fallbackOrder, solo } from "./solo.js";
@@ -2195,7 +2196,13 @@ export class Runner {
 
   /** Shared memory for a step: with token saving, only the notes that bear on the work. */
   private readMemory(state: RunState, brain: Brain): Promise<string> {
-    return brain.readMemory(state.recipe.saving?.on ? { focus: this.workText(state) } : {});
+    return this.withYou(state, brain.readMemory(state.recipe.saving?.on ? { focus: this.workText(state) } : {}));
+  }
+
+  /** What you kept about yourself goes first. A task someone else wrote doesn't get it. */
+  private async withYou(state: RunState, memory: Promise<string>): Promise<string> {
+    const you = state.outside || !state.recipe.brain.memoryBudget ? "" : new AboutYou().forPrompt();
+    return [you, await memory].filter(Boolean).join("\n\n");
   }
 
   /**
@@ -2216,7 +2223,7 @@ export class Runner {
       found = (async () => {
         const brain = new Brain(this.opts.repoDir, state.recipe.brain);
         if (!(await agentFilesCurrent(cwd, this.opts.repoDir, brain, reads))) return shared.memory;
-        const rest = await brain.readMemory({ ...(state.recipe.saving?.on ? { focus: this.workText(state) } : {}), notes: false });
+        const rest = await this.withYou(state, brain.readMemory({ ...(state.recipe.saving?.on ? { focus: this.workText(state) } : {}), notes: false }));
         const where = reads === "codex" ? "AGENTS.md" : "CLAUDE.md";
         return [`The team's memory notes (rules and lessons) are in ${where} in this folder, which you've already read. Follow them.`, rest].filter(Boolean).join("\n\n");
       })().catch(() => shared.memory);

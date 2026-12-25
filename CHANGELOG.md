@@ -12,6 +12,8 @@ The whole office from the app, on any AI you bring.
 
 ### Memory
 - **Each project keeps its own memory in an Obsidian vault.** A project you point at a vault gets a folder named after it, instead of one folder for all of them. Projects that already share one are named in the app, with **Give each its own copy** and **Keep sharing**. A copy leaves out what came from another project's tasks, and the shared folder stays as it is.
+- **It learns how you work.** When an AI notices something about you that holds in every project, it offers one line, in the chat and under **About you** on the Memory page. **Keep** gives it to the AI in all your projects, and one you refuse isn't offered again. These lines stay on this computer, outside your projects, and stop at 20 lines, about 300 tokens a step. It takes no extra AI call.
+- A lesson with a key, a password, an email address, a phone number or a long number is never saved, and **Learn from this project** in Settings turns learning off for one project.
 
 ### Your team and your offices
 - **Tell it now**, a button beside Send while a ticket works: it stops the agent at a good moment, within 10 seconds, and the same session goes on with your words. Tests and QA that were running stop and run again after. It can't approve, keep, push or deploy anything, and at the usage pause your words wait for **Go on**.

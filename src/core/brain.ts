@@ -1,7 +1,7 @@
 import { appendFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
 import { stringify as stringifyYaml } from "yaml";
 import { renderBatonMarkdown, renderFinding } from "./baton.js";
 import {
@@ -18,6 +18,7 @@ import {
   type MemoryLine,
   type SearchHit,
 } from "./memory.js";
+import { ABOUT_MARK, AboutYou, mayLearn } from "./aboutyou.js";
 import { inTurn } from "./files.js";
 import { agentSettings, type BrainSettings, type Recipe } from "./recipe.js";
 import { labelOf, toolName } from "./agents.js";
@@ -193,8 +194,10 @@ export class Brain {
       await appendFile(join(this.baseDir, "Decisions.md"), lines.join("\n") + "\n");
     }
     // A lesson goes to every later task, so one from an outsider's words stays out.
-    if (state.outside) return [];
-    return this.saveLines("lesson", report.lessons ?? [], `${who ?? b.agent}, ${this.link(`Runs/${state.id}/Baton`, state.id)}`, who ?? b.agent);
+    if (state.outside || !this.settings.learn) return [];
+    const [yours, lessons] = [true, false].map((you) => (report.lessons ?? []).filter((l) => ABOUT_MARK.test(l.trim()) === you)) as [string[], string[]];
+    for (const l of yours) new AboutYou().offer(l.trim().replace(ABOUT_MARK, ""), basename(state.repoDir));
+    return this.saveLines("lesson", lessons.filter(mayLearn), `${who ?? b.agent}, ${this.link(`Runs/${state.id}/Baton`, state.id)}`, who ?? b.agent);
   }
 
   /** Add one thing you did that belongs to no single run (like pushing to GitHub) to Decisions.md. */
@@ -234,8 +237,14 @@ export class Brain {
     const file = join(this.baseDir, "Memory", name);
     const existing = (await readFile(file, "utf8")).toLowerCase();
     const fresh = clean.filter((t) => !existing.includes(`- ${t.toLowerCase()}`));
-    if (!fresh.length) return [];
-    const body = await readFile(file, "utf8");
+    let body = await readFile(file, "utf8");
+    // A lesson learned again counts as new: when the memory outgrows a prompt, the oldest lines go first.
+    const again = kind === "lesson" ? body.split("\n").filter((l) => clean.some((t) => l.toLowerCase().startsWith(`- ${t.toLowerCase()} (`))) : [];
+    if (again.length) body = [...body.trimEnd().split("\n").filter((l) => !again.includes(l)), ...again, ""].join("\n");
+    if (!fresh.length) {
+      if (again.length) await this.writeMemoryNow(name, body, who, `Learned again: "${clean[0]}"`);
+      return [];
+    }
     // Drop the starter placeholder once there's a real line.
     const kept = body.replace(PLACEHOLDER, "");
     const lines = fresh.map((t) => `- ${t} (${source})`).join("\n") + "\n";
