@@ -234,6 +234,7 @@ ${LOOK_CSS}
   table.team tr.memmore { padding: 0 0 16px; } table.team tr.memmore td { flex: 1 1 100%; }
   [data-line] { display: flex; flex-wrap: wrap; gap: 0 12px; align-items: baseline; width: 100%; border: 0; border-radius: 0; padding: 12px 24px 12px 4px; background: transparent; text-align: left; position: relative; overflow-wrap: anywhere; }
   [data-line] i.main { background: var(--panel2); border-radius: 6px; padding: 1px 7px; color: var(--ink); }
+  .offline { color: var(--warn) !important; } .offline button { color: var(--ink); margin: 4px 0 0; } td .offline { margin-top: 6px; font-size: 13px; }
   [data-line]:hover { background: var(--panel2); } [data-line] i { font-style: normal; color: var(--muted); font-size: 12.5px; } [data-line] small { color: var(--muted); font-size: 12.5px; margin-left: auto; }
   [data-line]::after { content: ""; position: absolute; right: 8px; top: 16px; width: 6px; height: 6px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
   [data-line][aria-expanded=true]::after { top: 19px; transform: rotate(225deg); }
@@ -644,11 +645,12 @@ ${LOOK_CSS}
         <button id="addmember" type="button" class="primary">Add a worker</button>
         <button id="addfive" type="button" hidden>Add the five offices</button>
         <span id="addfivesay" class="help" hidden></span>
+        <button type="button" class="link" data-connect="">Connect another AI</button>
       </div>
       <div id="oneagent" class="banner" hidden><div id="oneagenttext" style="flex:1"></div><button id="oneagentgo" type="button">Put each on one agent</button></div>
       <ul id="teamnotes" class="help"></ul>
       <details id="presets" class="inner">
-        <summary><span id="presetsword">Start with a ready-made team</span><small>One worker for Pro, the software team, or all on another AI.</small></summary>
+        <summary><span id="presetsword">Start with a ready-made team</span><small>On the AIs you have connected.</small></summary>
         <div class="row">
           <button id="fromagents" type="button">Start from Claude and Codex</button>
           <button id="presetlean" type="button">One worker, for Claude Pro</button>
@@ -793,7 +795,7 @@ ${LOOK_CSS}
     <div class="card">
       <h2>Your AIs</h2>
       <p class="help">You sign in on their own page. This app never sees your password or sign-in.</p>
-      <div id="set-ais" class="ais"></div>
+      <div id="set-ais" class="ais" tabindex="-1"></div>
       <div id="onlybox" hidden>
       <h3 style="margin:16px 0 8px;font-size:14px">Which AI does the work</h3>
       <div class="row">
@@ -995,9 +997,10 @@ ${LOOK_CSS}
     <div class="qafoot">
     <div class="qarow">
       <span><label for="qaname">Name</label><input id="qaname" maxlength="40" autocomplete="off"></span>
-      <span><label for="qacli">Runs on</label><select id="qacli"></select></span>
+      <span id="qarunson"><label for="qacli">Runs on</label><select id="qacli"></select></span>
       <span><label for="qaoffice" id="qaofficelbl" hidden>Works in</label><select id="qaoffice" hidden></select></span>
     </div>
+    <div id="qaoff"></div>
     <div class="row"><button id="qaadd" class="primary" type="button">Add</button><button id="qacancel" type="button">Cancel</button></div>
     <div class="help">Every worker starts a context of its own, so more workers use more tokens.</div>
     <div id="qanote" class="help" hidden>This turns on the team: Claude and Codex join as members.</div>
@@ -1564,7 +1567,7 @@ ${LOOK_CSS}
   }
   // ---- connecting Claude Code and Codex: one row each, the same on the start page, in Settings, before you start and in the chat ----
   var aiJobs = { claude: null, codex: null }, aiAsk = null, aiMore = null, aiNote = {}, aiTimer = false;
-  function aiTool(ai) { return toolsKnown && toolsKnown.tools.filter(function (t) { return t.name === ai; })[0]; }
+  function aiTool(ai) { return toolsKnown && (toolsKnown.tools || []).filter(function (t) { return t.name === ai; })[0]; }
   function aiButton(ai, act, word, more) { return '<button type="button" data-ai="' + ai + '" data-ai-act="' + act + '"' + (more || "") + ">" + word + "</button>"; }
   function aiBroken(t) { return !!t.problem && !/not found|ENOENT/i.test(t.problem); }
   function aiWord(t) {
@@ -1621,6 +1624,7 @@ ${LOOK_CSS}
     var rows = toolsKnown.tools.filter(function (t) { return t.name !== "git"; }).map(aiRow).join("");
     aiPut("st-ais", rows); aiPut("set-ais", rows);
     if (settings && $("onlyPick").value === (settings.recipe.only || "both")) renderOnlyPick(settings.recipe);
+    readyChanged();
     if (firstrun) paintTools(toolsKnown);
     renderChat();
   }
@@ -2047,7 +2051,7 @@ ${LOOK_CSS}
   }
   ["kind", "model", "toOffice"].forEach(function (id) { $(id).addEventListener("change", optsWord); });
   // A ticket's model can be picked where one Claude session does the whole office's work.
-  function picksIn(office) { var p = proj(), all = (p && p.picks) || []; return all.length > 0 && (!office ? !officesOf().length || all.indexOf(officesOf()[0].id) >= 0 : all.indexOf(office) >= 0); }
+  function picksIn(office) { if (!aiReady("claude")) return false; var p = proj(), all = (p && p.picks) || []; return all.length > 0 && (!office ? !officesOf().length || all.indexOf(officesOf()[0].id) >= 0 : all.indexOf(office) >= 0); }
   document.addEventListener("click", function (e) { if ($("opts").open && !$("opts").contains(e.target)) $("opts").open = false; });
   $("opts").addEventListener("keydown", function (e) { if (e.key === "Escape") { e.stopPropagation(); $("opts").open = false; $("optsword").focus(); } });
   // newChat: you pressed New chat and haven't sent anything yet, so it stays empty until you do or pick another one.
@@ -3616,7 +3620,7 @@ ${LOOK_CSS}
     return '<div class="card"><h2>Practise with these tickets</h2><p class="help">Pick up to ' + r.max + '. Each is built again from the code as it was before it, then Sonnet checks its points.</p><ul class="praclist">' + r.choices.map(function (c) {
       var on = pracPick.indexOf(c.id) >= 0;
       return '<li><label><input type="checkbox" data-pracpick="' + esc(c.id) + '"' + (on ? " checked" : n >= r.max ? " disabled" : "") + "><span>" + esc(c.id) + "</span><span>" + esc(c.title) + '</span><span class="say">' + c.points + (c.points === 1 ? " point" : " points") + "</span></label></li>";
-    }).join("") + '</ul><div class="row"><label for="pracmodel">Built by</label><select id="pracmodel">' + ["haiku", "sonnet", "opus"].map(function (m) { return '<option value="' + m + '"' + (m === pracModel ? " selected" : "") + ">" + cap(m) + "</option>"; }).join("") + '</select><button type="button" class="primary" data-prac="start"' + (n && !r.on ? "" : " disabled") + ">Run practice</button></div>" +
+    }).join("") + '</ul><div class="row"><label for="pracmodel">Built by</label><select id="pracmodel">' + ["haiku", "sonnet", "opus"].map(function (m) { return '<option value="' + m + '"' + (m === pracModel ? " selected" : "") + ">" + cap(m) + "</option>"; }).join("") + '</select><button type="button" class="primary" data-prac="start"' + (n && !r.on && aiReady("claude") ? "" : " disabled") + ">Run practice</button>" + (aiReady("claude") ? "" : '<span class="offline">Practice runs on Claude Code, which isn\'t connected.</span>' + connectButton({ type: "claude" })) + "</div>" +
       '<p id="praccost" class="help" style="margin:12px 0 0">' + esc(pracCost()) + (r.rules ? " It follows your " + r.rules.n + (r.rules.n === 1 ? " rule" : " rules") + " as they are now." : "") + "</p></div>" +
       '<p class="say">A practice runs no commands and no tests, and nothing it makes can be kept or pushed. It doesn\'t count in Results.</p>';
   }
@@ -4172,7 +4176,7 @@ ${LOOK_CSS}
     if (!unsavedAgents) $("sides").innerHTML = ["claude", "codex"].map(function (a) {
       var s = settings.recipe.agents[a], hm = s.helperModels || [];
       var sub = s.subagents === true ? "on" : s.subagents === false ? "off" : "";
-      return '<div class="card side ' + a + '"><h2><span class="dot"></span>' + NAMES[a] + "</h2><div class=\"grid\">" +
+      return '<div class="card side ' + a + '"><h2><span class="dot"></span>' + NAMES[a] + "</h2>" + (aiReady(a) ? "" : '<p class="help offline">Not connected. ' + connectButton({ type: a }) + "</p>") + '<div class="grid"' + (aiReady(a) ? "" : " hidden") + ">" +
         '<label>Model</label>' + pickerHtml(a, s.model, a + "-model", NAMES[a] + "'s default", NAMES[a] + " model") +
         '<label for="' + a + '-helpers">Extra agents (helpers)</label><select id="' + a + '-helpers">' + [0, 1, 2].map(function (n) { return '<option' + (n === s.helpers ? " selected" : "") + ">" + n + "</option>"; }).join("") + "</select>" +
         '<label>' + NAMES[a] + ' 2 model</label>' + pickerHtml(a, hm[0], a + "-h2", "Same as the lead", NAMES[a] + " 2 model") +
@@ -4371,13 +4375,15 @@ ${LOOK_CSS}
     var opts = [["both", "Claude and Codex together"], ["claude", "Only Claude (no Codex needed)"], ["codex", "Only Codex (no Claude Code needed)"]];
     ((settings && settings.providers) || []).forEach(function (p) { opts.push([p.id, "Only " + p.label + " (through " + p.tool + ")"]); });
     if (r.only && !opts.some(function (o) { return o[0] === r.only; })) opts.push([r.only, "Only " + nameOf(r.only)]);
-    // One that isn't on this computer can't be picked, unless the project is on it already.
-    var alone = toolsKnown && toolsKnown.alone, off = function (id) { return !!alone && ["both", "claude", "codex"].indexOf(id) >= 0 && id !== alone && id !== (r.only || "both"); };
-    $("onlyPick").innerHTML = opts.map(function (o) { return '<option value="' + esc(o[0]) + '"' + (off(o[0]) ? " disabled" : "") + ">" + esc(o[1]) + (off(o[0]) ? ", install it first" : "") + "</option>"; }).join("");
-    $("onlyPick").value = r.only || "both";
-    // With one AI on this computer and nothing here that needs another, there is nothing to pick.
-    var fits = r.team ? r.team.members.every(function (m) { return aiOf(memberAgentById(m.cli)) === alone; }) : r.only === alone;
-    $("onlybox").hidden = !!alone && (!r.only || r.only === alone) && fits;
+    // Only what is connected, and what the project is on already.
+    var now = r.only || "both", on = function (id) { return id === "both" ? aiReady("claude") && aiReady("codex") : agentReady(agentById(id)) || (!agentById(id) && aiReady(id)); };
+    opts = opts.filter(function (o) { return o[0] === now || on(o[0]); });
+    $("onlyPick").innerHTML = opts.map(function (o) { return '<option value="' + esc(o[0]) + '">' + esc(o[1]) + (on(o[0]) || o[0] === "both" ? "" : ", not connected") + "</option>"; }).join("");
+    $("onlyPick").value = now;
+    // With one AI to pick and nothing here that needs another, there is nothing to pick.
+    var left = opts.filter(function (o) { return o[0] !== "both"; }), one = left.length === 1 && !on("both") ? left[0][0] : null;
+    var fits = r.team ? r.team.members.every(function (m) { return aiOf(memberAgentById(m.cli)) === one; }) : r.only === one;
+    $("onlybox").hidden = opts.length < 2 || !!one && (!r.only || r.only === one) && fits;
   }
   function onlyName(pick) {
     var p = ((settings && settings.providers) || []).filter(function (x) { return x.id === pick; })[0];
@@ -4514,15 +4520,51 @@ ${LOOK_CSS}
     var ai = aiOf(memberAgentById(main.cli));
     return function (a) { return a.id === cli || aiOf(a) === ai; };
   }
+  // Can this AI work here? "claude", "codex" or a provider's id. Only a sure no counts: one the app can't check stays.
+  function aiReady(ai, key) {
+    if (ai !== "claude" && ai !== "codex") {
+      var k = ((settings && settings.keys) || []).filter(function (x) { return x.id === ai; })[0];
+      return k ? !!(k.saved || k.fromEnv) : key !== false;
+    }
+    var t = aiTool(ai), state = t && t.signIn && t.signIn.state;
+    return !t || (t.ok ? state !== "out" && state !== "ended" : aiBroken(t));
+  }
+  // A provider's agent that can change files runs inside Claude Code, which has to be here but not signed in.
+  function agentReady(a) {
+    var t = a && a.provider && a.type !== "custom-api" && aiTool("claude");
+    return !!a && aiReady(aiOf(a), a.keyReady) && (!t || t.ok || aiBroken(t));
+  }
+  function connectButton(a) { return '<button type="button" data-connect="' + esc(aiOf(a)) + '">Connect</button>'; }
+  function connectNote(cli, name) {
+    var a = memberAgentById(cli); if (!a || agentReady(a)) return "";
+    return '<div class="help offline">' + esc(a.provider ? cliLabel(a) : a.tool) + " isn't connected, so " + esc(name || "this worker") + " can't work. " + connectButton(a) + "</div>";
+  }
+  // To where that AI is connected: its key box, or its sign-in.
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest("[data-connect]"); if (!b) return;
+    var ai = b.getAttribute("data-connect");
+    if (ai && ai !== "claude" && ai !== "codex") { focusKey = ai; show("settings"); }
+    else openSetting("set-ais");
+  });
+  // What the menus offer hangs on what is connected, so they are drawn again when that changes, but not under your hands.
+  var readySeen = "";
+  function readyNow() { return JSON.stringify([["claude", "codex"].concat(((settings && settings.keys) || []).map(function (k) { return k.id; })).map(aiReady), !agentReady({ provider: "", type: "claude" })]); }
+  function readyChanged() {
+    optsWord(); tkModelPick();
+    if (!settings || readySeen === readyNow()) return;
+    readySeen = readyNow();
+    renderAgents(); renderTeam(); showNoTeam(); renderOffices(); renderOnlyPick(settings.recipe);
+    if (!$("quickadd").hidden) showRunsOn($("qacli").value);
+  }
   function agentOptions(cli, m) {
-    var ok = sameAi(cli, m);
+    var same = sameAi(cli, m), ok = function (a) { return same(a) && (a.id === cli || agentReady(a)); };
     var own = agentList().filter(ok).map(function (a) {
-      return '<option value="' + esc(a.id) + '"' + (cli === a.id ? " selected" : "") + ">" + esc(cliLabel(a)) + "</option>";
+      return '<option value="' + esc(a.id) + '"' + (cli === a.id ? " selected" : "") + ">" + esc(cliLabel(a) + (agentReady(a) ? "" : ", not connected")) + "</option>";
     }).join("");
     var extra = newAgents().filter(ok);
     if (!extra.length) return own;
     return own + '<optgroup label="From your AI providers">' + extra.map(function (a) {
-      return '<option value="' + esc(a.id) + '"' + (cli === a.id ? " selected" : "") + ">" + esc(cliLabel(a) + (a.keyReady ? "" : ", add its key in Settings")) + "</option>";
+      return '<option value="' + esc(a.id) + '"' + (cli === a.id ? " selected" : "") + ">" + esc(cliLabel(a) + (agentReady(a) ? "" : ", not connected")) + "</option>";
     }).join("") + "</optgroup>";
   }
   // In one session the first member who plans does the others' part too, so its model counts for more than planning.
@@ -4546,9 +4588,14 @@ ${LOOK_CSS}
   function lineHtml(m) {
     var a = memberAgentById(m.cli), main = mainOf(m.office);
     var rests = settings.limiter && settings.limiter.resting.indexOf(m.name) >= 0;
-    return "<b>" + esc(m.name || "New worker") + "</b><span>" + esc(m.title || jobOf(m)) + "</span>" + (main && main.name === m.name ? '<i class="main">Main agent</i>' : "") + (rests ? "<i>rests</i>" : "") + "<small>" + esc([a ? cliLabel(a) : m.cli, modelWord(m.cli, m.model)].filter(Boolean).join(", ")) + "</small>";
+    return "<b>" + esc(m.name || "New worker") + "</b><span>" + esc(m.title || jobOf(m)) + "</span>" + (main && main.name === m.name ? '<i class="main">Main agent</i>' : "") + (rests ? "<i>rests</i>" : "") + (!a || agentReady(a) ? "" : '<i class="offline">Not connected</i>') + "<small>" + esc([a ? cliLabel(a) : m.cli, modelWord(m.cli, m.model)].filter(Boolean).join(", ")) + "</small>";
   }
   function officeName(id) { return (teamOffices().filter(function (o) { return o.id === id; })[0] || teamOffices()[0]).name; }
+  // With one AI to pick there is no menu, only its value for the save.
+  function aiCell(cli, m) {
+    var opts = agentOptions(cli, m), one = opts.split("<option").length < 3, note = connectNote(cli, m.name);
+    return '<td class="lab"' + (one && !note ? " hidden" : "") + '><label' + (one ? " hidden" : "") + '>AI<select data-k="cli">' + opts + "</select></label>" + note + "</td>";
+  }
   // all: also what sits behind More. It opens by itself for one that has no job yet.
   function memberRow(m, i, open, all) {
     open = open || !m.name; all = all || !m.roles.length;
@@ -4558,7 +4605,7 @@ ${LOOK_CSS}
       '<tr data-i="' + i + '"' + (open ? "" : " hidden") + (all ? ' class="all"' : "") + (m.office ? ' data-office="' + esc(m.office) + '"' : "") + ">" +
       lab("Name", '<input data-k="name" value="' + esc(m.name) + '" placeholder="Give it a name, like Nova">') +
       lab("Job", '<input data-k="title" list="joblist" maxlength="40" value="' + esc(m.title || "") + '" placeholder="Like: Front-end developer"><span class="rolehint" data-hint hidden></span>') +
-      lab("AI", '<select data-k="cli">' + agentOptions(cli, m) + "</select>") +
+      aiCell(cli, m) +
       '<td class="lab" data-k="modelcell"><span class="lbl">Model</span>' + pickerHtml(cli, m.model, "member-model-" + i, "Picked by your plan", "Model for " + (m.name || "this worker")) + pmModelNote(m) + "</td>" +
       '<td class="ends"><button type="button" class="link" data-all aria-expanded="' + !!all + '">' + (all ? "Less" : "More") + '</button><button type="button" data-drop>Remove ' + esc(m.name) + "</button></td></tr>" +
       '<tr class="memmore" data-more="' + i + '"' + (open && all ? "" : " hidden") + '><td colspan="8">' +
@@ -4650,7 +4697,8 @@ ${LOOK_CSS}
   // How Claude and Codex work by themselves counts only without a team.
   function showNoTeam() {
     var team = settings.recipe.team, some = !!team && team.members.length > 0;
-    $("noteamcard").hidden = !!team; $("teamoff").hidden = !team; $("fromagents").hidden = some;
+    $("noteamcard").hidden = !!team; $("teamoff").hidden = !team; $("fromagents").hidden = some || !aiReady("claude") || !aiReady("codex");
+    $("presetlean").hidden = !aiReady("claude"); $("presetsoftware").hidden = !aiReady("claude") && !aiReady("codex");
     $("presetsword").textContent = (some ? "Start over" : "Start") + " with a ready-made team";
   }
   $("oneagentgo").addEventListener("click", function () {
@@ -4736,6 +4784,7 @@ ${LOOK_CSS}
   $("members").addEventListener("change", function (e) {
     // Another CLI has other models: start its menu over, keeping the effort.
     if (e.target.getAttribute("data-k") === "cli") {
+      var off = e.target.closest("td").querySelector(".offline"); if (off && agentReady(memberAgentById(e.target.value))) off.remove();
       var tr = e.target.closest("tr"), cell = tr.querySelector("[data-k=modelcell]"), eff = splitSpec(pickerValue(cell.querySelector(".mpick"))).effort;
       cell.innerHTML = '<span class="lbl">Model</span>' + pickerHtml(e.target.value, eff ? ":" + eff : null, "member-model-" + tr.getAttribute("data-i"), "Picked by your plan", "Model for " + (tr.querySelector("[data-k=name]").value || "this worker"));
     }
@@ -4829,7 +4878,11 @@ ${LOOK_CSS}
     var by = pick && newAgents().filter(function (a) { return a.provider === pick && a.type !== "custom-api"; })[0];
     if (by) return by.id;
     if (pick === "claude" || pick === "codex") return pick;
-    return (main && main.cli) || (settings && settings.onlyAgent) || "claude";
+    var own = mainOf(office), id = (main && main.cli) || (settings && settings.onlyAgent) || "claude";
+    // An office stays on its main agent's AI. A new one starts on one that is connected.
+    if ((own && own.cli === id) || agentReady(memberAgentById(id))) return id;
+    var ready = agentList().concat(newAgents()).filter(function (a) { return a.type !== "custom-api" && agentReady(a); })[0];
+    return ready ? ready.id : id;
   }
   function addAgentRow(r) {
     var n = nextRow();
@@ -4849,13 +4902,8 @@ ${LOOK_CSS}
   // ---- the first-run guide: pick the AI, paste its key if it needs one, take a starter team, then a first task ----
   var guide = { ai: null, project: null }, firstTask = null;
   function guideChoices() {
-    // With only one of them on this computer, the other choices wait until you install it.
-    var alone = toolsKnown && toolsKnown.alone, no = alone === "claude" ? "Codex" : "Claude Code";
-    var out = [{ id: "claude", label: "Claude Code" }, { id: "codex", label: "Codex" }].map(function (c) {
-      if (alone && c.id !== alone) { c.off = no + " isn't on this computer"; }
-      return c;
-    }).sort(function (a, b) { return (a.off ? 1 : 0) - (b.off ? 1 : 0); });
-    ((settings && settings.offices) || []).forEach(function (o) { out.push({ id: o.id, label: o.label, provider: o }); });
+    var out = [{ id: "claude", label: "Claude Code" }, { id: "codex", label: "Codex" }].map(function (c) { c.off = !aiReady(c.id); return c; });
+    ((settings && settings.offices) || []).forEach(function (o) { out.push({ id: o.id, label: o.label, provider: o, off: !agentReady({ provider: o.id, type: "claude", keyReady: o.keyReady }) }); });
     return out;
   }
   // The list is about the main office, so it steps aside while the chat goes to another one that has someone.
@@ -4867,18 +4915,22 @@ ${LOOK_CSS}
     if ($("noagents").hidden) return;
     if (!settings || guide.project !== current) {
       var id = current;
-      guide.project = current; guide.ai = null;
+      guide.project = current; guide.ai = null; guide.all = false;
       api("GET", "/api/projects/" + id + "/settings").then(function (s) { if (id === current) { settings = s; renderGuide(); } }).catch(function () {});
       return;
     }
-    if (!guide.ai && toolsKnown && toolsKnown.alone) guide.ai = toolsKnown.alone;
-    var list = guideChoices(), pick = list.filter(function (c) { return c.id === guide.ai; })[0] || null;
-    draw("gAI", list.map(function (c) { return '<button type="button" data-ai="' + esc(c.id) + '" aria-pressed="' + (c.id === guide.ai ? "true" : "false") + '"' + (c.off ? ' disabled title="' + esc(c.off) + '"' : "") + ">" + esc(c.label) + "</button>"; }).join(""));
+    var list = guideChoices(), here = list.filter(function (c) { return !c.off; });
+    var alone = toolsKnown && toolsKnown.alone;
+    if (!guide.ai && toolsKnown) guide.ai = alone && aiReady(alone) ? alone : here.length === 1 ? here[0].id : null;
+    // The ones you have. The rest waits behind one button, or shows when you have none.
+    var rest = here.length && !guide.all;
+    var pick = list.filter(function (c) { return c.id === guide.ai; })[0] || null;
+    draw("gAI", list.filter(function (c) { return !rest || !c.off || c.id === guide.ai; }).map(function (c) { return '<button type="button" data-ai="' + esc(c.id) + '" aria-pressed="' + (c.id === guide.ai ? "true" : "false") + '"' + (c.off && !c.provider ? ' data-connect="' + esc(c.id) + '"' : "") + ">" + esc(c.label) + (c.off ? ", not connected" : "") + "</button>"; }).join("") + (rest && here.length < list.length ? '<button type="button" class="link" id="gMore">Connect another AI</button>' : ""));
     var team = (settings.recipe.team || { members: [] }).members, p = proj(), office = p.offices[0] ? p.offices[0].name : "This project";
     var inIt = officeMembers(team, ""), ready = !lacks(inIt, "plan"), small = settings.limiter && settings.limiter.on && !(!team.length && pick && pick.provider);
     $("hirehead").textContent = ready ? office + ": Ready for tickets" : office + ": Needs a project manager";
     $("hireclose").hidden = !ready; $("gAIStep").hidden = !!team.length;
-    var needsKey = !team.length && !!(pick && pick.provider && !pick.provider.keyReady);
+    var needsKey = !team.length && !!(pick && pick.provider && !keyReady(pick.provider));
     $("gKeyStep").hidden = !needsKey;
     if (needsKey) { $("gKeyTitle").textContent = "2. Paste your " + pick.label + " API key"; $("gKey").placeholder = "Your " + pick.label + " API key, kept on this computer"; }
     $("gTeamStep").hidden = !team.length && (!pick || needsKey);
@@ -4905,7 +4957,8 @@ ${LOOK_CSS}
   // Until there is a project manager, the main office is offered only the first three jobs.
   function jobsFor(list, inIt, main) { return hiring() && main && lacks(inIt, "plan") ? list.filter(function (r) { return HIRE.some(function (h) { return h.job === r.id; }); }) : list; }
   $("gAI").addEventListener("click", function (e) {
-    var b = e.target.closest("button[data-ai]"); if (!b) return;
+    if (e.target.id === "gMore") { guide.all = true; return renderGuide(); }
+    var b = e.target.closest("button[data-ai]"); if (!b || b.getAttribute("data-connect")) return;
     guide.ai = b.getAttribute("data-ai"); say("gMsg", ""); renderGuide();
     var f = $("gKeyStep").hidden ? $("hirelist").querySelector("button") : $("gKey"); if (f) f.focus();
   });
@@ -5033,7 +5086,7 @@ ${LOOK_CSS}
   }
   $("presetsoftware").addEventListener("click", function () {
     if (!settings || !settings.presets) return;
-    showPreset(settings.presets.software, false);
+    showPreset(!aiReady("claude") && !settings.recipe.only && settings.presets.softwareCodex || settings.presets.software, false);
   });
   $("presetlean").addEventListener("click", function () {
     if (!settings || !settings.presets || !settings.presets.softwareLean) return;
@@ -5100,9 +5153,15 @@ ${LOOK_CSS}
     var want = office || list[0].id;
     return members.filter(function (m) { return (m.office || list[0].id) === want; });
   }
+  function showRunsOn(cli) {
+    var opts = agentOptions(cli, { name: "", office: $("qaoffice").value });
+    $("qacli").innerHTML = opts; $("qacli").value = cli;
+    $("qarunson").hidden = opts.split("<option").length < 3;
+    $("qaoff").innerHTML = connectNote(cli);
+  }
   // The jobs, with the one that office needs next first: each office plans, builds and checks on its own.
   function showQuickJobs() {
-    $("qacli").innerHTML = agentOptions(startCli($("qaoffice").value), { name: "", office: $("qaoffice").value });
+    showRunsOn(startCli($("qaoffice").value));
     var office = teamOffices().length > 1 ? $("qaoffice").value : "", inIt = officeMembers(qa.members, office);
     var o = teamOffices().filter(function (x, i) { return (i ? x.id : "") === office; })[0];
     // A simple office works without a plan step, so it needs no planner: the next job skips the project manager.
@@ -5264,7 +5323,7 @@ ${LOOK_CSS}
   var focusKey = null;
   function afterKeys(d) {
     settings.keys = d.keys;
-    renderKeys(); renderOffices();
+    renderKeys(); readyChanged();
     say("keysmsg", d.message, true);
   }
   $("keyrows").addEventListener("submit", function (e) {
@@ -5294,7 +5353,7 @@ ${LOOK_CSS}
   }
   function renderOffices() {
     var offices = (settings && settings.offices) || [];
-    $("officerow").innerHTML = offices.map(function (o) {
+    $("officerow").innerHTML = offices.filter(function (o) { return agentReady({ provider: o.id, type: "claude", keyReady: o.keyReady }); }).map(function (o) {
       return '<button type="button" data-office="' + esc(o.id) + '">Run the whole office on ' + esc(o.label) + "</button>";
     }).join("");
   }
