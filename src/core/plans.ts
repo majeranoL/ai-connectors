@@ -13,7 +13,7 @@ export function usePlan(recipe: Recipe, plan: PlanName): Recipe {
   return { ...recipe, usage: { ...recipe.usage, pauseTicketAt }, saving: { ...recipe.saving, on, lightStart, oneSession }, pm: { ...recipe.pm, pmModel, workerModel, qaModel, countBy, limits: { small, normal } } };
 }
 
-/** Which plan choice the recipe's settings come to, or null for a mix of your own. The Settings page works it out the same way. */
+/** Which plan choice the recipe's settings come to, or null for a mix of your own. */
 export function planOf(recipe: Recipe): PlanName | null {
   const { saving, pm, usage } = recipe;
   const fits = (p: (typeof PLANS)[PlanName]) =>

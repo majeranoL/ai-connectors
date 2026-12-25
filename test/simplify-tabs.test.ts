@@ -51,7 +51,7 @@ describe("simpler app tabs", () => {
     const adv = view.indexOf('id="settings-advanced"');
     const advBlock = block("settings-advanced");
     for (const id of ["onlyPick", "approvePlan", "replies", "brakeAt"]) expect(view.indexOf(`id="${id}"`)).toBeGreaterThan(-1), expect(view.indexOf(`id="${id}"`)).toBeLessThan(adv);
-    for (const id of ["keyscard", "phases", "warnAt", "qaTests", "savingOn", "vault", "runchecks"]) expect(advBlock).toContain(`id="${id}"`);
+    for (const id of ["keyscard", "qaTests", "vault", "runchecks"]) expect(advBlock).toContain(`id="${id}"`);
     for (const id of ["setnote", "removeproj"]) { expect(advBlock).not.toContain(`id="${id}"`); expect(view).toContain(`id="${id}"`); }
   });
 
@@ -149,7 +149,7 @@ describe("plain and short screens", () => {
 
   it("keeps every part of Advanced closed, with its name and one line", () => {
     const folds = [...block("settings-advanced").matchAll(/<details class="card fold"([^>]*)>\s*<summary><h2>([^<]+)<\/h2><span>([^<]+)<\/span><\/summary>/g)];
-    expect(folds.map((f) => f[2])).toEqual(["AI keys", "Work steps", "When usage runs low", "Tests and deploy", "Testing in the browser", "Project manager mode", "Token saving", "Shared memory", "Is everything ready", "Report a problem"]);
+    expect(folds.map((f) => f[2])).toEqual(["AI keys", "Tests and deploy", "Testing in the browser", "Shared memory", "Is everything ready", "Report a problem"]);
     expect(folds.some((f) => /open/.test(f[1]!))).toBe(false);
   });
 

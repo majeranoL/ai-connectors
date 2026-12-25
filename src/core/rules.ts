@@ -13,7 +13,7 @@ import { disagreements, stripSource } from "./memory.js";
 import { jsonSchemaFor } from "./schemas.js";
 import { localDir, STATE_DIR } from "./store.js";
 
-/** project: the project's rules. you: About you, for every project. settings: the rules box in Settings. lesson: what the team learned, which a session gets only when it fits the work. */
+/** project: the project's rules. you: About you, for every project. settings: pm.rules in the project's settings file. lesson: what the team learned, which a session gets only when it fits the work. */
 export const PLACES = ["project", "you", "settings", "lesson"] as const;
 export type Place = (typeof PLACES)[number];
 
@@ -106,7 +106,7 @@ type Kept = z.infer<typeof Kept>;
 const lineTokens = (text: string) => Math.ceil(text.length / 4);
 
 export class RuleBook {
-  /** settings: how the rules box is read and saved. */
+  /** settings: how pm.rules is read and saved. */
   constructor(
     private readonly repo: string,
     private readonly brain: Brain,
@@ -154,6 +154,7 @@ export class RuleBook {
       if (a && b && !kept.fine.includes(f.key) && !pairs.some((p) => p.key === f.key)) pairs.push({ key: f.key, kind: f.kind, a, b, why: f.why });
     }
     return {
+      list: rules,
       n: rules.length,
       tokens: rules.reduce((n, l) => n + lineTokens(l.text), 0),
       pairs,
@@ -194,6 +195,12 @@ export class RuleBook {
       steps.push(await this.swap(out.where, out.raw, null));
     }
     await this.change((k) => (k.last = { steps, saved }));
+  }
+
+  /** Takes one rule out. */
+  async remove(where: Place, raw: string): Promise<void> {
+    const step = await this.swap(where, raw, null);
+    await this.change((k) => (k.last = { steps: [step], saved: lineTokens(stripSource(raw)) }));
   }
 
   /** Takes back the last press, and leaves what changed since. */

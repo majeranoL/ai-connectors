@@ -150,12 +150,12 @@ describe("settings that save themselves", () => {
     expect(saves(w)).toBe(0);
     await w.edit("testcmd", "npm run test:all", "view-settings");
     expect([w.recipes.shop.test, w.$("setsaid").textContent, w.$("setundo").hidden]).toEqual(["npm run test:all", "Saved.", false]);
-    await w.edit("pmdiff", !w.recipes.shop.pm.qaDiffOnly, "view-settings");
-    const changed = w.recipes.shop.pm.qaDiffOnly;
+    await w.edit("pmqa", !w.recipes.shop.pm.qa, "view-settings");
+    const changed = w.recipes.shop.pm.qa;
     // Undo is for the last change only.
     await w.click("setundo");
-    expect([w.recipes.shop.pm.qaDiffOnly, w.recipes.shop.test]).toEqual([!changed, "npm run test:all"]);
-    expect([w.$("pmdiff").checked, w.$("setsaid").textContent, w.$("setundo").hidden]).toEqual([!changed, "Undone.", true]);
+    expect([w.recipes.shop.pm.qa, w.recipes.shop.test]).toEqual([!changed, "npm run test:all"]);
+    expect([w.$("pmqa").checked, w.$("setsaid").textContent, w.$("setundo").hidden]).toEqual([!changed, "Undone.", true]);
     await w.edit("testcmd", "npm test", "view-settings");
     await w.go("office");
     expect(w.$("setnote").hidden).toBe(true);
@@ -166,14 +166,14 @@ describe("settings that save themselves", () => {
   it("keep the old value while a box holds something wrong, and save the others", async () => {
     const w = await app();
     await w.go("settings");
-    const limit = w.recipes.shop.pm.limits.small;
-    await w.edit("pmsmall", "a lot", "view-settings");
-    expect(w.$("setsaid").textContent).toContain("Give a number");
-    await w.edit("warnAt", "70", "view-settings");
-    expect([w.recipes.shop.usage.warnAt, w.recipes.shop.pm.limits.small, w.$("pmsmall").value]).toEqual([70, limit, "a lot"]);
+    const budget = w.recipes.shop.brain.memoryBudget;
+    await w.edit("budget", "a lot", "view-settings");
+    expect(w.$("setsaid").textContent).toContain("Give a whole number");
+    await w.edit("testcmd", "make test", "view-settings");
+    expect([w.recipes.shop.test, w.recipes.shop.brain.memoryBudget, w.$("budget").value]).toEqual(["make test", budget, "a lot"]);
     await w.go("office");
     await w.go("settings");
-    expect(w.$("pmsmall").value).toBe("a lot");
+    expect(w.$("budget").value).toBe("a lot");
   });
 
   it("save the start command and its page together", async () => {
@@ -216,11 +216,11 @@ describe("settings that save themselves", () => {
     const w = await app();
     await w.go("settings");
     await w.edit("testcmd", "make test", "view-settings");
-    w.$("warnAt").value = "60";
-    await Promise.all([w.fire("view-settings", "change", w.$("warnAt")), w.click("setundo")]);
-    expect([w.recipes.shop.usage.warnAt, w.recipes.shop.test]).toEqual([60, "make test"]);
+    w.$("budget").value = "60";
+    await Promise.all([w.fire("view-settings", "change", w.$("budget")), w.click("setundo")]);
+    expect([w.recipes.shop.brain.memoryBudget, w.recipes.shop.test]).toEqual([60, "make test"]);
     await w.click("setundo");
-    expect([w.recipes.shop.usage.warnAt === 60, w.recipes.shop.test]).toEqual([false, "make test"]);
+    expect([w.recipes.shop.brain.memoryBudget === 60, w.recipes.shop.test]).toEqual([false, "make test"]);
   });
 
   it("never land in another project you went to while they waited", async () => {
@@ -236,9 +236,9 @@ describe("settings that save themselves", () => {
   it("don't lose a change when two are made in a row", async () => {
     const w = await app();
     await w.go("settings");
-    w.$("warnAt").value = "60"; w.$("testcmd").value = "make test";
-    await Promise.all([w.fire("view-settings", "change", w.$("warnAt")), w.fire("view-settings", "change", w.$("testcmd"))]);
-    expect([w.recipes.shop.usage.warnAt, w.recipes.shop.test]).toEqual([60, "make test"]);
+    w.$("budget").value = "60"; w.$("testcmd").value = "make test";
+    await Promise.all([w.fire("view-settings", "change", w.$("budget")), w.fire("view-settings", "change", w.$("testcmd"))]);
+    expect([w.recipes.shop.brain.memoryBudget, w.recipes.shop.test]).toEqual([60, "make test"]);
   });
 });
 
@@ -255,10 +255,10 @@ describe("changes that wait for you", () => {
     await w.click("teamundo");
     expect([w.$("mergeplans").value, w.$("teammsg").textContent]).toEqual(["auto", ""]);
     w.saves.refuse = false;
-    await w.edit("warnAt", "x", "view-settings");
+    await w.edit("budget", "x", "view-settings");
     await w.press("planpick", { "data-plan": "pro" });
     expect(w.$("planmsg").textContent).toContain("isn't saved yet");
-    await w.edit("warnAt", "80", "view-settings");
+    await w.edit("budget", "80", "view-settings");
     await w.press("planpick", { "data-plan": "pro" });
     expect(w.$("planbox").hidden).toBe(false);
     // What Pro would change was worked out from the settings as they were.
@@ -283,15 +283,15 @@ describe("changes that wait for you", () => {
     let yes = false;
     const w = await app({ confirm: () => yes });
     await w.go("settings");
-    await w.edit("warnAt", "x", "view-settings");
+    await w.edit("budget", "x", "view-settings");
     await w.pick("blog");
     expect(w.asked).toHaveLength(1);
     expect(w.stored["aic.project"]).toBe("shop");
-    expect(w.$("warnAt").value).toBe("x");
+    expect(w.$("budget").value).toBe("x");
     yes = true;
     await w.pick("blog");
     expect(w.stored["aic.project"]).toBe("blog");
-    expect(w.$("warnAt").value).toBe(w.recipes.blog.usage.warnAt);
+    expect(w.$("budget").value).toBe(w.recipes.blog.brain.memoryBudget);
     // Nothing is left to ask about.
     await w.pick("shop");
     expect(w.asked).toHaveLength(2);

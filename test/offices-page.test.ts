@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { pressPlan } from "../src/core/planpress.js";
-import { PLANS, usePlan } from "../src/core/plans.js";
+import { planOf, PLANS, usePlan } from "../src/core/plans.js";
 import { ticketBrake } from "../src/core/brake.js";
 import { defaultRecipe, Recipe, starterRecipe } from "../src/core/recipe.js";
 import { APP_PAGE } from "../src/desktop/ui.js";
@@ -990,6 +990,15 @@ describe("the Memory page", () => {
     await p.settle();
     expect(p.sent).toEqual([{ method: "POST", path: "/api/projects/p1/memory", body: { text: "Use pnpm", kind: "rule" } }]);
   });
+
+  it("adds one for every project from the same line", async () => {
+    const p = await page({ projects: [project()] });
+    p.$("line").value = "Plan first";
+    p.$("linekind").value = "every";
+    p.$("remember").fire("submit", { preventDefault() {} });
+    await p.settle();
+    expect(p.sent).toEqual([{ method: "POST", path: "/api/about", body: { do: "add", text: "Plan first" } }]);
+  });
 });
 
 describe("the steps over the chat", () => {
@@ -1004,7 +1013,7 @@ describe("the steps over the chat", () => {
 
 describe("the plan choice in Settings", () => {
   const open = async (recipe: Recipe, post?: Parameters<typeof page>[0]["post"]) => {
-    const p = await page({ projects: [project()], ...(post ? { post } : {}), settings: { recipe, plans: PLANS, ticketBrake: ticketBrake(recipe), agentList: [], newAgents: [], skills: [], keys: [], providers: [], offices: [], roles: [], desks: [], teamNotes: [], pmProblems: [], presets: {}, models: { catalog: {}, efforts: {} } } });
+    const p = await page({ projects: [project()], ...(post ? { post } : {}), settings: { recipe, plans: PLANS, plan: planOf(recipe), ticketBrake: ticketBrake(recipe), agentList: [], newAgents: [], skills: [], keys: [], providers: [], offices: [], roles: [], desks: [], teamNotes: [], pmProblems: [], presets: {}, models: { catalog: {}, efforts: {} } } });
     p.$("nav").fire("click", { target: { closest: () => ({ getAttribute: () => "settings" }), getAttribute: () => "settings" } });
     await p.settle();
     return p;
@@ -1045,8 +1054,8 @@ describe("the plan choice in Settings", () => {
     p.$("nav").fire("click", { target: { closest: () => ({ getAttribute: () => "settings" }), getAttribute: () => "settings" } });
     await p.settle();
     expect([p.$("pmnote").hidden, p.$("pmnote").innerHTML]).toEqual([false, "Pia writes the code."]);
-    p.$("pmbuilds").checked = false;
-    p.$("pmbuilds").fire("change", {});
+    p.$("pmon").checked = false;
+    p.$("pmon").fire("change", {});
     expect(p.$("pmnote").hidden).toBe(true);
   });
 
@@ -1054,7 +1063,7 @@ describe("the plan choice in Settings", () => {
     const press = pressPlan(defaultRecipe(), "pro", []);
     const saved = { recipe: defaultRecipe(), plans: PLANS, ticketBrake: null, agentList: [], newAgents: [], skills: [], keys: [], providers: [], offices: [], roles: [], desks: [], teamNotes: [], pmProblems: [], presets: {}, models: { catalog: {}, efforts: {} } };
     const p = await open(defaultRecipe(), async (path) => ({ status: 200, body: structuredClone(path.endsWith("/plan") ? press : saved) }));
-    const typed = (inKeys: boolean) => p.$("view-settings").fire("input", { target: { id: inKeys ? "key-kimi" : "pmsmall", value: "350k", closest: () => null } });
+    const typed = (inKeys: boolean) => p.$("view-settings").fire("input", { target: { id: inKeys ? "key-kimi" : "budget", value: "9000", closest: () => null } });
     await p.press("planpick", { "data-plan": "pro" });
     // A key saves with a button of its own, so typing one leaves the plan's changes on the page.
     typed(true);
@@ -1065,8 +1074,8 @@ describe("the plan choice in Settings", () => {
     expect([p.$("planbox").hidden, p.sent.length]).toEqual([true, 1]);
     expect(p.$("planmsg").textContent).toBe("A setting isn't saved yet. Fix it first, then pick the plan again.");
 
-    p.$("pmsmall").value = "350k";
-    p.$("view-settings").fire("change", { target: { id: "pmsmall", value: "350k", closest: () => null } });
+    p.$("budget").value = "9000";
+    p.$("view-settings").fire("change", { target: { id: "budget", value: "9000", closest: () => null } });
     await p.settle();
     await p.press("planpick", { "data-plan": "pro" });
     expect(p.$("planbox").hidden).toBe(false);
@@ -1082,24 +1091,22 @@ describe("the plan choice in Settings", () => {
       return { status: 200, body: structuredClone(path.endsWith("/plan") ? press : saved) };
     });
     await p.press("planpick", { "data-plan": "pro" });
-    p.$("warnAt").value = "61";
-    p.$("view-settings").fire("change", { target: { id: "warnAt", value: "61", closest: () => null } });
+    p.$("budget").value = "9000";
+    p.$("view-settings").fire("change", { target: { id: "budget", value: "9000", closest: () => null } });
     await p.settle();
     arrive();
     await p.settle();
     expect([p.sent.length, p.$("planbox").hidden]).toEqual([2, true]);
   });
 
-  it("turns to My own when one of its boxes changes, and My own itself changes nothing", async () => {
-    for (const [box, value] of [["pmsmall", "350k"], ["pmnormal", "3m"], ["pmmodel", "opus"], ["pmworkermodel", "haiku"], ["savingOn", false], ["savingLight", false], ["savingOne", false], ["pmcount", "tokens"], ["pmqamodel", "sonnet"]] as const) {
-      const p = await open(starterRecipe());
-      if (typeof value === "string") p.$(box).value = value; else p.$(box).checked = value;
-      p.$(box).fire("change", {});
-      expect([box, picked(p)]).toEqual([box, "own"]);
-    }
-    const p = await open(starterRecipe());
+  it("shows My own only for a mix of your own, and a press on it changes nothing", async () => {
+    const pro = await open(starterRecipe());
+    expect([picked(pro), pro.$("plan-own").hidden]).toEqual(["pro", true]);
+    const mine = starterRecipe();
+    mine.pm.limits.small = 350_000;
+    const p = await open(mine);
     await p.press("planpick", { "data-plan": "own" });
-    expect([p.sent, picked(p), (p.$("settings-advanced") as Json).open]).toEqual([[], "own", true]);
+    expect([p.sent, picked(p), p.$("plan-own").hidden]).toEqual([[], "own", false]);
   });
 });
 

@@ -181,7 +181,7 @@ export function pmBuildNotes(recipe: Recipe): string[] {
     const names = devs.map((d) => d.desk.name).join(" and ");
     const tools = [...new Set(devs.map((d) => toolName(d.desk.agent)))].join(" and ");
     return [
-      `${pm.name}, the PM, is on ${toolName(pm.agent)} and writes the code for small and normal tickets itself. ${names} on ${tools} only ${devs.length > 1 ? "get" : "gets"} big ones. To give ${names} the normal ones too, untick "The project manager builds normal tickets itself" in Settings, under Project manager mode.`,
+      `${pm.name}, the PM, is on ${toolName(pm.agent)} and writes the code for small and normal tickets itself. ${names} on ${tools} only ${devs.length > 1 ? "get" : "gets"} big ones. To give ${names} the normal ones too, set pmBuildsNormal to false under pm in ai-connectors.yaml.`,
     ];
   });
 }
