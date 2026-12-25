@@ -18,8 +18,9 @@ import {
   type MemoryLine,
   type SearchHit,
 } from "./memory.js";
-import { ABOUT_MARK, AboutYou, mayLearn } from "./aboutyou.js";
+import { ABOUT_MARK, AboutYou, mayLearn, RULE_MARK } from "./aboutyou.js";
 import { inTurn } from "./files.js";
+import { ticketOfRun } from "./tickets.js";
 import { withoutAlso, wordScores } from "./find.js";
 import { agentSettings, type BrainSettings, type Recipe } from "./recipe.js";
 import { labelOf, toolName } from "./agents.js";
@@ -199,7 +200,11 @@ export class Brain {
     }
     // A lesson goes to every later task, so one from an outsider's words stays out.
     if (state.outside || !this.settings.learn) return [];
-    const [yours, lessons] = [true, false].map((you) => (report.lessons ?? []).filter((l) => ABOUT_MARK.test(l.trim()) === you)) as [string[], string[]];
+    // A rule comes only from a fix you asked for, one at a time, and waits for you. After any other step, a line that calls itself one is a plain lesson.
+    const said = (report.lessons ?? []).map((l) => l.trim()), rule = state.corrected ? said.find((l) => RULE_MARK.test(l)) : undefined;
+    if (rule) new AboutYou().offer(rule.replace(RULE_MARK, ""), basename(state.repoDir), { ticket: ticketOfRun(state), path: state.repoDir });
+    const rest = said.filter((l) => !state.corrected || !RULE_MARK.test(l)).map((l) => l.replace(RULE_MARK, ""));
+    const [yours, lessons] = [true, false].map((you) => rest.filter((l) => ABOUT_MARK.test(l) === you)) as [string[], string[]];
     for (const l of yours) new AboutYou().offer(l.trim().replace(ABOUT_MARK, ""), basename(state.repoDir));
     return this.saveLines("lesson", lessons.filter(mayLearn), `${who ?? b.agent}, ${this.link(`Runs/${state.id}/Baton`, state.id)}`, who ?? b.agent);
   }
@@ -222,6 +227,12 @@ export class Brain {
   /** Save a lesson (to Memory/Lessons.md) or a rule (to Memory/Conventions.md). Returns the lines that were new. */
   async remember(kind: "lesson" | "rule", text: string, from: string, at: Date = new Date()): Promise<string[]> {
     return this.saveLines(kind, [text], `${from}, ${at.toISOString().slice(0, 10)}`, from);
+  }
+
+  /** How many rules the project has. All of them go with every step. */
+  async rules(): Promise<number> {
+    const text = await readFile(join(this.baseDir, "Memory", CONVENTIONS_FILE), "utf8").catch(() => "");
+    return text.replace(PLACEHOLDER, "").split("\n").filter((l) => /^\s*[-*]\s+\S/.test(l)).length;
   }
 
   /** Changes to the Memory folder go one at a time, so offices that learn something together keep both lines. */

@@ -89,7 +89,7 @@ describe("a task", () => {
     await p.ask("Bill the dues");
     expect(p.lessons()).toContain("- Dues are billed on the 1st");
     expect(p.lessons()).not.toMatch(/Wants tests|ana@/);
-    expect((await p.engine.projects())[0]!.learned).toEqual(["Wants tests before new work"]);
+    expect((await p.engine.projects())[0]!.learned).toEqual([{ text: "Wants tests before new work", rule: false, ticket: null }]);
     p.engine.aboutYou({ do: "keep", text: "Wants tests before new work" });
     expect((await p.engine.projects())[0]!.learned).toEqual([]);
     // The next task's AI has both, and nothing about you is in the project.
@@ -128,7 +128,8 @@ describe("a task", () => {
 });
 
 describe("the page", () => {
-  const page = (learned: string[], about = { lines: [{ text: "Prefers <pnpm>", project: "", at: "" }], waiting: [] as any[] }) =>
+  const about = (text: string) => ({ text, rule: false, ticket: null });
+  const page = (learned: any[], about = { lines: [{ text: "Prefers <pnpm>", project: "", at: "" }], waiting: [] as any[] }) =>
     appWindow((_m, path) => {
       if (path === "/api/projects") return [{ id: "shop", name: "shop", path: "/shop", exists: true, setUp: true, offices: [], tickets: null, shares: [], learned }];
       if (path === "/api/about") return about;
@@ -136,12 +137,21 @@ describe("the page", () => {
     }, { stored: { "aic.project": "shop" } });
 
   it("asks in the chat, one line at a time, and does what you press", async () => {
-    const w = await page(["Wants <b>tests</b> first", "Works on HOA software"]);
+    const w = await page([about("Wants <b>tests</b> first"), about("Works on HOA software")]);
     expect(w.$("learned").hidden).toBe(false);
     expect(w.$("learnedtext").textContent).toBe("Wants <b>tests</b> first");
     await w.click("learnedkeep");
     expect(w.calls.at(-1)).toBeDefined();
     expect(w.calls.find((c) => c.path === "/api/about" && c.method === "POST")!.body).toEqual({ do: "keep", text: "Wants <b>tests</b> first" });
+  });
+
+  it("shows a rule from a fix in a box you can change, and keeps it where you say", async () => {
+    const w = await page([{ text: "One short line", rule: true, ticket: "T-12" }]);
+    expect([w.$("learnedhead").textContent, w.$("learnedrule").value, w.$("learnedtext").hidden]).toEqual(["A rule from your fix?", "One short line", true]);
+    expect(w.$("learnedhelp").textContent).toContain("From T-12.");
+    w.$("learnedrule").value = "One line at most";
+    await w.click("learnedevery");
+    expect(w.calls.find((c) => c.path === "/api/about" && c.method === "POST")!.body).toEqual({ do: "keep", text: "One short line", as: "One line at most", where: "every" });
   });
 
   it("lists what it knows about you on the Memory page, with a way to take each back", async () => {

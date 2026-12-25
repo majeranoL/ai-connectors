@@ -99,6 +99,11 @@ describe("the Results view", () => {
     await w.press("tklist", { "data-act": "close", "data-id": "T-1" });
     expect(w.calls.some((c) => c.path.endsWith("/close"))).toBe(false);
     expect(w.$("tklist").innerHTML).toContain("Why? You can skip this.");
+    expect(w.$("tklist").innerHTML).not.toContain("What was wrong?");
+    await w.fire("document", "change", { getAttribute: (k: string) => ({ "data-why": "bad", "data-id": "T-1" })[k] ?? null });
+    expect(w.$("tklist").innerHTML).toContain("What was wrong?");
+    await w.press("tklist", { "data-act": "closeno", "data-id": "T-1" });
+    await w.press("tklist", { "data-act": "close", "data-id": "T-1" });
     await w.press("tklist", { "data-act": "closego", "data-id": "T-1" });
     expect(w.calls.filter((c) => c.method === "POST").map((c) => c.path.split("/").pop())).toEqual(["close"]);
   });

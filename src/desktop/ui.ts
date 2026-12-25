@@ -74,7 +74,7 @@ ${LOOK_CSS}
   .res td { border-top: 1px solid var(--line); padding: 8px 12px 8px 0; }
   .resleft { list-style: none; margin: 0; padding: 0; } .resleft li { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; border-top: 1px solid var(--line); padding: 8px 0; }
   .resleft .id { font: 12px ui-monospace, Menlo, monospace; color: var(--muted); } .resleft .ttl { flex: 1 1 200px; }
-  .whys { border: 0; margin: 12px 0 0; padding: 0; } .whys legend { padding: 0; font-weight: 600; } .whys label { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+  .whys { border: 0; margin: 12px 0 0; padding: 0; } .whys legend { padding: 0; font-weight: 600; } .whys label { display: flex; gap: 8px; align-items: center; margin-top: 8px; } .whys input[data-wrong] { width: 100%; margin-top: 8px; }
   .tkboard { display: grid; grid-template-columns: repeat(5, minmax(184px, 1fr)); gap: 12px; align-items: stretch; overflow-x: auto; min-height: calc(100% - 96px); }
   .tkboard .empty { grid-column: 1 / -1; align-self: start; color: var(--muted); padding: 32px 12px; text-align: center; border: 1px dashed var(--line); border-radius: 12px; }
   .tkboard:has(> .empty) { display: block; }
@@ -583,8 +583,8 @@ ${LOOK_CSS}
           <div id="deploycard" class="review" hidden></div>
         </div>
         <div id="learned" class="review" style="flex:none" hidden>
-          <h3>Learned about you</h3><div id="learnedtext"></div>
-          <div class="row" style="margin-top:8px"><button type="button" class="primary" id="learnedkeep">Keep</button><button type="button" id="learnedno">No thanks</button><span class="help" style="margin:0">Then every project's AI knows it.</span></div>
+          <h3 id="learnedhead">Learned about you</h3><div id="learnedtext"></div><textarea id="learnedrule" rows="2" maxlength="200" aria-label="The rule, in your words" style="margin-top:4px" hidden></textarea>
+          <div class="row" style="margin-top:8px"><button type="button" class="primary" id="learnedkeep">Keep</button><button type="button" id="learnedevery" hidden>Keep for every project</button><button type="button" id="learnedno">No thanks</button><span id="learnedhelp" class="help" style="margin:0"></span></div>
           <div id="learnedmsg" class="msg" role="status"></div>
         </div>
         <form id="composer">
@@ -1274,7 +1274,7 @@ ${LOOK_CSS}
       $("deployopen").hidden = !p.deploys; $("setup").hidden = p.setUp; $("isapp").hidden = !p.isApp; if (p.noAgents && p.setUp && !p.isApp) keep("aic.hire." + p.id, "on"); showGuide();
       $("gitopen").hidden = !p.noHistory || p.isApp;
       $("nohistory").hidden = !p.noHistory || p.noAgents || p.isApp || !!localStorage.getItem("aic.nohistory." + p.id);
-      var learned = (p.learned || [])[0]; $("learned").hidden = !learned; $("learnedtext").textContent = learned || "";
+      drawLearned((p.learned || [])[0]);
       // Asked once for the projects that share now; one more that joins them asks again.
       $("shares").hidden = !(p.shares || []).length || p.isApp || localStorage.getItem("aic.shares." + p.id) === p.shares.join("\n");
       if (!$("shares").hidden) $("sharestext").innerHTML = "<b>This project shares its memory with " + esc(wordList(p.shares)) + ".</b> A note from one reaches the AI in the others. Each copy starts with every note, except those from another project's tasks.";
@@ -1397,19 +1397,39 @@ ${LOOK_CSS}
       say("chatmsg", elsewhere(mine.id, name) + (r.problem || "Published as " + (r["public"] ? "public" : "private") + " at " + r.url), !r.problem);
     }).catch(function (err) { if (pub === mine) say("pubmsg", err.message); else say("chatmsg", elsewhere(mine.id, name) + err.message); }).then(function () { $("pubgo").disabled = false; });
   });
-  function aboutYou(what, line, msg) {
+  function aboutYou(what, line, msg, rule) {
     say(msg, "");
-    return api("POST", "/api/about", { do: what, text: line }).then(function (d) { drawAbout(d); return loadProjects().then(function () { return true; }); })
+    return api("POST", "/api/about", rule && what !== "refuse" ? { do: "keep", text: line, where: what === "every" ? "every" : "project" } : { do: what, text: line }).then(function (d) { drawAbout(d); return loadProjects().then(function () { return true; }); })
       .catch(function (err) { say(msg, err.message); });
   }
   function drawAbout(d) {
-    var row = function (l, buttons) { return "<li><span>" + esc(l.text) + "</span>" + buttons.map(function (b) { return '<button type="button" data-about="' + b[0] + '" data-text="' + esc(l.text) + '">' + b[1] + "</button>"; }).join("") + "</li>"; };
-    $("aboutlist").innerHTML = (d.waiting || []).map(function (l) { return row(l, [["keep", "Keep"], ["refuse", "No thanks"]]); }).join("") +
+    var row = function (l, buttons) { return "<li><span>" + esc(l.text) + "</span>" + buttons.map(function (b) { return '<button type="button" data-about="' + b[0] + '" data-text="' + esc(l.text) + '"' + (l.rule ? " data-rule" : "") + ">" + b[1] + "</button>"; }).join("") + "</li>"; };
+    $("aboutlist").innerHTML = (d.waiting || []).map(function (l) { return row(l, l.rule ? [["keep", "Keep for " + esc(l.project)], ["every", "Keep for every project"], ["refuse", "No thanks"]] : [["keep", "Keep"], ["refuse", "No thanks"]]); }).join("") +
       (d.lines || []).map(function (l) { return row(l, [["remove", "Remove"]]); }).join("") || "<li><span>Nothing yet. The AI offers a line when it learns one, and you decide.</span></li>";
   }
-  $("learnedkeep").addEventListener("click", function () { aboutYou("keep", $("learnedtext").textContent, "learnedmsg"); });
-  $("learnedno").addEventListener("click", function () { aboutYou("refuse", $("learnedtext").textContent, "learnedmsg"); });
-  $("aboutlist").addEventListener("click", function (e) { var b = e.target.closest("[data-about]"); if (b) aboutYou(b.getAttribute("data-about"), b.getAttribute("data-text"), "aboutmsg"); });
+  // One line at a time waits here: something about you, or a rule from a fix you asked for, which you can change first.
+  var learnedNow = null;
+  function drawLearned(l) {
+    $("learned").hidden = !l;
+    if (JSON.stringify(l || null) === JSON.stringify(learnedNow)) return;
+    learnedNow = l || null; say("learnedmsg", "");
+    var rule = !!(l && l.rule);
+    $("learnedhead").textContent = rule ? "A rule from your fix?" : "Learned about you";
+    $("learnedtext").textContent = l ? l.text : ""; $("learnedrule").value = l ? l.text : "";
+    $("learnedtext").hidden = rule; $("learnedrule").hidden = $("learnedevery").hidden = !rule;
+    $("learnedkeep").textContent = rule ? "Keep for this project" : "Keep";
+    $("learnedhelp").textContent = rule ? (l.ticket ? "From " + l.ticket + ". " : "") + "Every later ticket reads it. A project rule also goes into AGENTS.md." : "Then every project's AI knows it.";
+  }
+  function keepLearned(where) {
+    if (!learnedNow) return;
+    if (!learnedNow.rule) return aboutYou("keep", learnedNow.text, "learnedmsg");
+    say("learnedmsg", "");
+    return api("POST", "/api/about", { do: "keep", text: learnedNow.text, as: $("learnedrule").value, where: where }).then(function (d) { drawAbout(d); return loadProjects(); }).catch(function (e) { say("learnedmsg", e.message); });
+  }
+  $("learnedkeep").addEventListener("click", function () { keepLearned("project"); });
+  $("learnedevery").addEventListener("click", function () { keepLearned("every"); });
+  $("learnedno").addEventListener("click", function () { if (learnedNow) aboutYou("refuse", learnedNow.text, "learnedmsg"); });
+  $("aboutlist").addEventListener("click", function (e) { var b = e.target.closest("[data-about]"); if (b) aboutYou(b.getAttribute("data-about"), b.getAttribute("data-text"), "aboutmsg", b.hasAttribute("data-rule")); });
   $("aboutadd").addEventListener("submit", function (e) { e.preventDefault(); aboutYou("add", $("aboutline").value, "aboutmsg").then(function (ok) { if (ok) $("aboutline").value = ""; }); });
   $("shareskeep").addEventListener("click", function () { var p = proj(); if (p) keep("aic.shares." + p.id, p.shares.join("\n")); $("shares").hidden = true; });
   $("sharessplit").addEventListener("click", function () {
@@ -3289,18 +3309,25 @@ ${LOOK_CSS}
   }
   // Why a ticket goes: optional, and only you can say it. The Results view counts by it.
   var tkClose = {}, WHYS = [["bad", "Not good enough"], ["unneeded", "I don't need it any more"], ["elsewhere", "I used it another way, like a pull request"]];
-  function whyHtml(id, picked) {
+  function whyHtml(id, box) {
+    var picked = box.why;
     return '<fieldset class="whys"><legend>Why? You can skip this.</legend>' + WHYS.map(function (w) {
-      return '<label><input type="radio" name="why-' + id + '" data-why="' + w[0] + '" data-id="' + id + '"' + (picked === w[0] ? " checked" : "") + "> " + w[1] + "</label>";
+      return '<label><input type="radio" name="why-' + id + '" data-why="' + w[0] + '" data-id="' + id + '"' + (picked === w[0] ? " checked" : "") + "> " + w[1] + "</label>" + (w[0] === "bad" && picked === "bad" ? '<input data-wrong="' + id + '" maxlength="200" placeholder="What was wrong? One sentence, offered to you as a rule" aria-label="What was wrong" value="' + esc(box.said || "") + '">' : "");
     }).join("") + "</fieldset>";
   }
   document.addEventListener("change", function (e) {
     var w = e.target.getAttribute && e.target.getAttribute("data-why"), id = w && e.target.getAttribute("data-id"), box = w && (tkClose[id] || tkUndo[id]);
-    if (box) box.why = w;
+    if (!box) return;
+    box.why = w; paintTickets();
+    var again = document.querySelector(tkRoot() + ' [data-why="' + w + '"][data-id="' + id + '"]'); if (again) again.focus();
+  });
+  document.addEventListener("input", function (e) {
+    var id = e.target.getAttribute && e.target.getAttribute("data-wrong"), box = id && (tkClose[id] || tkUndo[id]);
+    if (box) box.said = e.target.value;
   });
   function closeHtml(t) {
     var id = esc(t.id), stays = t.shipsItself || (tkData.checkoutBusy && !(tkData.away && tkData.away.on)), throws = t.status === "needs-approval";
-    return '<div class="tkbox ship"><b>' + (throws ? "Throw away " : "Close ") + id + "?</b> " + (stays ? "Your project folder is in use, so its changes may stay in the ticket's copy." : "Any changes it made are thrown away.") + whyHtml(id, tkClose[t.id].why) +
+    return '<div class="tkbox ship"><b>' + (throws ? "Throw away " : "Close ") + id + "?</b> " + (stays ? "Your project folder is in use, so its changes may stay in the ticket's copy." : "Any changes it made are thrown away.") + whyHtml(id, tkClose[t.id]) +
       '<div class="row" style="margin-top:12px"><button type="button" class="primary" data-act="closego" data-id="' + id + '">' + (throws ? "Throw it away" : "Close ticket") + '</button><button type="button" data-act="closeno" data-id="' + id + '">Not now</button><span class="msg" data-msg="' + id + '"></span></div></div>';
   }
   // What a ticket asks of you now: its questions, its plan or its changes. The same on the Tickets page and in the chat.
@@ -3385,7 +3412,7 @@ ${LOOK_CSS}
     return '<div class="tkbox ship"><b>Undo ' + id + "?</b> One new commit on <b>" + esc(i.target) + "</b> takes back its changes in " + i.files.length + (i.files.length === 1 ? " file" : " files") + ". Your history stays, and the tests don't run." +
       (i.pushed ? "<p>It's on the remote already. It stays there until you press Push to GitHub.</p>" : "") +
       (i.after.length ? "<p><b>Kept after it, and may need it:</b> " + esc(i.after.slice(0, 5).join(", ")) + (i.after.length > 5 ? " and " + (i.after.length - 5) + " more" : "") + ".</p>" : "") +
-      '<p class="stays">Undo can\'t take back:</p><ul>' + stays.map(function (x) { return "<li>" + x + "</li>"; }).join("") + "</ul>" + whyHtml(id, e.why) +
+      '<p class="stays">Undo can\'t take back:</p><ul>' + stays.map(function (x) { return "<li>" + x + "</li>"; }).join("") + "</ul>" + whyHtml(id, e) +
       row('<button type="button" class="primary" data-act="undogo" data-id="' + id + '"' + (e.busy ? " disabled" : "") + ">" + (e.busy ? "Undoing..." : "Undo it") + "</button>") + "</div>";
   }
   function askUndo(id) {
@@ -3666,12 +3693,12 @@ ${LOOK_CSS}
     if (act === "closego") {
       if (e.detail > 1) return;
       act = "close"; to = "/tickets/" + id + "/close";
-      var sure = true, why = (tkClose[id] || {}).why;
+      var sure = true, why = tkClose[id];
     }
     if (act === "undogo") {
       // The second half of a double click may land on a box that was only just drawn.
       var un = tkUndo[id]; if (e.detail > 1 || !un || !un.info || un.busy) return;
-      un.busy = true; to = "/tickets/" + id + "/undo"; body.head = un.info.head; why = un.why;
+      un.busy = true; to = "/tickets/" + id + "/undo"; body.head = un.info.head; why = un;
       paintTickets();
     }
     if (act === "catchup") { to = "/catchup"; body.run = tk.run; }
@@ -3728,7 +3755,7 @@ ${LOOK_CSS}
       return post();
     }).then(function () {
       // It is closed by now. Without your answer it only stays out of the results, so a miss here stops nothing.
-      return why && api("POST", "/api/projects/" + pid + "/tickets/" + id + "/why", { why: why }).catch(function () {});
+      return why && why.why && api("POST", "/api/projects/" + pid + "/tickets/" + id + "/why", { why: why.why, said: why.said }).catch(function () {});
     }).then(function () {
       if (act === "close") delete tkClose[id];
       if (act === "latest" || act === "takeback") delete tkPull[id];

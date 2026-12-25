@@ -6,15 +6,21 @@ import { z } from "zod";
 import { keysFile } from "./keys.js";
 import { riskyText } from "./safety.js";
 
-const Line = z.object({ text: z.string(), project: z.string().default(""), at: z.string().default("") });
+/** rule: it came from a fix you asked for, on this ticket of the project at this path, and you pick where it holds. */
+const FromFix = z.object({ ticket: z.string().nullable(), path: z.string() });
+export type FromFix = z.infer<typeof FromFix>;
+const Line = z.object({ text: z.string(), project: z.string().default(""), at: z.string().default(""), rule: FromFix.optional() });
 export type AboutLine = z.infer<typeof Line>;
 const About = z.object({ lines: z.array(Line).default([]), waiting: z.array(Line).default([]), refused: z.array(z.string()).default([]) });
 type About = z.infer<typeof About>;
 
 /** A lesson that starts with this is about the person, not the project. */
 export const ABOUT_MARK = /^you:\s*/i;
+/** One that starts with this is a rule from a fix the person asked for. */
+export const RULE_MARK = /^rule:\s*/i;
 /** Every line goes with every step, so together they stay near 250 tokens. */
-const MAX_LINES = 20, MAX_CHARS = 900, MAX_LINE = 200, MAX_WAITING = 10, MAX_REFUSED = 200;
+export const MAX_LINE = 200;
+const MAX_LINES = 20, MAX_CHARS = 900, MAX_WAITING = 10, MAX_REFUSED = 200;
 
 export const aboutFile = (): string => join(dirname(keysFile()), "about-you.json");
 
@@ -27,6 +33,11 @@ const LONG_NUMBER = /\d(?:[\s().-]*\d){6,}/;
 /** Whether an AI's line may go into any memory: not one that holds a key, a password, an email address, a phone number or a long number. */
 export function mayLearn(text: string): boolean {
   return !holdsSecret(text) && !EMAIL.test(text) && !LONG_NUMBER.test(text.replace(DATE, ""));
+}
+
+/** Stops a line you wrote or changed yourself when it holds a key or a password. */
+export function refuseSecret(text: string): void {
+  if (holdsSecret(text)) throw new Error("That looks like it holds a key or a password. Leave it out.");
 }
 
 const words = (t: string) => new Set(t.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 2));
@@ -61,12 +72,18 @@ export class AboutYou {
   }
 
   /** An AI's line about you: it waits for you, unless you already have it, refused it, or it holds something private. */
-  offer(text: string, project: string): void {
+  offer(text: string, project: string, rule?: FromFix): void {
     const t = clean(text), a = this.all();
     if (!t || !mayLearn(t) || a.waiting.length >= MAX_WAITING) return;
     if ([...a.lines, ...a.waiting].some((l) => alike(l.text, t)) || a.refused.some((r) => alike(r, t))) return;
-    a.waiting.push({ text: t, project, at: new Date().toISOString() });
+    a.waiting.push({ text: t, project, at: new Date().toISOString(), ...(rule ? { rule } : {}) });
     this.save(a);
+  }
+
+  /** A waiting rule was kept in its project, so it waits no more. */
+  settled(text: string): void {
+    const a = this.all();
+    this.save({ ...a, waiting: a.waiting.filter((l) => l.text !== text) });
   }
 
   keep(text: string): void {
@@ -78,7 +95,7 @@ export class AboutYou {
   add(text: string): void {
     const t = clean(text), a = this.all();
     if (!t) throw new Error("Write the line first.");
-    if (holdsSecret(t)) throw new Error("That looks like it holds a key or a password. Leave it out.");
+    refuseSecret(t);
     if (!a.lines.some((l) => l.text === t)) this.put(a, { text: t, project: "", at: new Date().toISOString() });
   }
 

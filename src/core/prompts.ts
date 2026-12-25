@@ -260,6 +260,10 @@ export const LEARN_NOTE =
   'End one about the project with a few other words for the same thing, like "(also: sign in, access)", so a later task finds it. ' +
   "Never put a password, a key, someone's name or contact details, health or money in a lesson.";
 
+/** Goes only with a fix the person asked for. Their Keep decides whether the rule is saved. */
+export const RULE_ASK =
+  'If what the person just said should hold for later work too, not only for this ticket, add it once to lessons as a line that starts with "Rule: ": at most 15 plain words, from their words only. Leave it out when it is about this ticket alone, which is usual.';
+
 const LESSONS_NOTE =
   " lessons go into the project's shared memory, which both of you read before every step from now on:" +
   " only things worth knowing next time in this project, like a project rule, a gotcha, or a command that works, one short line each." +
