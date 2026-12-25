@@ -424,6 +424,7 @@ ${LOOK_CSS}
   .needs > .folded h3::after { content: "Show"; margin-left: auto; color: var(--accent-ink); font-weight: 500; font-size: 12.5px; }
   .pages { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 12px; font-size: 13px; }
   :is(.pages, .tested) .shots { display: flex; gap: 8px; align-items: flex-start; margin-top: 4px; }
+  .sketches li > button { margin-top: 8px; }
   .versions { display: flex; flex-wrap: wrap; gap: 8px 20px; } .versions figure { margin: 6px 0 0; min-width: 0; } .versions figcaption { font-size: 13px; color: var(--muted); }
   :is(.pages, .tested) .shots button { display: block; padding: 0; background: none; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; height: 176px; cursor: zoom-in; }
   :is(.pages, .tested) .shots button:hover, :is(.pages, .tested) .shots button:focus-visible { border-color: var(--muted); }
