@@ -7,7 +7,7 @@ const W = 800, H = 600;
 
 /** The office mounted on a bare stand-in for the browser: real pointer, wheel and key handlers, no pictures. Glides are off, so a move is done at once. */
 function office(rooms: Json[] = []) {
-  const frames: Array<(t: number) => void> = [], saved: Json[] = [], drafts: Array<[Json | null, boolean, boolean | undefined]> = [], picked: Array<string | null> = [], els: Json[] = [];
+  const frames: Array<(t: number) => void> = [], saved: Json[] = [], drafts: Array<[Json | null, boolean]> = [], picked: Array<string | null> = [], els: Json[] = [];
   const doc: Json = { hidden: false };
   const make = (): Json => {
     const names = new Set<string>(), on: Record<string, Array<(e: Json) => void>> = {};
@@ -28,7 +28,7 @@ function office(rooms: Json[] = []) {
   const root: { OfficeScene?: Json } = {};
   new Function("window", OFFICE_SCENE)(root);
   const lib = root.OfficeScene!, host = make();
-  const scene = lib.mount(host, { design: { main: { name: "Head office", size: [12, 10] }, rooms }, onDesign: (d: Json) => saved.push(d), onDraft: (spot: Json | null, small: boolean, stop?: boolean) => drafts.push([spot, small, stop]), onRoom: (id: string | null) => picked.push(id) });
+  const scene = lib.mount(host, { design: { main: { name: "Head office", size: [12, 10] }, rooms }, onDesign: (d: Json) => saved.push(d), onDraft: (spot: Json | null, small: boolean) => drafts.push([spot, small]), onRoom: (id: string | null) => picked.push(id) });
   scene.update({ agents: {}, phases: [] });
   const canvas = els.find((e) => e.className === "room")!;
   let now = 0;
@@ -142,8 +142,8 @@ describe("shaping the office with the mouse", () => {
     o.scene.draw(true);
     o.drag(o.spot(8, 6, YARD), o.spot(10, 8, YARD));
     expect(o.drafts.at(-1)![0]).toBeNull();
-    o.key("Escape");
-    expect(o.drafts.at(-1)![2]).toBe(true);
+    expect(o.scene.drop()).toBe(true);
+    expect(o.scene.drop()).toBe(false);
     o.scene.draw(false);
     expect(JSON.stringify(o.scene.design())).toBe(was);
   });

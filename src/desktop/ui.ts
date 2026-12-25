@@ -1114,6 +1114,14 @@ ${LOOK_CSS}
     return by.length ? by : p.waiting && !p.running ? [{ office: null, kind: p.waiting.kind, text: p.waiting.text }] : [];
   }
   function needsYou(w) { return (w.office ? w.office.name + " needs you: " : "Needs you: ") + (WAIT_WORD[w.kind] || "a look"); }
+  // The first thing that waits on you in a project, for the office at full size: an office's step, or a ticket.
+  function needOf(p) {
+    var w = p && waitsOf(p)[0], t = p && p.tickets;
+    if (w) return { text: needsYou(w), office: w.office ? w.office.id : null };
+    if (!t || !t.waiting) return null;
+    var l = t.latest && /^needs-/.test(t.latest.status) ? t.latest : null;
+    return { text: l ? l.id + " " + TICKET_NEWS[l.status] : t.waiting + (t.waiting === 1 ? " ticket needs you" : " tickets need you"), ticket: l ? l.id : "" };
+  }
   // Ticket news worth a notice: it waits on you, or it went out, or it failed.
   var TICKET_NEWS = { "needs-install": "needs its packages installed", "needs-info": "needs you", "needs-approval": "needs your approval", "needs-go-ahead": "waits for your go-ahead", shipped: "shipped", deployed: "deployed", failed: "failed" };
   function noticeWaits(list) {
@@ -1141,6 +1149,9 @@ ${LOOK_CSS}
     var here = mine ? waitsOf(mine).length : 0;
     $("ofcount").hidden = !here; $("ofcount").textContent = here || "";
     paintAsks();
+    // The office says it too while you design it over the whole window.
+    var need = needOf(mine);
+    try { $("office").contentWindow.postMessage({ type: "ai-connectors:needs", text: need ? need.text : "" }, location.origin); } catch (e) {}
     if (!fresh.length || (!document.hidden && document.hasFocus())) return;
     if (window.aic && window.aic.attention) window.aic.attention().catch(function () {});
     if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
@@ -1807,6 +1818,14 @@ ${LOOK_CSS}
   window.addEventListener("message", function (e) {
     if (e.origin !== location.origin || e.source !== $("office").contentWindow || !e.data || e.data.type !== "ai-connectors:office-big" || e.data.from) return;
     officeBig(!!e.data.on, false);
+  });
+  // Show, beside what needs you in the office's Design bar.
+  window.addEventListener("message", function (e) {
+    if (e.origin !== location.origin || e.source !== $("office").contentWindow || !e.data || e.data.type !== "ai-connectors:show-need") return;
+    var need = needOf(proj());
+    if (!need) return;
+    if (need.ticket == null) { wantOffice = need.office; setChat(true); refreshRuns(); }
+    else { if (need.ticket) { tkOpen = need.ticket; tkSeen = ""; } show("tickets"); }
   });
   // The office's + Worker button asks for the quick-add popup.
   window.addEventListener("message", function (e) {
