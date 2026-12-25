@@ -376,6 +376,16 @@ ${LOOK_CSS}
   #quickadd .qarow, #quickadd .qarow > span { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .sheet { width: min(760px, 100%); max-height: 86vh; display: flex; flex-direction: column; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
   .sheet h2 { flex: 1; margin: 0; font-size: 16px; }
+  /* What the AI saw: the steps on the left, one step on the right. */
+  #sentbox .sheet { width: min(1040px, 100%); height: 86vh; padding: 0; gap: 0; overflow: hidden; } #sentbox .senthead { padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  #sentbody { flex: 1; min-height: 0; display: grid; grid-template-columns: 280px minmax(0, 1fr); } #sentbody.none { display: block; padding: 16px; }
+  .sentsteps { list-style: none; margin: 0; padding: 12px; overflow: auto; border-right: 1px solid var(--line); } .sentsteps button { width: 100%; text-align: left; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; background: transparent; border-color: transparent; padding: 8px 12px; }
+  .sentsteps button[aria-current] { background: var(--panel2); border-color: var(--accent); } .sentsteps b { font-weight: 600; } .sentsteps .n, .senttable .n { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; } .sentsteps small { grid-column: 1 / -1; font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; } .sentsteps small.back { color: var(--warn); }
+  .sentstep { overflow: auto; padding: 16px; overflow-wrap: anywhere; } .sentstep h3 { font-size: 14px; font-weight: 600; margin: 24px 0 4px; } .sentstep h3:first-child { margin-top: 0; }
+  .sentbar { display: flex; gap: 2px; height: 12px; margin: 12px 0 8px; border-radius: 6px; overflow: hidden; } .sentkey { display: grid; gap: 4px; font-size: 13px; max-width: 460px; } .sentkey div { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 8px; align-items: center; } .sentkey i { width: 10px; height: 10px; border-radius: 3px; } .sentkey .n { font-variant-numeric: tabular-nums; }
+  .senttable { width: 100%; border-collapse: collapse; } .senttable td { border-top: 1px solid var(--line); padding: 8px 0; vertical-align: top; } .senttable td + td { padding-left: 16px; } .senttable tr:first-child td { border-top: 0; } .senttable .again { color: var(--warn); font-size: 12.5px; margin-left: 8px; white-space: nowrap; }
+  .senttext { margin: 0; padding: 12px; max-height: 320px; overflow: auto; background: var(--field); border: 1px solid var(--line); border-radius: 8px; font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+  @media (max-width: 760px) { #sentbody { grid-template-columns: minmax(0, 1fr); overflow: auto; } .sentsteps { border-right: 0; border-bottom: 1px solid var(--line); } .sentsteps, .sentstep { overflow: visible; } }
   #findq { width: 100%; }
   .places { display: flex; flex-wrap: wrap; gap: 6px; }
   .places button { padding: 4px 10px; font-size: 12.5px; }
@@ -913,6 +923,7 @@ ${LOOK_CSS}
         <label for="budget">How much memory each step reads</label><span class="row"><input id="budget" type="number" min="0"><span class="help" style="margin:0">characters</span></span>
         <label for="agentFiles">Copy it into AGENTS.md and CLAUDE.md</label><input id="agentFiles" type="checkbox">
         <label for="learn">Learn from this project<span class="q" tabindex="0" role="img" aria-label="Help: Off, its tasks save no new lessons, also not about you. What you kept still helps here." data-tip="Off, its tasks save no new lessons, also not about you. What you kept still helps here.">?</span></label><input id="learn" type="checkbox">
+        <label for="keepSent">Save what the AI saw<span class="q" tabindex="0" role="img" aria-label="Help: The text each step of a ticket was sent. It stays on this computer for 30 days, out of git, with keys hidden." data-tip="The text each step of a ticket was sent. It stays on this computer for 30 days, out of git, with keys hidden.">?</span></label><span class="row"><input id="keepSent" type="checkbox"><button id="sentall" type="button">Delete all of it</button><span id="sentallmsg" class="msg" style="margin:0" role="status"></span></span>
       </div>
     </details>
       <details class="card fold">
@@ -952,6 +963,12 @@ ${LOOK_CSS}
 </div>
 <div id="tkbox" class="modal" hidden role="dialog" aria-modal="true" aria-label="Ticket">
   <div id="tklist" class="sheet"></div>
+</div>
+<div id="sentbox" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="senthead">
+  <div class="sheet">
+    <div class="row senthead"><h2 id="senthead">What the AI saw</h2><span id="sentmsg" class="msg" role="status"></span><button id="sentdrop" type="button">Delete saved text</button><button id="sentclose" type="button">Close</button></div>
+    <div id="sentbody"></div>
+  </div>
 </div>
 <div id="trybox" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="tryhead">
   <form id="tryform" class="sheet" autocomplete="off">
@@ -1888,6 +1905,7 @@ ${LOOK_CSS}
     else if (answer) answer(false);
     else if (!$("quickadd").hidden) closeQuickAdd();
     else if (!$("tknew").hidden) closeTicketForm();
+    else if (!$("sentbox").hidden) closeSent();
     else if (!$("tkbox").hidden) closeTicket();
     else if (document.body.classList.contains("officebig")) officeBig(false, true);
   });
@@ -3466,7 +3484,7 @@ ${LOOK_CSS}
       '<div class="row" style="margin-top:10px">' +
       tkAgainHtml(t) + undoButton(t) +
       (t.status !== "closed" && t.status !== "shipped" && t.status !== "deployed" && t.status !== "needs-approval" ? '<button data-act="close" data-id="' + esc(t.id) + '">Close ticket</button>' : "") +
-      (t.run ? '<button data-act="run" data-id="' + esc(t.id) + '">See the work in the office</button>' : "") +
+      (t.run ? '<button data-act="run" data-id="' + esc(t.id) + '">See the work in the office</button><button data-act="sent" data-id="' + esc(t.id) + '">What the AI saw</button>' : "") +
       // The boxes above have a line of their own for what went wrong.
       (t.status !== "needs-install" && t.status !== "needs-info" && t.status !== "needs-approval" && t.status !== "needs-go-ahead" && t.status !== "on-github" ? '<span class="msg" data-msg="' + esc(t.id) + '"></span>' : "") +
       "</div></div>";
@@ -3615,6 +3633,81 @@ ${LOOK_CSS}
     b.disabled = true;
     api("POST", "/api/projects/" + b.getAttribute("data-project") + "/tickets/" + b.getAttribute("data-id") + "/why", { why: b.getAttribute("data-judge") }).then(loadResults, function (x) { b.disabled = false; say("resmsg", x.message); });
   });
+  // ---- what the AI saw: the text each step was sent, what it opened, and where its tokens went ----
+  var seen = null, SENT_COST = {
+    sent: ["The app's text", "#d9641f"], start: ["Claude Code's own start", "#e6a57c"], opened: ["Files and commands it opened", "#2b7a99"], again: ["Reading it all again", "#8fb8c9"], wrote: ["What it wrote and thought", "#7c8d98"],
+  };
+  function sentJob(s) {
+    var j = s.job;
+    if (j === "sizing") return "reads and plans it";
+    if (j === "browser test") return "tests it in the browser";
+    if (j === "commit message") return "writes the commit message";
+    if (j === "bring up to date") return "brings it up to date";
+    if (/ review$/.test(j)) return "checks it";
+    if (/^plan /i.test(j)) return "plans it";
+    return s.resumed || / fix$/.test(j) ? "goes on with it" : "builds it";
+  }
+  function openSent(pid, id) {
+    var mine = seen = { project: pid, id: id, steps: null, at: 0, part: null, back: document.activeElement };
+    $("senthead").textContent = "What the AI saw on " + id; $("sentbody").className = "none"; $("sentbody").innerHTML = "Reading..."; $("sentdrop").hidden = true; say("sentmsg", "");
+    $("sentbox").hidden = false; $("sentclose").focus();
+    return api("GET", "/api/projects/" + pid + "/sent/" + id).then(function (d) { if (seen === mine) { mine.steps = d.steps; mine.on = d.on; paintSent(); } }, function (x) { if (seen === mine) $("sentbody").textContent = x.message; });
+  }
+  function closeSent() { var b = seen && seen.back; seen = null; $("sentbox").hidden = true; $("sentbody").innerHTML = ""; if (b && b.focus) b.focus(); }
+  function sentCost(s) {
+    if (!s.cost.length) return '<p class="help">This AI gave no token count for this step.</p>';
+    var name = function (c) { return c.key === "start" && s.resumed ? "The session so far, loaded again" : c.key === "start" && /^gpt|codex/i.test(s.model || "") ? "Codex's own start" : c.key === "again" && s.turns > 1 ? SENT_COST.again[0] + ", " + s.turns + " turns" : SENT_COST[c.key][0]; };
+    return '<div class="sentbar" aria-hidden="true">' + s.cost.map(function (c) { return '<span style="flex:' + c.weighted + ";background:" + SENT_COST[c.key][1] + '"></span>'; }).join("") + '</div><div class="sentkey">' +
+      s.cost.map(function (c) { return '<div><i style="background:' + SENT_COST[c.key][1] + '"></i><span>' + esc(name(c)) + '</span><span class="n">≈ ' + esc(tokWord(Math.round(c.weighted))) + "</span></div>"; }).join("") + "</div>";
+  }
+  function paintSent() {
+    var d = seen; if (!d) return;
+    $("sentdrop").hidden = !d.steps.length;
+    if (!d.steps.length) {
+      $("sentbody").className = "none";
+      $("sentbody").innerHTML = '<p style="margin:0">' + (d.on ? "Nothing is saved for this ticket. The text is kept from its next step on, for 30 days." : "Saving is turned off for this project. You can turn it on in Settings, under Shared memory.") + "</p>";
+      return;
+    }
+    $("sentbody").className = "";
+    var s = d.steps[d.at], n = function (x) { return "≈ " + x.toLocaleString("en-US"); };
+    var all = d.part === "", shown = all ? s.text : d.part !== null && s.parts[d.part] ? s.parts[d.part].text : null;
+    $("sentbody").innerHTML = '<ol class="sentsteps">' + d.steps.map(function (x, i) {
+      return '<li><button type="button" data-step="' + i + '"' + (i === d.at ? ' aria-current="step"' : "") + "><b>" + (i + 1) + ". " + esc(x.name) + " " + sentJob(x) + '</b><span class="n">' + (x.weighted === null ? "" : esc(tokWord(Math.round(x.weighted)))) + "</span><small" + (x.why ? ' class="back">' + esc(x.why) : ">" + esc(x.model || "")) + "</small></button></li>";
+    }).join("") + '</ol><div class="sentstep">' +
+      "<h3>" + (s.weighted === null ? "Tokens" : "Where its " + esc(tokWord(Math.round(s.weighted))) + " went, by price") + "</h3>" + sentCost(s) +
+      "<h3>What the app sent, " + n(s.sent) + ' tokens</h3><table class="senttable"><tbody>' + s.parts.map(function (p, i) {
+        var on = d.part === i;
+        return "<tr><td>" + esc(p.name) + '</td><td class="n">' + n(p.tokens) + '</td><td class="n"><button type="button" class="link" data-part="' + i + '" aria-expanded="' + on + '">' + (on ? "Hide" : "Show text") + "</button></td></tr>" + (on ? '<tr><td colspan="3"><pre class="senttext" tabindex="0">' + esc(shown) + "</pre></td></tr>" : "");
+      }).join("") + "</tbody></table>" +
+      '<button type="button" style="margin-top:12px" data-part="" aria-expanded="' + all + '">' + (all ? "Hide the whole text" : "Show the whole text as it was sent") + "</button>" + (all ? '<pre class="senttext" tabindex="0" style="margin-top:8px">' + esc(shown) + "</pre>" : "") +
+      (s.opened.length ? '<h3>What it opened by itself</h3><table class="senttable"><tbody>' + s.opened.map(function (o) {
+        return "<tr><td>" + (o.kind === "command" ? "<code>" + esc(o.what) + "</code>" : esc(o.what)) + (o.times > 1 ? '<span class="again">' + (o.kind === "file" ? "opened " : "") + o.times + " times</span>" : "") + '</td><td class="n">' + n(o.tokens) + "</td></tr>";
+      }).join("") + "</tbody></table>" : "") +
+      '<p class="help" style="margin:16px 0 0">Numbers with ≈ are estimates from the length of the text. Its built-in instructions and its thinking stay hidden, and files it opened are only named.</p></div>';
+  }
+  $("sentbody").addEventListener("click", function (e) {
+    var b = e.target.closest("button"); if (!b || !seen || !seen.steps) return;
+    var step = b.getAttribute("data-step"), part = b.getAttribute("data-part"), at = document.querySelector(".sentstep"), top = at ? at.scrollTop : 0;
+    if (step !== null) { seen.at = +step; seen.part = null; top = 0; }
+    else if (part !== null) { var p = part === "" ? "" : +part; seen.part = seen.part === p ? null : p; }
+    paintSent();
+    at = document.querySelector(".sentstep"); if (at) at.scrollTop = top;
+    b = document.querySelector(step !== null ? '#sentbody [data-step="' + step + '"]' : '#sentbody [data-part="' + part + '"]'); if (b) b.focus();
+  });
+  $("sentclose").addEventListener("click", closeSent);
+  $("sentbox").addEventListener("click", function (e) { if (e.target === $("sentbox")) closeSent(); });
+  $("sentdrop").addEventListener("click", function () {
+    var d = seen; if (!d) return;
+    askFirst({ title: "Delete the saved text of " + d.id + "?", text: "What its steps were sent is gone for good. The ticket and its work stay.", yes: "Delete it", no: "Keep it" }).then(function (yes) {
+      if (yes) return api("DELETE", "/api/projects/" + d.project + "/sent/" + d.id).then(function () { if (seen === d) { d.steps = []; paintSent(); $("sentclose").focus(); } }, function (x) { say("sentmsg", x.message); });
+    });
+  });
+  $("sentall").addEventListener("click", function () {
+    var id = current;
+    askFirst({ title: "Delete all saved text of this project?", text: "What the AIs were sent on every ticket here is gone for good. Tickets and their work stay.", yes: "Delete all of it", no: "Keep it" }).then(function (yes) {
+      if (yes) return api("DELETE", "/api/projects/" + id + "/sent").then(function () { say("sentallmsg", "Deleted.", "good"); }, function (x) { say("sentallmsg", x.message); });
+    });
+  });
   function tkShow(id) { tkOpen = id; tkSeen = ""; paintTickets(); if (!$("tkbox").hidden && $("tkclose")) $("tkclose").focus(); }
   function closeTicket() {
     var id = tkOpen; tkOpen = null; tkSeen = "";
@@ -3738,6 +3831,7 @@ ${LOOK_CSS}
     if (act === "pullcheck") { delete tkPull[id]; tkSeen = ""; return paintTickets(); }
     if (act === "look") { delete ships[id]; tkSeen = ""; return paintTickets(); }
     if (act === "run") { show("office"); return; }
+    if (act === "sent") return openSent(pid, id);
     var body = {}, tk = ((tkData && tkData.tickets) || []).filter(function (t) { return t.id === id; })[0], kept = !!(tk && tk.kept), to = "/tickets/" + id + "/" + act;
     if (act === "closego") {
       if (e.detail > 1) return;
@@ -4234,7 +4328,7 @@ ${LOOK_CSS}
     $("pmmodel").value = pm.pmModel || ""; $("pmworkermodel").value = pm.workerModel || ""; $("pmqamodel").value = pm.qaModel || ""; $("pmlight").checked = pm.lightStart !== false; $("pmdiff").checked = pm.qaDiffOnly !== false;
     var sv = r.saving || { on: false, runTokens: null };
     $("savingOn").checked = !!sv.on; $("savingLight").checked = !!sv.lightStart; $("savingOne").checked = !!sv.oneSession; $("runTokens").value = sv.runTokens ? String(sv.runTokens) : "";
-    $("vault").value = r.brain.vault || ""; $("folder").value = r.brain.folder; $("budget").value = r.brain.memoryBudget; $("agentFiles").checked = r.brain.agentFiles; $("learn").checked = r.brain.learn !== false;
+    $("vault").value = r.brain.vault || ""; $("folder").value = r.brain.folder; $("budget").value = r.brain.memoryBudget; $("agentFiles").checked = r.brain.agentFiles; $("learn").checked = r.brain.learn !== false; $("keepSent").checked = r.brain.keepSent !== false;
     putUnsavedBack(); showUnsaved();
     showPmNote();
     showPlan(boxesPlan());
@@ -4361,6 +4455,7 @@ ${LOOK_CSS}
     budget: function (r) { r.brain.memoryBudget = whole("budget", 0, 1000000); },
     agentFiles: function (r) { r.brain.agentFiles = tick("agentFiles"); },
     learn: function (r) { r.brain.learn = tick("learn"); },
+    keepSent: function (r) { r.brain.keepSent = tick("keepSent"); },
     savingOn: function (r) { savingOf(r).on = tick("savingOn"); },
     savingLight: function (r) { savingOf(r).lightStart = tick("savingLight"); },
     savingOne: function (r) { savingOf(r).oneSession = tick("savingOne"); },
