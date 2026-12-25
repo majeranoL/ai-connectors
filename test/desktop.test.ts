@@ -615,7 +615,7 @@ describe("desktop app server", () => {
     expect(() => new Function(script)).not.toThrow();
     const at = APP_PAGE.indexOf("function quickMembers");
     expect(at).toBeGreaterThan(-1);
-    const src = APP_PAGE.slice(at, at + 6000);
+    const src = APP_PAGE.slice(at, at + 7000);
     expect(src).toContain("function openQuickAdd");
     expect(src).toContain("That name is taken");
     expect(src).toContain("fromAgents");

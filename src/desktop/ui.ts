@@ -234,7 +234,7 @@ ${LOOK_CSS}
   table.team tr.memmore { padding: 0 0 16px; } table.team tr.memmore td { flex: 1 1 100%; }
   [data-line] { display: flex; flex-wrap: wrap; gap: 0 12px; align-items: baseline; width: 100%; border: 0; border-radius: 0; padding: 12px 24px 12px 4px; background: transparent; text-align: left; position: relative; overflow-wrap: anywhere; }
   [data-line] i.main { background: var(--panel2); border-radius: 6px; padding: 1px 7px; color: var(--ink); }
-  .offline { color: var(--warn) !important; } td .offline { margin-top: 6px; font-size: 13px; }
+  .offline { color: var(--warn) !important; } .offline button { color: var(--ink); margin: 4px 0 0; } td .offline { margin-top: 6px; font-size: 13px; }
   [data-line]:hover { background: var(--panel2); } [data-line] i { font-style: normal; color: var(--muted); font-size: 12.5px; } [data-line] small { color: var(--muted); font-size: 12.5px; margin-left: auto; }
   [data-line]::after { content: ""; position: absolute; right: 8px; top: 16px; width: 6px; height: 6px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
   [data-line][aria-expanded=true]::after { top: 19px; transform: rotate(225deg); }
@@ -795,7 +795,7 @@ ${LOOK_CSS}
     <div class="card">
       <h2>Your AIs</h2>
       <p class="help">You sign in on their own page. This app never sees your password or sign-in.</p>
-      <div id="set-ais" class="ais"></div>
+      <div id="set-ais" class="ais" tabindex="-1"></div>
       <div id="onlybox" hidden>
       <h3 style="margin:16px 0 8px;font-size:14px">Which AI does the work</h3>
       <div class="row">
@@ -1567,7 +1567,7 @@ ${LOOK_CSS}
   }
   // ---- connecting Claude Code and Codex: one row each, the same on the start page, in Settings, before you start and in the chat ----
   var aiJobs = { claude: null, codex: null }, aiAsk = null, aiMore = null, aiNote = {}, aiTimer = false;
-  function aiTool(ai) { return toolsKnown && toolsKnown.tools.filter(function (t) { return t.name === ai; })[0]; }
+  function aiTool(ai) { return toolsKnown && (toolsKnown.tools || []).filter(function (t) { return t.name === ai; })[0]; }
   function aiButton(ai, act, word, more) { return '<button type="button" data-ai="' + ai + '" data-ai-act="' + act + '"' + (more || "") + ">" + word + "</button>"; }
   function aiBroken(t) { return !!t.problem && !/not found|ENOENT/i.test(t.problem); }
   function aiWord(t) {
@@ -4550,11 +4550,11 @@ ${LOOK_CSS}
   var readySeen = "";
   function readyNow() { return JSON.stringify([["claude", "codex"].concat(((settings && settings.keys) || []).map(function (k) { return k.id; })).map(aiReady), !agentReady({ provider: "", type: "claude" })]); }
   function readyChanged() {
+    optsWord(); tkModelPick();
     if (!settings || readySeen === readyNow()) return;
     readySeen = readyNow();
     renderAgents(); renderTeam(); showNoTeam(); renderOffices(); renderOnlyPick(settings.recipe);
     if (!$("quickadd").hidden) showRunsOn($("qacli").value);
-    optsWord(); tkModelPick();
   }
   function agentOptions(cli, m) {
     var same = sameAi(cli, m), ok = function (a) { return same(a) && (a.id === cli || agentReady(a)); };
