@@ -736,12 +736,13 @@ ${LOOK_CSS}
 
   <section id="view-tickets" class="view">
     <p class="tabline">Work that's waiting, running or done.</p>
-    <div class="tkviews" role="group" aria-label="What to show"><button id="tkv-board" type="button" aria-pressed="true">Board</button><button id="tkv-results" type="button" aria-pressed="false">Results</button><button id="tkv-practice" type="button" aria-pressed="false">Practice</button><div id="resbar" class="resbar" hidden><select id="resall" aria-label="Which projects"><option value="">This project</option><option value="1">All projects</option></select><select id="resdays" aria-label="Which days"><option value="30">Last 30 days</option><option value="">All time</option></select></div></div>
+    <div class="tkviews" role="group" aria-label="What to show"><button id="tkv-board" type="button" aria-pressed="true">Board</button><button id="tkv-results" type="button" aria-pressed="false">Results</button><div id="resbar" class="resbar" hidden><button id="tkv-practice" type="button" title="Build kept tickets again to compare a model or your rules">Practice</button><select id="resall" aria-label="Which projects"><option value="">This project</option><option value="1">All projects</option></select><select id="resdays" aria-label="Which days"><option value="30">Last 30 days</option><option value="">All time</option></select></div></div>
     <div id="results" class="res" hidden>
       <div id="resmsg" class="msg" role="status"></div>
       <div id="resbody"></div>
     </div>
     <div id="practice" class="res" hidden>
+      <div class="row" style="margin-bottom:12px"><button id="pracleave" type="button">Back to Results</button></div>
       <div id="pracmsg" class="msg" role="status"></div>
       <div id="pracbody"></div>
     </div>
@@ -981,18 +982,10 @@ ${LOOK_CSS}
   <div class="sheet">
     <div class="row"><h2 id="tknewtitle">New ticket</h2><button id="tknewclose" type="button">Close</button></div>
     <div class="help">Say what it's for and how you'll know it's done.</div>
-    <div><button id="tkissueopen" type="button" title="Pick an open issue of this project. No AI sees it before you submit.">Start from a GitHub issue</button></div>
-    <div id="tkissues" hidden></div>
     <div id="tkissue" class="tkbox" hidden></div>
     <form id="tkform" autocomplete="off">
       <div class="grid">
         <label for="tktitle">Title</label><input id="tktitle" maxlength="120" placeholder="Like: Members can reset their password">
-        <label for="tktype">Type</label><select id="tktype"><option value="feature">Feature</option><option value="bug">Bug</option><option value="change">Change</option><option value="chore">Upkeep</option></select>
-        <label for="tkpriority">Priority</label><select id="tkpriority"><option value="low">Low</option><option value="normal" selected>Normal</option><option value="high">High</option><option value="critical">Critical: waits for my approval</option></select>
-        <label for="tkoffice" id="tkofficelbl" hidden>Office</label><select id="tkoffice" hidden></select>
-        <label for="tksize">Size</label><select id="tksize"><option value="">Let the project manager pick</option><option value="small">Small: the project manager alone</option><option value="normal">Normal: it builds, then QA checks</option><option value="big">Big: waits for my go-ahead</option></select>
-        <label for="tkmodel" id="tkmodellbl" hidden>Model</label><select id="tkmodel" hidden><option value="">Automatic</option><option value="haiku">Haiku</option><option value="sonnet">Sonnet</option><option value="opus">Opus</option></select>
-        <label for="tkarea">Where in the app</label><input id="tkarea" placeholder="Optional, like the login page or the billing API">
       </div>
       <label class="tklabel" for="tkdesc">Description</label>
       <textarea id="tkdesc" rows="5" placeholder="What should happen, who it's for, and what happens now. For a bug, the steps to see it."></textarea>
@@ -1000,7 +993,19 @@ ${LOOK_CSS}
       <button type="button" data-addpic="tkdesc" title="Up to 3. You can also paste or drag them in">Add a picture</button>
       <label class="tklabel" for="tkacceptance">Done when, one per line</label>
       <textarea id="tkacceptance" rows="4" placeholder="A member gets a reset email within a minute&#10;The old password stops working"></textarea>
-      <label class="row" style="margin-top:10px"><input id="tksketch" type="checkbox"> Show me sketches first <span class="help" style="margin:0">Two or three designs to pick from before it builds. Uses about 40k to 80k more tokens.</span></label>
+      <details class="more" id="tkmore" style="margin-top:10px"><summary>More</summary>
+        <div class="grid" style="margin-top:8px">
+          <label for="tktype">Type</label><select id="tktype"><option value="feature">Feature</option><option value="bug">Bug</option><option value="change">Change</option><option value="chore">Upkeep</option></select>
+          <label for="tkpriority">Priority</label><select id="tkpriority"><option value="low">Low</option><option value="normal" selected>Normal</option><option value="high">High</option><option value="critical">Critical: waits for my approval</option></select>
+          <label for="tkoffice" id="tkofficelbl" hidden>Office</label><select id="tkoffice" hidden></select>
+          <label for="tksize">Size</label><select id="tksize"><option value="">Let the project manager pick</option><option value="small">Small: the project manager alone</option><option value="normal">Normal: it builds, then QA checks</option><option value="big">Big: waits for my go-ahead</option></select>
+          <label for="tkmodel" id="tkmodellbl" hidden>Model</label><select id="tkmodel" hidden><option value="">Automatic</option><option value="haiku">Haiku</option><option value="sonnet">Sonnet</option><option value="opus">Opus</option></select>
+          <label for="tkarea">Where in the app</label><input id="tkarea" placeholder="Optional, like the login page or the billing API">
+        </div>
+        <label class="row" style="margin-top:10px"><input id="tksketch" type="checkbox"> Show me sketches first <span class="help" style="margin:0">Two or three designs to pick from before it builds. Uses about 40k to 80k more tokens.</span></label>
+        <div style="margin-top:10px"><button id="tkissueopen" type="button" title="Pick an open issue of this project. No AI sees it before you submit.">Start from a GitHub issue</button></div>
+        <div id="tkissues" hidden></div>
+      </details>
       <div class="row" style="margin-top:10px"><button id="tksubmit" class="primary" type="submit">Submit ticket</button><span id="tkmsg" class="msg"></span></div>
     </form>
   </div>
@@ -2482,10 +2487,11 @@ ${LOOK_CSS}
       '<div id="safetywarn" class="safety" hidden></div>' +
       '<div id="clashbox" class="clash" hidden></div>' +
       '<div id="qaline"></div>' +
-      '<div id="keepsends"></div>' +
-      '<div class="row"><button id="keepchanges" class="primary" type="button" data-run="' + esc(ready.id) + '" title="Ctrl+Enter in this card">Keep</button><span id="trybtn">' + tryButton(ready.id) + "</span>" +
+      '<p id="keepsword" class="help"></p>' +
+      '<div class="row"><button id="keepchanges" class="primary" type="button" data-run="' + esc(ready.id) + '" title="Ctrl+Enter in this card">Keep</button>' +
       '<button id="dropchanges" class="stop" type="button" data-run="' + esc(ready.id) + '">Throw it away</button></div>' +
       '<div id="tryline" class="tryline" role="status">' + tryLine(ready.id) + '</div><div id="reviewmsg" class="msg"></div>' +
+      moreHtml("run:" + ready.id, trying(ready.id), '<div id="keepsends"></div><div class="row" id="trybtn">' + tryButton(ready.id) + "</div>") +
       '<details><summary id="changeword">See what changed</summary><div id="changed">Reading what changed…</div></details>';
     reviewWarnings = [];
     lookAtSends(ready.id);
@@ -2505,9 +2511,16 @@ ${LOOK_CSS}
   // trial: what is being tried in this project, or last failed to start. tryErr: a press that was turned down, by run.
   var trial = null, tryErr = {}, tryAsk = null, tryTimer = 0;
   function tryButton(run) {
-    var t = trial && trial.run === run && trial.state !== "failed" ? trial : null, b = function (what, more, word) { return '<button type="button" data-try="' + what + '" data-run="' + esc(run) + '"' + more + ">" + word + "</button>"; };
+    var t = trying(run) ? trial : null, b = function (what, more, word) { return '<button type="button" data-try="' + what + '" data-run="' + esc(run) + '"' + more + ">" + word + "</button>"; };
     return t ? b("stop", t.state === "installing" || t.state === "stopping" ? " disabled" : "", "Stop") : b("start", ' title="Opens this version of your app in your browser. Nothing is kept yet."', "Try it");
   }
+  function trying(run) { return !!trial && trial.run === run && trial.state !== "failed"; }
+  // What you need now and then: open while something in it is ticked, so nothing goes out unseen.
+  var moreOpen = {};
+  function moreHtml(key, open, inside) {
+    return inside ? '<details class="more" data-more="' + esc(key) + '"' + (open || moreOpen[key] ? " open" : "") + "><summary>More</summary>" + inside + "</details>" : "";
+  }
+  document.addEventListener("toggle", function (e) { var k = e.target.getAttribute && e.target.getAttribute("data-more"); if (k) moreOpen[k] = e.target.open; }, true);
   function names(list) { return list.map(function (f) { return "<code>" + esc(f) + "</code>"; }).join(", "); }
   function tryLine(run) {
     if (tryErr[run]) return '<span class="bad">' + esc(plain(tryErr[run])) + "</span>";
@@ -2650,7 +2663,7 @@ ${LOOK_CSS}
       '<div class="row">' + (g.state === "merged" ? b("latest", "Get the latest", true) : g.state === "closed" ? b("takeback", "Bring it back here", true) : "") +
       (g.state || g.err ? b("pullcheck", "Check again") : "") + '<span class="msg ' + (g.err ? "bad" : "") + '" data-msg="' + id + '">' + esc(g.err || (g.state ? "" : "Looking on GitHub…")) + "</span></div></div>";
   }
-  function keepsWord(branch, e) { return "Keep merges it into <b>" + esc(branch) + "</b>." + (e.st.remote || e.dp.command ? " Nothing else goes out unless you tick it." : ""); }
+  function keepsWord(branch, e) { return "Keep merges it into <b>" + esc(branch) + "</b>." + (e.st.remote || e.dp.command ? " Nothing else goes out unless you tick it under More." : ""); }
   // Exactly what the boxes show goes with the press.
   function sendsBody(e, body) {
     if (!e || !e.st) return body;
@@ -2682,7 +2695,10 @@ ${LOOK_CSS}
   function lookAtSends(run) {
     var key = "run:" + run;
     shipLook(key, run, current, function (e) {
-      if (shownReview === "changes:" + run) $("keepsends").innerHTML = e.err ? '<p class="help">' + esc(e.err) + "</p>" : (e.st.branch ? '<p class="help">' + keepsWord(e.st.branch, e) + "</p>" : "") + sendsHtml(e, key);
+      if (shownReview === "changes:" + run) {
+        $("keepsword").innerHTML = e.err ? esc(e.err) : e.st.branch ? keepsWord(e.st.branch, e) : "";
+        $("keepsends").innerHTML = e.err ? "" : sendsHtml(e, key);
+      }
     });
   }
   // Notes from the server mark commands with backticks; the cards show them plain.
@@ -3249,7 +3265,7 @@ ${LOOK_CSS}
   // Asks once more before it starts, with what it costs.
   var tkTest = {};
   function testButton(t) {
-    if (!desktop || (trial && trial.run === t.run && trial.state !== "failed")) return "";
+    if (!desktop || trying(t.run)) return "";
     return tkTest[t.id] ? '<button data-act="test" data-id="' + esc(t.id) + '">Start the test</button><button data-act="testno" data-id="' + esc(t.id) + '">Not now</button>' :
       '<button data-act="testask" data-id="' + esc(t.id) + '" title="QA uses this version of your app like a person and says what works">Test it</button>';
   }
@@ -3264,13 +3280,14 @@ ${LOOK_CSS}
     if (tkLater[t.id] && (t.later || []).length) return laterHtml(t);
     if (tkClose[t.id]) return closeHtml(t);
     if (t.first) return '<p class="did">' + esc(headline(t.summary || (c && c.c || {}).summary, t.title)) + "</p>" + (tkDone(t) ? tkPointsHtml(t) : "") + tkCheckHtml(t) + chg + '<div class="tkbox ship"><b>Keep ' + esc(t.first) + " first.</b> This is built on it, and here you see only what this ticket added." +
-      '<div class="row">' + tryButton(t.run) + away + msg() + '</div><div class="tryline" role="status">' + tryLine(t.run) + "</div></div>" + notesBar(t) + tkDiffHtml(t);
+      '<div class="row">' + (trying(t.run) ? tryButton(t.run) : "") + away + msg() + '</div><div class="tryline" role="status">' + tryLine(t.run) + "</div>" + (trying(t.run) ? "" : moreHtml(t.id, false, '<div class="row">' + tryButton(t.run) + "</div>")) + "</div>" + notesBar(t) + tkDiffHtml(t);
     var none = tkTest[t.id] ? '<div class="tryline">QA uses this version of your app in a window you don\'t see. About 25k to 45k new tokens on Haiku, 60k at most.</div>' : "";
     return '<p class="did">' + esc(headline(t.summary || (c && c.c || {}).summary, t.title)) + "</p>" + (tkDone(t) ? tkPointsHtml(t) : "") + tkCheckHtml(t) + chg + '<div class="tkbox ship">' + (t.shipsItself ? "<b>It ships on its own once the work in your project folder is done.</b> " : "") +
       (stuck ? '<div class="row"><button data-act="look" data-id="' + id + '">Look again</button>' + away + msg(stuck) + "</div>" :
       !st ? '<p class="tknote">Looking at what could go out...</p>' :
-        (e.pull ? "" : keepsWord(st.branch, e)) + sendsHtml(e, t.id) +
-        '<div class="row"><button class="primary" data-act="' + (e.pull ? "pull" : "approve") + '" data-id="' + id + '"' + (read && !e.busy && pullReady(e) ? "" : " disabled") + (e.pull ? ">Open the pull request</button>" : ">Keep</button>") + tryButton(t.run) + (tkTest[t.id] ? "" : away) + testButton(t) + (brokenIn(c && c.c) ? '<button data-act="fixbroken" data-id="' + id + '" title="Sends what QA found broken to the team, and tests only that again">Fix these</button>' : "") + (e.busy ? msg(sendsWord(e), true) : msg(e.note)) + "</div>" + none + '<div class="tryline" role="status">' + tryLine(t.run) + "</div>") + "</div>" + (t.shipsItself ? "" : notesBar(t)) + tkDiffHtml(t);
+        (e.pull ? "" : keepsWord(st.branch, e)) +
+        '<div class="row"><button class="primary" data-act="' + (e.pull ? "pull" : "approve") + '" data-id="' + id + '"' + (read && !e.busy && pullReady(e) ? "" : " disabled") + (e.pull ? ">Open the pull request</button>" : ">Keep</button>") + (trying(t.run) ? tryButton(t.run) : "") + (tkTest[t.id] ? testButton(t) : away) + (brokenIn(c && c.c) ? '<button data-act="fixbroken" data-id="' + id + '" title="Sends what QA found broken to the team, and tests only that again">Fix these</button>' : "") + (e.busy ? msg(sendsWord(e), true) : msg(e.note)) + "</div>" + none + '<div class="tryline" role="status">' + tryLine(t.run) + "</div>" +
+        moreHtml(t.id, e.push || e.deploy || e.pull, sendsHtml(e, t.id) + (trying(t.run) || tkTest[t.id] ? "" : '<div class="row">' + tryButton(t.run) + testButton(t) + "</div>"))) + "</div>" + (t.shipsItself ? "" : notesBar(t)) + tkDiffHtml(t);
   }
   // Later parts of the goal hold this one's code, so they can't stay when it goes.
   var tkLater = {};
@@ -3505,7 +3522,7 @@ ${LOOK_CSS}
   var tkView = "board", resOffer = false;
   function showView(v) {
     tkView = v;
-    ["board", "results", "practice"].forEach(function (k) { $("tkv-" + k).setAttribute("aria-pressed", String(k === v)); });
+    ["board", "results"].forEach(function (k) { $("tkv-" + k).setAttribute("aria-pressed", String((k === "board") === (v === "board"))); });
     $("results").hidden = $("resbar").hidden = v !== "results"; $("practice").hidden = v !== "practice";
     $("tkbar").hidden = $("away").hidden = $("tkboard").hidden = v !== "board"; if (v !== "board") $("haikulost").hidden = true;
     loadResults(); loadPractice();
@@ -3645,7 +3662,8 @@ ${LOOK_CSS}
     else if (r.rules && r.rules.changed) h += '<div class="banner" style="margin-bottom:14px"><span>Your rules changed since the last practice.</span></div>';
     $("pracbody").innerHTML = h + pracResult(r) + pracForm(r);
   }
-  $("tkv-practice").addEventListener("click", function () { showView("practice"); });
+  $("tkv-practice").addEventListener("click", function () { showView("practice"); $("pracleave").focus(); });
+  $("pracleave").addEventListener("click", function () { showResults(true); $("tkv-practice").focus(); });
   $("pracbody").addEventListener("change", function (e) {
     var t = e.target.getAttribute("data-pracpick");
     if (t) { pracPick = pracPick.filter(function (x) { return x !== t; }); if (e.target.checked) pracPick.push(t); }
@@ -3798,7 +3816,7 @@ ${LOOK_CSS}
     document.querySelectorAll("#tkboard .spot, #tkboard .lift").forEach(function (x) { x.classList.remove("spot", "lift"); });
   });
   function closeTicketForm() { $("tknew").hidden = true; $("tkadd").focus(); }
-  $("tkadd").addEventListener("click", function () { say("tkmsg", ""); say("tkdone", ""); $("tknew").hidden = false; $("tktitle").focus(); });
+  $("tkadd").addEventListener("click", function () { say("tkmsg", ""); say("tkdone", ""); $("tknew").hidden = false; $("tkmore").open = false; $("tktitle").focus(); });
   $("tknewclose").addEventListener("click", closeTicketForm);
   // ---- approving in the office: one ticket's box over the office, with the Tickets page's list put away meanwhile ----
   var tkOffice = null;

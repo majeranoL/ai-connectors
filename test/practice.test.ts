@@ -302,12 +302,14 @@ describe("the Practice view", () => {
       if (path.endsWith("/practice") && method === "GET") return v;
       return {};
     });
+    await w.click("tkv-results");
+    expect(w.$("resbar").hidden).toBe(false);
     await w.click("tkv-practice");
     return w;
   };
   it("says what a practice takes before the press, and starts it only then", async () => {
     const w = await open(view), html = w.$("pracbody").innerHTML as string;
-    expect([w.$("practice").hidden, w.$("tkboard").hidden]).toEqual([false, true]);
+    expect([w.$("practice").hidden, w.$("results").hidden, w.$("tkboard").hidden]).toEqual([false, true, true]);
     expect(html).toContain("Haiku missed 1 more point than Sonnet");
     expect(html).toContain("About 80k tokens by price, near 1% of Pro&#39;s 5-hour limit");
     expect(html).toContain("Go on with 1 more");
