@@ -19,12 +19,13 @@ import {
   gitRoot,
   hasCommits,
   removePartWorktree,
+  snapshot,
 } from "./git.js";
 import { linkDependencies, unlinkDependencies } from "./packages.js";
 import { brokenForBuilder, brokenPoints, type BrowserTest, newTokens, notTested, type QaTools, RETEST_TOKENS, TEST_ANSWER, TEST_TOKENS, testPrompt, type TestSession, testWords } from "./browsertest.js";
 import { browserTicks, failedPoints, missedAsks, renumbered, setupFiles, settledTicks, ticksFor, worstTicks } from "./ticks.js";
 import { attachedTo, canSee, picturesNote } from "./attached.js";
-import { pageProblems, pagesForBuilder, pagesForQa, touchesPages, type PageCheck } from "./pages.js";
+import { lookPrompt, pageProblems, pagesForBuilder, pagesForQa, touchesPages, type PageCheck } from "./pages.js";
 import { checkPage, detectSuites, prepareCopy, qaFinding, runSuites, suitesCommand, testNote, type CommandResult, type QaResult, type TestSuite } from "./qa.js";
 import { agentLabel, buildPrompt, COPY_NOTE, followUpPrompt, withWriteUp, WRITE_UP, type OtherWork, type Profile, type PromptContext } from "./prompts.js";
 import { findOffice, needsGit, ownBranchOffice } from "./offices.js";
@@ -114,6 +115,8 @@ export interface RunnerOptions {
   others?: (run: string) => Promise<OtherWork[]>;
   /** Opens the pages a ticket changed and takes pictures. The app passes it in; the command line has no window for it. */
   pages?: (state: RunState, asked: string[], stopped: () => boolean) => Promise<PageCheck>;
+  /** Keeps the made-up data a builder wrote for its pages. Answers whether there was any. */
+  previewData?: (state: RunState, text: string) => Promise<boolean>;
   /** Runs a ticket's app and lends QA the tools to use it. The app passes it in, for the same reason. */
   browse?: Browse;
   /** The percentage of the 5-hour limit where a ticket stops while you're away, or null when you aren't. */
@@ -172,6 +175,8 @@ export interface ResumeOptions {
 
 /** The steps of a PM ticket, as the baton and the office name them. */
 const PM_PLAN: Phase = { name: "plan", kind: "plan", reviewer: null, maxRounds: 1, worktree: false };
+/** What the builder's look at its own pages may use, on top of the ticket's limit. */
+const LOOK_TOKENS = { cost: 80_000, tokens: 400_000 };
 const PM_BUILD: Phase = { name: "build", kind: "build", reviewer: null, maxRounds: 1, worktree: true };
 
 /** Why a run paused with a plan to approve. */
@@ -455,7 +460,7 @@ export class Runner {
     const pm = state.pm;
     if (pm) {
       const settings = pmSettings(state.recipe);
-      Object.assign(pm, { stage: "work", tries: 0, qaNudged: false, asksNudged: false, testFails: 0, qaRounds: 0, browserFails: 0, handoffFails: 0, note: added, nextPrompt: null });
+      Object.assign(pm, { stage: "work", tries: 0, qaNudged: false, asksNudged: false, looks: 0, looking: false, pageFails: 0, testFails: 0, qaRounds: 0, browserFails: 0, handoffFails: 0, note: added, nextPrompt: null });
       pm.limit = Math.max(pm.limit ?? 0, pm.tokens) + limitFor(pm.size ?? "normal", settings, null);
       if (pm.planFirst) Object.assign(pm, { stage: "size", sizing: null, planOk: false, announced: false });
       return;
@@ -1014,6 +1019,7 @@ export class Runner {
         pm.note = null;
         pm.nextPrompt = null;
       }
+      if (over && this.lookOver(pm)) return true;
       if (over) {
         pm.limit = cap;
         await this.pmAsk(state, pm, "limit", `It reached its ${formatTokens(cap)}-token limit after using ${formatTokens(pm.tokens)}. The work so far is kept in the ticket's copy. Go ahead to give it ${formatTokens(limitFor(pm.size ?? "normal", settings, null))} more, or close the ticket.`);
@@ -1043,6 +1049,8 @@ export class Runner {
       const waits = r.outcome === "ask" || r.outcome === "big";
       if (!waits && r.commit.trim()) pm.commit = r.commit.trim();
       if (!waits && r.pages.length) pm.pages = r.pages;
+      const looked = await this.afterLook(state, pm, r.preview);
+      const ticked = state.ticks;
       await this.record(state, waits ? PM_PLAN : PM_BUILD, "author", 0, Math.max(stepNo, state.step), boss, {
         summary: r.summary, plan: r.plan || null, parts: null, decisions: r.decisions, filesChanged: r.filesChanged,
         tests: { command: null, passed: null }, openQuestions: r.outcome === "ask" ? r.questions : [], next: waits ? "Decide how to go on." : "Keep it or throw it away.", lessons: r.lessons,
@@ -1092,7 +1100,7 @@ export class Runner {
         return false;
       }
       // Its own word, until QA gives theirs. On a small ticket nobody else checks.
-      state.ticks = ticksFor(state, this.pointsOf(state), settledTicks(renumbered(r.ticks, (r as Partial<WriteUp>).doneWhen ?? [], this.pointsOf(state))), "builder", boss.name);
+      state.ticks = looked && !r.ticks.length ? ticked : ticksFor(state, this.pointsOf(state), settledTicks(renumbered(r.ticks, (r as Partial<WriteUp>).doneWhen ?? [], this.pointsOf(state))), "builder", boss.name);
       // Done: a size it turned out to have asks nothing any more.
       pm.planOk = true;
       pm.questionsDone = true;
@@ -1223,6 +1231,7 @@ export class Runner {
         pm.note = null;
         pm.nextPrompt = null;
       }
+      if (over === "limit" && this.lookOver(pm)) return true;
       if (over === "limit") {
         const step = limitFor(size, settings, s.estimateTokens);
         await this.pmAsk(state, pm, "limit", `It reached its ${formatTokens(pm.limit ?? 0)}-token limit after using ${formatTokens(pm.tokens)}. The work so far is kept in the ticket's copy. Go ahead to give it ${formatTokens(step)} more, or close the ticket.`);
@@ -1311,6 +1320,7 @@ export class Runner {
         }
       }
       if (r.pages.length) pm.pages = r.pages;
+      await this.afterLook(state, pm, r.preview);
       const fails = forPerson(state, r.forPerson);
       if (fails) {
         await this.pmAsk(state, pm, "stuck", `${crew.pm.name} says it isn't right yet: ${fails.replace(/\.$/, "")}. Go ahead for another try, or close the ticket.`);
@@ -1541,8 +1551,11 @@ export class Runner {
     const suites = qa?.tests ? this.testSuites(state) : [];
     const command = suitesCommand(suites);
     if (!qa || !command || this.stopped) return this.stopped ? (await this.finish(state, "paused", STOPPED_REASON), "stop") : "done";
+    const tree = state.worktree && (await snapshot(state.worktree.path).catch(() => null));
+    if (tree && pm.checkedTree === tree && state.qa?.tests?.passed) return "done";
     await this.emit(state, { type: "qa.started", what: "tests", command });
     const res = await this.runTests(state, suites, qa.timeoutMinutes);
+    if (res.passed && tree) pm.checkedTree = tree;
     if (this.told) return await this.finish(state, "paused", STOPPED_REASON), "stop";
     state.qa = { tests: { ...res, at: this.now().toISOString() }, page: null, ...(state.qa?.browser ? { browser: state.qa.browser } : {}) };
     const note = testNote(res, qa.timeoutMinutes);
@@ -1735,6 +1748,8 @@ export class Runner {
   private async pmPages(state: RunState, pm: PmState, crew: PmCrew): Promise<"done" | "again" | "stop"> {
     const qa = state.recipe.qa;
     if (!this.opts.pages || !qa.pictures || this.stopped || !(await this.changesPages(state))) return "done";
+    const tree = await snapshot(state.worktree!.path).catch(() => null);
+    if (tree && pm.picturedTree === tree && !pm.newData && state.qa?.pages) return "done";
     await this.emit(state, { type: "qa.started", what: "page", command: "pictures" });
     let check: PageCheck;
     try {
@@ -1748,20 +1763,52 @@ export class Runner {
       return "stop";
     }
     state.qa = { ...(state.qa ?? { tests: null, page: null }), pages: check };
+    if (tree) pm.picturedTree = tree;
+    pm.newData = false;
+    const settings = pmSettings(state.recipe);
+    const one = worksAsOne(state.recipe, crew);
+    const sees = canSee(state.recipe, crew.pm.agent, this.bossModel(state, crew));
+    // It looks at its own pages once, and once more when the first look only got it past a login.
+    const looks = pm.looks ?? 0;
+    const nothingNew = check.pages.every((p) => p.same) && !check.missing?.length;
+    if (check.preview && check.pages.length && sees && !nothingNew && (looks === 0 || (looks === 1 && pm.blind))) {
+      const problems = pageProblems(check);
+      await this.emit(state, { type: "qa.finished", what: "page", command: "pictures", passed: problems.length ? false : null, note: `${crew.pm.name} looks at the ${check.pages.length === 1 ? "page" : "pages"} before anyone else does.` });
+      pm.looks = looks + 1;
+      pm.blind = !check.pages.some((p) => p.pictures.length);
+      if (problems.length) pm.pageFails = (pm.pageFails ?? 0) + 1;
+      pm.nextPrompt = `${lookPrompt(check)}${one || pmEdits(pm.size, settings, crew) ? "" : " A dev makes the fix, and QA checks again after."}`;
+      pm.limit = Math.max(pm.limit ?? 0, pm.tokens + LOOK_TOKENS[settings.countBy]);
+      Object.assign(pm, { looking: true, qaNudged: false, stage: "work" });
+      return "again";
+    }
     forPerson(state, check.pages.filter((p) => p.login).map((p) => `Look at ${p.page} yourself: ${p.why ? `the test account couldn't get in (${p.why})` : "it needs a login"}, so the app took no picture of it.`));
     const wrong = pageProblems(check);
-    const note = wrong.length ? `${wrong.join(". ")}.` : check.note ?? "The changed pages open, and none scrolls sideways on a phone.";
+    const note = wrong.length ? `${wrong.join(". ")}.` : check.note ?? (check.preview && check.pages.length && nothingNew ? "The pages look the same as before." : "The changed pages open, and none scrolls sideways on a phone.");
     await this.emit(state, { type: "qa.finished", what: "page", command: "pictures", passed: wrong.length ? false : check.note ? null : true, note });
     if (!wrong.length) return "done";
-    const settings = pmSettings(state.recipe);
     pm.pageFails = (pm.pageFails ?? 0) + 1;
     if (pm.pageFails > settings.fixRounds) return "done";
-    const one = worksAsOne(state.recipe, crew);
     const who = one || pmEdits(pm.size, settings, crew) ? "Fix the page yourself" : "Have the dev fix the page";
-    pm.nextPrompt = `${pagesForBuilder(check, canSee(state.recipe, crew.pm.agent, this.bossModel(state, crew)))}\n\n${who}${one ? "" : ", call QA again"}, then answer.`;
+    pm.nextPrompt = `${pagesForBuilder(check, sees)}\n\n${who}${one ? "" : ", call QA again"}, then answer.`;
     pm.qaNudged = false;
     pm.stage = "work";
     return "again";
+  }
+
+  /** The look at its own pages reached the look's limit: the ticket goes on without it. */
+  private lookOver(pm: PmState): boolean {
+    if (!pm.looking) return false;
+    Object.assign(pm, { looking: false, looks: 2, stage: "check" });
+    return true;
+  }
+
+  /** After a look at its pages: keep the data it made up. Answers whether this was one. */
+  private async afterLook(state: RunState, pm: PmState, data: string): Promise<boolean> {
+    if (!pm.looking) return false;
+    pm.looking = false;
+    if (data.trim()) pm.newData = (await this.opts.previewData?.(state, data).catch(() => false)) ?? false;
+    return true;
   }
 
   /** For a run in a simple office's own folder: the office's name and purpose, and that folder. */

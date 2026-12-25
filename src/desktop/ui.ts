@@ -424,6 +424,7 @@ ${LOOK_CSS}
   .needs > .folded h3::after { content: "Show"; margin-left: auto; color: var(--accent-ink); font-weight: 500; font-size: 12.5px; }
   .pages { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 12px; font-size: 13px; }
   :is(.pages, .tested) .shots { display: flex; gap: 8px; align-items: flex-start; margin-top: 4px; }
+  .versions { display: flex; flex-wrap: wrap; gap: 8px 20px; } .versions figure { margin: 6px 0 0; min-width: 0; } .versions figcaption { font-size: 13px; color: var(--muted); }
   :is(.pages, .tested) .shots button { display: block; padding: 0; background: none; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; height: 176px; cursor: zoom-in; }
   :is(.pages, .tested) .shots button:hover, :is(.pages, .tested) .shots button:focus-visible { border-color: var(--muted); }
   :is(.pages, .tested) .shots button[aria-expanded=true] { flex: 0 1 auto; height: auto; cursor: zoom-out; } :is(.pages, .tested) .shots:has([aria-expanded=true]) { flex-wrap: wrap; }
@@ -822,7 +823,7 @@ ${LOOK_CSS}
         <label for="testcmd">Test command</label><input id="testcmd" placeholder="Found by itself, like npm test">
         <label for="qaStart">Start the app with</label><input id="qaStart" placeholder="Optional, like npm run dev">
         <label for="qaUrl">Then check this page answers</label><input id="qaUrl" placeholder="Optional, like http://localhost:3000">
-        <label for="qaPictures">Take page pictures</label><span class="row" style="flex-wrap:nowrap"><input id="qaPictures" type="checkbox"><span class="help" style="margin:0">Starts a ticket's app with your .env files before you look at it, where you said yes to Try it.</span></span>
+        <label for="qaPictures">Take page pictures</label><span class="row" style="flex-wrap:nowrap"><input id="qaPictures" type="checkbox"><span class="help" style="margin:0">Draws the pages a ticket changes, before and after, with made-up data. Pages that need their own server open only where you said yes to Try it.</span></span>
         <label for="qaBrowser">Test in the browser</label><span class="row" style="flex-wrap:nowrap"><input id="qaBrowser" type="checkbox"><span class="help" style="margin:0">Normal and big tickets that change a page, in project manager mode. Up to 60k new tokens on Haiku.</span></span>
         <label for="deploycmd">Deploy command</label><input id="deploycmd" placeholder="Optional, like npm run deploy">
         <label for="autoship">Keep, push and deploy finished tickets without asking</label><span class="row" style="flex-wrap:nowrap"><input id="autoship" type="checkbox"><span class="help" style="margin:0">Only ones QA and the project manager approved, and never a forced push. Critical ones wait.</span></span>
@@ -2709,18 +2710,28 @@ ${LOOK_CSS}
         (who ? ' <span class="by">by ' + esc(who.join(" and ")) + "</span>" : "") + "</li>";
     }).join("") : "<li>No files changed.</li>";
   }
+  // A page's pictures: as it is now, and in a preview also as it was, one width beside the other.
+  function shotsHtml(p, i, run) {
+    function one(x, was) {
+      var src = "/api/projects/" + current + "/picture?run=" + encodeURIComponent(run) + "&page=" + (i + 1) + "&width=" + x.width + (was ? "&when=before" : ""), phone = x.width < 600;
+      return '<button type="button" aria-expanded="false" title="Show it bigger or smaller" class="' + (phone ? "phone" : "desk") + '" data-shot><img src="' + esc(src) + '" alt="' + esc(p.page + (phone ? " on a phone" : " on a desktop") + (was ? ", before" : p.before ? ", after" : "")) + '"></button>';
+    }
+    if (!p.pictures.length) return "";
+    if (!(p.before || []).length) return '<div class="shots">' + p.pictures.map(function (x) { return one(x, false); }).join("") + "</div>";
+    return '<div class="versions">' + [["Before", p.before, true], ["After", p.pictures, false]].map(function (v) {
+      return "<figure><figcaption>" + v[0] + '</figcaption><div class="shots">' + v[1].map(function (x) { return one(x, v[2]); }).join("") + "</div></figure>";
+    }).join("") + "</div>";
+  }
   // The pages a ticket changed, as the app saw them: a phone and a desktop picture of each, and what is still wrong.
   function pagesHtml(pg, run) {
     if (!pg) return "";
     var out = pg.note ? '<p class="qa ' + (pg.failed ? "bad" : "") + '">' + esc(plain(pg.note)) + "</p>" + (pg.output ? "<details><summary>What the app printed</summary><div class=\"diff\">" + esc(pg.output) + "</div></details>" : "") : "";
     if (!(pg.pages || []).length) return out;
+    if (pg.preview) out += '<p class="qa">Preview with made-up data. Your backend and database weren\'t used.</p>' + (pg.output ? "<details><summary>What the build printed</summary><div class=\"diff\">" + esc(pg.output) + "</div></details>" : "");
     return out + '<ul class="pages">' + pg.pages.map(function (p, i) {
       var said = p.login ? '<span class="muted">' + esc(p.why ? "the test account couldn\'t get in: " + p.why : "needs a login, so look at it yourself") + "</span>" : p.problem ? '<span class="bad">' + esc(p.problem) + "</span>" : p.sideways ? '<span class="bad">scrolls sideways on a phone, ' + p.sideways + " pixels too wide</span>" : "";
       var errs = (p.errors || []).length;
-      return "<li><code>" + esc(p.page) + "</code> " + said + (p.onlyYou ? ' <span class="muted">behind your login, shown to you only</span>' : "") + (p.pictures.length ? '<div class="shots">' + p.pictures.map(function (x) {
-        var src = "/api/projects/" + current + "/picture?run=" + encodeURIComponent(run) + "&page=" + (i + 1) + "&width=" + x.width, phone = x.width < 600;
-        return '<button type="button" aria-expanded="false" title="Show it bigger or smaller" class="' + (phone ? "phone" : "desk") + '" data-shot><img src="' + esc(src) + '" alt="' + esc(p.page + (phone ? " on a phone" : " on a desktop")) + '"></button>';
-      }).join("") + "</div>" : "") + (errs ? "<details><summary>" + errs + (errs === 1 ? " error" : " errors") + ' in the page</summary><div class="diff">' + esc(p.errors.join("\n")) + "</div></details>" : "") + "</li>";
+      return "<li><code>" + esc(p.page) + "</code> " + said + (p.onlyYou ? ' <span class="muted">behind your login, shown to you only</span>' : "") + (p.same ? ' <span class="muted">looks the same as before</span>' : "") + shotsHtml(p, i, run) + (errs ? "<details><summary>" + errs + (errs === 1 ? " error" : " errors") + ' in the page</summary><div class="diff">' + esc(p.errors.join("\n")) + "</div></details>" : "") + "</li>";
     }).join("") + "</ul>";
   }
   document.addEventListener("click", function (e) {
@@ -3096,7 +3107,7 @@ ${LOOK_CSS}
   });
   // What a signed-off ticket would keep, as the chat's Keep card shows it: the files, the tests and the diff.
   // Read once per run; a fresh run (after Try again) is read again.
-  var tkChg = {}, tkDiffOpen = {};
+  var tkChg = {}, tkDiffOpen = {}, tkDrawing = {};
   function tkChangesHtml(t) {
     if (!t.run) return "";
     // Read again when the ticket moved on: what you add to it goes on in the same run.
@@ -3117,7 +3128,12 @@ ${LOOK_CSS}
       (c.clash ? '<div class="clash"><b>These changes clash with what\'s on <code>' + esc(c.target) + "</code> now.</b> Bring them up to date first. Your own files aren't touched." +
         '<div class="row" style="margin-top:6px"><button data-act="catchup" data-id="' + esc(t.id) + '">Bring them up to date</button></div></div>' :
         c.behind ? '<div class="behind"><b>' + esc(c.target) + "</b> has newer work than these changes were tested with. " + '<button data-act="catchup" data-id="' + esc(t.id) + '">Bring them up to date and test again</button></div>' : "") +
-      qaHtml(c.qa, t.run) + "</div>";
+      qaHtml(c.qa, t.run) + previewButton(t, c.qa && c.qa.pages) + "</div>";
+  }
+  // Show preview: where the app waited for your look, or something kept it from drawing the pages.
+  function previewButton(t, pg) {
+    if (!pg || !pg.preview || t.status !== "needs-approval" || (pg.pages || []).length) return "";
+    return '<div class="row"><button data-act="preview" data-id="' + esc(t.id) + '"' + (tkDrawing[t.id] ? " disabled" : "") + ">" + (tkDrawing[t.id] ? "Drawing the pages…" : "Show preview") + "</button></div>";
   }
   function tkDiffHtml(t) {
     var c = (tkChg[t.id] || {}).c;
@@ -3516,6 +3532,10 @@ ${LOOK_CSS}
     if (act === "done") return closeOfficeTicket();
     if (act === "shut") return closeTicket();
     if (tkRoot() === "#tklist") tkOpen = id;
+    if (act === "preview") {
+      tkDrawing[id] = true; paintTickets();
+      return api("POST", "/api/projects/" + current + "/tickets/" + encodeURIComponent(id) + "/preview", {}).then(function () {}, function (x) { return x.message; }).then(function (why) { delete tkDrawing[id]; delete tkChg[id]; tkSeen = ""; paintTickets(); if (why) tkSay(id, why); });
+    }
     if (act === "testask" || act === "testno") { tkTest[id] = act === "testask"; tkSeen = ""; return paintTickets(); }
     if (act === "test") delete tkTest[id];
     if (act === "undo") return askUndo(id);

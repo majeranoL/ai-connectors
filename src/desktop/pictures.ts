@@ -20,8 +20,8 @@ const LOOK = `(() => {
   };
 })()`;
 
-export const takePictures: PageTaker = async ({ base, pages, folder, privately, stopped, own, before, account, clicks }) => {
-  const w = await HiddenWindow.open({ base, mode: "open", own, before });
+export const takePictures: PageTaker = async ({ base, pages, folder, privately, stopped, own, before, account, clicks, preview, name = "" }) => {
+  const w = await HiddenWindow.open({ base, mode: "open", own, before, ...(preview ? { preview } : {}) });
   const shots: PageShot[] = [];
   let failed: string | null = null;
   try {
@@ -64,7 +64,7 @@ export const takePictures: PageTaker = async ({ base, pages, folder, privately, 
           const { data } = (await w.tell("Page.captureScreenshot", { format: "png", captureBeyondViewport: true, clip: { x: 0, y: 0, width, height, scale: 1 } })) as { data: string };
           const at = w.signedIn ? privately : folder;
           await mkdir(at, { recursive: true });
-          const file = join(at, `${n + 1}-${width}.png`);
+          const file = join(at, `${name}${n + 1}-${width}.png`);
           await writeFile(file, Buffer.from(data, "base64"));
           shot.pictures.push({ width, file });
         } catch (err) {

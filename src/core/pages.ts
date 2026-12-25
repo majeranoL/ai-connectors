@@ -1,6 +1,7 @@
 // Page pictures: after a ticket's tests pass, the app opens the pages it changed, at phone and desktop width, looks for
 // sideways scrolling and keeps a picture of each. The opening itself is the desktop app's (desktop/pictures.ts).
 
+import type { PreviewAnswer, PreviewRequest } from "./preview.js";
 import type { TestAccount } from "./testaccount.js";
 
 /** The widths a page is opened at. Sideways scrolling is only looked for on the first, a phone's. */
@@ -29,6 +30,10 @@ export interface PageShot {
   /** What it printed as errors. The page's own words. */
   errors: string[];
   pictures: Array<{ width: number; file: string }>;
+  /** In a safe preview: the page before the ticket. */
+  before?: Array<{ width: number; file: string }>;
+  /** Both versions look exactly the same. */
+  same?: boolean;
 }
 
 /** What came of opening a ticket's pages. Kept on the run, shown on the Keep card. */
@@ -40,6 +45,12 @@ export interface PageCheck {
   failed?: boolean;
   /** The last lines the app printed, for the builder when a page doesn't open. */
   output?: string;
+  /** A safe preview: made-up data, and no backend, database or .env file. */
+  preview?: boolean;
+  /** The ticket changed these files, which run while a preview is made. They wait for your look. */
+  look?: string[];
+  /** Data the pages asked for that nobody has made up yet. */
+  missing?: string[];
 }
 
 /** Opens pages in a window nobody sees and saves a picture of each in a folder. */
@@ -58,6 +69,10 @@ export type PageTaker = (o: {
   account: TestAccount | null;
   /** You said this project's data is test data. */
   clicks: boolean;
+  /** A safe preview: the app answers every request itself, and these are what the page finds kept in the browser. */
+  preview?: { answer: (r: PreviewRequest) => PreviewAnswer; storage: Record<string, string> };
+  /** In front of each picture's name. */
+  name?: string;
 }) => Promise<PageShot[]>;
 
 const PAGE_FILE = /\.(html?|css|s[ac]ss|less|styl|[jt]sx|vue|svelte|astro|mdx|ejs|erb|hbs|handlebars|pug|liquid|twig|njk|jinja2?|cshtml|razor)$|\.blade\.php$/i;
@@ -116,6 +131,28 @@ export function pagesForBuilder(check: PageCheck, canLook = true): string {
     ...(canLook && phone.length ? [`Pictures at phone width, to look at with Read: ${phone.join(", ")}`] : []),
     ...(opens && check.output ? [`The last lines the app printed:\n${check.output}`] : []),
     ...(opens ? ["If an address is wrong, give the right one in pages."] : []),
+  ].join("\n");
+}
+
+const PREVIEW_DATA =
+  'Put made-up answers in preview, as one JSON object: {"storage": {what the page keeps in the browser once someone signed in}, "answers": [{"method": "GET", "path": "/bills", "status": 200, "body": ...}]}. Take the shapes from the code. ' +
+  "Invent every name, address and number, and never copy a real one. The app keeps it for later tickets and draws the page again with it.";
+
+/** The builder's one look at its own pages, before QA: the pictures, what is wrong already, and the data nobody made up yet. */
+export function lookPrompt(check: PageCheck): string {
+  const shown = check.pages.filter((p) => p.pictures.length);
+  const login = check.pages.filter((p) => p.login).map((p) => p.page);
+  const wrong = pageProblems(check);
+  return [
+    shown.length
+      ? "The app drew the pages you changed, with made-up data and no backend, and took pictures. Open each one once with Read and look at it the way the person will:"
+      : "The app tried to draw the pages you changed, with made-up data and no backend.",
+    ...shown.flatMap((p) => p.pictures.map((x) => `- ${p.page} at ${x.width} pixels wide: ${x.file}`)),
+    ...(shown.length ? ["Does it do everything the ticket asks, at both widths? Look for text that is cut off, overlaps or is hard to read, uneven space, and parts that are missing."] : []),
+    ...(wrong.length ? ["Already found wrong:", ...wrong.map((l) => `- ${l}.`)] : []),
+    ...(login.length ? [`${login.join(", ")} asked for a login, so there is no picture. ${PREVIEW_DATA}`] : []),
+    ...(check.missing?.length ? [`These requests got no data: ${check.missing.slice(0, 12).join(", ")}.${login.length ? "" : ` Only when the page needs them to look right: ${PREVIEW_DATA.replace(/^P/, "p")}`}`] : []),
+    "Fix what looks wrong now, since you get this look once. Change nothing when it looks right. Then answer again for the whole ticket, not only for this look.",
   ].join("\n");
 }
 

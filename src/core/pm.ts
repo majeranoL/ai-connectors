@@ -73,6 +73,7 @@ export const PmReport = z.object({
   /** What only the person can check, for their checklist. */
   forPerson: z.array(z.string()).default([]),
   pages: z.array(z.string()).default([]).describe("The pages this change shows on, when it touches page files: up to 3 addresses in the running app, like /pricing, with a real id where one is needed. Empty otherwise."),
+  preview: z.string().default("").describe("Only when you are asked for made-up answers for a preview: that JSON. Empty otherwise."),
   ticks: z.array(Tick).default([]).describe("One for each numbered acceptance criterion, as QA answered it, or as you saw it when QA wasn't called: passed, failed (why, in note) or person when only the person can check it (what to try, in note). Leave out one nobody checked."),
 });
 export type PmReport = z.infer<typeof PmReport>;
@@ -748,6 +749,17 @@ export interface PmState {
   testFails: number;
   /** The pages the builder says its change shows on. */
   pages?: string[];
+  /** The builder looked at its own pages this many times: once, and once more when the first look had no picture. */
+  looks?: number;
+  /** That first look had no picture. */
+  blind?: boolean;
+  /** It looks at its pages now, under a limit of the look's own. */
+  looking?: boolean;
+  /** The ticket's files when the app last ran the tests, and when it last took pictures: nothing runs twice on the same ones. */
+  checkedTree?: string;
+  picturedTree?: string;
+  /** The builder made up new data, so the pages are drawn again. */
+  newData?: boolean;
   /** A page had a problem this many times. */
   pageFails?: number;
   /** QA found something broken in the browser this many times. */

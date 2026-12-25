@@ -80,9 +80,9 @@ function ownPath(): NodeJS.ProcessEnv {
 
 /**
  * Run a shell command you set (tests, deploy, start) in a folder and keep the end of its output.
- * CI=1 keeps test runners like Jest and Vitest from waiting in watch mode.
+ * CI=1 keeps test runners like Jest and Vitest from waiting in watch mode. computer: the settings it gets besides env.
  */
-export function runCommand(command: string, cwd: string, timeoutMs: number, env: Record<string, string> = {}, signal?: AbortSignal): Promise<CommandResult> {
+export function runCommand(command: string, cwd: string, timeoutMs: number, env: Record<string, string> = {}, signal?: AbortSignal, computer: NodeJS.ProcessEnv = { ...ownPath(), CI: "1", FORCE_COLOR: "0", NO_COLOR: "1" }): Promise<CommandResult> {
   const started = Date.now();
   return new Promise((resolve) => {
     let out = "";
@@ -93,7 +93,7 @@ export function runCommand(command: string, cwd: string, timeoutMs: number, env:
       shell: true,
       detached: process.platform !== "win32",
       windowsHide: true,
-      env: { ...ownPath(), CI: "1", FORCE_COLOR: "0", NO_COLOR: "1", ...env },
+      env: { ...computer, ...env },
       stdio: ["ignore", "pipe", "pipe"],
     });
     const add = (chunk: Buffer) => {
