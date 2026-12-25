@@ -10,6 +10,7 @@ import { z } from "zod";
 import { snapshot } from "./git.js";
 import { missingPackages, projectFolders, readPackage, unlinkFolders } from "./packages.js";
 import { runCommand } from "./qa.js";
+import { suggestStart } from "./tryit.js";
 
 const exec = promisify(execFile);
 const BUILD_MS = 3 * 60_000;
@@ -38,7 +39,8 @@ export function findFrontend(root: string, changed: readonly string[]): Frontend
   const vite = folders.find((at) => changed.some((f) => under(at, f)) && existsSync(join(root, at, "index.html")) && uses(at, "vite"));
   if (vite !== undefined) return { dir: vite, kind: "vite" };
   const html = changed.find((f) => /\.html?$/i.test(f) && existsSync(join(root, f)));
-  if (html === undefined) return null;
+  // A project that starts something of its own, or a page with gaps for a server to fill, isn't plain HTML.
+  if (html === undefined || suggestStart(root) || /\{[{%]|<%|<\?php/.test(readText(join(root, html)))) return null;
   // Plain pages: from the highest folder above it with a start page. One with a package.json has a tool that draws them.
   const parts = posix.dirname(html).split("/").filter((p) => p !== ".");
   const above = parts.map((_, i) => parts.slice(0, i + 1).join("/"));

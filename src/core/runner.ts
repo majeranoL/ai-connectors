@@ -1593,7 +1593,10 @@ export class Runner {
     const command = suitesCommand(suites);
     if (!qa || !command || this.stopped) return this.stopped ? (await this.finish(state, "paused", STOPPED_REASON), "stop") : "done";
     const tree = state.worktree && (await snapshot(state.worktree.path).catch(() => null));
-    if (tree && pm.checkedTree === tree && state.qa?.tests?.passed) return "done";
+    // It only looked at its page and changed nothing.
+    const looked = pm.looked;
+    pm.looked = false;
+    if (looked && tree && pm.checkedTree === tree && state.qa?.tests?.passed) return "done";
     await this.emit(state, { type: "qa.started", what: "tests", command });
     const res = await this.runTests(state, suites, qa.timeoutMinutes);
     if (res.passed && tree) pm.checkedTree = tree;
@@ -1847,7 +1850,7 @@ export class Runner {
   /** After a look at its pages: keep the data it made up. Answers whether this was one. */
   private async afterLook(state: RunState, pm: PmState, data: string): Promise<boolean> {
     if (!pm.looking) return false;
-    pm.looking = false;
+    Object.assign(pm, { looking: false, looked: true });
     if (data.trim()) pm.newData = (await this.opts.previewData?.(state, data).catch(() => false)) ?? false;
     return true;
   }

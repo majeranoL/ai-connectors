@@ -757,6 +757,8 @@ export interface PmState {
   blind?: boolean;
   /** It looks at its pages now, under a limit of the look's own. */
   looking?: boolean;
+  /** It just looked, and nothing was checked since. */
+  looked?: boolean;
   /** The ticket's files when the app last ran the tests, and when it last took pictures: nothing runs twice on the same ones. */
   checkedTree?: string;
   picturedTree?: string;
