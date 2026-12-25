@@ -227,8 +227,8 @@ export function readyToRun(recipe: Recipe): void {
   if (gaps.length) throw new RecipeError(gaps.join("\n"));
 }
 
-/** Things worth saying about a team that is valid but may not do what was meant. */
-export function teamNotes(recipe: Recipe): string[] {
+/** Things worth saying about a team that is valid but may not do what was meant. page: only what the Team page has a box for. */
+export function teamNotes(recipe: Recipe, page = false): string[] {
   const team = recipe.team;
   if (!team) return [];
   if (!team.members.length) return ["No AI agents yet, only the shared brain. Add your first agent and give it a job, like a project manager or a front-end developer."];
@@ -236,12 +236,12 @@ export function teamNotes(recipe: Recipe): string[] {
   const main = mainOffice(recipe), hiring = recipe.offices.length > 0 && !team.members.some((m) => officeOfMember(recipe, m) === main.id);
   const notes: string[] = hiring ? [] : [...teamGaps(recipe)];
   if (!hiring && !team.members.some((m) => m.roles.includes("review"))) notes.push("Nobody in the team reviews, so steps go unchecked.");
-  if (!team.members.some((m) => m.roles.includes("answer"))) notes.push("Nobody in the team answers questions, so the chat asks the first member with usage left.");
+  if (!team.members.some((m) => m.roles.includes("answer"))) notes.push("Nobody in the team answers questions, so the chat asks the first worker with usage left.");
   const planners = membersFor(team, "plan").length;
-  if (planners > team.maxAtOnce) notes.push(`${planners} members plan, but at most ${team.maxAtOnce} work at once, so ${planners - team.maxAtOnce} of them sit plans out.`);
+  if (!page && planners > team.maxAtOnce) notes.push(`${planners} workers plan, but at most ${team.maxAtOnce} work at once, so ${planners - team.maxAtOnce} of them sit plans out.`);
   for (const role of ["plan", "code", "review", "answer"] as const) {
     const backup = backupFor(team, role);
-    if (!backup) continue;
+    if (!backup || page) continue;
     const holders = membersFor(team, role);
     // With one AI or one provider only, there's no other account to back up onto.
     if (!recipe.only && holders.length && holders.every((d) => d.agent === backup.agent)) {
@@ -249,11 +249,6 @@ export function teamNotes(recipe: Recipe): string[] {
         `${backup.name} is the backup for ${BACKUP_WORDS[role]}, but it uses ${toolName(backup.agent)} like everyone it backs up, so it runs low at the same time. A backup on the other CLI helps more.`,
       );
     }
-  }
-  const clis = new Set(team.members.map((m) => m.cli));
-  for (const cli of clis) {
-    const n = team.members.filter((m) => m.cli === cli).length;
-    if (n > 3) notes.push(`${n} members use ${toolName(cli)}; the office shows the first 3 at desks for now. They all share that account's usage.`);
   }
   if (recipe.offices.length) notes.push(...officeNotes(recipe));
   return notes;

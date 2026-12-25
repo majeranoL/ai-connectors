@@ -5,6 +5,7 @@
 The whole office from the app, on any AI you bring.
 
 ### Simpler and steadier
+- **The Team page says who works for you, and on which AI.** Everyone is a worker, listed under their office, with the main agent marked. A worker opens to five things: name, job, AI, model and remove; the rest is behind **More**. The ready-made teams and turning the team off are one fold. The boxes for the main planner, backups, who merges plans and how many work at once are gone; what you saved keeps working, and `ai-connectors.yaml` still takes it.
 - **The Memory page answers two things**: your rules, and what the AI learned, with the newest lessons in view and **Remove** on each. Where it's kept, the notes as text and past changes are one fold, with the Obsidian boxes that were in Settings. The box for the memory's size is gone; `memoryBudget` in `ai-connectors.yaml` still works.
 - **Settings starts with four cards**: your plan with the ticket pause and the agent limit, how tickets are done, your AIs with their keys, and look and replies. Testing, Deploy and Help are folded below. "Which AI does the work" and the project manager switch show only when there is something to pick.
 - **The project manager takes every ticket.** A ticket sent to one worker used to skip its token limit, its page pictures and the model you picked. **Who handles it** is gone from the chat's Options, and the project manager hears it when you start a message with a worker's name. Teams without a project manager who can open files work as before.

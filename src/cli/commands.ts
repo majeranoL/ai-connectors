@@ -1413,7 +1413,7 @@ export async function skillsCommand(cwd: string, print: Print, home?: string): P
   for (const s of found) print(`${s.name}  (${s.from})${s.description ? `: ${s.description}` : ""}`);
   print("");
   print('Give one to a team member:  ai-connectors team add "Opus planner" --cli claude --roles plan --skills ' + (found[0]?.name ?? "name"));
-  print("Or tick them on the Team page in the app (Claude and Codex defaults are under Advanced there).");
+  print("Or tick them on the Team page in the app (Claude and Codex have their own boxes there while the team is off).");
 }
 
 /**

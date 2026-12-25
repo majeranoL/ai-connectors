@@ -36,6 +36,15 @@ async function app(opts: { confirm?: (t: string) => boolean; refuse?: boolean; p
 
 const paused = (r: Json) => void (r.usage.pauseTicketAt = 5);
 
+/** Leaves the Team page's name box with another name in it, as a person would. */
+function rename(w: Awaited<ReturnType<typeof app>>, name: string) {
+  const cells: Json = { name: { value: name }, cli: { value: "claude" }, git: { checked: false } };
+  const find = (q: string) => (q === ".mpick" ? { getAttribute: () => "claude", querySelector: () => ({ value: "" }) } : q.includes("data-role") ? { checked: q.includes("code") } : cells[/data-k=(\w+)/.exec(q)?.[1] ?? ""] ?? { value: "" });
+  const row = { nextElementSibling: { classList: { contains: () => true }, querySelector: find, querySelectorAll: () => [] }, getAttribute: () => null, querySelector: find };
+  w.$("members").querySelectorAll = (q: string) => (q === "tr[data-i]" ? [row] : []);
+  return w.fire("view-team", "change", { id: "", closest: () => null });
+}
+
 describe("what you typed stays with its project", () => {
   it("never loses the mark that an issue's text came from someone else", async () => {
     const w = await app();
@@ -117,7 +126,7 @@ describe("the Team page's notes on what a choice costs", () => {
     const html = await members(true, 2500);
     expect(html).toContain("~8.4k, too long");
     expect(html).not.toContain("~200, too long");
-    expect(html).toContain("the agent reads all of it only when the work needs it");
+    expect(html).toContain("the worker reads all of it only when the work needs it");
     expect(await members(false, null)).not.toContain("too long");
   });
 
@@ -129,7 +138,7 @@ describe("the Team page's notes on what a choice costs", () => {
     expect(w.$("presetinfo").innerHTML).toContain("The project manager runs tickets, in one Claude session.");
     expect(w.$("members").innerHTML).toContain('value="PM"');
     // Looking at it saves nothing until its button is pressed.
-    await w.edit("mergeplans", "pick", "view-team");
+    await rename(w, "Nova");
     expect(w.calls.some((c) => c.method === "PUT")).toBe(false);
     await w.press("presetinfo", { id: "presetuse" });
     const saved = w.calls.find((c) => c.method === "PUT")!.body.recipe;
@@ -231,7 +240,7 @@ describe("settings that save themselves", () => {
     await w.go("settings");
     const blog = structuredClone(w.recipes.blog);
     w.$("testcmd").value = "make test";
-    await Promise.all([w.fire("view-settings", "change", w.$("testcmd")), w.fire("view-team", "change", Object.assign(w.$("mergeplans"), { value: "pick" })), w.pick("blog")]);
+    await Promise.all([w.fire("view-settings", "change", w.$("testcmd")), rename(w, "Nova"), w.pick("blog")]);
     expect(w.recipes.blog).toEqual(blog);
   });
 
@@ -248,14 +257,14 @@ describe("changes that wait for you", () => {
   it("hold a plan back until the team can be saved, or a setting is fixed", async () => {
     const w = await app({ change: paused, refuse: true });
     await w.go("team");
-    await w.edit("mergeplans", "pick", "view-team");
+    await rename(w, "Nova");
     expect([w.$("teammsg").textContent, w.$("teamundo").hidden]).toEqual(["That can't be saved.", false]);
     await w.go("settings");
     await w.press("planpick", { "data-plan": "pro" });
     expect(w.$("planmsg").textContent).toContain("Team page");
     expect(w.$("planbox").hidden).toBe(true);
     await w.click("teamundo");
-    expect([w.$("mergeplans").value, w.$("teammsg").textContent]).toEqual(["auto", ""]);
+    expect(w.$("teammsg").textContent).toBe("");
     w.saves.refuse = false;
     await w.edit("brakeAt", "x", "view-settings");
     await w.press("planpick", { "data-plan": "pro" });
@@ -271,14 +280,13 @@ describe("changes that wait for you", () => {
   it("keep a team that couldn't be saved as you left it", async () => {
     const w = await app({ refuse: true });
     await w.go("team");
-    await w.edit("mergeplans", "pick", "view-team");
+    await rename(w, "Nova");
     w.$("members").innerHTML = "my rows";
     await w.go("office");
     await w.go("team");
-    expect([w.$("members").innerHTML, w.$("mergeplans").value]).toEqual(["my rows", "pick"]);
+    expect(w.$("members").innerHTML).toBe("my rows");
     await w.click("teamundo");
     expect(w.$("members").innerHTML).toContain("Sage");
-    expect(w.$("mergeplans").value).toBe("auto");
   });
 
   it("asks before you leave the project without saving them", async () => {
@@ -323,15 +331,16 @@ describe("a memory note you're editing", () => {
 
 describe("one line per agent, and the reply style", () => {
   const roles = [{ id: "frontend", title: "Front-end developer", summary: "Builds the screens", roles: ["code"], keywords: [], names: [] }];
-  it("shows what each agent does and what runs it, with its boxes closed until you press it", async () => {
+  it("shows each worker's job and what runs it, with its boxes closed until you press it", async () => {
     const w = await app({ settings: { roles }, change: (r) => {
       const m = r.team.members[0];
       r.team.members = [{ ...m, name: "Nova", title: "Frontend developer", about: "Long text." }, { ...m, name: "Ann", title: "Bookkeeper", about: "Checks the dues. Leaves the code alone." }];
     } });
     await w.go("team");
     const html = w.$("members").innerHTML as string;
-    expect(html).toContain("<b>Nova</b><span>Builds the screens</span><small>Claude Code</small>");
-    expect(html).toContain("<b>Ann</b><span>Checks the dues.</span>");
+    expect(html).toContain("<b>Nova</b><span>Frontend developer</span><small>Claude Code</small>");
+    expect(html).toContain("<b>Ann</b><span>Bookkeeper</span>");
+    expect(html).toContain('aria-expanded="false">More</button>');
     expect(html.match(/<tr data-i="\d" hidden/g)).toHaveLength(2);
     expect(html.match(/class="memmore" data-more="\d" hidden/g)).toHaveLength(2);
   });
