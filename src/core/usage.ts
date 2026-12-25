@@ -72,6 +72,8 @@ export interface UsageView {
   /** Every live plan window, highest first. */
   windows: LimitWindow[];
   level: UsageLevel;
+  /** The 5-hour window on its own, when it is live. The office shows this one first; swaps and warnings go by percent, the fullest window. */
+  session: { percent: number; label: string; resetsAt: string | null; level: UsageLevel } | null;
   tokens: number;
   usd: number;
   steps: number;
@@ -155,6 +157,9 @@ export function computeUsage(
   const billing = billingOf(settings, reading, providers);
   // Plan limits belong to the plan; a member on a key or a provider has none.
   const windows = billing === "plan" ? liveWindows(reading, now) : [];
+  const levelFor = (p: number): UsageLevel =>
+    usage.swapAt !== null && p >= usage.swapAt ? "high" : p >= usage.warnAt ? "warn" : "ok";
+  const five = windows.find((w) => w.name === "five_hour" || w.windowMinutes === 300);
   const base = {
     agent,
     name: labelOf(agent),
@@ -162,13 +167,14 @@ export function computeUsage(
     billing,
     plan: billing === "plan" ? (reading?.plan ?? null) : null,
     windows,
+    session: five
+      ? { percent: round1(five.usedPercent), label: windowLabel(five), resetsAt: five.resetsAt, level: levelFor(round1(five.usedPercent)) }
+      : null,
     tokens: spent.tokens,
     usd: spent.usd,
     steps: spent.steps,
     checkedAt: billing === "plan" ? (reading?.at ?? null) : null,
   };
-  const levelFor = (p: number): UsageLevel =>
-    usage.swapAt !== null && p >= usage.swapAt ? "high" : p >= usage.warnAt ? "warn" : "ok";
 
   const top = windows[0];
   if (top) {

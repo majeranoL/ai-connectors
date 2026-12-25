@@ -168,6 +168,7 @@ ${LOOK_CSS}
   .meter.warn .fill { background: var(--warn); } .meter.high .fill { background: var(--bad); }
   .meter.warn .pct { color: var(--warn); } .meter.high .pct { color: var(--bad); }
   .meter .what, .meter .note { font-size: 12px; color: var(--muted); }
+  .meter .what .warn { color: var(--warn); } .meter .what .high { color: var(--bad); }
   .meter .pct.usd { color: var(--ink); }
   .spent summary { cursor: pointer; font-size: 13px; color: var(--muted); }
   .spent ul { list-style: none; margin: 8px 0 0; padding: 0; }
@@ -1260,11 +1261,11 @@ ${OFFICE_SCENE}
   }
   // A team member's desk when the run you look at has none for it. b is what it does in another office's run, if anything.
   function memberDesk(m, s, usage, b) {
-    var u = usage.filter(function (v) { return v.agent === m.cli; })[0], tool = u && u.tool ? u.tool : toolOf(m.cli, { agents: companyAgents });
+    var u = sessionFirst(usage.filter(function (v) { return v.agent === m.cli; })[0]), tool = u && u.tool ? u.tool : toolOf(m.cli, { agents: companyAgents });
     var lim = window.OfficeScene.limitOf(m.cli, s.exhausted, usage), doing = lim ? "Out of usage for now" : b ? b.doing : "Waiting for a task";
     return { name: m.name, state: lim ? "out" : b ? b.state : "waiting", doing: doing, say: b && !lim ? b.say : doing, live: b && !lim ? b.live || null : null,
       model: prettyModel(m.cli, m.model), role: m.roles.map(function (r) { return ROLE_WORD[r] || r; }).join(", "), title: m.title || null,
-      skills: m.skills || [], about: m.about || null, git: !!m.git, percent: u && u.percent != null ? u.percent : null, level: u ? u.level : "unknown",
+      skills: m.skills || [], about: m.about || null, git: !!m.git, percent: u && u.percent != null ? u.percent : null, percentOf: u && u.basis === "plan" ? u.label : null, level: u ? u.level : "unknown",
       tool: tool, billing: u && u.billing ? u.billing : m.cli === "claude" || m.cli === "codex" ? "plan" : "api", usd: u ? u.usd || 0 : 0,
       limit: lim ? { until: lim.until, label: lim.label, tool: tool } : null };
   }
@@ -1380,13 +1381,13 @@ ${OFFICE_SCENE}
       if (state === "waiting" && holder === id && heard[id] && heard[id].until > Date.now()) say = heard[id].text;
       else if (state === "waiting" && lastFinished && seatOf(lastFinished) === seatFor(id)) say = clip(lastFinished.summary, id === a ? 110 : 60);
       // Helpers draw on the same plan limits as their lead, so they show the side's percentage.
-      var u = (data.usage || []).filter(function (v) { return v.agent === a; })[0];
+      var u = sessionFirst((data.usage || []).filter(function (v) { return v.agent === a; })[0]);
       var cfg = s.recipe.agents[a] || {}, w = id === a ? 1 : Number(id.split("#")[1]);
       var model = w > 1 ? ((cfg.helperModels || [])[w - 2] || cfg.model) : cfg.model;
       var role = null, title = null, own = w === 1 ? cfg : null;
       if (s.recipe.team) { model = teamDesks[id] ? teamDesks[id].model : null; role = rolesOf(teamDesks[id], s.recipe.team); own = teamDesks[id] || null; title = own && own.title ? own.title : null; }
       return { name: label(a, w), state: state, doing: doing, say: say, live: state === "working" ? liveOf(s, o, events, data.live, label(a, w)) : null, model: prettyModel(a, model), role: role, title: title,
-        skills: own && own.skills ? own.skills : [], about: own && own.about ? own.about : null, git: !!(own && own.git), percent: u && u.percent != null ? u.percent : null, level: u ? u.level : "unknown",
+        skills: own && own.skills ? own.skills : [], about: own && own.about ? own.about : null, git: !!(own && own.git), percent: u && u.percent != null ? u.percent : null, percentOf: u && u.basis === "plan" ? u.label : null, level: u ? u.level : "unknown",
         tool: u && u.tool ? u.tool : toolOf(a, s.recipe), billing: u && u.billing ? u.billing : (a === "claude" || a === "codex" ? "plan" : "api"), usd: u ? u.usd || 0 : 0,
         limit: lim ? { until: lim.until, label: lim.label, tool: (u && u.tool) || toolOf(a, s.recipe) } : null };
     }
@@ -1673,9 +1674,17 @@ ${OFFICE_SCENE}
     var c = ((r && r.agents) || {})[a] || {};
     return c.provider ? String(c.provider).charAt(0).toUpperCase() + String(c.provider).slice(1) : a;
   }
-  // A desk's usage in a few words: its share of the plan, or what a paid API key cost.
+  // The 5-hour limit is the one you run into first in a day, so it is the number shown while it's live. The others come after it,
+  // and the fullest of them keeps its warning colour.
+  function sessionFirst(v) {
+    if (!v || !v.session) return v;
+    var is5 = function (w) { return w.name === "five_hour" || w.windowMinutes === 300; };
+    var first = v.windows.filter(is5), rest = v.windows.filter(function (w) { return !is5(w); });
+    return Object.assign({}, v, v.session, { windows: first.concat(rest), restLevel: v.windows[0] === rest[0] ? v.level : "ok" });
+  }
+  // A desk's usage in a few words: its share of the plan's limit, or what a paid API key cost.
   function usageWords(st) {
-    if (st.percent != null) return Math.round(st.percent) + "% of " + (st.billing === "plan" ? "plan" : "budget") + " used";
+    if (st.percent != null) return Math.round(st.percent) + "% of " + (st.percentOf || "budget") + " used";
     if (st.billing === "api") return "$" + (st.usd || 0).toFixed(2) + " this run";
     if (st.billing === "local") return "runs on this computer";
     return null;
@@ -1684,7 +1693,7 @@ ${OFFICE_SCENE}
   function isPlan(v) { return (v.billing || (v.agent === "claude" || v.agent === "codex" ? "plan" : "api")) === "plan"; }
   // Members on a Claude or ChatGPT plan show how much of the plan is used; cost is only for members on a paid API key.
   function renderStats(views, inRun) {
-    var plan = views.filter(isPlan), paid = views.filter(function (v) { return v.billing === "api"; });
+    var plan = views.filter(isPlan).map(sessionFirst), paid = views.filter(function (v) { return v.billing === "api"; });
     var known = plan.filter(function (v) { return v.percent != null; }).sort(function (a, b) { return b.percent - a.percent; });
     $("plan-box").hidden = !plan.length;
     if (known[0]) {
@@ -1703,10 +1712,10 @@ ${OFFICE_SCENE}
   var BASIS = { plan: "plan limit", budget: "your budget", cost: "paid API key", none: "no limit data" };
   function renderUsage(views, empty) {
     if (!views.length) { $("usage").innerHTML = '<div class="note">' + esc(empty || "") + "</div>"; return; }
-    $("usage").innerHTML = views.map(function (v) {
+    $("usage").innerHTML = views.map(sessionFirst).map(function (v) {
       var pct = v.percent == null ? null : Math.round(v.percent * 10) / 10;
       var tokens = (v.tokens || 0).toLocaleString() + " tokens";
-      var badge, big, what;
+      var badge, big, what, others = "";
       if (v.billing === "api" && v.basis !== "budget") {
         badge = "paid API key";
         big = "$" + (v.usd || 0).toFixed(2);
@@ -1721,8 +1730,10 @@ ${OFFICE_SCENE}
         if (pct == null) what = "No percentage yet";
         else if (v.basis === "plan") what = "of the " + v.label + " used" + (v.resetsAt ? " · resets " + timeOf(v.resetsAt) : "");
         else what = "of " + v.label + " used" + (v.billing === "api" ? " · $" + (v.usd || 0).toFixed(2) + " this run" : "");
-        var others = (v.windows || []).slice(1).map(function (w) { return Math.round(w.usedPercent) + "% of the " + windowName(w); }).join(" · ");
-        if (others) what += " · " + others;
+        others = (v.windows || []).slice(1).map(function (w, i) {
+          var words = esc(Math.round(w.usedPercent) + "% of the " + windowName(w));
+          return !i && (v.restLevel === "warn" || v.restLevel === "high") ? '<b class="' + v.restLevel + '">' + words + "</b>" : words;
+        }).join(" · ");
       }
       // A bar only means something against a limit: the plan's, or a budget you set.
       var byCost = v.billing === "api" && v.basis !== "budget";
@@ -1731,7 +1742,7 @@ ${OFFICE_SCENE}
         '<div class="top"><span class="who ' + esc(v.agent) + '"><b>' + esc(nameOf(v)) + '</b> <span class="basis">' + esc(badge) + "</span></span>" +
         '<span class="pct' + (byCost ? " usd" : "") + '">' + (big == null ? "\u2013" : esc(big)) + "</span></div>" +
         (bar ? '<div class="bar" role="progressbar" aria-label="' + esc(nameOf(v) + " usage") + '" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + (pct == null ? 0 : esc(pct)) + '"><div class="fill" style="width:' + (pct == null ? 0 : Math.min(100, pct)) + '%"></div></div>' : "") +
-        '<div class="what">' + esc(what) + "</div>" +
+        '<div class="what">' + esc(what) + (others ? " · " + others : "") + "</div>" +
         (v.note ? '<div class="note">' + esc(v.note) + "</div>" : "") +
         "</div>";
     }).join("");
