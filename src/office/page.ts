@@ -299,6 +299,7 @@ ${LOOK_CSS}
   .lbl.sign.room { background: var(--sign-room); }
   /* While you draw or shape rooms the signs are only names, so they hide less of the floor. */
   .labels.shaping .lbl.sign .hire, .labels.shaping .lbl.sign small { display: none; }
+  .labels.high .lbl.sign { white-space: normal; font-size: 11px; letter-spacing: .3px; line-height: 1.25; padding: 2px 6px; }
   .lbl.sign .hire { display: flex; gap: 6px; align-items: center; justify-content: center; margin: 2px 0 1px; }
   .lbl.sign:not(.room) .hire { flex-wrap: wrap; max-width: 160px; margin-inline: auto; }
   .lbl.sign:not(.room) .hire small { flex-basis: 100%; }

@@ -2242,6 +2242,8 @@ ${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
     function rank(t) { return t.talks ? 0 : t.walks ? 3 : t.sign ? 2 : 1; }
     function hits(b, list, gap) { return list.some(function (o) { return b.x0 < o.x1 + gap && b.x1 > o.x0 - gap && b.y0 < o.y1 + gap && b.y1 > o.y0 - gap; }); }
     tags.slice().sort(function (p, q) { return rank(p) - rank(q) || q.y - p.y; }).forEach(function (t) {
+      // A sign with floor of its own (t.on) stays on it.
+      if (t.on) { var own = onFloor(t, w, h, function (b) { return hits(b, placed, 3) || hits(b, heads, 0); }); out[t.id] = own; placed.push(own); return; }
       function at(d) { var x = t.x + d[0], y = t.y + d[1]; return { x0: x - t.w / 2, x1: x + t.w / 2, y0: y - t.h, y1: y }; }
       var home = at([0, 0]), box = home;
       if (!t.talks && t.x > 0 && t.x < w && t.y > 0 && t.y < h) {
@@ -2256,6 +2258,19 @@ ${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
       out[t.id] = box; placed.push(box);
     });
     return out;
+  }
+  // The spot for a sign on its own floor (t.on, on the screen): the free one nearest its place (t.x, and t.y for its
+  // top), or that place itself when none is free. The part of the floor in view counts, when the sign fits there.
+  function onFloor(t, w, h, taken) {
+    var f = t.on, x0 = Math.max(0, f.x0), x1 = Math.min(w, f.x1), y0 = Math.max(0, f.y0), y1 = Math.min(h, f.y1);
+    if (x1 - x0 < t.w) { x0 = f.x0; x1 = f.x1; }
+    if (y1 - y0 < t.h) { y0 = f.y0; y1 = f.y1; }
+    function box(x, y) { return { x0: x, x1: x + t.w, y0: y, y1: y + t.h }; }
+    var fx = Math.max(x0, x1 - t.w), fy = Math.max(y0, y1 - t.h), hx = x1 - x0 < t.w ? (x0 + x1 - t.w) / 2 : clamp(t.x - t.w / 2, x0, fx), hy = clamp(t.y, y0, fy), best = null, bd = 1e9;
+    for (var y = y0; y <= fy; y += 8) for (var x = x0; x <= fx; x += 8) {
+      [box(x, hy), box(hx, y), box(x, y)].forEach(function (b) { var d = Math.hypot(b.x0 - hx, (b.y0 - hy) * 1.5); if (d < bd && !taken(b)) { bd = d; best = b; } });
+    }
+    return taken(box(hx, hy)) && best ? best : box(hx, hy);
   }
   // A thin line from a tag that had to move back to its person's head.
   function stem(ctx, t, b) {
@@ -2625,7 +2640,7 @@ ${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
     // Drawing a new room: the view from above, with free ground around the office. Ends with the room kept or the office as it was.
     function setDrawing(on) {
       if (!!on === drawing) return;
-      drawing = !!on; draft = null; canvas.classList.toggle("placing", drawing); layer.classList.toggle("shaping", drawing || designOn);
+      drawing = !!on; draft = null; canvas.classList.toggle("placing", drawing);
       if (drawing) {
         undrawn = JSON.stringify(DESIGN); if (sel) select(null); if (roomSel) selectRoom(null); armed = null;
         if (!isFree()) SHAPE.settle();
@@ -2683,6 +2698,12 @@ ${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
       return quiet() ? 200 : 33;
     }
     var still = { canvas: doc.createElement("canvas") };
+    // The floor a sign belongs to: the room it names, or the main office for the office's own signs.
+    function floorOf(id) { return id === "office" || id === "brain" ? M : id.indexOf("room:") === 0 ? planRoom(id.slice(5)) : null; }
+    function onScreen(cam, b) {
+      var q = [[b.x0, b.z0], [b.x1, b.z0], [b.x1, b.z1], [b.x0, b.z1]].map(function (c) { return proj(cam, [c[0], 0, c[1]]); }), x = q.map(function (p) { return p[0]; }), y = q.map(function (p) { return p[1]; });
+      return { x0: Math.min.apply(null, x), x1: Math.max.apply(null, x), y0: Math.min.apply(null, y), y1: Math.max.apply(null, y) };
+    }
     function frame(now) {
       var t = now / 1000;
       var due = seen() && now - lastDraw >= gapFor(now) - 4;
@@ -2701,9 +2722,18 @@ ${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
         // The break timers count down once a second.
         if (Math.floor(t) !== lastTick) { lastTick = Math.floor(t); tickTimers(); }
         Object.keys(tags).forEach(function (id) { if (tags[id].classList.contains("agent")) sayAloud(tags[id], (an.talk && an.talk[id]) || ""); });
+        var high = view.pitch > 1, straight = Math.abs(Math.sin(view.yaw * 2)) < 0.2;
+        layer.classList.toggle("shaping", high || designOn || drawing); layer.classList.toggle("high", high);
         Object.keys(ANCHORS).forEach(function (id) {
           if (!tags[id]) return;
           var el = tags[id], walks = !!(an.at && an.at[id]), p = proj(cam, walks ? an.at[id] : ANCHORS[id]);
+          // Seen from above, a sign lies on its own room's floor, no wider than the room.
+          var on = high && floorOf(id), box = on && onScreen(cam, on);
+          if (el.classList.contains("sign")) { var most = box ? Math.max(48, Math.round(box.x1 - box.x0 - 6)) + "px" : ""; if (el.style.maxWidth !== most) el.style.maxWidth = most; }
+          if (box) {
+            if (!el.hidden && el.offsetWidth) list.push({ id: id, on: box, x: id === "brain" ? p[0] : (box.x0 + box.x1) / 2, y: id === "brain" ? proj(cam, [BRAIN.x, 0, BRAIN.z])[1] + 0.9 * cam.s * cam.sp : straight ? box.y0 + 3 : (box.y0 + box.y1 - el.offsetHeight) / 2, w: el.offsetWidth, h: el.offsetHeight, sign: true });
+            return;
+          }
           // The brain's own sign goes under it, clear of the people around it.
           if (id === "brain") p[1] = proj(cam, [BRAIN.x, 0, BRAIN.z])[1] + 1.75 * cam.s * cam.sp + el.offsetHeight;
           if (!el.hidden && el.offsetWidth) list.push({ id: id, x: p[0], y: p[1], w: el.offsetWidth, h: el.offsetHeight, sign: !el.classList.contains("agent"), walks: walks, talks: !!(an.talk && an.talk[id]) });
@@ -2810,7 +2840,7 @@ ${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
       if (drawing) setDrawing(false);
       designOn = !!on; armed = null; sel = null; roomSel = null;
       layout(model.agents); refit(designOn ? floorBox() : null, designOn ? right : 0); above(designOn);
-      canvas.classList.toggle("designing", designOn); canvas.classList.remove("placing"); layer.classList.toggle("shaping", designOn);
+      canvas.classList.toggle("designing", designOn); canvas.classList.remove("placing");
       if (opts.onSelect) opts.onSelect(null, null);
     }
     // Shape changes from the panel: true when the change could be made.

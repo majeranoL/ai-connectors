@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { OFFICE_SCENE } from "../src/office/scene.js";
 
 type Json = Record<string, any>;
+const textWidth = (el: Json) => String(el.innerHTML).replace(/<small>.*?<\/small>|<[^>]+>/g, "").length * 8;
 const W = 800, H = 600;
 
 /** The office mounted on a bare stand-in for the browser: real pointer, wheel and key handlers, no pictures. Glides are off, so a move is done at once. */
@@ -11,7 +12,9 @@ function office(rooms: Json[] = []) {
   const make = (): Json => {
     const names = new Set<string>(), on: Record<string, Array<(e: Json) => void>> = {};
     const el: Json = {
-      style: {}, hidden: false, innerHTML: "", ownerDocument: doc, offsetWidth: 60, offsetHeight: 16, on,
+      style: {}, hidden: false, innerHTML: "", ownerDocument: doc, on,
+      // Text is 8 pixels a letter, and wraps when the sign may not be that wide.
+      get offsetWidth() { return Math.min(textWidth(el), parseFloat(el.style.maxWidth) || Infinity); }, get offsetHeight() { return 16 * Math.ceil(textWidth(el) / Math.max(1, el.offsetWidth)); },
       classList: { add: (n: string) => names.add(n), remove: (n: string) => names.delete(n), contains: (n: string) => names.has(n) || String(el.className).split(" ").includes(n), toggle: (n: string, v?: boolean) => ((v ?? !names.has(n)) ? names.add(n) : names.delete(n)) },
       addEventListener: (type: string, f: (e: Json) => void) => (on[type] ??= []).push(f), setAttribute() {}, getAttribute: () => null, appendChild() {}, remove() {}, contains: () => false,
       querySelector: () => null, querySelectorAll: () => [], getContext: () => null, setPointerCapture() {}, className: "",
@@ -34,6 +37,8 @@ function office(rooms: Json[] = []) {
     scene, lib, saved, drafts, picked,
     /** Where the sign of the main office stands on the screen now. */
     sign: () => { now += 1000; frames.splice(0).forEach((f) => f(now)); const m = /translate\(([-\d.]+)px,([-\d.]+)px\)/.exec(els.find((e) => String(e.innerHTML).includes("Head office"))!.style.transform)!; return [Number(m[1]), Number(m[2])]; },
+    /** Left, top, width and height of a sign, by what it says. */
+    signOf: (name: string) => { now += 1000; frames.splice(0).forEach((f) => f(now)); const el = els.find((e) => String(e.innerHTML).includes(name))!, m = /translate\(([-\d.]+)px,([-\d.]+)px\)/.exec(el.style.transform)!; return [Number(m[1]), Number(m[2]), el.offsetWidth, el.offsetHeight] as number[]; },
     drag: (a: number[], b: number[], more: Json = {}) => {
       send("pointerdown", { clientX: a[0], clientY: a[1], ...more });
       for (let i = 1; i <= 8; i++) send("pointermove", { clientX: a[0]! + ((b[0]! - a[0]!) * i) / 8, clientY: a[1]! + ((b[1]! - a[1]!) * i) / 8, ...more });
@@ -68,10 +73,10 @@ describe("looking around the office", () => {
   });
 
   it("keeps what is under the pointer in place while it zooms", () => {
-    const o = office(), a = o.sign(), foot = [a[0]! + 30, a[1]! + 16];
+    const o = office(), a = o.sign(), foot = [a[0]! + 44, a[1]! + 16];
     o.wheel(foot, -200);
     const b = o.sign();
-    expect(near([b[0]! + 30, b[1]! + 16], foot, 12)).toBe(true);
+    expect(near([b[0]! + 44, b[1]! + 16], foot, 12)).toBe(true);
     o.wheel([W, H], -200);
     expect(near(o.sign(), b, 12)).toBe(false);
   });
@@ -91,6 +96,30 @@ describe("looking around the office", () => {
     expect(near(o.sign(), [a[0]! - 40, a[1]!])).toBe(true);
     o.key("ArrowLeft"); o.key("ArrowLeft", true);
     expect(near(o.sign(), a, 3)).toBe(false);
+  });
+});
+
+describe("name signs seen from above", () => {
+  const FLOOR = { x0: -6, x1: 14, z0: -5, z1: 13 };
+  const ROOMS = [ROOM, { id: "r2", name: "Research", kind: "work", box: [-6, 5, 2, 13] }, { id: "r3", name: "Marketing and social media", kind: "work", box: [2, 5, 6, 9] }];
+  const boxes: Record<string, number[]> = { "Head office": [-6, -5, 6, 5], Sales: [6, -5, 14, 2], Research: [-6, 5, 2, 13], "Marketing and social media": [2, 5, 6, 9], "THE BRAIN": [-6, -5, 6, 5] };
+
+  it("puts each sign on its own room, wide ones and in a big team too", () => {
+    const o = office(ROOMS);
+    o.scene.setDesignMode(true, 0);
+    for (const [name, [x0, z0, x1, z1]] of Object.entries(boxes)) {
+      const [x, y, w, h] = o.signOf(name), a = o.spot(x0!, z0!, FLOOR), b = o.spot(x1!, z1!, FLOOR);
+      expect(x! >= a[0]! - 1 && x! + w! <= b[0]! + 1 && y! >= a[1]! - 1 && y! + h! <= b[1]! + 1, name).toBe(true);
+    }
+    const [bx, , bw] = o.signOf("THE BRAIN"), brain = o.spot(0, 0.9, FLOOR);
+    expect(Math.abs(bx! + bw! / 2 - brain[0]!)).toBeLessThan(30);
+  });
+
+  it("goes back above the walls in the tilted view", () => {
+    const o = office(ROOMS), before = o.signOf("Research");
+    o.scene.setDesignMode(true, 0); o.signOf("Research");
+    o.scene.setDesignMode(false);
+    expect(o.signOf("Research")).toEqual(before);
   });
 });
 
