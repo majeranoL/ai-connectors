@@ -4,6 +4,10 @@ import { z } from "zod";
 export const SIZES = ["small", "normal", "big"] as const;
 export type Size = (typeof SIZES)[number];
 
+/** The models you can pick for one ticket. */
+export const PICKS = ["haiku", "sonnet", "opus"] as const;
+export type PickedModel = (typeof PICKS)[number];
+
 /** The topics that always get a QA check, even on a small ticket (point 1 of the plan's "Please confirm"). */
 export const ALWAYS_QA = ["logins", "payments", "deleting data", "database changes"];
 

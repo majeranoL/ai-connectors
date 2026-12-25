@@ -250,7 +250,7 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
           }
           case "POST chat": {
             const b = await readJson(req, MAX_ATTACHED_BODY);
-            return send(200, await engine.chat(id, String(b.message ?? ""), typeof b.conversation === "string" && b.conversation ? b.conversation : null, typeof b.office === "string" && b.office ? b.office : null, b.pictures, b.now === true));
+            return send(200, await engine.chat(id, String(b.message ?? ""), typeof b.conversation === "string" && b.conversation ? b.conversation : null, typeof b.office === "string" && b.office ? b.office : null, b.pictures, b.now === true, b.model));
           }
           case "GET checks":
             return send(200, await engine.checks(id));
@@ -348,6 +348,8 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
             const days = Number(url.searchParams.get("days"));
             return send(200, await engine.results(id, { all: url.searchParams.get("all") === "1", days: days > 0 ? days : null }));
           }
+          case "POST haiku":
+            return send(200, await engine.setHaiku(id, await readJson(req)));
           case "GET tickets":
             return send(200, await engine.tickets(id));
           case "POST tickets":
@@ -365,13 +367,14 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
             return send(200, await engine.setAway(id, await readJson(req)));
           case "POST tickets/*": {
             if (extra === "order") return send(200, await engine.orderTickets(id, (await readJson(req)).ids));
-            const t = /^(T-\d+)\/(answer|approve|close|retry|startover|go|stophere|install|test|preview|fixbroken|undo|comments|pull|latest|takeback|move|why)$/.exec(extra ?? "");
+            const t = /^(T-\d+)\/(answer|approve|close|retry|startover|go|stophere|install|test|preview|fixbroken|undo|comments|pull|latest|takeback|move|why|model)$/.exec(extra ?? "");
             if (!t) return send(404, { error: "not found" });
             const body = await readJson(req);
             if (t[2] === "answer") return send(200, await engine.answerTicket(id, t[1]!, body.answer));
             if (t[2] === "approve") return send(200, await engine.approveTicket(id, t[1]!, body));
             if (t[2] === "close") return send(200, await engine.closeTicket(id, t[1]!, body.later));
             if (t[2] === "why") return send(200, await engine.judgeTicket(id, t[1]!, body.why, body.said));
+            if (t[2] === "model") return send(200, await engine.pickModel(id, t[1]!, body.model));
             if (t[2] === "pull") return send(200, await engine.openPull(id, t[1]!, body));
             if (t[2] === "latest") return send(200, await engine.getLatest(id, t[1]!));
             if (t[2] === "move") return send(200, await engine.moveTicket(id, t[1]!, body.allow));

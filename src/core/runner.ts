@@ -51,6 +51,7 @@ import {
   pmTools,
   qaMissingPrompt,
   interruptedNote,
+  type PmStart,
   sensitiveTopics,
   SessionWatch,
   SIZE_LABEL,
@@ -97,10 +98,14 @@ import {
   workerKey,
   type JoinInfo,
   type NewRunEvent, type RunEvent, type RunState, type RunStatus, type StepUse } from "./store.js";
-import { MAX_CRITERIA, MAX_INFO_ROUNDS, MAX_TITLE, ticketOfRun, writtenUp } from "./tickets.js";
+import { MAX_CRITERIA, MAX_INFO_ROUNDS, MAX_TITLE, ticketOfRun, TicketStore, writtenUp } from "./tickets.js";
+import { CHEAP, LEFT_WORDS, mayTry, sensitiveWords, sensitiveWork, TOPIC_LINE, usualModel, watched, type Left } from "./trial.js";
 import { LiveWatch, type LiveNote } from "./live.js";
 import { countOf, sinceLast, totalOf, type TokenUse } from "./tokens.js";
 import { computeUsage, freeAgainAt, newestLimits, timeText, usageSettings, UsageStore, type LimitReading, type UsageView } from "./usage.js";
+
+/** What the model that takes a ticket over from Haiku hears first. */
+const HANDED_NOTE = "A faster model had this ticket first. If it changed files, they are on this branch: look at them before you start, keep what is right and fix the rest.";
 
 export interface RunnerOptions {
   repoDir: string;
@@ -298,7 +303,7 @@ export class Runner {
   async start(
     task: string,
     given: Recipe,
-    extra: { conversation?: string | null; office?: string; workDir?: string | null; pm?: { size: Size | null; sketch?: boolean } | null; /** What says the ticket is done, point by point. */ points?: string[]; /** Pictures that came with a question, by their whole paths. */ pictures?: string[]; /** A ticket's run, which the usage brake covers. */ ticket?: boolean; session?: Turn["session"]; routed?: boolean; writeUp?: { planFirst: boolean }; /** The work it builds on, when that isn't kept yet. */ stack?: { ticket: string; commit: string }; /** Someone outside wrote the task. */ outside?: boolean } = {},
+    extra: { conversation?: string | null; office?: string; workDir?: string | null; pm?: PmStart | null; /** What says the ticket is done, point by point. */ points?: string[]; /** Pictures that came with a question, by their whole paths. */ pictures?: string[]; /** A ticket's run, which the usage brake covers. */ ticket?: boolean; session?: Turn["session"]; routed?: boolean; writeUp?: { planFirst: boolean }; /** The work it builds on, when that isn't kept yet. */ stack?: { ticket: string; commit: string }; /** Someone outside wrote the task. */ outside?: boolean } = {},
   ): Promise<RunState> {
     readyToRun(given);
     const recipe = readyForWork(solo(lean(given)));
@@ -357,6 +362,8 @@ export class Runner {
       state.pm = newPmState(extra.pm.size, extra.writeUp?.planFirst || extra.outside);
       // Only a session that builds alone draws them: it knows the design it goes on with.
       if (extra.pm.sketch && this.opts.sketches && !extra.outside && worksAsOne(recipe, crewOf(recipe)!)) state.pm.sketch = { stage: "draw", titles: [], pick: null };
+      if (extra.pm.model) state.pm.model = extra.pm.model;
+      else if (extra.pm.haiku && !extra.outside && !state.pm.planFirst && !state.pm.sketch && (!extra.pm.size || extra.pm.size === "small") && mayTry(recipe, task)) state.pm.haiku = { ...extra.pm.haiku };
     }
     await this.emit(state, { type: "run.started", task });
     if (recipe.saving?.on || recipe.saving?.runTokens) {
@@ -615,7 +622,7 @@ export class Runner {
         break;
       }
       if (one && (pm.stage === "size" || pm.stage === "work")) {
-        if (!(await this.pmOne(state, pm, crew, brain))) break;
+        if (!(await this.pmOne(state, pm, crew, brain)) && !this.tookOver()) break;
       } else if (pm.stage === "size") {
         if (!pm.sizing && !(await this.pmSize(state, pm, crew, brain))) break;
         if (!(await this.pmKeys(state, pm, crew)) || !(await this.pmDecide(state, pm, crew))) break;
@@ -623,19 +630,19 @@ export class Runner {
         if (!(await this.pmWork(state, pm, crew, brain))) break;
       } else if (pm.stage === "check") {
         const checked = await this.pmCheck(state, pm);
-        if (checked === "stop") break;
+        if (checked === "stop" && !this.tookOver()) break;
         const seen = checked === "done" ? await this.pmPages(state, pm, crew) : "again";
-        if (seen === "stop") break;
+        if (seen === "stop" && !this.tookOver()) break;
         if (checked === "done" && seen === "done") {
           pm.stage = this.pmOutsideQa(state, pm, crew) ? "qa" : "browser";
         }
       } else if (pm.stage === "qa") {
         const checked = await this.pmQaStep(state, pm, crew, brain);
-        if (checked === "stop") break;
+        if (checked === "stop" && !this.tookOver()) break;
         if (checked === "done") pm.stage = "browser";
       } else {
         const tested = await this.pmBrowser(state, pm, crew);
-        if (tested === "stop") break;
+        if (tested === "stop" && !this.tookOver()) break;
         if (tested === "done") await this.finish(state, "done", null);
       }
       await this.persist(state);
@@ -644,8 +651,39 @@ export class Runner {
     return state;
   }
 
-  /** The PM stops and asks you. The ticket waits with the question; going ahead picks it up. */
-  private async pmAsk(state: RunState, pm: PmState, kind: PmAskKind, text: string): Promise<void> {
+  /** A stronger model just took the ticket over, so the work goes on in place of stopping to ask you. */
+  private handed = false;
+  private tookOver(): boolean {
+    const was = this.handed;
+    this.handed = false;
+    return was;
+  }
+
+  /** Haiku builds this ticket now. */
+  private onHaiku(pm: PmState): boolean {
+    return !!pm.haiku && !pm.haiku.left && !pm.model;
+  }
+
+  /** The ticket goes from Haiku to the usual model, in a new session that reads it from the start and looks at what is there. */
+  private async handOver(state: RunState, pm: PmState, crew: PmCrew, why: Left, wrong?: string): Promise<void> {
+    const settings = pmSettings(state.recipe);
+    pm.haiku!.left = why;
+    delete state.sessions[sessionKey(crew.pm.agent, crew.pm.worker)];
+    delete pm.cut;
+    Object.assign(pm, { stage: "size", sizing: null, announced: false, planOk: false, questionsDone: false, asksNudged: false, looking: false, looks: 0, tries: 0, testFails: 0, pageFails: 0, qaRounds: 0, browserFails: 0, nextPrompt: null, limit: Math.max(limitFor("normal", settings, null), pm.tokens + limitFor("small", settings, null)) });
+    // It is known to be more than a small ticket, so at best quality it gets its plan at once.
+    if (why === "size" && settings.best) pm.deep = true;
+    if (wrong) pm.note = [`What was wrong with the first try: ${wrong}`, pm.note].filter(Boolean).join("\n");
+    await this.emit(state, { type: "model.changed", text: `${pm.model ? pm.model.replace(/^./, (c) => c.toUpperCase()) : usualModel(crew, settings)} takes over from Haiku: ${LEFT_WORDS[why]}.` });
+    await this.persist(state);
+  }
+
+  /** The PM stops and asks you. The ticket waits with the question; going ahead picks it up. tool: something broke that has nothing to do with how good the work is. */
+  private async pmAsk(state: RunState, pm: PmState, kind: PmAskKind, text: string, tool = false): Promise<void> {
+    if (this.onHaiku(pm) && (kind === "stuck" || kind === "limit" || kind === "bigger") && !tool) {
+      this.handed = true;
+      return this.handOver(state, pm, crewOf(state.recipe)!, kind === "bigger" ? "size" : "stuck", pm.haiku!.built ? text.replace(/ Go ahead .*$/, "") : undefined);
+    }
     pm.ask = { kind, text };
     if (kind === "plan" && pm.sizing) state.approval = { plan: pm.sizing.plan, summary: pm.sizing.summary, planPhase: 0 };
     await this.emit(state, { type: "pm.asked", kind, text });
@@ -910,7 +948,7 @@ export class Runner {
       }
       return "again";
     }
-    await this.pmAsk(state, pm, "stuck", `${crew.pm.name}'s session failed ${pm.tries + 1} times (${firstLine(message).replace(/\.$/, "")}). Go ahead to try again, or close the ticket.`);
+    await this.pmAsk(state, pm, "stuck", `${crew.pm.name}'s session failed ${pm.tries + 1} times (${firstLine(message).replace(/\.$/, "")}). Go ahead to try again, or close the ticket.`, true);
     return "stop";
   }
 
@@ -1001,6 +1039,9 @@ export class Runner {
   private async pmOne(state: RunState, pm: PmState, crew: PmCrew, brain: Brain): Promise<boolean> {
     const settings = pmSettings(state.recipe);
     const boss = { agent: crew.pm.agent, worker: crew.pm.worker, name: crew.pm.name };
+    await this.yourPick(state, pm, crew);
+    // What you added since may be about something it never works on.
+    if (this.onHaiku(pm) && sensitiveWords(`${state.task}\n${pm.note ?? ""}`, settings)) await this.handOver(state, pm, crew, "topic");
     // It asked you something, or showed you a big ticket's plan, and you answered.
     let phase = bestPhase(settings, pm);
     if (pm.stage === "size" && pm.sizing && phase !== "plan" && !(await this.pmDecide(state, pm, crew))) return false;
@@ -1024,14 +1065,16 @@ export class Runner {
         ? bestPlanLines(more!, pm.note, true)
         : (pm.nextPrompt ? withNote(pm.nextPrompt, pm.note) : goOnPrompt({ planOk: pm.planOk, size: pm.sizing ? pm.forced : null, note: pm.note, ...(pm.planFirst ? { planFirst: true } : {}) }))
       : onePrompt({
-          task: state.task, crew, settings, forced: pm.forced, limit: cap, testCommand: test, note: pm.note,
+          task: state.task, crew, settings: this.onHaiku(pm) ? watched(settings) : settings, forced: pm.forced, limit: cap, testCommand: test,
+          note: pm.haiku?.left ? [HANDED_NOTE, pm.note].filter(Boolean).join("\n") : pm.note,
           about: (name) => state.recipe.team?.members.find((m) => m.name === name)?.about ?? null,
           skills: this.teamSkills(state),
           memory: await this.readMemory(state, brain),
           appRunsTests: !!state.recipe.qa?.tests,
           ...(pm.planFirst && !pm.planOk ? { planFirst: true } : {}),
           ...(state.writeUp ? { writeUp: true } : {}),
-          ...(phase === "look" ? { look: true } : {}),
+          ...(phase === "look" || this.onHaiku(pm) ? { look: true } : {}),
+          ...(this.onHaiku(pm) ? { never: TOPIC_LINE } : {}),
         }) + (phase === "plan" ? `\n\n${bestPlanLines(more!, null, true)}` : more ? `\n\n${moreToolsLines(more).join("\n")}` : "");
     let formatIssue: string | null = null;
     for (;;) {
@@ -1066,6 +1109,7 @@ export class Runner {
       }
       pm.tries = 0;
       const r = parsed.data;
+      const { corrected } = state;
       // Planning changes nothing, so a plan is all that can be done.
       if (phase === "plan" && r.outcome === "done") r.outcome = "big";
       if (state.writeUp) this.takeWriteUp(state, r as typeof r & WriteUp);
@@ -1079,6 +1123,17 @@ export class Runner {
         summary: r.summary, plan: r.plan || null, parts: null, decisions: r.decisions, filesChanged: r.filesChanged,
         tests: { command: null, passed: null }, openQuestions: r.outcome === "ask" ? r.questions : [], next: waits ? "Decide how to go on." : "Keep it or throw it away.", lessons: r.lessons,
       }, undefined, brain);
+      if (await this.yourPick(state, pm, crew)) return true;
+      if (this.onHaiku(pm)) {
+        const files = [...state.baton.filesChanged, ...(state.worktree ? await changedFiles(state.worktree.path, state.worktree.base).catch(() => [] as string[]) : [])];
+        const why: Left | null = sensitiveWork(r.touches, files, settings) ? "topic" : r.outcome === "big" || (r.size !== "small" && pm.forced !== "small") ? "size" : null;
+        if (why) {
+          if (corrected) state.corrected = true;
+          await this.handOver(state, pm, crew, why);
+          return true;
+        }
+        if (r.outcome === "done") pm.haiku!.built = true;
+      }
       // What it touches adds up over the calls, and counts by its files too: QA's check doesn't rest on its own word.
       const touches = [...new Set([...(pm.sizing?.touches ?? []), ...r.touches, ...topicsInFiles(state.baton.filesChanged, settings.alwaysQa)])];
       // Shown its plan first because you want every plan: the size is what it says.
@@ -1134,6 +1189,16 @@ export class Runner {
       pm.stage = "check";
       return true;
     }
+  }
+
+  /** The model you picked on the ticket, also while it works. It wins over Haiku's turn. Answers whether that ended it. */
+  private async yourPick(state: RunState, pm: PmState, crew: PmCrew): Promise<boolean> {
+    const id = ticketOfRun(state), own = id ? (await new TicketStore(this.opts.repoDir).get(id).catch(() => null))?.model : undefined;
+    if (!own || own === pm.model) return false;
+    const was = this.onHaiku(pm) && own !== CHEAP;
+    pm.model = own;
+    if (was) await this.handOver(state, pm, crew, "you");
+    return was;
   }
 
   /** Take the sketches out of the ticket's copy, picture them, and ask you which one to build. Without any, it just builds. */
@@ -1490,7 +1555,8 @@ export class Runner {
     const settings = pmSettings(state.recipe);
     const phase = bestPhase(settings, state.pm!);
     const strong = phase === "plan" || (phase === "build" && !worksAsOne(state.recipe, crew));
-    return (strong ? planningModel(crew.pm.agent, settings) : null) ?? pmModel(crew, settings);
+    if (this.onHaiku(state.pm!)) return CHEAP;
+    return (strong ? planningModel(crew.pm.agent, settings) : null) ?? state.pm!.model ?? pmModel(crew, settings);
   }
 
   /** What best quality adds to this ticket's sessions, once it's known to be more than a small one. Nothing from outside for a stranger's ticket. */
@@ -1503,7 +1569,7 @@ export class Runner {
   /** True when this ticket needs QA's check and QA is on another AI than the PM, so it checks in its own step. */
   private pmOutsideQa(state: RunState, pm: PmState, crew: PmCrew): boolean {
     const s = pm.sizing;
-    return !!crew.qa && (outsideQa(crew) || worksAsOne(state.recipe, crew)) && !!s && needsQa(pm.size ?? s.size, s, pmSettings(state.recipe));
+    return !!crew.qa && (outsideQa(crew) || worksAsOne(state.recipe, crew)) && !!s && (needsQa(pm.size ?? s.size, s, pmSettings(state.recipe)) || (this.onHaiku(pm) && pm.haiku!.check));
   }
 
   /**
@@ -1523,7 +1589,8 @@ export class Runner {
     // A look at the change alone needs no strong model, except on the topics that always get a check.
     const best = !!settings.best && pm.size !== "small";
     const own = best ? strongQa(qa.model ?? settings.qaModel, qa.agent, settings) : one ? qa.model ?? settings.qaModel : null;
-    const model = !one ? own : sensitiveTopics(pm.sizing!, settings).length && (!own || /haiku/i.test(own)) ? settings.workerModel : (own ?? settings.workerModel);
+    // Haiku's first tickets are checked by the model that would have built them.
+    const model = this.onHaiku(pm) && pm.haiku!.check ? pmModel(crew, settings) ?? settings.workerModel : !one ? own : sensitiveTopics(pm.sizing!, settings).length && (!own || /haiku/i.test(own)) ? settings.workerModel : (own ?? settings.workerModel);
     const desk: Desk = { worker: qa.worker, cwd: this.workDir(state), extra: { pages: pagesForQa(state.qa?.pages, capabilitiesOf(this.opts.adapters[qa.agent]).readRepo && canSee(state.recipe, qa.agent, model ?? qa.model)) }, lead: true, name: qa.name, ...(model ? { model } : {}) };
     const shared = { memory: await this.readMemory(state, brain), batonPath: join(this.store.dir(state.id), "baton.md") };
     const stepNo = state.step + 1;
@@ -1551,7 +1618,7 @@ export class Runner {
     }
     if (result.kind !== "ok") {
       pm.nextPrompt = null;
-      await this.pmAsk(state, pm, "stuck", `${qa.name} couldn't check the change on ${tool} (${firstLine(result.message).replace(/\.$/, "")}). Go ahead to have ${qa.name} try again, or close the ticket.`);
+      await this.pmAsk(state, pm, "stuck", `${qa.name} couldn't check the change on ${tool} (${firstLine(result.message).replace(/\.$/, "")}). Go ahead to have ${qa.name} try again, or close the ticket.`, true);
       return "stop";
     }
     const report = (await this.record(state, PM_BUILD, "review", 0, stepNo, { agent: qa.agent, worker: qa.worker, name: qa.name }, result.report, undefined, brain)) as ReviewReport;
@@ -1668,7 +1735,7 @@ export class Runner {
     else if (why === "limit") {
       if (!state.exhausted.includes(crew.qa.desk.agent)) state.exhausted.push(crew.qa.desk.agent);
       await this.pauseForLimits(state);
-    } else if (why !== "ok") await this.pmAsk(state, pm, "stuck", `${firstLine(why)} No AI works in the ticket's copy until that is done. Go ahead then, or close the ticket.`);
+    } else if (why !== "ok") await this.pmAsk(state, pm, "stuck", `${firstLine(why)} No AI works in the ticket's copy until that is done. Go ahead then, or close the ticket.`, true);
     if (why !== "ok") return "stop";
     pm.retest = undefined;
     const test = state.qa!.browser!;
@@ -1806,7 +1873,7 @@ export class Runner {
     try {
       check = await this.opts.pages(state, pm.pages ?? [], () => this.stopped);
     } catch (err) {
-      await this.pmAsk(state, pm, "stuck", `${firstLine((err as Error).message)} No AI works in the ticket's copy until that is done. Go ahead then, or close the ticket.`);
+      await this.pmAsk(state, pm, "stuck", `${firstLine((err as Error).message)} No AI works in the ticket's copy until that is done. Go ahead then, or close the ticket.`, true);
       return "stop";
     }
     if (this.stopped) {

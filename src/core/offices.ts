@@ -1,5 +1,5 @@
 import { leadBuilds } from "./officeai.js";
-import type { Size } from "./pm.js";
+import type { PmStart } from "./pm.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Runner } from "./runner.js";
@@ -159,7 +159,7 @@ export async function startInOffice(
   task: string,
   recipe: Recipe,
   office?: string | null,
-  extra: { conversation?: string | null; pm?: { size: Size | null } | null; ticket?: boolean; points?: string[]; stack?: { ticket: string; commit: string }; outside?: boolean } = {},
+  extra: { conversation?: string | null; pm?: PmStart | null; ticket?: boolean; points?: string[]; stack?: { ticket: string; commit: string }; outside?: boolean } = {},
 ): Promise<RunState> {
   // A copy already narrowed to this office (and maybe planned on since) is used as it is.
   const made = officeOfCopy(recipe);

@@ -327,7 +327,7 @@ ${LOOK_CSS}
   #composer { border-top: 1px solid var(--line); padding: 10px 12px; }
   #composer textarea { min-height: 58px; max-height: 220px; }
   #composer select { flex: 1 1 90px; min-width: 0; }
-  .opts { position: relative; min-width: 0; } .opts > summary { list-style: none; cursor: pointer; border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; color: var(--ink); background: var(--panel2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row:has(> .opts) { position: relative; } .opts { min-width: 0; } .opts > summary { list-style: none; cursor: pointer; border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; color: var(--ink); background: var(--panel2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .opts > summary::-webkit-details-marker { display: none; }
   .opts > .menu { position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 6; width: 248px; display: grid; gap: 4px; padding: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px var(--shadow); }
   .opts > .menu label { font-size: 13px; } .opts > .menu select + label { margin-top: 8px; }
@@ -594,7 +594,8 @@ ${LOOK_CSS}
             <select id="toOffice" aria-label="Which office it goes to" hidden></select>
             <details id="opts" class="opts"><summary id="optsword">Options</summary><div class="menu">
             <label for="who">Who handles it</label><select id="who"><option value="">Anyone</option><option value="claude">Claude</option><option value="codex">Codex</option></select>
-            <label for="kind">What should happen</label><select id="kind" title="Auto works out whether you want an answer, a change or a big task"><option value="">Auto</option><option value="ask">Just answer, no changes</option><option value="do">Make the change</option><option value="plan">Big task: plan, build and review</option></select></div></details>
+            <label for="kind">What should happen</label><select id="kind" title="Auto works out whether you want an answer, a change or a big task"><option value="">Auto</option><option value="ask">Just answer, no changes</option><option value="do">Make the change</option><option value="plan">Big task: plan, build and review</option></select>
+            <label for="model" id="modellbl" hidden>Model for a new ticket</label><select id="model" hidden title="Automatic goes by the Team page, and by how your tickets went"><option value="">Automatic</option><option value="haiku">Haiku</option><option value="sonnet">Sonnet</option><option value="opus">Opus</option></select></div></details>
             <button type="button" data-addpic="message" title="Up to 3. You can also paste or drag them in">Add a picture</button>
             <button id="splitgo" type="button" hidden title="An AI writes a list of up to 8 small tickets. You edit it, and nothing starts before your OK.">Split into tickets</button>
             <span class="sendpair"><button id="send" class="primary" type="submit">Send</button>
@@ -736,6 +737,8 @@ ${LOOK_CSS}
       <p id="awaymsg" class="msg" role="status"></p>
       <button type="button" id="awaygo" data-linego hidden>Start the line again</button>
     </div>
+    <div id="haikulost" class="card" hidden><b>Small tickets are back on your usual model.</b> <span id="haikulosttext"></span>
+      <div class="row" style="margin-top:8px"><button type="button" data-haiku="seen">OK</button><button type="button" class="link" id="haikusee">See the results</button></div></div>
     <div id="tkboard" class="tkboard"></div>
   </section>
 
@@ -1007,6 +1010,7 @@ ${LOOK_CSS}
         <label for="tkpriority">Priority</label><select id="tkpriority"><option value="low">Low</option><option value="normal" selected>Normal</option><option value="high">High</option><option value="critical">Critical: waits for my approval</option></select>
         <label for="tkoffice" id="tkofficelbl" hidden>Office</label><select id="tkoffice" hidden></select>
         <label for="tksize">Size</label><select id="tksize"><option value="">Let the project manager pick</option><option value="small">Small: the project manager alone</option><option value="normal">Normal: it builds, then QA checks</option><option value="big">Big: waits for my go-ahead</option></select>
+        <label for="tkmodel" id="tkmodellbl" hidden>Model</label><select id="tkmodel" hidden><option value="">Automatic</option><option value="haiku">Haiku</option><option value="sonnet">Sonnet</option><option value="opus">Opus</option></select>
         <label for="tkarea">Where in the app</label><input id="tkarea" placeholder="Optional, like the login page or the billing API">
       </div>
       <label class="tklabel" for="tkdesc">Description</label>
@@ -1240,8 +1244,10 @@ ${LOOK_CSS}
     var list = officesOf();
     fillOfficeMenu($("toOffice"), null, list);
     fillOfficeMenu($("tkoffice"), $("tkofficelbl"), list);
-    setWho(lastMembers);
+    setWho(lastMembers); tkModelPick();
   }
+  function tkModelPick() { $("tkmodel").hidden = $("tkmodellbl").hidden = !picksIn($("tkoffice").value); }
+  $("tkoffice").addEventListener("change", tkModelPick);
   // What a busy office is doing. The main office comes first in the list, and it builds.
   function officeDoes(p, o) { return o.name + (o === p.offices[0] ? " is building" : " is working"); }
   var shownProjects = null;
@@ -2100,10 +2106,13 @@ ${LOOK_CSS}
   }
   // What you picked shows on the closed button, so a pick you forgot about isn't a surprise.
   function optsWord() {
-    var picked = ["who", "kind"].filter(function (id) { return $(id).value; }).map(function (id) { var o = $(id).selectedOptions; return (o && o[0] && o[0].textContent) || $(id).value; });
+    $("model").hidden = $("modellbl").hidden = !picksIn(officesOf().length > 1 ? $("toOffice").value : "");
+    var picked = ["who", "kind", "model"].filter(function (id) { return $(id).value && !(id === "model" && $("model").hidden); }).map(function (id) { var o = $(id).selectedOptions; return (o && o[0] && o[0].textContent) || $(id).value; });
     $("optsword").textContent = "Options" + (picked.length ? ": " + picked.join(", ") : "");
   }
-  ["who", "kind"].forEach(function (id) { $(id).addEventListener("change", optsWord); });
+  ["who", "kind", "model", "toOffice"].forEach(function (id) { $(id).addEventListener("change", optsWord); });
+  // A ticket's model can be picked where one Claude session does the whole office's work.
+  function picksIn(office) { var p = proj(), all = (p && p.picks) || []; return all.length > 0 && (!office ? !officesOf().length || all.indexOf(officesOf()[0].id) >= 0 : all.indexOf(office) >= 0); }
   document.addEventListener("click", function (e) { if ($("opts").open && !$("opts").contains(e.target)) $("opts").open = false; });
   $("opts").addEventListener("keydown", function (e) { if (e.key === "Escape") { e.stopPropagation(); $("opts").open = false; $("optsword").focus(); } });
   // newChat: you pressed New chat and haven't sent anything yet, so it stays empty until you do or pick another one.
@@ -2162,7 +2171,7 @@ ${LOOK_CSS}
     say("chatmsg", ""); $("send").disabled = $("tellnow").disabled = true; askToNotify();
     firstTask = null;
     var id = current, name = (proj() || {}).name, was = boxesNow(["message"]);
-    api("POST", "/api/projects/" + id + "/chat", { message: prefix + text, conversation: conv ? conv.id : null, office: office, pictures: shots.length ? shots : undefined, now: now === true ? true : undefined }).then(function (d) {
+    api("POST", "/api/projects/" + id + "/chat", { message: prefix + text, conversation: conv ? conv.id : null, office: office, pictures: shots.length ? shots : undefined, now: now === true ? true : undefined, model: $("model").hidden ? undefined : $("model").value || undefined }).then(function (d) {
       sent(id, was); picsSent(id, "message", shots);
       if (d.ticket) keep("aic.hire." + id, null);
       return (id === current ? loadChat(d.conversation) : Promise.resolve()).then(loadProjects);
@@ -3065,6 +3074,7 @@ ${LOOK_CSS}
       if (id !== current) return;
       tkData = d; tkData.project = id; lookLive();
       paintAway(d.away);
+      $("haikulost").hidden = !d.haikuLost || tkResults; $("haikulosttext").textContent = "2 of the last 5 that Haiku built went badly.";
       $("tkauto").innerHTML = d.autoShip && d.away && d.away.on
         ? "Finished tickets wait for you while you're away, also the ones that usually ship without asking."
         : d.autoShip
@@ -3440,7 +3450,7 @@ ${LOOK_CSS}
     var h = '<div class="tk' + (tkWaits(t) ? " wait" : "") + '" data-tk="' + esc(t.id) + '">' +
       '<div class="head"><span class="id">' + esc(t.id) + '</span><span class="ttl">' + esc(t.title) + "</span>" + tkTags(t) + tkState(t) +
       '<button id="tkclose" type="button" data-act="shut">Close</button></div>' +
-      '<div class="tknote">' + esc(last.note) + "</div>" + tkLive(t) + tkPmLine(t) + tkLimit(t);
+      '<div class="tknote">' + esc(last.note) + "</div>" + tkLive(t) + tkPmLine(t) + tkModel(t) + tkLimit(t);
     h += '<div class="body">';
     h += tkAsksHtml(t, kept) + undoHtml(t) + tkSavedHtml(t);
     if (t.pm && t.pm.workers && Object.keys(t.pm.workers).length) {
@@ -3462,6 +3472,15 @@ ${LOOK_CSS}
       "</div></div>";
     $("tklist").innerHTML = h + "</div>";
     paintLive();
+  }
+  // Which model builds it, while Haiku has it or once you picked one.
+  function tkModel(t) {
+    if (t.column === "done") return "";
+    if (t.model) return '<div class="tknote tkpm">You picked ' + esc(t.model.charAt(0).toUpperCase() + t.model.slice(1)) + " for it.</div>";
+    if (!t.haiku) return "";
+    var h = t.haiku;
+    return '<div class="tknote tkpm">Haiku builds this' + (h.check ? ", and " + esc(h.usual) + " checks it" : "") + ". " + (h.n ? h.well + " of its " + h.n + (h.n === 1 ? " small ticket" : " small tickets") + " went well." : "This is one of its first.") +
+      ' <button type="button" class="link" data-act="usual" data-id="' + esc(t.id) + '" title="' + (t.status === "needs-approval" ? "From your next change on" : "It starts again from what is there") + '">Use ' + esc(h.usual) + " instead</button></div>";
   }
   function tkTags(t) {
     return (t.issue ? '<span class="tag" title="' + esc(t.issue.repo) + '">Issue #' + esc(t.issue.number) + "</span>" : "") + (t.goal ? '<span class="tag" title="' + esc(t.goal.title) + '">Part ' + t.goal.n + " of " + t.goal.of + "</span>" : "") + (t.office && officesOf().length > 1 ? '<span class="tag">' + esc((officesOf().filter(function (o) { return o.id === t.office; })[0] || { name: t.office }).name) + "</span>" : "") +
@@ -3521,17 +3540,17 @@ ${LOOK_CSS}
     api("POST", "/api/projects/" + pid + "/tickets/order", { ids: ids }).then(loadTickets, function (e) { if (pid === current) say("tkdone", e.message); });
   }
   // ---- Results: how your finished tickets went. It opens on the board, and reads the numbers again each time you look. ----
-  var tkResults = false;
+  var tkResults = false, resOffer = false;
   function showResults(on) {
     tkResults = on;
     $("tkv-board").setAttribute("aria-pressed", String(!on)); $("tkv-results").setAttribute("aria-pressed", String(on));
-    $("results").hidden = $("resbar").hidden = !on; $("tkbar").hidden = $("away").hidden = $("tkboard").hidden = on;
+    $("results").hidden = $("resbar").hidden = !on; $("tkbar").hidden = $("away").hidden = $("tkboard").hidden = on; if (on) $("haikulost").hidden = true;
     if (on) loadResults();
   }
   function loadResults() {
     var id = current; if (!id || !tkResults) return;
     return api("GET", "/api/projects/" + id + "/results?all=" + $("resall").value + "&days=" + $("resdays").value).then(function (r) {
-      if (id === current) { say("resmsg", ""); $("resbody").innerHTML = resultsHtml(r); }
+      if (id === current) { say("resmsg", ""); if (resOffer && r.haiku && r.haiku.stage === "quiet") r.haiku.stage = "offer"; $("resbody").innerHTML = resultsHtml(r); }
     }).catch(function (e) { if (id === current) say("resmsg", e.message); });
   }
   var ENDS = [["first", "kept the first time"], ["fixed", "after one fix"], ["refixed", "after more fixes"], ["undone", "undone"], ["bad", "not good enough"]];
@@ -3546,6 +3565,7 @@ ${LOOK_CSS}
       '<ul class="reskey">' + ENDS.map(function (e) { return r.ends[e[0]] ? '<li><i class="e-' + e[0] + '"></i>' + r.ends[e[0]] + " " + e[1] + "</li>" : ""; }).join("") + "</ul>" +
       (few ? '<p class="say" style="margin:12px 0 0">Too few to say much yet. From about 5 finished tickets the numbers start to help.</p>' : "")
       : "<b>No finished tickets to count yet.</b><p class=\"say\" style=\"margin:4px 0 0\">Keep one, or close one and say why, and it shows here.</p>") + "</div>";
+    h += haikuHtml(r);
     if (r.change) h += '<div class="card"><h2>Your newest 10 and the 10 before</h2><table><thead><tr><th>Tickets</th><th>Went well</th><th>Middle ticket used</th></tr></thead><tbody>' +
       [["Newest 10", r.change.after], ["10 before", r.change.before]].map(function (x) { return "<tr><td>" + x[0] + "</td><td>" + x[1].well + " of 10</td><td>" + usedWord(x[1]) + "</td></tr>"; }).join("") + "</tbody></table></div>";
     if (r.models.length) h += '<div class="card"><h2>By model</h2><table><thead><tr><th>Tickets</th><th>Built by</th><th>Went well</th><th>Middle ticket used</th><th></th></tr></thead><tbody>' + r.models.map(function (m) {
@@ -3558,6 +3578,35 @@ ${LOOK_CSS}
     if (r.said.length) h += '<details class="card"><summary>Your answers (' + r.said.length + ')</summary><p class="help" style="margin-top:8px">The ones you didn\'t need stay out of the numbers.</p>' + list(r.said) + "</details>";
     return h + '<p class="say">' + (r.auto ? "Not counted: " + r.auto + " shipped without asking you. " : "") + "This uses no AI. The % counts your other Claude use at the time too.</p>";
   }
+  // Haiku's turn on small tickets: it starts and stops with your press, and says how little it knows.
+  function haikuHtml(r) {
+    var h = r.haiku, out = ""; if (!h) return bestHtml(r);
+    var done = h.well + " of " + h.n + (h.n === 1 ? " small ticket" : " small tickets") + " went well";
+    var btn = function (what, word, kind) { return '<button type="button" class="' + (kind || "") + '" data-haiku="' + what + '">' + word + "</button>"; };
+    if (h.stage === "quiet") out = '<p class="say">' + btn("offer", "Try Haiku on small tickets", "link") + "</p>";
+    else if (h.stage === "offer") {
+      var own = h.problem && h.problem.kind === "own";
+      out = '<div class="card" id="haikubox"><h2>Try Haiku on small tickets?</h2><p class="help">' +
+        (h.was ? esc(h.usual) + " did " + h.was.well + " of " + h.was.n + " well" + (h.was.percent == null ? "" : ", at about " + pctWord(h.was.percent) + " of your 5-hour limit each") + ". " : "No small tickets are counted yet. ") +
+        "Haiku costs far less. " + esc(h.usual) + " checks its first 5, and small tickets go back to " + esc(h.usual) + " when 2 of the last 5 went badly.</p>" +
+        '<p class="help">Logins, payments, deleting data and database changes stay on ' + esc(h.usual) + ".</p>" +
+        (own ? '<p class="help">' + esc(h.problem.name) + " has a model of their own on the Team page, and that wins. Try Haiku sets it back to the app's default.</p>" : h.problem ? '<p class="help">Hire a QA worker first, so someone can check the first 5.</p>' : "") +
+        '<div class="row">' + (h.problem && !own ? "" : btn(own ? "tryusual" : "try", "Try Haiku", "primary")) + btn("no", "Not now") + "</div></div>";
+    } else if (h.stage === "back") out = '<div class="card" id="haikubox"><h2>Haiku is off small tickets</h2><p class="help">2 of its last 5 went badly, so ' + esc(h.usual) + " builds them again. " + done + '.</p><div class="row">' + btn("try", "Try Haiku again") + "</div></div>";
+    else out = '<div class="card" id="haikubox"><h2>Haiku builds small tickets</h2><p class="help">' + (h.n ? done + ". " : "None are finished yet. ") + (h.stage === "checking" ? esc(h.usual) + " checks each of its first 5." : "The extra check has stopped.") + '</p><div class="row">' + btn("stop", "Stop using Haiku") + "</div></div>";
+    return out + bestHtml(r);
+  }
+  function bestHtml(r) {
+    return r.best ? '<div class="card"><h2>Normal tickets could use a better plan</h2><p class="help">' + esc(r.best.usual) + " did " + r.best.well + " of the last " + r.best.n + ' normal tickets well. Best quality has a stronger model plan them first, which uses more of your limit.</p><div class="row"><button type="button" data-setting="pmbest">See Best quality</button></div></div>' : "";
+  }
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest("[data-haiku]"); if (!b) return;
+    var what = b.getAttribute("data-haiku"), id = current, line = what === "seen" ? "tkdone" : "resmsg";
+    if (what === "offer") { resOffer = true; return loadResults(); }
+    resOffer = false; b.disabled = true;
+    api("POST", "/api/projects/" + id + "/haiku", { do: what === "tryusual" ? "try" : what, usual: what === "tryusual" || undefined }).then(function () { return id === current ? Promise.all([loadResults(), loadTickets()]) : null; }, function (x) { b.disabled = false; say(line, x.message); });
+  });
+  $("haikusee").addEventListener("click", function () { showResults(true); });
   $("tkv-board").addEventListener("click", function () { showResults(false); loadTickets(); });
   $("tkv-results").addEventListener("click", function () { showResults(true); });
   ["resall", "resdays"].forEach(function (k) { $(k).addEventListener("change", loadResults); });
@@ -3705,6 +3754,7 @@ ${LOOK_CSS}
     if (act === "comments") body.notes = tkNotes(tk).list;
     if (act === "install") body.steps = tk.install;
     if (act === "skipinstall") { to = "/tickets/" + id + "/install"; body.skip = true; }
+    if (act === "usual") { to = "/tickets/" + id + "/model"; body.model = "usual"; }
     if (act === "replan") {
       var fix = document.querySelector(tkRoot() + ' textarea[data-answer="' + id + '"]');
       if (!fix || !fix.value.trim()) return tkSay(id, "Type what should change in the plan first.");
@@ -3828,13 +3878,14 @@ ${LOOK_CSS}
     if ($("tkoffice").value) body.office = $("tkoffice").value;
     if ($("tksize").value) body.size = $("tksize").value;
     if ($("tksketch").checked) body.sketch = true;
+    if (!$("tkmodel").hidden && $("tkmodel").value) body.model = $("tkmodel").value;
     var shots = pics.tkdesc.slice(); if (shots.length) body.pictures = shots;
     $("tksubmit").disabled = true;
     var id = current, was = boxesNow(["tktitle", "tkarea", "tkdesc", "tkacceptance"]);
     api("POST", "/api/projects/" + id + "/tickets", body).then(function (t) {
       sent(id, was); picsSent(id, "tkdesc", shots); if (typed[id]) typed[id].issue = null;
       if (id !== current) return loadProjects();
-      $("tkpriority").value = "normal"; $("tksize").value = ""; $("tksketch").checked = false; dropIssue();
+      $("tkpriority").value = "normal"; $("tksize").value = $("tkmodel").value = ""; $("tksketch").checked = false; dropIssue();
       closeTicketForm();
       tkNew = t.id;
       say("tkdone", t.id + " is in. " + (t.status === "new" ? "It starts once the work before it is done." : "The project manager is on it."), true);
