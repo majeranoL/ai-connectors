@@ -27,6 +27,11 @@ The whole office from the app, on any AI you bring.
 - **What the AI saw**, a button on each ticket: every step with the exact text the app sent, by part (your ticket, rules, memory, skills, the app's own instructions), the files and commands the AI opened by itself, and where the step's tokens went. A step that went back to work says why. It uses no tokens. Sizes of parts are estimates and are marked so.
 - The text stays on this computer, out of git, for 30 days and at most 50 MB a project, with keys and passwords hidden. Delete it per ticket or for the whole project, or turn it off in Settings, under Shared memory.
 
+### Your rules
+- **Your rules**, a card on the Memory page: how many lines every session reads and about what they cost, with the ones that say the same or clash. It covers the project's rules, About you and the rules box in Settings, and points out lessons that clash with them. Settle each pair with **Keep the first**, **Keep the second**, **Write one line** or **Both are right**, and Undo takes the last one back.
+- Finding them compares words and uses no tokens. **Check the meaning with AI** finds the ones said in other words: Haiku gets only your rules, about 2k tokens by price (estimate). Nothing changes without your press, and no AI writes a rule. What you wrote in CLAUDE.md yourself is left alone.
+- **Rules go out once.** An office with one agent sent the project's rules twice when CLAUDE.md is in git: in the prompt, and in the file the AI reads by itself. Now the prompt leaves out what the file already says, also when the file is older, and names a rule you removed since.
+
 ### Practice
 - **Practice**, beside Results under Tickets: pick up to 5 tickets you kept, and Claude builds them again from the code as it was before each one, with the model you choose and your rules as they are now. Sonnet then checks each ticket's points, and you see how it did next to the practice before, with both changes side by side. That shows whether a cheaper model or a new rule makes the work worse.
 - It starts only when you press, after showing about what it takes. One ticket is built at a time, each stops at twice its estimate, and it pauses at the same share of your 5-hour limit as a ticket.

@@ -344,6 +344,14 @@ export class Brain {
     });
   }
 
+  /** Changes one note line by line, in one go with whatever else writes to it. */
+  editLines(name: string, change: (lines: string[]) => string[], who: string, what: string): Promise<MemoryChange | null> {
+    return this.changing(async () => {
+      const text = await readFile(join(this.baseDir, "Memory", name), "utf8").catch(() => "");
+      return this.writeMemoryNow(name, change(text.split("\n")).join("\n"), who, what);
+    });
+  }
+
   private async writeMemoryNow(name: string, text: string | null, who: string, what?: string, undoOf?: number): Promise<MemoryChange | null> {
     const path = join(this.baseDir, "Memory", name);
     const current = existsSync(path) ? await readFile(path, "utf8") : null;
