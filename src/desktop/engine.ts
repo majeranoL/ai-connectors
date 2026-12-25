@@ -27,6 +27,7 @@ import { pressPlan } from "../core/planpress.js";
 import { formatTokens, lean, LEAN, quickByDefault } from "../core/saving.js";
 import { copyMemory, ownFolder, sameFolder } from "../core/apart.js";
 import { AboutYou } from "../core/aboutyou.js";
+import { projectMap } from "../core/projectmap.js";
 import { describeDisagreement } from "../core/memory.js";
 import { FolderError, folderPlaces, listFolder, searchFolders, type FolderEntry, type FolderListing, type FolderPlace } from "../core/folders.js";
 import { Connect, CONNECTABLE, type Connectable, ConnectError, type ConnectJob, type Program, signedOutOf, type Way } from "../core/connect.js";
@@ -1593,6 +1594,8 @@ export class AppEngine {
       disagree: (await brain.disagreements()).map(describeDisagreement),
       history: await brain.history(30),
       size: await brain.memorySize(),
+      // What every AI gets of the code, before it looks at any.
+      map: await projectMap(p.path).catch(() => ""),
     };
   }
 

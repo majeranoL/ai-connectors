@@ -11,7 +11,7 @@ const run = promisify(execFile);
 /** core.longpaths lets worktrees deep inside .ai-connectors pass Windows' 260-character path limit; core.quotepath=off keeps a name like año.txt as it is. */
 const ALWAYS = ["-c", "core.longpaths=true", "-c", "core.quotepath=off"];
 
-async function git(cwd: string, args: string[]): Promise<string> {
+export async function git(cwd: string, args: string[]): Promise<string> {
   const { stdout } = await run("git", [...ALWAYS, ...args], { cwd, maxBuffer: 16 * 1024 * 1024, windowsHide: true });
   return stdout.trim();
 }

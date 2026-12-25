@@ -439,6 +439,10 @@ An AI that learns something about you that holds in all your projects (how you w
 
 Turn off **Learn from this project** (Settings, Shared memory, or `brain.learn: false`) and nothing its tasks learn is saved, about the project or about you. No lesson is saved that holds a key, a password, an email address, a phone number or a long number. A person's name can still slip through, so look at the lines now and then: **Undo** takes one back.
 
+### A map of the project
+
+Before it looks at any file, every AI gets a short map of the code: the main folders, the files most others use, the database tables (Prisma, TypeORM, Django, Frappe and SQL files) and the main tools. The app makes it on your computer with no AI, from the files git knows, and makes it again when they change. It is at most about 200 tokens, reads JavaScript, TypeScript and Python, and shows on the Memory page. The idea comes from [Graphify](https://github.com/Graphify-Labs/graphify), which maps far more for its own tool.
+
 ### How the memory grows
 
 Both agents can add to the memory:

@@ -689,6 +689,7 @@ ${LOOK_CSS}
         <a id="vaultopen" class="open" href="#" target="_blank" rel="noopener">Open in Obsidian</a>
         <span id="vaultmsg" class="msg" style="margin:0"></span>
       </div>
+      <details id="codemap" class="note" hidden><summary><b>Map of the code</b><small>made by the app, no AI</small></summary><div class="body"><div id="codemaptext" class="shown" style="white-space:pre-line"></div></div></details>
       <div id="disagree"></div>
       <div id="notes"></div>
     </div>
@@ -5106,6 +5107,7 @@ ${LOOK_CSS}
         (m.size && m.size.budget > 0 && m.size.chars > m.size.budget
           ? '<br><span class="warn">The memory is ' + Math.round((m.size.chars / m.size.budget) * 100) + "% of what a step can carry, so the oldest lessons are left out of prompts. Tidy or remove lines you no longer need.</span>"
           : "");
+      $("codemap").hidden = !m.map; $("codemaptext").textContent = m.map || "";
       // A note you're editing stays as you left it.
       if (!noteTouched()) $("notes").innerHTML = m.files.map(function (f) {
         var shown = noteLines(f.text);
