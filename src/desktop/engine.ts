@@ -1515,7 +1515,7 @@ export class AppEngine {
     await this.saveRecipe(p, current, "That team", allow);
     const settings = await this.settings(id);
     const row = settings.keys.find((k) => k.id === pick);
-    if (row && !row.saved && !row.fromEnv) lines.push(`Add your ${row.label} key under Settings, Advanced, AI keys, before you send a task.`);
+    if (row && !row.saved && !row.fromEnv) lines.push(`Add your ${row.label} key in Settings, under Your AIs, before you send a task.`);
     return { ...settings, lines };
   }
 

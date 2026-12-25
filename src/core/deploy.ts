@@ -99,7 +99,7 @@ export async function deployInfo(repoDir: string, recipe: Recipe): Promise<Deplo
  */
 export async function runDeploy(repoDir: string, recipe: Recipe, confirmed: { command: string; head: string | null }, now = new Date()): Promise<DeployRecord> {
   const command = recipe.deploy?.command;
-  if (!command) throw new DeployError("This project has no deploy command yet. Set one in Settings, under Tests and deploy.");
+  if (!command) throw new DeployError("This project has no deploy command yet. Set one in Settings, under Deploy.");
   if (confirmed.command !== command) throw new DeployError("The deploy command changed since you looked. Check it and press Deploy again.");
   const head = await headOf(repoDir);
   if ((confirmed.head ?? null) !== head) throw new DeployError("Your project moved to another commit since you looked. Check it and press Deploy again.");

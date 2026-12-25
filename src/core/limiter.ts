@@ -178,7 +178,7 @@ export function officeRests(recipe: Recipe, work: AtWork, office: string | null 
   const id = office || mainOffice(recipe).id;
   if (!work.offices.includes(id)) return null;
   const name = listOffices(recipe).find((o) => o.id === id)?.name ?? id;
-  return `${name} rests: on your plan one office works, until you allow more in Settings, under Agents at work.`;
+  return `${name} rests: on your plan one office works, until you allow more in Settings, under Your plan.`;
 }
 
 /** What the limiter goes by right now. */
@@ -204,7 +204,7 @@ export async function mayWork(repoDir: string, saved: Recipe, work: AtWork, offi
 export async function onlyOne(repoDir: string, saved: Recipe, work: AtWork, office?: string | null): Promise<void> {
   if (!work.turns.includes(office || mainOffice(saved).id)) return;
   const other = (await new RunStore(repoDir).list().catch(() => [])).find((r) => r.status === "running" && r.pid !== process.pid && alive(r.pid, r.updatedAt));
-  if (other) throw new RecipeError(`Another task is running in this project: "${other.task.slice(0, 60)}". On your plan one works at a time. Wait for it to finish, or allow more in Settings, under Agents at work.`);
+  if (other) throw new RecipeError(`Another task is running in this project: "${other.task.slice(0, 60)}". On your plan one works at a time. Wait for it to finish, or allow more in Settings, under Your plan.`);
 }
 
 /** What this project's own finished tickets used, in one line. */

@@ -190,7 +190,7 @@ export function keyHint(p: Provider): string {
   if (new KeyStore(keysFile()).locked(p.apiKeyEnv)) {
     return `The key saved in the app is encrypted for the app, so the command line can't use it: run this from the app, or set the ${p.apiKeyEnv} environment variable`;
   }
-  return `Add the key in the app (Settings, under Advanced, AI keys), or set the ${p.apiKeyEnv} environment variable`;
+  return `Add the key in the app (Settings, under Your AIs), or set the ${p.apiKeyEnv} environment variable`;
 }
 
 /** The header that carries the key, for the OpenAI-style API. */

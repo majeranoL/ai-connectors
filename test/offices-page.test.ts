@@ -1060,6 +1060,17 @@ describe("the plan choice in Settings", () => {
     expect(p.$("pmnote").hidden).toBe(true);
   });
 
+  it("shows the project manager switch only when it's off or this team can't use it", async () => {
+    const row = async (on: boolean, pmProblems: string[]) => {
+      const recipe = Recipe.parse({ ...defaultRecipe(), pm: { on } });
+      const p = await page({ projects: [project()], settings: { recipe, plans: PLANS, ticketBrake: null, agentList: [], newAgents: [], skills: [], keys: [], providers: [], offices: [], roles: [], desks: [], teamNotes: [], pmProblems, pmBuildNotes: [], presets: {}, models: { catalog: {}, efforts: {} } } });
+      p.$("nav").fire("click", { target: { closest: () => ({ getAttribute: () => "settings" }), getAttribute: () => "settings" } });
+      await p.settle();
+      return p.$("pmonrow").hidden;
+    };
+    expect([await row(true, []), await row(false, []), await row(true, ["Kim can't open files."])]).toEqual([true, false, false]);
+  });
+
   it("won't save a plan over changes under Advanced you haven't saved", async () => {
     const press = pressPlan(defaultRecipe(), "pro", []);
     const saved = { recipe: defaultRecipe(), plans: PLANS, ticketBrake: null, agentList: [], newAgents: [], skills: [], keys: [], providers: [], offices: [], roles: [], desks: [], teamNotes: [], pmProblems: [], presets: {}, models: { catalog: {}, efforts: {} } };

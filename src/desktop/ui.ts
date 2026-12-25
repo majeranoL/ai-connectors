@@ -145,6 +145,9 @@ ${LOOK_CSS}
   .card h2 { font-size: 15px; margin: 0 0 10px; }
   .card p.help { color: var(--muted); margin: -4px 0 12px; }
   details.fold { padding: 0; margin-bottom: 8px; }
+  .fold h3 { font-size: 14px; margin: 16px 0 4px; }
+  details.inner { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; } details.inner > summary { cursor: pointer; font-weight: 600; } details.inner > summary small { display: block; font-weight: 400; color: var(--muted); font-size: 12.5px; margin-left: 16px; } details.inner[open] > summary { margin-bottom: 8px; }
+  .setck { display: flex; gap: 8px; align-items: baseline; margin-top: 12px; cursor: pointer; } .setck > input { flex: none; position: relative; top: 2px; } .setck small { display: block; color: var(--muted); font-size: 12.5px; }
   .fold > summary { padding: 12px 16px; cursor: pointer; } .fold > summary h2 { display: inline; margin: 0 8px 0 4px; } .fold > summary span { color: var(--muted); font-size: 13px; }
   .fold[open] > summary { margin-bottom: 8px; } .fold[open] { padding: 0 16px 16px; } .fold[open] > summary { padding: 12px 0 0; }
   details.advanced { margin: 14px 0; }
@@ -764,10 +767,10 @@ ${LOOK_CSS}
     <div class="row findrow"><input id="setfind" type="search" class="find" placeholder="Find a setting" aria-label="Find a setting" autocomplete="off" spellcheck="false"><span id="setfound" class="msg" role="status"></span></div>
     <div class="card">
       <h2 id="planh">Your plan</h2>
-      <p class="help">How the team uses your plan. A press shows what it changes before anything is saved.</p>
+      <p class="help">A press shows what it changes before anything is saved.</p>
       <div id="planpick" class="planpick" role="group" aria-labelledby="planh">
-        <button id="plan-pro" type="button" data-plan="pro" aria-pressed="false"><b>Pro</b><span>One agent plans and builds on Sonnet, and a small check on Haiku follows.</span></button>
-        <button id="plan-max" type="button" data-plan="max" aria-pressed="false"><b>Max</b><span>Each member in a session of its own, the project manager on Opus, the others on Sonnet.</span></button>
+        <button id="plan-pro" type="button" data-plan="pro" aria-pressed="false"><b>Pro</b><span>One agent does the work, on Sonnet. A small check on Haiku follows. Uses the least.</span></button>
+        <button id="plan-max" type="button" data-plan="max" aria-pressed="false"><b>Max</b><span>Each worker in a session of its own. The project manager is on Opus, the others on Sonnet.</span></button>
         <button id="plan-own" type="button" data-plan="own" aria-pressed="false" hidden><b>My own</b><span>Your own mix, kept as you saved it.</span></button>
       </div>
       <div id="planbox" class="planbox" hidden>
@@ -775,23 +778,24 @@ ${LOOK_CSS}
         <ul id="planchanges"></ul>
         <button id="plansave" class="primary" type="button">Save</button> <button id="plancancel" type="button">Cancel</button>
       </div>
-      <p class="help plannote">A model set on the Team page wins.</p>
+      <p class="help plannote">A model you pick for a worker on the Team page wins.</p>
       <div id="planmsg" class="msg" role="status"></div>
-    </div>
-    <div class="card" id="limitcard">
-      <h2>Agents at work</h2>
-      <p class="help" id="limitline"></p>
-      <div id="limitclash" class="banner" style="margin:0 0 10px" hidden><div id="limitclashtext" style="flex:1;min-width:220px"></div><button type="button" data-limit="plan:pro">I'm on Pro</button><button type="button" data-limit="plan:max">I'm on Max</button></div>
-      <ul id="limitlist" class="limitlist"></ul>
-      <label style="display:flex;gap:8px;align-items:center;margin-top:12px"><input id="pmqa" type="checkbox"> Check normal and big tickets once they're built, and small ones about logins, payments, deleting or the database</label>
-      <label id="limitturns" style="display:flex;gap:8px;align-items:center;margin-top:12px"><input id="limittogether" type="checkbox"> Let offices work at the same time</label>
-      <div class="row" style="margin-top:12px"><button id="limitone" type="button" data-limit="one">Back to 1 agent</button><span id="limitmsg" class="msg" role="status"></span></div>
+      <label class="setck"><input id="brakeOn" type="checkbox"><span>Pause a ticket when it has used <input id="brakeAt" type="number" min="1" max="100" aria-label="Percent of the 5-hour limit" style="width:5em"> % of the 5-hour limit<span class="q" tabindex="0" role="img" aria-label="Help: Stops and saves a ticket once your 5-hour Claude limit has moved this much. Your other Claude use counts too. Chat and the weekly limit aren't covered." data-tip="Stops and saves a ticket once your 5-hour Claude limit has moved this much. Your other Claude use counts too. Chat and the weekly limit aren't covered.">?</span></span></label>
+      <div id="limitcard">
+        <p class="help" id="limitline" style="margin:12px 0 0"></p>
+        <div id="limitclash" class="banner" style="margin:10px 0" hidden><div id="limitclashtext" style="flex:1;min-width:220px"></div><button type="button" data-limit="plan:pro">I'm on Pro</button><button type="button" data-limit="plan:max">I'm on Max</button></div>
+        <ul id="limitlist" class="limitlist"></ul>
+        <label id="limitturns" class="setck"><input id="limittogether" type="checkbox"><span>Let offices work at the same time</span></label>
+        <div class="row"><button id="limitone" type="button" data-limit="one">Back to 1 agent</button><span id="limitmsg" class="msg" role="status"></span></div>
+      </div>
     </div>
     <div class="card">
       <h2>How tickets are done</h2>
-      <label style="display:flex;gap:8px;align-items:center;margin-bottom:12px"><input id="pmon" type="checkbox"> The project manager runs each ticket</label>
+      <label class="setck" id="pmonrow" hidden><input id="pmon" type="checkbox"><span>The project manager runs each ticket</span></label>
       <div id="pmnote" class="safety" hidden></div>
-      <label style="display:flex;gap:8px;align-items:flex-start"><input id="pmbest" type="checkbox"> <span><b>Best quality</b> on normal and big tickets<br><span class="help" id="bestline"></span></span></label>
+      <label class="setck"><input id="pmqa" type="checkbox"><span>Check the work before I see it<small>Small tickets only when they touch logins, payments, deleting or the database.</small></span></label>
+      <label class="setck"><input id="approvePlan" type="checkbox"><span>Always show me the plan first<small>Off: only big changes wait for your yes.</small></span></label>
+      <label class="setck"><input id="pmbest" type="checkbox"><span>Best quality<small id="bestline"></small></span></label>
       <div id="besttools" hidden>
         <h3 style="margin:16px 0 4px;font-size:14px">Connected tools it may use</h3>
         <p class="help">A ticked tool can do everything it offers without asking you, changes included.</p>
@@ -803,10 +807,8 @@ ${LOOK_CSS}
       <h2>Your AIs</h2>
       <p class="help">You sign in on their own page. This app never sees your password or sign-in.</p>
       <div id="set-ais" class="ais"></div>
-    </div>
-    <div class="card">
-      <h2>Which AI does the work</h2>
-      <p class="help" id="onlyhelp">Use both, or only one if that's your plan.</p>
+      <div id="onlybox" hidden>
+      <h3 style="margin:16px 0 8px;font-size:14px">Which AI does the work</h3>
       <div class="row">
         <select id="onlyPick" aria-label="Which AI does the work">
           <option value="both">Claude and Codex together</option>
@@ -816,34 +818,23 @@ ${LOOK_CSS}
         <button id="onlysave" type="button">Use this</button>
       </div>
       <div id="onlymsg" class="msg"></div>
-      <label style="display:flex;gap:8px;align-items:center;margin-top:12px"><input id="approvePlan" type="checkbox"> Show me the plan of every change first. Without this, only big changes wait for your yes.</label>
+      </div>
+      <details class="inner" id="keyscard">
+        <summary>Other AIs with an API key<small>DeepSeek, Kimi, MiMo, OpenRouter</small></summary>
+        <p class="help">Paste a provider's API key. It's kept on this computer only, never in the project or git.<span class="q" tabindex="0" role="img" aria-label="Help: Keys are kept on this computer only, in your home folder, for every project. They never go into the project, ai-connectors.yaml, the shared memory or git, and the app doesn't show them again. If the provider's environment variable is set, that one is used instead." data-tip="Keys are kept on this computer only, in your home folder, for every project. They never go into the project, ai-connectors.yaml, the shared memory or git, and the app doesn't show them again. If the provider's environment variable is set, that one is used instead.">?</span></p>
+        <div id="keyrows"></div>
+        <div id="keysmsg" class="msg"></div>
+      </details>
     </div>
     <div class="card">
-      <h2>Reply style</h2>
-      <p class="help">How answers in the chat read. Warnings, errors and explanations you ask for stay full length.</p>
-      <select id="replies" aria-label="Reply style"><option value="short">Short and plain</option><option value="caveman">Caveman: fewest words</option></select>
-    </div>
-    <div class="card">
-      <h2>Look</h2>
-      <p class="help">Light or dark, for every project on this computer.</p>
-      <select id="look" aria-label="Look"><option value="system">Same as this computer</option><option value="light">Light</option><option value="dark">Dark</option></select>
-    </div>
-    <div class="card" id="brakecard">
-      <h2>Ticket pause</h2>
+      <h2>Look and replies</h2>
       <div class="grid">
-        <label for="brakeOn">Pause a ticket after it uses</label><span class="row"><input id="brakeOn" type="checkbox"><input id="brakeAt" type="number" min="1" max="100" aria-label="Percent of the 5-hour limit" style="width:5em"><span class="help" style="margin:0">% of the 5-hour limit<span class="q" tabindex="0" role="img" aria-label="Help: Stops and saves a ticket once your 5-hour Claude limit has moved this much. Your other Claude use counts too. Chat and the weekly limit aren't covered." data-tip="Stops and saves a ticket once your 5-hour Claude limit has moved this much. Your other Claude use counts too. Chat and the weekly limit aren't covered.">?</span></span></span>
+        <label for="look">Look, in every project</label><select id="look"><option value="system">Same as this computer</option><option value="light">Light</option><option value="dark">Dark</option></select>
+        <label for="replies">Replies in the chat<span class="q" tabindex="0" role="img" aria-label="Help: Warnings, errors and explanations you ask for stay full length." data-tip="Warnings, errors and explanations you ask for stay full length.">?</span></label><select id="replies"><option value="short">Short and plain</option><option value="caveman">Caveman: fewest words</option></select>
       </div>
     </div>
-    <details id="settings-advanced" class="advanced">
-      <summary>Advanced</summary>
-    <details class="card fold" id="keyscard">
-      <summary><h2>AI keys</h2><span>Use other AIs with your own API key.</span></summary>
-      <p class="help">Paste a provider's API key. It's kept on this computer only, never in the project or git.<span class="q" tabindex="0" role="img" aria-label="Help: Keys are kept on this computer only, in your home folder, for every project. They never go into the project, ai-connectors.yaml, the shared memory or git, and the app doesn't show them again. If the provider's environment variable is set, that one is used instead." data-tip="Keys are kept on this computer only, in your home folder, for every project. They never go into the project, ai-connectors.yaml, the shared memory or git, and the app doesn't show them again. If the provider's environment variable is set, that one is used instead.">?</span></p>
-      <div id="keyrows"></div>
-      <div id="keysmsg" class="msg"></div>
-    </details>
     <details class="card fold">
-      <summary><h2>Tests and deploy</h2><span>Your test and deploy commands.</span></summary>
+      <summary><h2>Testing</h2><span>Test command, page pictures, QA in the browser, test account.</span></summary>
       <p class="help">QA runs your tests after every build.<span class="q" tabindex="0" role="img" aria-label="Help: Failed tests go straight back to the builder. Running tests uses no tokens." data-tip="Failed tests go straight back to the builder. Running tests uses no tokens.">?</span></p>
       <div class="grid">
         <label for="qaTests">Run the tests after each build</label><input id="qaTests" type="checkbox">
@@ -853,12 +844,9 @@ ${LOOK_CSS}
         <label for="qaPictures">Take page pictures</label><span class="row" style="flex-wrap:nowrap"><input id="qaPictures" type="checkbox"><span class="help" style="margin:0">Before and after, with made-up data and no .env file, for Vite and plain HTML pages.</span></span>
         <span></span><span class="help" style="margin:0"><b>Other pages.</b> Starts a ticket's app with your .env files before you look at it, where you said yes to Try it.</span>
         <label for="qaBrowser">Test in the browser</label><span class="row" style="flex-wrap:nowrap"><input id="qaBrowser" type="checkbox"><span class="help" style="margin:0">Normal and big tickets that change a page, in project manager mode. Up to 60k new tokens on Haiku.</span></span>
-        <label for="deploycmd">Deploy command</label><input id="deploycmd" placeholder="Optional, like npm run deploy">
-        <label for="autoship">Keep, push and deploy finished tickets without asking</label><span class="row" style="flex-wrap:nowrap"><input id="autoship" type="checkbox"><span class="help" style="margin:0">Only ones QA and the project manager approved, and never a forced push. Critical ones wait.</span></span>
       </div>
-    </details>
-    <details class="card fold" id="browsercard">
-      <summary><h2>Testing in the browser</h2><span>The account and data QA may use.</span></summary>
+      <div id="browsercard">
+      <h3>What QA may use in the browser</h3>
       <p class="help">QA opens a ticket's app and says what works. Both stay on this computer only.</p>
       <form id="acctform" autocomplete="off">
         <h3>Test account</h3>
@@ -873,6 +861,14 @@ ${LOOK_CSS}
       <h3>Test data</h3>
       <div id="testdata"></div>
       <div id="browsermsg" class="msg" role="status"></div>
+      </div>
+    </details>
+    <details class="card fold">
+      <summary><h2>Deploy</h2><span>Your deploy command, and shipping without asking.</span></summary>
+      <div class="grid">
+        <label for="deploycmd">Deploy command</label><input id="deploycmd" placeholder="Optional, like npm run deploy">
+        <label for="autoship">Keep, push and deploy finished tickets without asking</label><span class="row" style="flex-wrap:nowrap"><input id="autoship" type="checkbox"><span class="help" style="margin:0">Only ones QA and the project manager approved, and never a forced push. Critical ones wait.</span></span>
+      </div>
     </details>
     <details class="card fold">
       <summary><h2>Shared memory</h2><span>Where your team's notes are kept.</span></summary>
@@ -885,29 +881,25 @@ ${LOOK_CSS}
         <label for="keepSent">Save what the AI saw<span class="q" tabindex="0" role="img" aria-label="Help: The text each step of a ticket was sent. It stays on this computer for 30 days, out of git, with keys hidden." data-tip="The text each step of a ticket was sent. It stays on this computer for 30 days, out of git, with keys hidden.">?</span></label><span class="row"><input id="keepSent" type="checkbox"><button id="sentall" type="button">Delete all of it</button><span id="sentallmsg" class="msg" style="margin:0" role="status"></span></span>
       </div>
     </details>
-      <details class="card fold">
-        <summary><h2>Is everything ready</h2><span>Checks Claude Code, Codex and git.</span></summary>
-        <p class="help">Checks that Claude Code, Codex and git are installed.</p>
+    <details class="card fold">
+      <summary><h2>Help and this project</h2><span>Check that all is ready, report a problem, remove from the list.</span></summary>
+      <h3>Is everything ready</h3>
+      <p class="help">Checks that Claude Code, Codex and git are installed.</p>
         <button id="runchecks" class="primary">Run the checks</button>
         <button id="livechecks">Test with real AI</button>
         <p class="help">Test with real AI sends each one two tiny prompts, which uses a little of each plan.<span class="q" tabindex="0" role="img" aria-label="Help: The test runs in an empty folder, so it doesn't touch your project." data-tip="The test runs in an empty folder, so it doesn't touch your project.">?</span></p>
         <div id="checklines" class="lines" style="margin-top:12px"></div>
-      </details>
-      <details class="card fold">
-        <summary><h2>Report a problem</h2><span>Copies a report for a GitHub issue.</span></summary>
+      <h3>Report a problem</h3>
         <p class="help">Copy a report of your versions and the newest errors, then paste it into a GitHub issue.<span class="q" tabindex="0" role="img" aria-label="Help: The app keeps a short log of crashes and errors on this computer only. Keys and passwords are blanked out of it." data-tip="The app keeps a short log of crashes and errors on this computer only. Keys and passwords are blanked out of it.">?</span></p>
         <button id="copyreport" type="button">Copy a problem report</button>
         <div id="reportmsg" class="msg"></div>
-      </details>
-    </details>
-    <div id="settingsmsg" class="msg" role="status"></div>
-    <div id="setnote" class="setnote" role="status" hidden><span id="setsaid" class="msg"></span><button id="setundo" class="link" type="button" hidden>Undo</button></div>
-    <div class="card" style="margin-top:18px">
-      <h2>This project</h2>
+      <h3>This project</h3>
       <p class="help">Folder: <code id="setpath"></code></p>
       <p class="help">Removing it only takes it off this list. Its files and memory stay.</p>
       <button id="removeproj" class="stop" type="button">Remove from the list</button>
-    </div>
+    </details>
+    <div id="settingsmsg" class="msg" role="status"></div>
+    <div id="setnote" class="setnote" role="status" hidden><span id="setsaid" class="msg"></span><button id="setundo" class="link" type="button" hidden>Undo</button></div>
   </section>
 </main>
 <div id="finder" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="findertitle">
@@ -1652,6 +1644,7 @@ ${LOOK_CSS}
     if (!toolsKnown) return;
     var rows = toolsKnown.tools.filter(function (t) { return t.name !== "git"; }).map(aiRow).join("");
     aiPut("st-ais", rows); aiPut("set-ais", rows);
+    if (settings && $("onlyPick").value === (settings.recipe.only || "both")) renderOnlyPick(settings.recipe);
     if (firstrun) paintTools(toolsKnown);
     renderChat();
   }
@@ -1878,12 +1871,11 @@ ${LOOK_CSS}
     else if (document.body.classList.contains("officebig")) officeBig(false, true);
   });
 
-  // Opens Advanced and the part of it that holds this box.
+  // Opens every fold that holds this box.
   function unfold(id) {
-    $("settings-advanced").open = true;
-    var f = $(id).closest("details.fold"); if (f) f.open = true;
+    for (var f = $(id).closest("details"); f; f = f.parentElement && f.parentElement.closest("details")) f.open = true;
   }
-  // A button that names a setting takes you to it, inside Advanced.
+  // A button that names a setting takes you to it.
   function openSetting(id) {
     $("setfind").value = ""; findSettings();
     show("settings");
@@ -1897,11 +1889,11 @@ ${LOOK_CSS}
     if (b) { closeTry(); openSetting(b.getAttribute("data-setting")); }
   });
 
-  // ---- finding a setting: only the parts that have your words stay, with Advanced open ----
+  // ---- finding a setting: only the parts that have your words stay, unfolded ----
   var foldsWere = null;
   function findSettings() {
     var q = $("setfind").value.trim(), page = $("view-settings"), n = 0;
-    var folds = page.querySelectorAll("#settings-advanced, details.fold");
+    var folds = page.querySelectorAll("details");
     if (q && !foldsWere) foldsWere = Array.prototype.map.call(folds, function (d) { return d.open; });
     var words = function (el) {
       return el.textContent + " " + Array.prototype.map.call(el.querySelectorAll("[placeholder], [data-tip]"), function (x) { return (x.getAttribute("placeholder") || "") + " " + (x.getAttribute("data-tip") || ""); }).join(" ");
@@ -1909,12 +1901,10 @@ ${LOOK_CSS}
     page.querySelectorAll(".card").forEach(function (c) {
       var hit = !q || finds(words(c), q); if (hit) n++;
       c.classList.toggle("nofind", !hit);
-      if (q && c.tagName === "DETAILS") c.open = hit;
       c.querySelectorAll("label").forEach(function (l) { l.classList.toggle("hit", !!q && finds(words(l), q)); });
     });
-    if (q) $("settings-advanced").open = !!page.querySelector("#settings-advanced .card:not(.nofind)");
+    if (q) folds.forEach(function (d) { d.open = finds(words(d), q); });
     else if (foldsWere) { folds.forEach(function (d, i) { d.open = foldsWere[i]; }); foldsWere = null; }
-    $("settings-advanced").classList.toggle("nofind", !!q && !$("settings-advanced").open);
     $("setfound").textContent = q && !n ? 'No setting has "' + q + '" in it.' : "";
   }
   $("setfind").addEventListener("input", findSettings);
@@ -4322,7 +4312,7 @@ ${LOOK_CSS}
   $("limitkeepone").addEventListener("click", function () { changeLimit("one"); });
   function renderTools() {
     var list = settings.mcp || [], main = mainOf(), codex = main && aiOf(memberAgentById(main.cli)) === "codex";
-    $("bestline").textContent = (codex ? "Sol plans and Astra builds." : "Opus plans, Sonnet builds and checks.") + " It can open your installed skills and search the web. A new feature asks its questions and shows you a short spec first. It uses more of your limit.";
+    $("bestline").textContent = (codex ? "Sol plans and Astra builds." : "Opus plans, Sonnet builds and checks.") + " On normal and big tickets. A new feature asks its questions and shows a short spec first. It can use your skills and the web. Uses more of your limit.";
     $("besttools").hidden = codex || !list.length || !(settings.recipe.pm && settings.recipe.pm.best);
     $("mcplist").innerHTML = list.map(function (t) {
       return '<li><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" data-tool="' + esc(t.name) + '" data-hash="' + esc(t.hash) + '"' + (t.on ? " checked" : "") + "> <span><b>" + esc(t.name) + '</b> <span class="help">' + esc(t.runs) + (t.from === "project" ? ", from this project's own file" : "") + "</span></span></label></li>";
@@ -4354,6 +4344,8 @@ ${LOOK_CSS}
     $("vault").value = r.brain.vault || ""; $("folder").value = r.brain.folder; $("budget").value = r.brain.memoryBudget; $("agentFiles").checked = r.brain.agentFiles; $("learn").checked = r.brain.learn !== false; $("keepSent").checked = r.brain.keepSent !== false;
     putUnsavedBack(); showUnsaved();
     showPmNote();
+    // On and working, it needs no say. It shows when it's off, or when this team can't use it.
+    $("pmonrow").hidden = !!pm.on && !(settings.pmProblems || []).length && !unsaved.pmon;
     showPlan();
   }
   // ---- Pro, Max, or a mix of your own, which the app keeps as it is and shows only while you have one ----
@@ -4405,6 +4397,9 @@ ${LOOK_CSS}
     var alone = toolsKnown && toolsKnown.alone, off = function (id) { return !!alone && ["both", "claude", "codex"].indexOf(id) >= 0 && id !== alone && id !== (r.only || "both"); };
     $("onlyPick").innerHTML = opts.map(function (o) { return '<option value="' + esc(o[0]) + '"' + (off(o[0]) ? " disabled" : "") + ">" + esc(o[1]) + (off(o[0]) ? ", install it first" : "") + "</option>"; }).join("");
     $("onlyPick").value = r.only || "both";
+    // With one AI on this computer and nothing here that needs another, there is nothing to pick.
+    var fits = r.team ? r.team.members.every(function (m) { return aiOf(memberAgentById(m.cli)) === alone; }) : r.only === alone;
+    $("onlybox").hidden = !!alone && (!r.only || r.only === alone) && fits;
   }
   function onlyName(pick) {
     var p = ((settings && settings.providers) || []).filter(function (x) { return x.id === pick; })[0];
