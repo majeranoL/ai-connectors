@@ -96,7 +96,7 @@ describe("where a provider's key comes from", () => {
     const a = new ClaudeAdapter({ id: "ds-pro", provider: ds, exec, env: {} });
     const before = await a.check();
     expect(before.ok).toBe(false);
-    expect(before.message).toMatch(/Settings, under Advanced, AI keys/);
+    expect(before.message).toMatch(/Settings, under Your AIs/);
     expect(before.message).toContain("DEEPSEEK_API_KEY");
     new KeyStore().set("DEEPSEEK_API_KEY", SECRET);
     expect((await a.check()).ok).toBe(true);
@@ -213,7 +213,7 @@ describe("the DeepSeek office button", () => {
     expect(res.status).toBe(200);
     const body = json(res);
     expect(body.lines.join("\n")).toMatch(/Saved the software team on DeepSeek Pro and DeepSeek Flash/);
-    expect(body.lines.join("\n")).toMatch(/Add your DeepSeek key under Settings/);
+    expect(body.lines.join("\n")).toMatch(/Add your DeepSeek key in Settings, under Your AIs/);
     expect(body.recipe.only).toBe("deepseek");
     expect(body.offices[0].on).toBe(true);
 

@@ -491,7 +491,7 @@ Claude and Codex aren't the only agents. Add your own on a provider you have a k
 
 ### In the app, with no terminal
 
-1. **Add your key.** Open **Settings**, then **Advanced** and **AI keys**. Paste your DeepSeek key (or Kimi, MiMo, OpenRouter) and press **Save key**. The row then says *Saved on this computer*. The app never shows the key again; paste a new one to replace it, or press **Remove**.
+1. **Add your key.** Open **Settings**, and under **Your AIs** open **Other AIs with an API key**. Paste your DeepSeek key (or Kimi, MiMo, OpenRouter) and press **Save key**. The row then says *Saved on this computer*. The app never shows the key again; paste a new one to replace it, or press **Remove**.
 2. **Set up the team.** On the **Team** page, press **Run the whole office on DeepSeek**, look over what it sets up, and press **Save the DeepSeek office**. The project manager and developers use `deepseek-v4-pro`, the designer, QA and DevOps use `deepseek-flash`, DeepSeek becomes the only AI in the project, and token saving turns on. Kimi and MiMo have the same button.
 3. **Check and run.** **Checks** confirms Claude Code is installed and the key is there. Then send a task from the Office as usual.
 
@@ -532,7 +532,7 @@ After every build and every fix, ai-connectors runs your tests itself on the run
   - Building a frontend runs its settings, like `vite.config.ts`, on your computer. When the ticket changes one of those files or its packages, the app draws nothing until you have looked at the change and pressed **Show preview**. The build gets none of your settings and is kept off the network, but that isn't a full sandbox.
   - **Show me sketches first**, under **More** on the + Ticket form, asks for two or three designs. You pick one, and that one is built. It needs a team that works in one session.
   - Other pages, like Next.js, still need your own app, and the points below are about those.
-  - It starts the ticket's version of your app by itself, with your `.env` files, before you have looked at the code. So it works only in projects where you said yes to Try it once, starts the app the way Try it does, and takes the `.env` files back out before any AI goes on. Turn it off with **Take page pictures** under Tests and deploy.
+  - It starts the ticket's version of your app by itself, with your `.env` files, before you have looked at the code. So it works only in projects where you said yes to Try it once, starts the app the way Try it does, and takes the `.env` files back out before any AI goes on. Turn it off with **Take page pictures** under Testing.
   - It takes none, and says why, when your own copy is running at that address, when packages are missing, or when the app doesn't start. A page that asks for a login goes on your checklist instead.
   - With a test account under Settings, Testing in the browser, the app signs in for pages behind your login. Until you say there that the project uses test data, those pictures are for you alone: no AI gets them, and once signed in the window sends nothing to your app.
   - The pictures stay in a folder git ignores, and are deleted when you keep the changes or throw them away. Those QA looks at go to the AI it runs on, with whatever your page shows.
@@ -541,7 +541,7 @@ After every build and every fix, ai-connectors runs your tests itself on the run
   - **Your data:** QA opens pages without a login, and can press nothing, until you confirm under Settings, Testing in the browser, that the project uses test data. The box shows the databases your `.env` files name, and your yes ends when one of those files changes. It does not count for a ticket that changes or removes one of them. Other apps already running on your computer are left alone, so an API you start separately is not reached: let the start command start it too. After it, QA really adds, changes and deletes data, and an app with real keys can send real emails.
   - **The test account:** make one just for this. Its password is encrypted on this computer, the app types it, and it is kept out of prompts, logs and pictures. The ticket's own code receives it, as any login page does. Sign-ins with a code, a captcha or another company aren't supported.
   - **What QA can reach:** a hidden window that stays on your app's address and sends nothing to other sites, and six page tools. It has no files and no commands, because your `.env` files are in the ticket's copy meanwhile. This needs a QA on Claude Code, on your plan or a provider; on Codex or a plain API key the ticket says it wasn't tested.
-  - Turn it off with **Test in the browser** under Tests and deploy.
+  - Turn it off with **Test in the browser** under Testing.
 - **Try it:** under **More**, on a ticket everywhere it waits for you. It starts the ticket's version of your app and opens its page in your browser, so you can look around before you decide. **Stop**, Keep, Throw it away, a new change to the ticket or closing the app ends it, with everything it started. One ticket can be tried at a time, and your own copy is never closed for you.
   - It uses the app check's start command below when that is set. Otherwise it suggests one from your project, and what you confirm is kept in the app's own folder, not in your project, and doesn't turn the app check on. Put `&` between two commands that run side by side, like `cd backend && npm run dev & cd frontend && npm run dev`. That works on Windows too.
   - The ticket's copy borrows your `.env` and `.env.*` files while it runs: only ones git ignores, never over a file that is there. They are taken out when it stops, before anything is kept, and after a crash the next time the app opens. The app shows their names only, and hides their values in what it shows of the output.
@@ -579,7 +579,7 @@ The Tickets page is a board, and every ticket is in one of its five columns:
 
 Drag a card within **To do**, or use its arrows, to change what runs next. Critical tickets always stay on top, and a ticket that comes in later joins at the end of your order. The other columns change on their own as the work goes on. Press a card to open the ticket.
 
-**Keep, push and deploy finished tickets without asking** is a switch in Settings, under Advanced, Tests and deploy (`tickets: { autoShip: true }` in the recipe). With it on, a ticket that isn't critical, has nothing left that only you can check and no point marked as failed, is kept, pushed and deployed on its own once QA and the PM sign it off. **Critical tickets always wait for you.** While a ticket waits for your approval, the next one waits too, so nothing is built on a branch that's about to change. Tickets are kept in `.ai-connectors/local/tickets/`, which is never committed.
+**Keep, push and deploy finished tickets without asking** is a switch in Settings, under Deploy (`tickets: { autoShip: true }` in the recipe). With it on, a ticket that isn't critical, has nothing left that only you can check and no point marked as failed, is kept, pushed and deployed on its own once QA and the PM sign it off. **Critical tickets always wait for you.** While a ticket waits for your approval, the next one waits too, so nothing is built on a branch that's about to change. Tickets are kept in `.ai-connectors/local/tickets/`, which is never committed.
 
 ### Working while you're away
 
@@ -728,7 +728,7 @@ Pressing Pro also makes Claude the only AI, turns project manager mode on, adds 
 
 The same settings are in `ai-connectors.yaml`, one by one. Any other mix of them stays as you saved it, and Settings calls it **My own**. A new project starts with Pro's settings in the table (`init --classic` keeps the older defaults), and a project from before keeps its own until you press a plan. A project that already worked in one session, as Pro does, gets the usage brake without a new press.
 
-**Agents at work.** On a Pro plan a project works with one agent in one office. It plans and builds, the app runs your tests, and a small check on Haiku follows on normal and big tickets, and on small ones about logins, payments, deleting data or the database (turn it off under **Agents at work** in Settings, or with `pm.qa: false`).
+**One agent at a time.** On a Pro plan a project works with one agent in one office. It plans and builds, the app runs your tests, and a small check on Haiku follows on normal and big tickets, and on small ones about logins, payments, deleting data or the database (turn it off with **Check the work before I see it** in Settings, or with `pm.qa: false`).
 
 - Each worker or office you add asks first. It says what it adds, that all of them share the same 5-hour and weekly limits, what your last tickets used, and the cheaper choice. Nothing is added until you tick **I understand this uses more of my limit** and press **Add anyway**.
 - Settings lists what you allowed. **Back to 1 agent** undoes it: the others stay saved, but rest.
