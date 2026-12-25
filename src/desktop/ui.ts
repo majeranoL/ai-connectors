@@ -59,6 +59,22 @@ ${LOOK_CSS}
   nav .count, #projects .count { background: var(--warn-fill); color: var(--on-fill); border-radius: 9px; padding: 0 6px; font-size: 11px; font-weight: 700; margin-left: 2px; }
   .tkbar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
   .tkbar .tkauto { flex: 1 1 320px; }
+  .tkviews { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  .tkviews button[aria-pressed="true"] { background: var(--panel); border-color: var(--accent); font-weight: 600; }
+  .resbar { display: flex; gap: 8px; margin-left: auto; } .resleft button[aria-pressed="true"] { border-color: var(--accent); font-weight: 600; }
+  .resnums { display: flex; gap: 12px 40px; flex-wrap: wrap; }
+  .resnums b { display: block; font-size: 24px; line-height: 1.2; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .resnums span, .reskey, .res .say { color: var(--muted); font-size: 13px; }
+  .resends { display: flex; gap: 2px; height: 12px; margin: 16px 0 8px; border-radius: 6px; overflow: hidden; }
+  .reskey { display: flex; gap: 4px 16px; flex-wrap: wrap; list-style: none; margin: 0; padding: 0; }
+  .reskey i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
+  .e-first { background: #2f9e5b; } .e-fixed { background: #8fcaa6; } .e-refixed { background: #f3b33d; } .e-undone { background: #e08a5a; } .e-bad { background: #c94a4a; }
+  .res table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  .res th { text-align: left; font-weight: 400; font-size: 13px; color: var(--muted); padding: 0 12px 4px 0; }
+  .res td { border-top: 1px solid var(--line); padding: 8px 12px 8px 0; }
+  .resleft { list-style: none; margin: 0; padding: 0; } .resleft li { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; border-top: 1px solid var(--line); padding: 8px 0; }
+  .resleft .id { font: 12px ui-monospace, Menlo, monospace; color: var(--muted); } .resleft .ttl { flex: 1 1 200px; }
+  .whys { border: 0; margin: 12px 0 0; padding: 0; } .whys legend { padding: 0; font-weight: 600; } .whys label { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
   .tkboard { display: grid; grid-template-columns: repeat(5, minmax(184px, 1fr)); gap: 12px; align-items: stretch; overflow-x: auto; min-height: calc(100% - 96px); }
   .tkboard .empty { grid-column: 1 / -1; align-self: start; color: var(--muted); padding: 32px 12px; text-align: center; border: 1px dashed var(--line); border-radius: 12px; }
   .tkboard:has(> .empty) { display: block; }
@@ -707,7 +723,12 @@ ${LOOK_CSS}
 
   <section id="view-tickets" class="view">
     <p class="tabline">Work that's waiting, running or done.</p>
-    <div class="tkbar"><button id="tkadd" class="primary" type="button">+ Ticket</button><input id="tkfind" type="search" class="find" placeholder="Find a ticket" title="Looks in the number, the title and the text, closed tickets too" aria-label="Find a ticket" autocomplete="off" spellcheck="false"><p id="tkauto" class="tkauto"></p><span id="tkdone" class="msg" role="status"></span></div>
+    <div class="tkviews" role="group" aria-label="What to show"><button id="tkv-board" type="button" aria-pressed="true">Board</button><button id="tkv-results" type="button" aria-pressed="false">Results</button><div id="resbar" class="resbar" hidden><select id="resall" aria-label="Which projects"><option value="">This project</option><option value="1">All projects</option></select><select id="resdays" aria-label="Which days"><option value="30">Last 30 days</option><option value="">All time</option></select></div></div>
+    <div id="results" class="res" hidden>
+      <div id="resmsg" class="msg" role="status"></div>
+      <div id="resbody"></div>
+    </div>
+    <div id="tkbar" class="tkbar"><button id="tkadd" class="primary" type="button">+ Ticket</button><input id="tkfind" type="search" class="find" placeholder="Find a ticket" title="Looks in the number, the title and the text, closed tickets too" aria-label="Find a ticket" autocomplete="off" spellcheck="false"><p id="tkauto" class="tkauto"></p><span id="tkdone" class="msg" role="status"></span></div>
     <div id="away" class="away">
       <label class="awayon"><input type="checkbox" id="awayon"><b>Keep working while I'm away</b></label>
       <span>Stops at <input id="awayat" type="number" min="1" max="100" value="50" aria-label="Percent of the 5-hour limit where it stops"> % of your 5-hour limit, or after <input id="awaytk" type="number" min="1" max="50" value="3" aria-label="Tickets it starts when an AI gives no percentage"> tickets when an AI doesn't say how much is used.</span>
@@ -1502,6 +1523,7 @@ ${LOOK_CSS}
     keepTyped(current, id);
     forgetUnsaved();
     current = id;
+    if (tkResults) showResults(false);
     // Every new project has offices with the same names, so a pick in one is no pick in the next.
     $("toOffice").value = $("tkoffice").value = ""; syncOfficeMenus();
     ["pushcard", "deploycard"].forEach(function (c) { $(c).hidden = true; $(c).innerHTML = ""; });
@@ -1509,7 +1531,7 @@ ${LOOK_CSS}
     renderPlans(null); renderReview(null, null);
     resumeRun = null; $("resume").hidden = true;
     $("notes").innerHTML = "";
-    closeOfficeTicket(); tkData = null; tkSeen = ""; tkOpen = null; tkUndo = {}; tkLater = {}; tkPull = {}; tkChg = {}; ships = {}; tkDiffOpen = {}; tkAll = false;
+    closeOfficeTicket(); tkData = null; tkSeen = ""; tkOpen = null; tkUndo = {}; tkClose = {}; tkLater = {}; tkPull = {}; tkChg = {}; ships = {}; tkDiffOpen = {}; tkAll = false;
     $("tkfind").value = "";
     ["tklist", "tkboard"].forEach(function (b) { $(b).innerHTML = ""; }); $("tkbox").hidden = true; say("tkdone", "");
     say("chatmsg", "");
@@ -1896,7 +1918,7 @@ ${LOOK_CSS}
     if (!current) return;
     if (v === "settings" || v === "team") loadSettings();
     if (v === "memory") { say("vaultmsg", ""); loadMemory(); paintVault(); }
-    if (v === "tickets") loadTickets();
+    if (v === "tickets") { loadTickets(); loadResults(); }
     if (v === "settings") loadTools(false).catch(function () {});
     lookPush(); loadUsage();
     if (v === "office") { shownChat = null; refreshRuns(); loadChat(conv && conv.id); }
@@ -3248,6 +3270,7 @@ ${LOOK_CSS}
     var stuck = e.stuck = e.err || (st && !(st.branch && st.head) ? st.blocked + " Fix that, then look again." : "");
     var away = '<button data-act="close" data-id="' + id + '">Throw it away</button>';
     if (tkLater[t.id] && (t.later || []).length) return laterHtml(t);
+    if (tkClose[t.id]) return closeHtml(t);
     if (t.first) return '<p class="did">' + esc(headline(t.summary || (c && c.c || {}).summary, t.title)) + "</p>" + (tkDone(t) ? tkPointsHtml(t) : "") + tkCheckHtml(t) + chg + '<div class="tkbox ship"><b>Keep ' + esc(t.first) + " first.</b> This is built on it, and here you see only what this ticket added." +
       '<div class="row">' + tryButton(t.run) + away + msg() + '</div><div class="tryline" role="status">' + tryLine(t.run) + "</div></div>" + notesBar(t) + tkDiffHtml(t);
     var none = tkTest[t.id] ? '<div class="tryline">QA uses this version of your app in a window you don\'t see. About 25k to 45k new tokens on Haiku, 60k at most.</div>' : "";
@@ -3264,9 +3287,26 @@ ${LOOK_CSS}
     return '<div class="tkbox ship"><b>' + esc(them) + (n === 1 ? " is" : " are") + " built on " + id + ".</b> " + (n === 1 ? "It holds" : "They hold") + " its code, so " + (n === 1 ? "it goes" : "they go") + " with it." +
       '<div class="row"><button type="button" data-act="close" data-later="close" data-id="' + id + '">Throw the rest of the goal away too</button><button type="button" data-act="close" data-later="restart" data-id="' + id + '" title="They are built again without it, which uses tokens again">Build ' + (n === 1 ? "it" : "them") + ' again without it</button><button type="button" data-act="laterno" data-id="' + id + '">Not now</button><span class="msg" data-msg="' + id + '"></span></div></div>';
   }
+  // Why a ticket goes: optional, and only you can say it. The Results view counts by it.
+  var tkClose = {}, WHYS = [["bad", "Not good enough"], ["unneeded", "I don't need it any more"], ["elsewhere", "I used it another way, like a pull request"]];
+  function whyHtml(id, picked) {
+    return '<fieldset class="whys"><legend>Why? You can skip this.</legend>' + WHYS.map(function (w) {
+      return '<label><input type="radio" name="why-' + id + '" data-why="' + w[0] + '" data-id="' + id + '"' + (picked === w[0] ? " checked" : "") + "> " + w[1] + "</label>";
+    }).join("") + "</fieldset>";
+  }
+  document.addEventListener("change", function (e) {
+    var w = e.target.getAttribute && e.target.getAttribute("data-why"), id = w && e.target.getAttribute("data-id"), box = w && (tkClose[id] || tkUndo[id]);
+    if (box) box.why = w;
+  });
+  function closeHtml(t) {
+    var id = esc(t.id), stays = t.shipsItself || (tkData.checkoutBusy && !(tkData.away && tkData.away.on)), throws = t.status === "needs-approval";
+    return '<div class="tkbox ship"><b>' + (throws ? "Throw away " : "Close ") + id + "?</b> " + (stays ? "Your project folder is in use, so its changes may stay in the ticket's copy." : "Any changes it made are thrown away.") + whyHtml(id, tkClose[t.id].why) +
+      '<div class="row" style="margin-top:12px"><button type="button" class="primary" data-act="closego" data-id="' + id + '">' + (throws ? "Throw it away" : "Close ticket") + '</button><button type="button" data-act="closeno" data-id="' + id + '">Not now</button><span class="msg" data-msg="' + id + '"></span></div></div>';
+  }
   // What a ticket asks of you now: its questions, its plan or its changes. The same on the Tickets page and in the chat.
   function tkAsksHtml(t, kept) {
     if (tkLater[t.id] && (t.later || []).length) return laterHtml(t);
+    if (tkClose[t.id] && t.column !== "done") return closeHtml(t);
     var h = "", last = t.history[t.history.length - 1] || { note: "" };
     var asker = t.chat ? "The team asks:" : "The project manager asks:";
     if (t.status === "needs-install") {
@@ -3345,7 +3385,7 @@ ${LOOK_CSS}
     return '<div class="tkbox ship"><b>Undo ' + id + "?</b> One new commit on <b>" + esc(i.target) + "</b> takes back its changes in " + i.files.length + (i.files.length === 1 ? " file" : " files") + ". Your history stays, and the tests don't run." +
       (i.pushed ? "<p>It's on the remote already. It stays there until you press Push to GitHub.</p>" : "") +
       (i.after.length ? "<p><b>Kept after it, and may need it:</b> " + esc(i.after.slice(0, 5).join(", ")) + (i.after.length > 5 ? " and " + (i.after.length - 5) + " more" : "") + ".</p>" : "") +
-      '<p class="stays">Undo can\'t take back:</p><ul>' + stays.map(function (x) { return "<li>" + x + "</li>"; }).join("") + "</ul>" +
+      '<p class="stays">Undo can\'t take back:</p><ul>' + stays.map(function (x) { return "<li>" + x + "</li>"; }).join("") + "</ul>" + whyHtml(id, e.why) +
       row('<button type="button" class="primary" data-act="undogo" data-id="' + id + '"' + (e.busy ? " disabled" : "") + ">" + (e.busy ? "Undoing..." : "Undo it") + "</button>") + "</div>";
   }
   function askUndo(id) {
@@ -3453,6 +3493,52 @@ ${LOOK_CSS}
     say("tkdone", "");
     api("POST", "/api/projects/" + pid + "/tickets/order", { ids: ids }).then(loadTickets, function (e) { if (pid === current) say("tkdone", e.message); });
   }
+  // ---- Results: how your finished tickets went. It opens on the board, and reads the numbers again each time you look. ----
+  var tkResults = false;
+  function showResults(on) {
+    tkResults = on;
+    $("tkv-board").setAttribute("aria-pressed", String(!on)); $("tkv-results").setAttribute("aria-pressed", String(on));
+    $("results").hidden = $("resbar").hidden = !on; $("tkbar").hidden = $("away").hidden = $("tkboard").hidden = on;
+    if (on) loadResults();
+  }
+  function loadResults() {
+    var id = current; if (!id || !tkResults) return;
+    return api("GET", "/api/projects/" + id + "/results?all=" + $("resall").value + "&days=" + $("resdays").value).then(function (r) {
+      if (id === current) { say("resmsg", ""); $("resbody").innerHTML = resultsHtml(r); }
+    }).catch(function (e) { if (id === current) say("resmsg", e.message); });
+  }
+  var ENDS = [["first", "kept the first time"], ["fixed", "after one fix"], ["refixed", "after more fixes"], ["undone", "undone"], ["bad", "not good enough"]];
+  function pctWord(n) { return n == null ? "" : (n > 0 && n < 1 ? "under 1" : Math.round(n)) + "%"; }
+  function usedWord(l) { return [pctWord(l.percent), l.tokens == null ? "" : tokWord(l.tokens) + " tokens"].filter(Boolean).join(" · ") || "Not saved"; }
+  function resultsHtml(r) {
+    var num = function (big, small) { return "<div><b>" + big + "</b><span>" + small + "</span></div>"; };
+    var few = r.counted < 5;
+    var h = '<div class="card">' + (r.counted ? '<div class="resnums">' + num(r.well + " of " + r.counted + " went well", "Kept, with one fix at most") +
+      (r.percent == null ? "" : num(pctWord(r.percent), "of your 5-hour limit, middle ticket")) + (r.tokens == null ? "" : num(tokWord(r.tokens), "tokens by price, middle ticket")) + "</div>" +
+      '<div class="resends" aria-hidden="true">' + ENDS.map(function (e) { return r.ends[e[0]] ? '<span class="e-' + e[0] + '" style="flex:' + r.ends[e[0]] + '"></span>' : ""; }).join("") + "</div>" +
+      '<ul class="reskey">' + ENDS.map(function (e) { return r.ends[e[0]] ? '<li><i class="e-' + e[0] + '"></i>' + r.ends[e[0]] + " " + e[1] + "</li>" : ""; }).join("") + "</ul>" +
+      (few ? '<p class="say" style="margin:12px 0 0">Too few to say much yet. From about 5 finished tickets the numbers start to help.</p>' : "")
+      : "<b>No finished tickets to count yet.</b><p class=\"say\" style=\"margin:4px 0 0\">Keep one, or close one and say why, and it shows here.</p>") + "</div>";
+    if (r.change) h += '<div class="card"><h2>Your newest 10 and the 10 before</h2><table><thead><tr><th>Tickets</th><th>Went well</th><th>Middle ticket used</th></tr></thead><tbody>' +
+      [["Newest 10", r.change.after], ["10 before", r.change.before]].map(function (x) { return "<tr><td>" + x[0] + "</td><td>" + x[1].well + " of 10</td><td>" + usedWord(x[1]) + "</td></tr>"; }).join("") + "</tbody></table></div>";
+    if (r.models.length) h += '<div class="card"><h2>By model</h2><table><thead><tr><th>Tickets</th><th>Built by</th><th>Went well</th><th>Middle ticket used</th><th></th></tr></thead><tbody>' + r.models.map(function (m) {
+      return "<tr><td>" + (m.size ? m.size.charAt(0).toUpperCase() + m.size.slice(1) : "No size") + "</td><td>" + esc(m.model) + "</td><td>" + m.well + " of " + m.n + "</td><td>" + usedWord(m) + '</td><td class="say">' + (m.n < 5 ? "Too few to compare" : "") + "</td></tr>";
+    }).join("") + "</tbody></table></div>";
+    var row = function (l, end) { return '<li><span class="id">' + esc(l.id) + '</span><span class="ttl">' + esc(l.title) + ($("resall").value ? ' <span class="say">' + esc(l.name) + "</span>" : "") + "</span>" + end + "</li>"; };
+    var asks = function (l) { return WHYS.map(function (w) { return '<button type="button" aria-pressed="' + (l.why === w[0]) + '" data-judge="' + w[0] + '" data-id="' + esc(l.id) + '" data-project="' + esc(l.project) + '">' + w[1].split(",")[0] + "</button>"; }).join(""); };
+    var list = function (all) { return '<ul class="resleft">' + all.slice(0, 20).map(function (l) { return row(l, asks(l)); }).join("") + "</ul>"; };
+    if (r.ask.length) h += '<div class="card"><h2>How did these go?</h2><p class="help">You closed them. They count once you say why.</p>' + list(r.ask) + "</div>";
+    if (r.said.length) h += '<details class="card"><summary>Your answers (' + r.said.length + ')</summary><p class="help" style="margin-top:8px">The ones you didn\'t need stay out of the numbers.</p>' + list(r.said) + "</details>";
+    return h + '<p class="say">' + (r.auto ? "Not counted: " + r.auto + " shipped without asking you. " : "") + "This uses no AI. The % counts your other Claude use at the time too.</p>";
+  }
+  $("tkv-board").addEventListener("click", function () { showResults(false); loadTickets(); });
+  $("tkv-results").addEventListener("click", function () { showResults(true); });
+  ["resall", "resdays"].forEach(function (k) { $(k).addEventListener("change", loadResults); });
+  $("resbody").addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-judge]"); if (!b) return;
+    b.disabled = true;
+    api("POST", "/api/projects/" + b.getAttribute("data-project") + "/tickets/" + b.getAttribute("data-id") + "/why", { why: b.getAttribute("data-judge") }).then(loadResults, function (x) { b.disabled = false; say("resmsg", x.message); });
+  });
   function tkShow(id) { tkOpen = id; tkSeen = ""; paintTickets(); if (!$("tkbox").hidden && $("tkclose")) $("tkclose").focus(); }
   function closeTicket() {
     var id = tkOpen; tkOpen = null; tkSeen = "";
@@ -3570,16 +3656,22 @@ ${LOOK_CSS}
     if (act === "testask" || act === "testno") { tkTest[id] = act === "testask"; tkSeen = ""; return paintTickets(); }
     if (act === "test") delete tkTest[id];
     if (act === "undo") return askUndo(id);
+    if (act === "closeno") { delete tkClose[id]; return paintTickets(); }
     if (act === "laterno") { delete tkLater[id]; return paintTickets(); }
     if (act === "undono") { delete tkUndo[id]; return paintTickets(); }
     if (act === "pullcheck") { delete tkPull[id]; tkSeen = ""; return paintTickets(); }
     if (act === "look") { delete ships[id]; tkSeen = ""; return paintTickets(); }
     if (act === "run") { show("office"); return; }
     var body = {}, tk = ((tkData && tkData.tickets) || []).filter(function (t) { return t.id === id; })[0], kept = !!(tk && tk.kept), to = "/tickets/" + id + "/" + act;
+    if (act === "closego") {
+      if (e.detail > 1) return;
+      act = "close"; to = "/tickets/" + id + "/close";
+      var sure = true, why = (tkClose[id] || {}).why;
+    }
     if (act === "undogo") {
       // The second half of a double click may land on a box that was only just drawn.
       var un = tkUndo[id]; if (e.detail > 1 || !un || !un.info || un.busy) return;
-      un.busy = true; to = "/tickets/" + id + "/undo"; body.head = un.info.head;
+      un.busy = true; to = "/tickets/" + id + "/undo"; body.head = un.info.head; why = un.why;
       paintTickets();
     }
     if (act === "catchup") { to = "/catchup"; body.run = tk.run; }
@@ -3622,8 +3714,10 @@ ${LOOK_CSS}
       if (!b.hasAttribute("data-later")) { tkLater[id] = true; tkSeen = ""; return paintTickets(); }
       body.later = b.getAttribute("data-later");
     } else if (act === "startover" && !confirm("Start " + id + " over? It plans and builds everything again, which uses tokens again. The work it has stays in the ticket's earlier copy.")) return;
-    if (act === "close" && !body.later && !confirm("Close " + id + "? " + (kept ? tkKept(tk) + " and stay there." :
-      tk && tk.run && (tk.shipsItself || (tkData.checkoutBusy && !(tkData.away && tkData.away.on))) ? "Your project folder is in use, so its changes may stay in the ticket's copy." : "Any changes it made are thrown away."))) return;
+    if (act === "close" && !body.later && !sure) {
+      if (tk && tk.run && !kept) { tkClose[id] = {}; tkSeen = ""; return paintTickets(); }
+      if (!confirm("Close " + id + "? " + (kept ? tkKept(tk) + " and stay there." : "Nothing has been built for it yet."))) return;
+    }
     b.disabled = true;
     tkSay(id, act === "catchup" ? "Bringing the changes up to date and testing them. If both sides changed the same lines, a member sorts it out, which can take a few minutes..." : act === "pull" ? "Opening the pull request..." : act !== "approve" ? "" : kept ? "Finishing the ticket..." : sendsWord(ships[id]), true);
     var post = function () { return api("POST", "/api/projects/" + pid + to, body); };
@@ -3633,6 +3727,10 @@ ${LOOK_CSS}
       body.anyway = true;
       return post();
     }).then(function () {
+      // It is closed by now. Without your answer it only stays out of the results, so a miss here stops nothing.
+      return why && api("POST", "/api/projects/" + pid + "/tickets/" + id + "/why", { why: why }).catch(function () {});
+    }).then(function () {
+      if (act === "close") delete tkClose[id];
       if (act === "latest" || act === "takeback") delete tkPull[id];
       if (act === "comments") { delete tkNote[id]; keep("aic.notes." + pid + "." + id, null); }
       if (pid !== current) return loadProjects();

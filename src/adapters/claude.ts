@@ -316,12 +316,12 @@ function limitsIn(line: string, tell: (reading: LimitReading) => void): void {
   if (reading) tell(reading);
 }
 
-/** What the call used, its subagents included, or undefined when the CLI didn't say. */
-function useOf(messages: ClaudeMessage[], result: ClaudeResult | undefined): TokenUse | undefined {
+/** What the call used, its subagents included, and the model that answered. Nothing where the CLI didn't say. */
+function useOf(messages: ClaudeMessage[], result: ClaudeResult | undefined): { use: TokenUse | undefined; ran?: string } {
   const counter = new TokenCounter();
   for (const m of messages) counter.feed(m);
   const use = counter.total(result);
-  return totalOf(use) ? use : undefined;
+  return { use: totalOf(use) ? use : undefined, ...(counter.model ? { ran: counter.model } : {}) };
 }
 
 /** For Claude Code on a provider: its price, and its name for error messages. */
@@ -354,7 +354,7 @@ export function parseClaudeOutput(stdout: string, stderr: string, code: number |
   }
   // Plan limits are Claude's own; on a provider, cost and budgets do that job.
   const limits = provider ? undefined : readClaudeLimits(messages);
-  const use = useOf(messages, parsed);
+  const { use, ran } = useOf(messages, parsed);
   const rejected = limits?.windows.some((w) => w.usedPercent >= 100) ?? false;
 
   if (!parsed) {
@@ -386,6 +386,7 @@ export function parseClaudeOutput(stdout: string, stderr: string, code: number |
     ...(provider ? {} : { costOfSession: true }),
     tokens: use && totalOf(use),
     use,
+    ...(ran ? { ran } : {}),
     limits,
     ...(subagents ? { subagents } : {}),
   };

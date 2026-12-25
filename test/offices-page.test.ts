@@ -618,11 +618,11 @@ describe("the tickets page", () => {
     expect(one.p.asked).toEqual(["Close T-1? Its changes are already kept on main and stay there."]);
     const two = await painted(ticket({ status: "failed" }));
     await two.p.press("tklist", { "data-act": "close", "data-id": "T-1" });
-    expect(two.p.asked).toEqual(["Close T-1? Any changes it made are thrown away."]);
+    expect([two.p.asked, two.p.$("tklist").innerHTML]).toEqual([[], expect.stringContaining("Close T-1?</b> Any changes it made are thrown away.")]);
     for (const [t, busy] of [[ticket(), true], [ticket({ shipsItself: true }), false]] as const) {
       const three = await painted(t, busy);
       await three.p.press("tklist", { "data-act": "close", "data-id": "T-1" });
-      expect(three.p.asked).toEqual(["Close T-1? Your project folder is in use, so its changes may stay in the ticket's copy."]);
+      expect(three.p.$("tklist").innerHTML).toContain("T-1?</b> Your project folder is in use, so its changes may stay in the ticket's copy.");
     }
   });
 
@@ -791,8 +791,9 @@ describe("changing to another project", () => {
     // Opens the ticket, whatever its status.
     await p.press("tklist", { "data-act": "look", "data-id": "T-1" });
     await p.press("tklist", { "data-act": "close", "data-id": "T-1" });
+    await p.press("tklist", { "data-act": "closego", "data-id": "T-1" });
     expect(p.said["T-1"]).toBe("This ticket is being shipped right now.");
-    expect(p.$("tklist").innerHTML).toContain('data-act="close"');
+    expect(p.$("tklist").innerHTML).toContain('data-act="closego"');
   });
 
   it("puts away the plan, the changes and Pick up where it stopped until the next project's own are read", async () => {

@@ -80,8 +80,9 @@ import { pmBuildNotes, pmProblem, pmProblems, SIZES, usesPm, type PmState, type 
 import { type Away, AWAY_AT, AWAY_TICKETS, AwayError, awayStop, newAway } from "../core/away.js";
 import { builtOn, goalReady, type GoalDraft, loadDraft, MAX_PARTS, openBefore, readSplit, saveDraft, SPLIT_SCHEMA, splitPrompt } from "../core/goal.js";
 import { LiveSteps, type LiveView } from "../core/live.js";
+import { type Judged, scorecard } from "../core/scorecard.js";
 import { lineNotesForBuilder, readLineNotes } from "../core/linenotes.js";
-import { answersFor, atBrake, chatTicket, chatTicketTask, checkTicket, type Column, columnOf, FINISHED, type TicketPm, inLine, leftBehind, mayGoOn, MAX_INFO_ROUNDS, nextUp, shipsItself, STATUS_LABEL, TicketError, ticketFor, ticketOfRun, ticketLabel, TicketStore, ticketTask, WAITS_ON_YOU, type Ticket, type TicketStatus } from "../core/tickets.js";
+import { answersFor, atBrake, AUTO_SHIPPED, chatTicket, chatTicketTask, checkTicket, type Column, columnOf, FINISHED, type TicketPm, inLine, leftBehind, mayGoOn, MAX_INFO_ROUNDS, nextUp, SENT_BACK, shipsItself, STATUS_LABEL, TicketError, ticketFor, ticketOfRun, ticketLabel, TicketStore, ticketTask, WAITS_ON_YOU, type Ticket, type TicketStatus, type Why, WHYS } from "../core/tickets.js";
 
 /** What a run used so far, over everyone who worked on it. */
 function tokensOf(run: RunState): number {
@@ -3437,6 +3438,34 @@ export class AppEngine {
     return { away: this.awayView(id), tickets, line: inLine(all).map((t) => t.id), autoShip: !!recipe.tickets?.autoShip, labels: STATUS_LABEL, checkoutBusy: this.mainBusy(id) };
   }
 
+  /** How your finished tickets went, in this project or in all of them. It only reads what is saved. */
+  async results(id: string, o: { all?: boolean; days?: number | null } = {}) {
+    const mine = await this.project(id);
+    const items: Judged[] = [];
+    for (const p of o.all ? await this.load() : [mine]) {
+      const tickets = await new TicketStore(p.path).list(), byTicket = new Map<string, RunState[]>();
+      for (const r of tickets.length ? await new RunStore(p.path).list().catch(() => [] as RunState[]) : []) {
+        const t = ticketFor(r, tickets);
+        if (t) byTicket.set(t.id, [...(byTicket.get(t.id) ?? []), r]);
+      }
+      for (const ticket of tickets) items.push({ project: p.id, ticket, runs: byTicket.get(ticket.id) ?? [] });
+    }
+    const names = new Map((await this.load()).map((p) => [p.id, p.name]));
+    const card = scorecard(items, { days: o.days ?? null });
+    const named = <T extends { project: string }>(l: T) => ({ ...l, name: names.get(l.project) ?? "" });
+    return { ...card, ask: card.ask.map(named), said: card.said.map(named) };
+  }
+
+  /** Your answer to why a ticket was closed or undone. */
+  async judgeTicket(id: string, ticket: string, why: unknown): Promise<Ticket> {
+    const p = await this.project(id);
+    if (!WHYS.includes(why as Why)) throw new AppError("Pick one of the three answers.");
+    const { store } = await this.ticketOf(p, ticket);
+    const t = await store.judge(ticket, why as Why);
+    if (!t) throw new AppError("That ticket isn't closed.", 409);
+    return t;
+  }
+
   /** How many files each left-behind run changes, by run and when it was last saved: asking git every few seconds would be slow. */
   private leftFiles = new Map<string, number>();
 
@@ -4608,7 +4637,7 @@ export class AppEngine {
       await this.officeOfRun(p, saved),
       async (onEvent, signal) => {
         const more = await store.takeMore(t.id);
-        if ((await store.move(t.id, "in-progress", told ? "Going on with your words." : "Going on with what you added."))?.status === "closed") throw new Error("You closed it.");
+        if ((await store.move(t.id, "in-progress", told ? "Going on with your words." : SENT_BACK))?.status === "closed") throw new Error("You closed it.");
         return (await this.runnerFor(p, saved.id, onEvent, signal)).runner.resume(saved.id, { more: more.join("\n\n"), ...(told ? { told } : {}) });
       },
       { ticket: t.id },
@@ -4732,7 +4761,7 @@ export class AppEngine {
       }
       const st = await pushStatus(p.path);
       try {
-        await this.shipHeld(p, store, t, { branch: st.branch, head: st.head, remote: st.remote?.name ?? null, deploy: recipe.deploy?.command ?? null, anyway: false }, "QA and the project manager signed it off, so it went out without asking you.");
+        await this.shipHeld(p, store, t, { branch: st.branch, head: st.head, remote: st.remote?.name ?? null, deploy: recipe.deploy?.command ?? null, anyway: false }, AUTO_SHIPPED);
       } catch (err) {
         if (!(err instanceof KeepRefusedError)) throw err;
         await yours(`QA and the project manager signed it off, but it couldn't be kept yet: ${err.message} Press Keep once that's sorted.`);

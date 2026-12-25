@@ -48,6 +48,8 @@ export interface StepRequest {
 interface WithLimits {
   limits?: LimitReading | undefined;
   use?: TokenUse | undefined;
+  /** The full name of the model that answered, where the CLI says. */
+  ran?: string | undefined;
 }
 
 export type StepOutcome =

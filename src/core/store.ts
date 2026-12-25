@@ -31,6 +31,8 @@ export interface StepUse {
   /** What the call was for, like "plan author" or "build review". */
   job: string;
   model: string | null;
+  /** The model that answered, as the CLI named it. "sonnet" means another one after each new release. */
+  ran?: string;
   /** It went on with an earlier session. */
   resumed: boolean;
   use: TokenUse;

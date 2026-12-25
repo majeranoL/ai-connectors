@@ -607,6 +607,11 @@ export class SessionWatch {
     private readonly ids: string[] = [],
   ) {}
 
+  /** The model that answers, by its full name. */
+  get model(): string | undefined {
+    return this.counter.model ?? undefined;
+  }
+
   /** What the PM and its subagents used so far. */
   use(): TokenUse {
     return this.counter.total();
