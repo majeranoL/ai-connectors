@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { initCommand } from "../src/cli/commands.js";
@@ -68,6 +68,15 @@ describe("the project map", () => {
     expect((await projectMap(project(files))).length).toBeLessThan(900);
     expect(await projectMap(project({ "notes.md": "# Hi" }))).toBe("");
     expect(await projectMap(tempDir())).toBe("");
+  });
+
+  it.skipIf(process.platform === "win32")("doesn't follow a link out of the project", async () => {
+    const outside = tempDir();
+    writeFileSync(join(outside, "secret.sql"), "create table outside_table (id int);");
+    const dir = tempGitRepo();
+    symlinkSync(join(outside, "secret.sql"), join(dir, "db.sql"));
+    add(dir, { "a.ts": "" });
+    expect(await projectMap(dir)).not.toContain("outside_table");
   });
 
   it("is made again when the code changes, and copes with a file that is gone", async () => {

@@ -30,7 +30,8 @@ export async function projectMap(dir: string): Promise<string> {
   const key = createHash("sha1").update(listed).digest("hex");
   const before = made.get(dir);
   if (before?.key === key) return before.map;
-  const map = await draw(dir, [...new Set(listed.split("\0").map((l) => l.slice(l.indexOf("\t") + 1)).filter(Boolean))]);
+  // Links are left out: one could point outside the project.
+  const map = await draw(dir, [...new Set(listed.split("\0").filter((l) => l.startsWith("100")).map((l) => l.slice(l.indexOf("\t") + 1)).filter(Boolean))]);
   made.set(dir, { key, map });
   return map;
 }
