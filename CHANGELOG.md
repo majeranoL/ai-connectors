@@ -102,6 +102,7 @@ The whole office from the app, on any AI you bring.
 - The Tickets page is a board: To do, Building, QA, Needs you and Done. Drag the tickets to do into the order you want them run; critical ones stay on top. + Ticket opens the form, and pressing a card opens the ticket.
 - Each name tag in the office sits by its own worker, also in the small office beside the chat, with a thin line to the worker when the tag had to move. The brain's sign sits below the brain, the break room's sign says its name once, the run list is hidden until there is a run, and the "Your team is ready" line goes away when the team changes.
 
+- The Usage card and the desks in the office show your 5-hour limit first, with when it resets. The weekly limit comes after it, in colour once it runs high.
 - The Usage card in the office lists what each step used: its model, turns, tokens, what it started with, and how far your 5-hour limit moved. Tokens are also added up by price, since a token read again from Claude's cache costs a twentieth of a new one. The cost of a session that goes on over several steps is no longer counted more than once.
 
 - **Light start**, under Token saving: every Claude Code step starts with only the tools it needs and no MCP servers, which are in every session's first tokens.

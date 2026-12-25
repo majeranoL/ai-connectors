@@ -118,6 +118,17 @@ describe("who sits in the office", () => {
     expect(Object.values(o.last().agents as Json).filter((a: any) => !a.unused).map((a: any) => a.percent)).toEqual([46, 46, 46, 46, 46, 46]);
   });
 
+  it("shows the 5-hour limit at the desks when it is known, also when the weekly one is fuller", async () => {
+    const windows = [{ name: "seven_day", usedPercent: 73, resetsAt: null, windowMinutes: 10080 }, { name: "five_hour", usedPercent: 40, resetsAt: null, windowMinutes: 300 }];
+    const usage = [{ agent: "claude", percent: 73, level: "ok", billing: "plan", tool: "Claude Code", basis: "plan", label: "weekly limit", windows, session: { percent: 40, label: "5-hour limit", resetsAt: null, level: "ok" } }];
+    for (const team of [SOFTWARE, null]) {
+      const o = await office({ team, runs: [run("done")], only: "claude", usage });
+      const desk = Object.values(o.last().agents as Json).find((a: any) => !a.unused) as Json;
+      expect([desk.percent, desk.percentOf]).toEqual([40, "5-hour limit"]);
+      expect(o.$("plan-used").textContent).toBe("40%");
+    }
+  });
+
   it("leaves a project with no team on Claude and Codex", async () => {
     const o = await office({ team: null, runs: [run("done")], only: "claude" });
     expect(seated(o.last())).toEqual(["Claude"]);

@@ -774,7 +774,7 @@ ai-connectors shows how much of each agent's usage is gone, as a percentage, so 
 
 Where the number comes from, in this order:
 
-1. **Your plan's real limits, from the agent's own CLI.** Claude Code reports them in `rate_limit_event` messages for claude.ai subscriptions (the 5-hour and weekly windows). Codex writes them to its session log (`~/.codex/sessions/…/rollout-*.jsonl`, or under `$CODEX_HOME`) for ChatGPT plans; ai-connectors reads only the rate-limit numbers from the log of the session it just ran. The highest live window is the headline number.
+1. **Your plan's real limits, from the agent's own CLI.** Claude Code reports them in `rate_limit_event` messages for claude.ai subscriptions (the 5-hour and weekly windows). Codex writes them to its session log (`~/.codex/sessions/…/rollout-*.jsonl`, or under `$CODEX_HOME`) for ChatGPT plans; ai-connectors reads only the rate-limit numbers from the log of the session it just ran. The office and the app show the 5-hour limit first, with the others after it, and the highest live window when there is no 5-hour number. Warnings and swaps, and `ai-connectors usage`, go by the highest live window.
 2. **A budget you set.** If a CLI reports no plan limits (for example when it runs on an API key), set `budgetTokens` or `budgetUsd` for that agent and the percentage is measured against your budget for the run. It is labelled as your budget, not your plan.
 3. **Nothing.** With neither, it shows tokens used and no percentage, rather than a made-up one.
 
