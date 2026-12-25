@@ -26,7 +26,7 @@ import { PLANS } from "../core/plans.js";
 import { pressPlan } from "../core/planpress.js";
 import { formatTokens, lean, LEAN, quickByDefault } from "../core/saving.js";
 import { copyMemory, ownFolder, sameFolder } from "../core/apart.js";
-import { AboutYou } from "../core/aboutyou.js";
+import { AboutYou, MAX_LINE, refuseSecret } from "../core/aboutyou.js";
 import { projectMap } from "../core/projectmap.js";
 import { describeDisagreement } from "../core/memory.js";
 import { FolderError, folderPlaces, listFolder, searchFolders, type FolderEntry, type FolderListing, type FolderPlace } from "../core/folders.js";
@@ -98,6 +98,16 @@ function commitSubject(task: string): string {
 function firstLineOf(text: string): string {
   const line = text.split("\n").map((l) => l.trim()).find(Boolean) ?? "changes";
   return line.length > 72 ? line.slice(0, 71) + "…" : line;
+}
+
+/** Past this many, each new rule costs every ticket more than it is likely to save. */
+const MAX_RULES = 20;
+
+/** A line that waits for your Keep: about you, or a rule from a fix you asked for on a ticket. */
+export interface Learned {
+  text: string;
+  rule: boolean;
+  ticket: string | null;
 }
 
 /** The names the app's page keeps things under. */
@@ -1022,7 +1032,7 @@ export class AppEngine {
 
   async projects(): Promise<
     Array<
-      Project & { exists: boolean; setUp: boolean; noAgents: boolean; needs: OfficeNeed; noHistory: boolean; isApp: boolean; deploys: boolean; running: string | null; stopping: boolean; error: string | null; waiting: Waiting | null; tickets: TicketGlance | null; offices: OfficeGlance[]; keep: string[]; unlisted: { id: string; stopping: boolean } | null; /** The other projects that keep their memory in the same folder. */ shares: string[]; /** Lines about you that a task here offers, waiting for Keep. */ learned: string[] }
+      Project & { exists: boolean; setUp: boolean; noAgents: boolean; needs: OfficeNeed; noHistory: boolean; isApp: boolean; deploys: boolean; running: string | null; stopping: boolean; error: string | null; waiting: Waiting | null; tickets: TicketGlance | null; offices: OfficeGlance[]; keep: string[]; unlisted: { id: string; stopping: boolean } | null; /** The other projects that keep their memory in the same folder. */ shares: string[]; /** Lines about you, and rules from your fixes, that a task here offers, waiting for Keep. */ learned: Learned[] }
     >
   > {
     const memories = new Map<string, string>();
@@ -1070,7 +1080,32 @@ export class AppEngine {
       }),
     );
     const waiting = new AboutYou().all().waiting;
-    return list.map((p) => ({ ...p, learned: waiting.filter((l) => l.project === basename(p.path)).map((l) => l.text), shares: list.filter((o) => o.id !== p.id && memories.has(o.id) && memories.has(p.id) && sameFolder(memories.get(o.id)!, memories.get(p.id)!)).map((o) => o.name) }));
+    return list.map((p) => ({ ...p, learned: waiting.filter((l) => (l.rule ? l.rule.path === p.path : l.project === basename(p.path))).map((l) => ({ text: l.text, rule: !!l.rule, ticket: l.rule?.ticket ?? null })), shares: list.filter((o) => o.id !== p.id && memories.has(o.id) && memories.has(p.id) && sameFolder(memories.get(o.id)!, memories.get(p.id)!)).map((o) => o.name) }));
+  }
+
+  /** Keep a rule that came from a fix, in the words you left it in: for its project, or for all of them. */
+  async keepRule(raw: { text?: unknown; as?: unknown; where?: unknown }): Promise<{ lines: string[] }> {
+    const you = new AboutYou(), line = you.all().waiting.find((l) => l.rule && l.text === raw.text);
+    if (!line) throw new AppError("That rule isn't waiting any more.", 409);
+    const words = typeof raw.as === "string" ? raw.as.replace(/\s+/g, " ").trim() : line.text;
+    if (!words) throw new AppError("Write the rule first.");
+    if (words.length > MAX_LINE) throw new AppError(`Keep a rule under ${MAX_LINE} characters.`);
+    try {
+      refuseSecret(words);
+      if (raw.where === "every") {
+        you.add(words);
+        you.settled(line.text);
+        return { lines: ["Every project's AI knows it now."] };
+      }
+    } catch (err) {
+      throw new AppError((err as Error).message);
+    }
+    const p = (await this.load()).find((x) => x.path === line.rule!.path);
+    if (!p) throw new AppError("That project isn't in the app any more.", 409);
+    if ((await new Brain(p.path, (await loadRecipe(p.path)).brain).rules()) >= MAX_RULES) throw new AppError(`This project has ${MAX_RULES} rules, and every ticket reads them all. Take one out on the Memory page first.`);
+    const lines = await this.remember(p.id, words, "rule");
+    you.settled(line.text);
+    return { lines };
   }
 
   /** What the team knows about you, in every project, and your say in it. */
@@ -3457,12 +3492,14 @@ export class AppEngine {
   }
 
   /** Your answer to why a ticket was closed or undone. */
-  async judgeTicket(id: string, ticket: string, why: unknown): Promise<Ticket> {
+  async judgeTicket(id: string, ticket: string, why: unknown, said?: unknown): Promise<Ticket> {
     const p = await this.project(id);
     if (!WHYS.includes(why as Why)) throw new AppError("Pick one of the three answers.");
     const { store } = await this.ticketOf(p, ticket);
     const t = await store.judge(ticket, why as Why);
     if (!t) throw new AppError("That ticket isn't closed.", 409);
+    // Your own sentence on what was wrong is offered as a rule, with no AI in between.
+    if (why === "bad" && typeof said === "string" && !t.issue && (await loadRecipe(p.path)).brain.learn) new AboutYou().offer(said, basename(p.path), { ticket: t.id, path: p.path });
     return t;
   }
 

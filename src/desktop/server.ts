@@ -147,7 +147,10 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
 
       if (url.pathname === "/api/about") {
         if (method === "GET") return send(200, engine.aboutYou());
-        if (method === "POST") return send(200, engine.aboutYou(await readJson(req)));
+        if (method === "POST") {
+          const b = await readJson(req);
+          return send(200, b.do === "keep" && b.where ? { ...(await engine.keepRule(b)), ...engine.aboutYou() } : engine.aboutYou(b));
+        }
       }
 
       // The first-run check. ?again=1 re-reads PATH on Windows first.
@@ -368,7 +371,7 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
             if (t[2] === "answer") return send(200, await engine.answerTicket(id, t[1]!, body.answer));
             if (t[2] === "approve") return send(200, await engine.approveTicket(id, t[1]!, body));
             if (t[2] === "close") return send(200, await engine.closeTicket(id, t[1]!, body.later));
-            if (t[2] === "why") return send(200, await engine.judgeTicket(id, t[1]!, body.why));
+            if (t[2] === "why") return send(200, await engine.judgeTicket(id, t[1]!, body.why, body.said));
             if (t[2] === "pull") return send(200, await engine.openPull(id, t[1]!, body));
             if (t[2] === "latest") return send(200, await engine.getLatest(id, t[1]!));
             if (t[2] === "move") return send(200, await engine.moveTicket(id, t[1]!, body.allow));

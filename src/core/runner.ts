@@ -27,7 +27,7 @@ import { browserTicks, failedPoints, missedAsks, renumbered, setupFiles, settled
 import { attachedTo, canSee, picturesNote } from "./attached.js";
 import { lookPrompt, pageProblems, pagesForBuilder, pagesForQa, touchesPages, type PageCheck } from "./pages.js";
 import { checkPage, detectSuites, prepareCopy, qaFinding, runSuites, suitesCommand, testNote, type CommandResult, type QaResult, type TestSuite } from "./qa.js";
-import { agentLabel, buildPrompt, COPY_NOTE, followUpPrompt, withWriteUp, WRITE_UP, type OtherWork, type Profile, type PromptContext } from "./prompts.js";
+import { agentLabel, buildPrompt, COPY_NOTE, followUpPrompt, RULE_ASK, withWriteUp, WRITE_UP, type OtherWork, type Profile, type PromptContext } from "./prompts.js";
 import { findOffice, needsGit, ownBranchOffice } from "./offices.js";
 import { findSkills, skillsForPrompt, type Skill } from "./skills.js";
 import { agentSettings, SavingSettings, type Phase, type Recipe, type TeamRole } from "./recipe.js";
@@ -375,6 +375,9 @@ export class Runner {
     this.hold = new AbortController();
     // At the usage brake, a note that comes with your yes is something you add to the ticket. In PM mode the PM hears it.
     const more = options.more?.trim() || (state.brake?.ask && !state.pm ? options.feedback?.trim() : undefined);
+    // A fix, or a change to a plan. Not your answer to a question, or what QA found.
+    const replan = !options.approve && !!options.feedback?.trim() && ((!!state.approval && !state.approval.questions) || state.pm?.ask?.kind === "plan");
+    if (((more && !this.fixesBroken(state, more)) || replan) && !state.outside && state.recipe.brain.learn) state.corrected = true;
     if (options.pictures?.length) state.pictures = [...(state.pictures ?? []), ...options.pictures];
     // Your words can change what "done" means, so the list may be written again. Without them it stays as it is.
     if (state.writeUp && ((more && !this.fixesBroken(state, more)) || options.feedback?.trim())) state.writeUp.open = true;
@@ -976,6 +979,7 @@ export class Runner {
         return this.pmSize(state, pm, crew, brain);
       }
       const size = pm.forced ?? parsed.data.size;
+      const { corrected } = state;
       await this.record(state, PM_PLAN, "author", 0, stepNo, { agent: crew.pm.agent, worker: crew.pm.worker, name: crew.pm.name }, {
         summary: `${SIZE_LABEL[size]} ticket. ${parsed.data.summary}`,
         plan: parsed.data.plan,
@@ -987,6 +991,8 @@ export class Runner {
         next: parsed.data.questions.length ? "Answer the PM's questions." : "Build it.",
         lessons: [],
       }, undefined, brain);
+      // Its answer has no room for a rule, so the step that builds is asked again.
+      if (corrected) state.corrected = true;
       return true;
     }
   }
@@ -1029,7 +1035,7 @@ export class Runner {
         }) + (phase === "plan" ? `\n\n${bestPlanLines(more!, null, true)}` : more ? `\n\n${moreToolsLines(more).join("\n")}` : "");
     let formatIssue: string | null = null;
     for (;;) {
-      const whole = `${base}${started ? "" : picked}${sketching ? `\n\n${SKETCH_LINES}` : ""}`;
+      const whole = `${base}${state.corrected ? `\n\n${RULE_ASK}` : ""}${started ? "" : picked}${sketching ? `\n\n${SKETCH_LINES}` : ""}`;
       const prompt = formatIssue ? `${whole}\n\nYour last answer didn't match the format asked (${formatIssue}). Answer again in that format.` : whole;
       const { outcome, over } = await this.pmCall(state, pm, crew, { prompt, access: reads ? "read" : "write", schema: state.writeUp ? ONE_CHAT_REPORT_SCHEMA : ONE_REPORT_SCHEMA, tools: reads ? pmTools(null, false) : ONE_TOOLS, agents: {}, cap, parts: true, more });
       if (outcome.kind === "ok" || over) {
@@ -1264,7 +1270,8 @@ export class Runner {
     let formatIssue: string | null = null;
     for (;;) {
       const base = pm.nextPrompt ? withNote(pm.nextPrompt, pm.note) : workPrompt({ task: state.task, crew, size, sizing: s, settings, agents, limit: pm.limit ?? limitFor(size, settings, s.estimateTokens), qaRequired, testCommand: test, note: pm.note, check, outsideQa: outsideQaFor, outside });
-      const prompt = formatIssue ? `${base}\n\nYour last answer didn't match the format asked (${formatIssue}). Answer again in that format.` : base;
+      const whole = `${base}${state.corrected ? `\n\n${RULE_ASK}` : ""}`;
+      const prompt = formatIssue ? `${whole}\n\nYour last answer didn't match the format asked (${formatIssue}). Answer again in that format.` : whole;
       const callsBefore = pm.calls.length;
       const { outcome, over } = await this.pmCall(state, pm, crew, { prompt, access: "write", schema: PM_REPORT_SCHEMA, tools: pmTools(size, Object.keys(agents).length > 0, pmEdits(size, settings, crew)), agents, cap: pm.limit, more });
       // Your note and any nudge were heard once the PM's session ran; a session that never started hears them again.
@@ -2437,7 +2444,8 @@ export class Runner {
       const model = desk.model ?? deskModelFor(state.recipe, agent, desk.worker);
       const pictures = isReview ? null : await this.pictureNote(state, key, resumes, agent, model);
       const worded = pictures ? pictures.add(prompt) : prompt;
-      const asked = writes ? withWriteUp(worded) : worded;
+      const ruled = state.corrected && lead && !isReview ? `${worded}\n\n${RULE_ASK}` : worded;
+      const asked = writes ? withWriteUp(ruled) : ruled;
       const full = new AbortController();
       const watch = desk.room === undefined ? null : new SessionWatch(undefined, pmSettings(state.recipe).countBy);
       const live = this.liveOn(state, agent, desk.name ?? agentLabel(agent, desk.worker), !isReview && lead);
@@ -2954,6 +2962,7 @@ export class Runner {
     }
     await this.store.saveStep(state.id, state.step, phase.name, role, agent, report);
     const learned = await brain.writeStep(state, role, report, state.recipe.team ? this.label(state, seat) : undefined);
+    if (!isReview) delete state.corrected;
     const team = state.recipe.team ? { worker: seat.worker, name: this.label(state, seat), lead: true } : {};
     await this.emit(state, {
       type: "step.finished",

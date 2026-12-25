@@ -106,6 +106,8 @@ export interface RunState {
   overBudget?: boolean;
   /** The budget the run started with: picking it up after a budget stop adds this much again. */
   budgetStep?: number | null;
+  /** You just asked for a fix, and whoever makes it may offer one rule from your words. */
+  corrected?: boolean;
   /** What QA ran by itself on the run's branch: the tests and the app check. */
   qa?: QaResult | null;
   /** What only you can check, from the reviews: a real sign-in, a payment, how it looks on your phone. */
