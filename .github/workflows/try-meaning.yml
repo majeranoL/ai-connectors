@@ -1,0 +1,24 @@
+name: Try search by meaning
+on:
+  push:
+    branches: [try-meaning]
+permissions:
+  contents: read
+env:
+  ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+jobs:
+  score:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run build
+      - run: npm install --no-save @huggingface/transformers@4.3.2
+      - run: node scripts/try-meaning.mjs
