@@ -48,6 +48,12 @@ describe("name tags in the office", () => {
     }
   });
 
+  it("hangs a sign lower when there is no room above it, instead of under the next one", () => {
+    const scene = load(), signs = [0, 1, 2].map((i) => ({ id: `s${i}`, x: 150 + i * 60, y: 40 + i * 12, w: 200, h: 44, sign: true }));
+    const boxes = scene.placeTags(signs, 700, 400, 4);
+    for (const a of signs) for (const b of signs) if (a.id < b.id) expect(clash(boxes[a.id]!, boxes[b.id]!), `${a.id} over ${b.id}`).toBe(false);
+  });
+
   it("doesn't push the other tags around when someone walks past", () => {
     const scene = load(), tags = sixInTheApp(scene);
     const seated = (t: Tag[]) => { const b = scene.placeTags(t, 426, 503, 4); return tags.map((x) => b[x.id]); };

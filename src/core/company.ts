@@ -1,5 +1,5 @@
-import { listOffices, mainOffice, requireOffice } from "./offices.js";
-import { hasNoAgents, MAX_OFFICES, OFFICE_ID, RecipeError, type Office, type Recipe } from "./recipe.js";
+import { listOffices, mainOffice, officeNeeds, requireOffice, type OfficeNeed } from "./offices.js";
+import { hasNoAgents, MAX_OFFICES, OFFICE_ID, RecipeError, STARTING_OFFICES, type Office, type Recipe } from "./recipe.js";
 import { phasesForTeam, teamFromAgents } from "./team.js";
 
 /**
@@ -68,6 +68,19 @@ export function addOffice(r: Recipe, add: NewOffice): Office {
   return office;
 }
 
+/** The ready-made offices this project lacks, by id or by name. Its main office is its Software. */
+export function missingOffices(r: Recipe): Array<(typeof STARTING_OFFICES)[number]> {
+  const have = listOffices(r);
+  return STARTING_OFFICES.slice(1).filter((s) => !have.some((o) => o.id === s.id || o.name.toLowerCase() === s.name.toLowerCase()));
+}
+
+/** Adds the ready-made offices this project lacks, empty, as far as they fit. Everyone stays where they work. Returns names. */
+export function addStartingOffices(r: Recipe, main?: NewOffice["main"]): { added: string[]; left: string[] } {
+  const missing = missingOffices(r), room = MAX_OFFICES - listOffices(r).length;
+  for (const o of missing.slice(0, room)) addOffice(r, { ...o, main });
+  return { added: missing.slice(0, room).map((o) => o.name), left: missing.slice(room).map((o) => o.name) };
+}
+
 /** A new name or purpose for an office, the main office included. */
 export function updateOffice(r: Recipe, id: string, change: { name?: string; purpose?: string }): Office {
   const found = requireOffice(r, id);
@@ -125,11 +138,11 @@ export function putInOffice(r: Recipe, name: string, officeId: string): void {
   }
 }
 
-/** The company as the office picture reads it: each office, and who works in which. */
-export function companyOf(r: Recipe): { offices: { id: string; name: string; purpose: string; flow: OfficeFlow }[]; members: { name: string; office: string }[] } {
+/** The company as the office picture reads it: each office and who it still needs, and who works in which. */
+export function companyOf(r: Recipe): { offices: { id: string; name: string; purpose: string; flow: OfficeFlow; needs: OfficeNeed }[]; members: { name: string; office: string }[] } {
   const main = mainOffice(r).id;
   return {
-    offices: r.offices.map((o) => ({ id: o.id, name: o.name, purpose: o.purpose, flow: o.flow })),
+    offices: r.offices.map((o) => ({ id: o.id, name: o.name, purpose: o.purpose, flow: o.flow, needs: officeNeeds(r, o) })),
     members: (r.team?.members ?? []).map((m) => ({ name: m.name, office: m.office ?? main })),
   };
 }

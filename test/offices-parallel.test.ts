@@ -1143,8 +1143,8 @@ describe("the project list shows every office's work", () => {
     await gates.social.waiting;
     const p = await listed(id);
     expect(p.offices).toEqual([
-      { id: "dev", name: "Development", running: null, stopping: false, error: null, waiting: expect.objectContaining({ kind: "keep" }) },
-      { id: "social", name: "Social media", running: social, stopping: false, error: null, waiting: null },
+      { id: "dev", name: "Development", needs: null, running: null, stopping: false, error: null, waiting: expect.objectContaining({ kind: "keep" }) },
+      { id: "social", name: "Social media", needs: null, running: social, stopping: false, error: null, waiting: null },
     ]);
     expect([p.running, p.stopping, p.error]).toEqual([null, false, null]);
     expect(p.waiting).toMatchObject({ kind: "keep" });

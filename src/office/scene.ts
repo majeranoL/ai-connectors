@@ -1972,6 +1972,8 @@ export const OFFICE_SCENE = String.raw`(function (root) {
   var TAG_SPOTS = [];
   for (var ty = 0; ty >= -160; ty -= 8) for (var tx = -120; tx <= 120; tx += 8) TAG_SPOTS.push([tx, ty]);
   TAG_SPOTS.sort(function (p, q) { return Math.hypot(p[0], p[1] * 1.5) - Math.hypot(q[0], q[1] * 1.5); });
+  // A sign with no room above its wall hangs lower instead, into its own room.
+  var SIGN_SPOTS = TAG_SPOTS.concat(TAG_SPOTS.map(function (s) { return [s[0], -s[1]]; }));
   // Where each tag goes: the free spot nearest its own head (x, y), off everyone's face (r is half a head).
   // What someone says stays put. Then people at their desks, front ones first, then the signs, and last anyone
   // walking, so a walk past the desks doesn't push the other tags around.
@@ -1984,9 +1986,9 @@ export const OFFICE_SCENE = String.raw`(function (root) {
       function at(d) { var x = t.x + d[0], y = t.y + d[1]; return { x0: x - t.w / 2, x1: x + t.w / 2, y0: y - t.h, y1: y }; }
       var home = at([0, 0]), box = home;
       if (!t.talks && t.x > 0 && t.x < w && t.y > 0 && t.y < h) {
-        var spot = function (faces) {
-          for (var i = 0; i < TAG_SPOTS.length; i++) {
-            var b = at(TAG_SPOTS[i]);
+        var spots = t.sign ? SIGN_SPOTS : TAG_SPOTS, spot = function (faces) {
+          for (var i = 0; i < spots.length; i++) {
+            var b = at(spots[i]);
             if (b.x0 >= 0 && b.x1 <= w && b.y0 >= 0 && !hits(b, placed, 3) && !hits(b, faces, 0)) return b;
           }
         };
@@ -2107,12 +2109,22 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     }
     tag("office", "sign", "THE OFFICE");
     // A sign over each room you added, with its name and what happens there; the main office's sign takes the name you gave it.
-    var signKey = null;
+    // An office that needs someone says so there instead, with a button for each job: { "main" or an office id: { text, jobs: [{ id, name }] } }.
+    var signKey = null, hiring = {};
+    function hireRow(office, need) {
+      return '<span class="hire"><small>' + esc(need.text) + "</small>" + need.jobs.map(function (j) {
+        return '<button type="button" data-hire="' + esc(office) + '" data-job="' + esc(j.id) + '"' + (j.optional ? ' class="opt" title="Optional"' : "") + ">" + esc(j.name) + "</button>";
+      }).join("") + "</span>";
+    }
+    layer.addEventListener("click", function (e) {
+      var b = e.target.closest("button[data-hire]");
+      if (b && opts.onHire) opts.onHire(b.getAttribute("data-hire"), b.getAttribute("data-job"));
+    });
     function syncSigns() {
-      var key = JSON.stringify([DESIGN.main, DESIGN.rooms.map(function (r) { return [r.id, r.name, r.about, r.kind]; })]);
+      var key = JSON.stringify([hiring, DESIGN.main, DESIGN.rooms.map(function (r) { return [r.id, r.name, r.about, r.kind, r.office]; })]);
       if (key === signKey) return;
       signKey = key;
-      tags.office.innerHTML = DESIGN.main.name ? esc(DESIGN.main.name) + (DESIGN.main.about ? "<small>" + esc(clip(DESIGN.main.about, 60)) + "</small>" : "") : "THE OFFICE";
+      tags.office.innerHTML = DESIGN.main.name ? esc(DESIGN.main.name) + (hiring.main ? hireRow("main", hiring.main) : DESIGN.main.about ? "<small>" + esc(clip(DESIGN.main.about, 60)) + "</small>" : "") : "THE OFFICE";
       Object.keys(tags).forEach(function (id) {
         if (id.indexOf("room:") === 0 && !designRoom(id.slice(5))) { tags[id].remove(); delete tags[id]; delete ANCHORS[id]; }
       });
@@ -2120,8 +2132,9 @@ export const OFFICE_SCENE = String.raw`(function (root) {
         var id = "room:" + r.id;
         if (!tags[id]) tag(id, "sign room", "");
         tags[id].className = "lbl sign room" + (r.kind === "break" ? " break" : "");
+        var need = r.office && hiring[r.office];
         var sub = r.about ? clip(r.about, 60) : r.kind === "break" && r.name !== "Break room" ? "Break room" : "";
-        tags[id].innerHTML = esc(r.name || "Room " + (i + 1)) + (sub ? "<small>" + esc(sub) + "</small>" : "");
+        tags[id].innerHTML = esc(r.name || "Room " + (i + 1)) + (need ? hireRow(r.office, need) : sub ? "<small>" + esc(sub) + "</small>" : "");
       });
     }
     function clip(s, n) { s = String(s || ""); return s.length > n ? s.slice(0, n - 1) + "\u2026" : s; }
@@ -2435,7 +2448,7 @@ export const OFFICE_SCENE = String.raw`(function (root) {
     }
     return {
       update: update, reset: reset, zoomBy: zoomBy, focus: focus, setCompact: setCompact, isCompact: isCompact,
-      setDesign: useDesign, design: function () { return cleanDesign(DESIGN); }, setDesignMode: setDesignMode, arm: arm, turn: turnSel, remove: removeSel, addItem: addItem, plan: plan,
+      hiring: function (needs) { hiring = needs || {}; }, setDesign: useDesign, design: function () { return cleanDesign(DESIGN); }, setDesignMode: setDesignMode, arm: arm, turn: turnSel, remove: removeSel, addItem: addItem, plan: plan,
       themeBackground: function () { return T.bg; }, room: function () { return room; }
     };
   }

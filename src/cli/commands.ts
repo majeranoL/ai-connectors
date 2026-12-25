@@ -218,7 +218,7 @@ export async function initCommand(cwd: string, opts: InitOptions, print: Print):
     recipe = starterRecipe();
     if (opts.vault) recipe.brain.vault = opts.vault;
     await writeFile(recipePath, recipeToYaml(recipe));
-    print(`Wrote ${RECIPE_FILE} with no AI agents yet, only the shared brain.`);
+    print(`Wrote ${RECIPE_FILE} with five offices and no AI agents yet, only the shared brain.`);
     print("Add your first agent on the Team page of the app, or here. See the jobs it can take with: ai-connectors team jobs");
     print('For example: ai-connectors team add "Pixel" --as frontend --cli claude');
   } else {

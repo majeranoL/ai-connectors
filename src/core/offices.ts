@@ -107,17 +107,39 @@ export function checkOfficeReady(recipe: Pick<Recipe, "team">, need: "work" | "a
   }
 }
 
+/** Who an office has to hire before it can take work: a development office a project manager, any other office its first worker. */
+export type OfficeNeed = "pm" | "worker" | null;
+
+export function officeNeeds(recipe: Recipe, office: Office): OfficeNeed {
+  // Without a team, Claude and Codex share the work.
+  if (!recipe.team) return null;
+  const mine = recipe.team.members.filter((m) => officeOfMember(recipe, m) === office.id);
+  if (office.flow === "development") return mine.some((m) => m.roles.includes("plan")) ? null : "pm";
+  return mine.length ? null : "worker";
+}
+
+/** What an office with nobody in it answers to a message. null when someone works there. */
+export function emptyOffice(recipe: Recipe, office: Office): string | null {
+  if (!recipe.team || recipe.team.members.some((m) => officeOfMember(recipe, m) === office.id)) return null;
+  return office.flow === "development" ? `${office.name} needs a project manager first. No AI started.` : `Nobody works in ${office.name} yet. Add a worker first. No AI started.`;
+}
+
+/** Names in a sentence: "A, B and C". */
+export const listed = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}` : (xs[0] ?? ""));
+
 /** Things worth saying about offices: ones with nobody to do the work, or, for a development office, nobody to plan it. */
 export function officeNotes(recipe: Recipe): string[] {
-  const notes: string[] = [];
+  const notes: string[] = [], empty: string[] = [];
   const members = recipe.team?.members ?? [];
   for (const o of listOffices(recipe)) {
     const mine = members.filter((m) => officeOfMember(recipe, m) === o.id);
-    if (!mine.length) notes.push(`${o.name} has nobody yet.`);
+    if (!mine.length && o.flow === "development") notes.push(`${o.name} needs a project manager before it can take a ticket.`);
+    else if (!mine.length) empty.push(o.name);
     else if (!mine.some((m) => m.roles.includes("code")) && !leadBuilds(recipe, o.id)) notes.push(`Nobody in ${o.name} does the work yet. Give someone the Writes code role.`);
     // A development office plans first, so its tickets can't start without someone who plans.
     else if (o.flow === "development" && !mine.some((m) => m.roles.includes("plan"))) notes.push(`Nobody in ${o.name} plans yet, so its tickets can't start. Add a project manager there.`);
   }
+  if (empty.length) notes.push(`Nobody works in ${listed(empty)} yet. Empty offices use no tokens.`);
   return notes;
 }
 

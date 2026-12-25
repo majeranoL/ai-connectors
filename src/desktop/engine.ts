@@ -29,15 +29,15 @@ import { describeDisagreement } from "../core/memory.js";
 import { FolderError, folderPlaces, listFolder, searchFolders, type FolderEntry, type FolderListing, type FolderPlace } from "../core/folders.js";
 import { Connect, CONNECTABLE, type Connectable, ConnectError, type ConnectJob, type Program, signedOutOf, type Way } from "../core/connect.js";
 import { findTools, installSteps, freshWindowsPath, type ToolStatus } from "../core/tools.js";
-import { checkModels, defaultRecipe, hasNoAgents, loadRecipe, OFFICE_ID, onlyAgent, parseRecipe, LocalUrl, Recipe, RECIPE_FILE, RecipeError, recipeToYaml } from "../core/recipe.js";
+import { checkModels, defaultRecipe, hasNoAgents, loadRecipe, OFFICE_ID, onlyAgent, parseRecipe, LocalUrl, MAX_OFFICES, Recipe, RECIPE_FILE, RecipeError, recipeToYaml } from "../core/recipe.js";
 import { type Attached, AttachedError, attachedTo, copyAttached, readAttached, readPicture, saveAttached, sweepAttached, unsaveAttached } from "../core/attached.js";
 import { checkSeers, forSeers, routeSeen } from "../core/seers.js";
 import { approvesPlan, chatContext, chatTurn, CONTINUE, rememberRequest, runToResume, saveTicketTurn, smallReply } from "../core/chat.js";
 import { recipeForRoute, route, type Route } from "../core/router.js";
 import { newestLimits, UsageStore } from "../core/usage.js";
 import { type Look, LOOKS } from "../office/look.js";
-import { checkOfficeReady, findOffice, listOffices, mainOffice, officeDir, recipeForOffice, requireOffice, startInOffice } from "../core/offices.js";
-import { addOffice, companyOf, officesFromRooms, putInOffice, removeOffice, updateOffice } from "../core/company.js";
+import { checkOfficeReady, emptyOffice, findOffice, listed, listOffices, mainOffice, officeDir, officeNeeds, type OfficeNeed, recipeForOffice, requireOffice, startInOffice } from "../core/offices.js";
+import { addOffice, addStartingOffices, companyOf, missingOffices, officesFromRooms, putInOffice, removeOffice, updateOffice } from "../core/company.js";
 import { ConversationStore, type Conversation } from "../core/conversation.js";
 import { TOLD, type Browse, type Browsing, Runner, type RunnerOptions } from "../core/runner.js";
 import { AGENTS, type AgentName } from "../core/schemas.js";
@@ -220,6 +220,8 @@ export interface SavedWork {
 
 /** What one office is doing, for the project list. */
 export interface OfficeGlance {
+  /** Who it has to hire before it can take work. */
+  needs: OfficeNeed;
   id: string;
   name: string;
   running: string | null;
@@ -1015,7 +1017,7 @@ export class AppEngine {
 
   async projects(): Promise<
     Array<
-      Project & { exists: boolean; setUp: boolean; noAgents: boolean; noHistory: boolean; isApp: boolean; deploys: boolean; running: string | null; stopping: boolean; error: string | null; waiting: Waiting | null; tickets: TicketGlance | null; offices: OfficeGlance[]; keep: string[]; unlisted: { id: string; stopping: boolean } | null }
+      Project & { exists: boolean; setUp: boolean; noAgents: boolean; needs: OfficeNeed; noHistory: boolean; isApp: boolean; deploys: boolean; running: string | null; stopping: boolean; error: string | null; waiting: Waiting | null; tickets: TicketGlance | null; offices: OfficeGlance[]; keep: string[]; unlisted: { id: string; stopping: boolean } | null }
     >
   > {
     return Promise.all(
@@ -1032,7 +1034,7 @@ export class AppEngine {
         const offices = (recipe?.offices ?? []).map((o): OfficeGlance => {
           const key = this.slotKey(p.id, o.id);
           const s = this.running.get(key);
-          return { id: o.id, name: o.name, running: s?.run ?? null, stopping: !!s?.stopping && this.busy.has(key), error: s?.error ?? null, waiting: waits?.get(o.id) ?? null };
+          return { id: o.id, name: o.name, needs: officeNeeds(recipe!, o), running: s?.run ?? null, stopping: !!s?.stopping && this.busy.has(key), error: s?.error ?? null, waiting: waits?.get(o.id) ?? null };
         });
         // Work in an office that was removed since: it has no line of its own, but can still be stopped.
         const gone = offices.length ? this.keysOf(p.id).find((k) => this.busy.has(k) && !offices.some((o) => k === this.slotKey(p.id, o.id))) : undefined;
@@ -1047,6 +1049,7 @@ export class AppEngine {
           isApp: exists && isAppSource(p.path),
           setUp,
           noAgents,
+          needs: recipe && officeNeeds(recipe, mainOffice(recipe)),
           noHistory: setUp && !(await this.hasHistory(p.path)),
           deploys: !!recipe?.deploy.command,
           running: main.running,
@@ -1235,6 +1238,17 @@ export class AppEngine {
     return { ...companyOf(saved), added };
   }
 
+  /** The ready-made offices this project lacks, added empty. The main office keeps the name you gave it in the picture. */
+  async addFive(id: string, allow?: unknown) {
+    const p = await this.project(id);
+    const main = (await this.officeDesign(id))?.main;
+    const recipe = await loadRecipe(p.path);
+    const { added, left } = addStartingOffices(recipe, main && { name: main.name, purpose: main.about });
+    if (added.length) await this.saveRecipe(p, recipe, "Those offices", allow);
+    const lines = [added.length ? `Added ${listed(added)}. Nobody works there yet.` : "Nothing was added.", ...(left.length ? [`A project holds ${MAX_OFFICES} offices, so ${listed(left)} didn't fit.`] : [])];
+    return { ...(await this.settings(id)), lines };
+  }
+
   async saveOfficeDesign(id: string, body: unknown): Promise<OfficeDesign> {
     const p = await this.project(id);
     const design = cleanOfficeDesign(body);
@@ -1256,6 +1270,8 @@ export class AppEngine {
       recipe,
       // No AI agents yet: the office has only the brain until you add one.
       noAgents: hasNoAgents(recipe),
+      // The ready-made offices the Team page can add.
+      missingOffices: listOffices(recipe).length < MAX_OFFICES ? missingOffices(recipe).map((o) => o.name) : [],
       // Jobs a new agent can start from (a front-end developer and so on), with the skills found here.
       roles: roleChoices(skills),
       // Agents on your providers a new member can run on; saving a member that uses one adds it under agents.
@@ -2642,6 +2658,7 @@ export class AppEngine {
       }
     }
     if (r.kind === "question") return null;
+    this.refuseEmpty(recipe, office);
     if (!r.text) throw new AppError("Say what you'd like after the @name or /command.");
     if (c && open) {
       this.refuseTaken(p.id, open.id);
@@ -2683,6 +2700,13 @@ export class AppEngine {
     const was = t.run ? (await new RunStore(p.path).load(t.run).catch(() => null))?.changes : null;
     if (!was?.kept || !was.commit) return null;
     return was.undone ? `${t.id} is undone already.` : `Press Undo to take ${t.id} off your branch. It shows you what goes first. Nothing is undone yet.`;
+  }
+
+  /** Stops work for an office with nobody in it before any AI starts. The page opens the job that is missing. */
+  private refuseEmpty(recipe: Recipe, office?: string | null): void {
+    if (hasNoAgents(recipe)) throw new AppError(NO_AGENTS_APP_MESSAGE, 409, "hire");
+    const empty = emptyOffice(recipe, office ? requireOffice(recipe, office) : mainOffice(recipe));
+    if (empty) throw new AppError(empty, 409, "hire");
   }
 
   /** Make a ticket of a chat message and put it in its office's line. */
@@ -2778,7 +2802,7 @@ export class AppEngine {
     if (this.busyIn(id, where)) throw this.busyError(id, where, plain);
     // "remember that ..." only writes to the shared memory, so it's done at once, with no run.
     // It works with only the brain; anything else needs an agent.
-    if (!rememberRequest(text) && hasNoAgents(recipe)) throw new AppError(NO_AGENTS_APP_MESSAGE, 409);
+    if (!rememberRequest(text) && !resumed) this.refuseEmpty(recipe, office);
     const key = this.slotKey(id, where.id);
     if (rememberRequest(text)) {
       if (pictures.length) throw new AppError("The shared memory keeps words only. Take the pictures off, or say in words what to remember.");
@@ -3066,10 +3090,11 @@ export class AppEngine {
     try {
       recipe = await this.forWork(p, office);
       where = this.officeIn(recipe, office);
+      this.refuseEmpty(recipe, office);
       if (recipe.offices.length) recipe = recipeForOffice(recipe, office);
-      if (hasNoAgents(recipe)) throw new Error(NO_AGENTS_APP_MESSAGE);
       r = route(`/ask ${text.replace(/^\/(?:ask|do|plan)\b\s*/i, "")}`, recipe, { limits: await new UsageStore(join(p.path, STATE_DIR)).load() });
     } catch (err) {
+      if (err instanceof AppError) throw err;
       throw new AppError((err as Error).message);
     }
     this.needTools(recipe);
@@ -3258,7 +3283,10 @@ export class AppEngine {
   async createTicket(id: string, raw: unknown): Promise<Ticket> {
     const p = await this.project(id);
     if (!existsSync(join(p.path, RECIPE_FILE))) throw new AppError("Set this project up first, then submit tickets.", 409);
-    if (hasNoAgents(await loadRecipe(p.path).catch(() => defaultRecipe()))) throw new AppError(NO_AGENTS_APP_MESSAGE, 409);
+    const team = await loadRecipe(p.path).catch(() => defaultRecipe());
+    const to = (raw as { office?: unknown } | null)?.office;
+    // An office that isn't there is told apart below.
+    if (typeof to !== "string" || !to || findOffice(team, to)) this.refuseEmpty(team, typeof to === "string" ? to : null);
     const pictures = asApp(() => readAttached((raw as { pictures?: unknown } | null)?.pictures));
     let input;
     // Made from an issue: which one is all it takes from the page beside your own fields, and it can't be shaken off later.
