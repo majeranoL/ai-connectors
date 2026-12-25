@@ -1,9 +1,10 @@
 // A window nobody sees that opens a ticket's pages. They run code an AI just wrote, so it has no access to this
 // computer, keeps nothing, never leaves your app's address, and sends only what the gate lets through.
 import { randomUUID } from "node:crypto";
-import { BrowserWindow, session } from "electron";
+import { BrowserWindow, net, session } from "electron";
 import { asksLogin } from "../core/pages.js";
 import { carriesAccount, type GateMode, mayGo, notItsPort } from "../core/pagegate.js";
+import type { PreviewAnswer, PreviewRequest } from "../core/preview.js";
 import type { TestAccount } from "../core/testaccount.js";
 
 const LOAD_MS = 20_000;
@@ -25,6 +26,8 @@ export interface WindowOptions {
   own: readonly number[];
   /** Ports in use before the ticket's app started. null: not known. */
   before: readonly number[] | null;
+  /** A safe preview: every request is answered here, and the window has no way to a network. */
+  preview?: { answer: (r: PreviewRequest) => PreviewAnswer; storage: Record<string, string> };
 }
 
 /** The password box on show, or for a sign-in in two steps, the box for the email or name. */
@@ -41,6 +44,25 @@ const BOX = `(() => {
   return { password: password || null, name: name || null, code };
 })()`;
 
+/** Answer every request of a preview's session here. The session also gets a proxy that isn't there, so what this doesn't see, like a live connection of a new kind, ends nowhere. */
+async function answerAll(own: Electron.Session, answer: (r: PreviewRequest) => PreviewAnswer, kinds: ReadonlyMap<string, string>): Promise<void> {
+  await own.setProxy({ proxyRules: "http=127.0.0.1:9;https=127.0.0.1:9;socks=127.0.0.1:9", proxyBypassRules: "<-loopback>" });
+  const handle = async (req: Request): Promise<Response> => {
+    const h = (name: string) => req.headers.get(name);
+    const got = answer({ url: req.url, method: req.method, kind: kinds.get(`${req.method} ${req.url}`) ?? "other", origin: h("origin"), worker: h("service-worker") === "script", asks: h("access-control-request-headers") });
+    if (got !== "google-fonts") return new Response(got.body as BodyInit | null, { status: got.status, headers: { ...got.headers, "content-type": got.type } });
+    try {
+      // Its own request, with nothing of the page's in it but the address.
+      const res = await net.fetch(req.url, { credentials: "omit", redirect: "error", signal: AbortSignal.timeout(5_000) });
+      return new Response(await res.arrayBuffer(), { status: res.status, headers: { "content-type": res.headers.get("content-type") ?? "text/css", "access-control-allow-origin": "*" } });
+    } catch {
+      return new Response(null, { status: 404 });
+    }
+  };
+  own.protocol.handle("http", handle);
+  own.protocol.handle("https", handle);
+}
+
 export class HiddenWindow {
   /** It tried to go to another site, which is how a login with another company starts. */
   left = false;
@@ -51,6 +73,8 @@ export class HiddenWindow {
   mode: GateMode;
   signedIn = false;
   readonly home: URL;
+  /** Runs before each page's own code. */
+  private atStart = "";
   /** While it signs in. */
   private account: TestAccount | null = null;
   private readonly going = new Set<number>();
@@ -80,7 +104,12 @@ export class HiddenWindow {
     own.on("will-download", (e) => e.preventDefault());
     // Your own app may answer https with a certificate it made itself.
     own.setCertificateVerifyProc((r, answer) => answer(r.hostname === w.home.hostname ? 0 : -3));
+    /** What asked for each address last: the answer goes by it, and a request itself doesn't say. */
+    const kinds = new Map<string, string>();
     own.webRequest.onBeforeRequest((r, answer) => {
+      // Only what the app answers itself, and what is made inside the page. A live connection has no answer.
+      if (o.preview && !/^(https?|data|blob|about|devtools):$/.test(new URL(r.url).protocol)) return answer({ cancel: true });
+      if (o.preview) kinds.set(`${r.method} ${r.url}`, r.resourceType);
       const body = w.account ? Buffer.concat((r.uploadData ?? []).map((d) => d.bytes ?? Buffer.alloc(0))).toString("utf8") : "";
       const go = mayGo({ ...r, carriesAccount: !!w.account && carriesAccount(body, w.account) }, w.mode, o.own, (port) => notItsPort(port, w.home, o.before));
       if (go) {
@@ -115,6 +144,13 @@ export class HiddenWindow {
     web.on("console-message", (e) => void (e.level === "error" && !/\/favicon\.ico$/.test(e.sourceId) && !/ERR_BLOCKED_BY_CLIENT|WebSocket connection to/.test(e.message) && w.errors.length < 50 && w.errors.push(e.message)));
     web.on("did-navigate", (_e, _url, code) => void (w.status = code));
     try {
+      if (o.preview) {
+        await answerAll(own, o.preview.answer, kinds);
+        if (Object.keys(o.preview.storage).length) {
+          const keep = JSON.stringify(o.preview.storage).replace(/</g, "\\u003c");
+          w.atStart = `if (location.origin === ${JSON.stringify(w.home.origin)}) for (const [k, v] of Object.entries(${keep})) { localStorage.setItem(k, v); sessionStorage.setItem(k, v); }`;
+        }
+      }
       // A window that never loaded anything doesn't answer the debugger.
       await within(web.loadURL("about:blank"));
       web.debugger.attach("1.3");
@@ -122,7 +158,7 @@ export class HiddenWindow {
       await w.tell("Page.enable", {});
       // A press on a file field or on print would open one of your computer's own dialogs.
       await w.tell("Page.setInterceptFileChooserDialog", { enabled: true });
-      await w.tell("Page.addScriptToEvaluateOnNewDocument", { source: "window.print = () => undefined;" });
+      await w.tell("Page.addScriptToEvaluateOnNewDocument", { source: `window.print = () => undefined;${w.atStart}` });
       return w;
     } catch (err) {
       await w.close();

@@ -199,7 +199,7 @@ describe("PM mode: who works a ticket", () => {
     // The PM hands QA the criteria and a few lines, and leaves the whole suite to the app.
     const agents = subagentsFor(crew, "normal", sizing(), settings, prof, "npm test", check);
     const work = workPrompt({ task: "T-1", crew, size: "normal", sizing: sizing(), settings, agents, limit: 4_000_000, qaRequired: true, testCommand: "npm test", note: null, check });
-    expect(work).toMatch(/give it the acceptance criteria and a few lines on what changed; QA reads the diff itself/);
+    expect(work).toMatch(/give it the ticket's text word for word, the acceptance criteria and a few lines on what changed; QA reads the diff itself/);
     expect(work).toMatch(/The app runs `npm test` on the branch when you finish/);
     expect(work).not.toMatch(/The project's tests:/);
     const oldWork = workPrompt({ task: "T-1", crew, size: "normal", sizing: sizing(), settings, agents, limit: 4_000_000, qaRequired: true, testCommand: "npm test", note: null });
@@ -393,7 +393,7 @@ describe("PM mode: running a ticket", () => {
     expect(pm.calls[1]!.prompt).not.toMatch(/give the dev/);
     // Caveman's and Ponytail's ideas, as two lines, for the PM and for each worker.
     expect(pm.calls[1]!.prompt).toMatch(/Keep every reply and report short/);
-    expect(pm.calls[1]!.prompt).toMatch(/smallest change that meets the acceptance criteria/);
+    expect(pm.calls[1]!.prompt).toMatch(/smallest change that does everything the ticket asks/);
     expect(pm.calls[1]!.agents!["qa-quinn"]!.prompt).toMatch(/Keep every reply and report short/);
     expect(pm.calls[1]!.model).toBe("sonnet");
     expect(pm.calls[1]!.prompt).toMatch(/src\/login\.tsx/);

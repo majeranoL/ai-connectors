@@ -272,7 +272,7 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
           }
           case "GET picture": {
             const n = (k: string) => Number(url.searchParams.get(k));
-            const png = await engine.pagePicture(id, url.searchParams.get("run") ?? "", n("page"), n("width"));
+            const png = await engine.pagePicture(id, url.searchParams.get("run") ?? "", n("page"), n("width"), url.searchParams.get("when"));
             res.writeHead(200, { "content-type": "image/png", "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" });
             return void res.end(png);
           }
@@ -358,7 +358,7 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
             return send(200, await engine.setAway(id, await readJson(req)));
           case "POST tickets/*": {
             if (extra === "order") return send(200, await engine.orderTickets(id, (await readJson(req)).ids));
-            const t = /^(T-\d+)\/(answer|approve|close|retry|startover|go|stophere|install|test|fixbroken|undo|comments|pull|latest|takeback|move)$/.exec(extra ?? "");
+            const t = /^(T-\d+)\/(answer|approve|close|retry|startover|go|stophere|install|test|preview|fixbroken|undo|comments|pull|latest|takeback|move)$/.exec(extra ?? "");
             if (!t) return send(404, { error: "not found" });
             const body = await readJson(req);
             if (t[2] === "answer") return send(200, await engine.answerTicket(id, t[1]!, body.answer));
@@ -372,6 +372,7 @@ export async function startApp(opts: AppServerOptions): Promise<AppServer> {
             if (t[2] === "stophere") return send(200, await engine.stopHere(id, t[1]!));
             if (t[2] === "startover") return send(200, await engine.startOverTicket(id, t[1]!));
             if (t[2] === "test") return send(200, await engine.testTicket(id, t[1]!));
+            if (t[2] === "preview") return send(200, await engine.showPreview(id, t[1]!));
             if (t[2] === "fixbroken") return send(200, await engine.fixTicket(id, t[1]!));
             if (t[2] === "comments") return send(200, await engine.commentTicket(id, t[1]!, body.notes));
             if (t[2] === "install") return send(200, await engine.installTicket(id, t[1]!, body));

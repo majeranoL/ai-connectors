@@ -123,7 +123,7 @@ describe("one session for the whole team", () => {
     expect(state.workerCost?.["claude#1"]?.tokens).toBe(0);
   });
 
-  it("shows an estimate corrected by the project's finished tickets, and keeps the PM's own guess to learn from", async () => {
+  it("shows an estimate from the project's finished tickets, and learns nothing from a number the PM wasn't asked for", async () => {
     const repo = tempGitRepo();
     const byPrice = recipe({ pm: { on: true, countBy: "cost" } });
     const small = (tokens: number) => (req: StepRequest) => {
@@ -132,10 +132,11 @@ describe("one session for the whole team", () => {
     };
     const first = run(new FakeAgent("claude").then(small(60_000)), repo);
     const one = await first.runner.start("T-1", byPrice, { pm: { size: null } });
-    expect(first.events.find((e) => e.type === "pm.sized")).toMatchObject({ estimate: 40_000 });
+    expect(first.events.find((e) => e.type === "pm.sized")).toMatchObject({ estimate: 78_750 });
     // One session and QA's check, twice with a fix round, whatever the recipe's phases say.
     expect(first.events.find((e) => e.type === "budget")).toMatchObject({ note: expect.stringContaining("2 to 4 steps") });
-    expect(one.pm).toMatchObject({ guess: 20_000, tokens: 60_000, sizing: { estimateTokens: 40_000 } });
+    expect(one.pm).toMatchObject({ tokens: 60_000, sizing: { estimateTokens: 78_750 } });
+    expect(one.pm!.guess).toBeUndefined();
     const second = run(new FakeAgent("claude").then(small(1000)), repo);
     await second.runner.start("T-2", byPrice, { pm: { size: null } });
     expect(second.events.find((e) => e.type === "pm.sized")).toMatchObject({ estimate: 60_000 });

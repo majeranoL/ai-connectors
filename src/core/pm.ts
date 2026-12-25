@@ -73,6 +73,7 @@ export const PmReport = z.object({
   /** What only the person can check, for their checklist. */
   forPerson: z.array(z.string()).default([]),
   pages: z.array(z.string()).default([]).describe("The pages this change shows on, when it touches page files: up to 3 addresses in the running app, like /pricing, with a real id where one is needed. Empty otherwise."),
+  preview: z.string().default("").describe("Only when you are asked for made-up answers for a preview: that JSON. Empty otherwise."),
   ticks: z.array(Tick).default([]).describe("One for each numbered acceptance criterion, as QA answered it, or as you saw it when QA wasn't called: passed, failed (why, in note) or person when only the person can check it (what to try, in note). Leave out one nobody checked."),
 });
 export type PmReport = z.infer<typeof PmReport>;
@@ -307,7 +308,7 @@ export function rulesLines(rules: string): string[] {
 /** Two lines every PM-mode session gets, to save tokens: short replies (caveman's idea) and the smallest change (Ponytail's). */
 export const LEAN_LINES = [
   "Keep every reply and report short: plain words, no preamble, no recap.",
-  "Make the smallest change that meets the acceptance criteria: no extra options, layers or code nobody asked for.",
+  "Make the smallest change that does everything the ticket asks: no extra options, layers or code nobody asked for. Leave package.json, lock files and settings alone unless the ticket needs them changed.",
 ];
 
 /** How QA checks a change: from the diff alone, and whether the app runs the tests after the PM's session. */
@@ -329,7 +330,7 @@ function memberPrompt(m: CrewMember, about: string | null, preload: string[], ot
     "Start from the files and findings the PM gives you. Don't search the whole repository again; open other files only when the job needs them.",
   ];
   if (m.job === "qa") {
-    lines.push("Check the change against the ticket's acceptance criteria with fresh eyes. Don't edit files.");
+    lines.push("Check the change with fresh eyes against the ticket's own text, line by line, and its acceptance criteria. Anything it asks for that isn't done is a FAIL, and so is a change to package.json or settings it didn't need. Don't edit files.");
     if (check.diffOnly) {
       lines.push(
         `Start with \`git diff ${check.base ?? "HEAD"}\` to see the whole change, and judge it from the diff. Open a file only when the diff alone isn't enough to tell, and then only the part you need.`,
@@ -516,7 +517,7 @@ export function workPrompt(o: {
   const check = o.check ?? NO_QA_CHECK;
   if (o.qaRequired && qa) lines.push(`- When the change is built, call ${qa} to check it with fresh eyes. You can't finish without QA's check.`);
   if (o.outsideQa) lines.push(`- When the change is built, finish with outcome done. The app then has ${o.outsideQa.name} check it on ${o.outsideQa.tool} in a session of its own, and sends you what they find.`);
-  if (qa && check.diffOnly) lines.push(`- When you call ${qa}, give it the acceptance criteria and a few lines on what changed; QA reads the diff itself, so don't paste code.`);
+  if (qa && check.diffOnly) lines.push(`- When you call ${qa}, give it the ticket's text word for word, the acceptance criteria and a few lines on what changed; QA reads the diff itself, so don't paste code.`);
   lines.push(
     `- If QA finds a problem, ${pmEdits(o.size, s, o.crew) ? "fix it yourself in" : "give the dev"} ${s.fixRounds === 1 ? "one round" : `${s.fixRounds} rounds`} of fixes${s.fixRounds ? "" : " (none: stop)"}, then call QA again. If it still fails, stop with outcome stuck and say what's wrong.`,
     `- If a worker fails, try it ${s.retries === 1 ? "once more" : `${s.retries} more times`}. If it still fails, stop with outcome stuck.`,
@@ -715,7 +716,7 @@ export function memberOf(crew: Crew, subagent: string): CrewMember | null {
 // ---- Where a PM ticket stands, saved with its run ---------------------------------------------
 
 /** Why a PM ticket stopped to ask you. */
-export type PmAskKind = "plan" | "limit" | "bigger" | "stuck";
+export type PmAskKind = "plan" | "limit" | "bigger" | "stuck" | "sketch";
 
 export interface PmState {
   /** size: the PM reads and plans. work: the PM and its crew build and check. check: the app runs the tests. qa: QA on another AI checks the change. browser: QA uses the app. */
@@ -742,10 +743,27 @@ export interface PmState {
   tries: number;
   /** The PM was already told to call QA once. */
   qaNudged: boolean;
+  /** The builder was already told once to do what its own check said is missing. */
+  asksNudged?: boolean;
   /** The app's test run failed this many times. */
   testFails: number;
   /** The pages the builder says its change shows on. */
   pages?: string[];
+  /** Sketches first. draw: the next call makes them. pick: they wait for you. done: you picked one, or none (null). */
+  sketch?: { stage: "draw" | "pick" | "done"; titles: string[]; pick: number | null; file?: string };
+  /** The builder looked at its own pages this many times: once, and once more when the first look had no picture. */
+  looks?: number;
+  /** That first look had no picture. */
+  blind?: boolean;
+  /** It looks at its pages now, under a limit of the look's own. */
+  looking?: boolean;
+  /** It just looked, and nothing was checked since. */
+  looked?: boolean;
+  /** The ticket's files when the app last ran the tests, and when it last took pictures: nothing runs twice on the same ones. */
+  checkedTree?: string;
+  picturedTree?: string;
+  /** The builder made up new data, so the pages are drawn again. */
+  newData?: boolean;
   /** A page had a problem this many times. */
   pageFails?: number;
   /** QA found something broken in the browser this many times. */
@@ -774,8 +792,10 @@ export interface PmState {
   nextPrompt: string | null;
   /** The size was already shown for this plan. */
   announced: boolean;
-  /** The PM's own guess at the tokens. sizing.estimateTokens is that one corrected by the project's finished tickets. */
+  /** The PM's own guess at the tokens, when it was asked for one. sizing.estimateTokens is that one corrected by the project's finished tickets. */
   guess?: number;
+  /** The app's own estimate, shown from the start: no AI has read the ticket yet. */
+  start?: number;
   /** One session's commit text for everything the ticket changed so far. */
   commit?: string;
 }

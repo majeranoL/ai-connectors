@@ -38,6 +38,10 @@ export type Finding = z.infer<typeof Finding>;
 export const Tick = z.object({ point: z.number().int(), result: z.enum(["passed", "failed", "person"]), note: z.string().default("") });
 export type Tick = z.infer<typeof Tick>;
 
+/** One thing the ticket's own text asks for, and where the change does it. Lines that aren't an ask are left out. */
+export const Ask = z.object({ ask: z.string(), met: z.boolean(), where: z.string().default("") });
+export type Ask = z.infer<typeof Ask>;
+
 export const TestResult = z.object({
   command: z.string().nullable(),
   passed: z.boolean().nullable(),
@@ -85,6 +89,8 @@ export const ReviewReport = z.object({
   findings: z.array(Finding),
   /** For a review of a ticket's change: an answer for each point of its list. */
   ticks: z.array(Tick).default([]),
+  /** The same review, against the ticket's own words. */
+  asks: z.array(Ask).default([]),
   /** Things the team should remember in this project next time; saved to the shared brain. */
   lessons: z.array(z.string()).default([]),
 });

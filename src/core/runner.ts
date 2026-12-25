@@ -19,19 +19,20 @@ import {
   gitRoot,
   hasCommits,
   removePartWorktree,
+  snapshot,
 } from "./git.js";
 import { linkDependencies, unlinkDependencies } from "./packages.js";
 import { brokenForBuilder, brokenPoints, type BrowserTest, newTokens, notTested, type QaTools, RETEST_TOKENS, TEST_ANSWER, TEST_TOKENS, testPrompt, type TestSession, testWords } from "./browsertest.js";
-import { browserTicks, failedPoints, renumbered, settledTicks, ticksFor, worstTicks } from "./ticks.js";
+import { browserTicks, failedPoints, missedAsks, renumbered, setupFiles, settledTicks, ticksFor, worstTicks } from "./ticks.js";
 import { attachedTo, canSee, picturesNote } from "./attached.js";
-import { pageProblems, pagesForBuilder, pagesForQa, touchesPages, type PageCheck } from "./pages.js";
-import { checkPage, detectSuites, qaFinding, runSuites, suitesCommand, testNote, type CommandResult, type QaResult, type TestSuite } from "./qa.js";
-import { agentLabel, buildPrompt, followUpPrompt, withWriteUp, WRITE_UP, type OtherWork, type Profile, type PromptContext } from "./prompts.js";
+import { lookPrompt, pageProblems, pagesForBuilder, pagesForQa, touchesPages, type PageCheck } from "./pages.js";
+import { checkPage, detectSuites, prepareCopy, qaFinding, runSuites, suitesCommand, testNote, type CommandResult, type QaResult, type TestSuite } from "./qa.js";
+import { agentLabel, buildPrompt, COPY_NOTE, followUpPrompt, withWriteUp, WRITE_UP, type OtherWork, type Profile, type PromptContext } from "./prompts.js";
 import { findOffice, needsGit, ownBranchOffice } from "./offices.js";
 import { findSkills, skillsForPrompt, type Skill } from "./skills.js";
 import { agentSettings, SavingSettings, type Phase, type Recipe, type TeamRole } from "./recipe.js";
 import { assignParts } from "./presets.js";
-import { describeEstimate, estimateFix, estimateRun, fitOrder, formatTokens, lean, LEAN, overBudget, spentSoFar, tokensPerStep } from "./saving.js";
+import { describeEstimate, estimateRun, fitOrder, formatTokens, honestEstimate, lean, LEAN, overBudget, spentSoFar, startEstimate, ticketFloor, tokensPerStep } from "./saving.js";
 import {
   crewOf,
   limitFor,
@@ -73,7 +74,7 @@ import { bestPhase, bestPlanLines, BUILD_IT, moreTools, moreToolsLines, planning
 import { AboutYou } from "./aboutyou.js";
 import { projectMap } from "./projectmap.js";
 import { tickedMcp } from "./mcp.js";
-import { goOnPrompt, ONE_CHAT_REPORT_SCHEMA, ONE_REPORT_SCHEMA, OneChatReport, ONE_TOOLS, OneReport, onePrompt, partOwner, topicsInFiles, worksAsOne } from "./onesession.js";
+import { goOnPrompt, ONE_CHAT_REPORT_SCHEMA, ONE_REPORT_SCHEMA, OneChatReport, ONE_TOOLS, OneReport, onePrompt, partOwner, SKETCH_DIR, SKETCH_LINES, topicsInFiles, worksAsOne } from "./onesession.js";
 import { AGENT_LABEL, agentsUsed, fallbackOrder, solo } from "./solo.js";
 import { BACKUP_WORDS, readyToRun, deskModelFor, deskName, findDesk, isReviewed, membersFor, pickMember, ROLE_WORDS, roleFor, teamDesks, type TeamDesk } from "./team.js";
 import {
@@ -114,6 +115,10 @@ export interface RunnerOptions {
   others?: (run: string) => Promise<OtherWork[]>;
   /** Opens the pages a ticket changed and takes pictures. The app passes it in; the command line has no window for it. */
   pages?: (state: RunState, asked: string[], stopped: () => boolean) => Promise<PageCheck>;
+  /** Keeps the made-up data a builder wrote for its pages. Answers whether there was any. */
+  previewData?: (state: RunState, text: string) => Promise<boolean>;
+  /** Pictures a ticket's sketches and keeps them. Answers with the folder they are in, or null when that didn't work. */
+  sketches?: (state: RunState, pages: string[]) => Promise<string | null>;
   /** Runs a ticket's app and lends QA the tools to use it. The app passes it in, for the same reason. */
   browse?: Browse;
   /** The percentage of the 5-hour limit where a ticket stops while you're away, or null when you aren't. */
@@ -162,6 +167,8 @@ export interface ResumeOptions {
   budget?: number | null;
   /** PM mode: the size you picked for the ticket, in place of the PM's. */
   size?: Size;
+  /** The sketch you picked, from 1. With none, it builds without one. */
+  sketch?: number;
   /** What you added to the task since: next for a finished run whose changes you haven't kept yet, or along with what is left. */
   more?: string;
   /** `more` is what you stopped the work for, so whoever changes files hears it before anything is checked. */
@@ -172,6 +179,8 @@ export interface ResumeOptions {
 
 /** The steps of a PM ticket, as the baton and the office name them. */
 const PM_PLAN: Phase = { name: "plan", kind: "plan", reviewer: null, maxRounds: 1, worktree: false };
+/** What the builder's look at its own pages may use, on top of the ticket's limit. */
+const LOOK_TOKENS = { cost: 80_000, tokens: 400_000 };
 const PM_BUILD: Phase = { name: "build", kind: "build", reviewer: null, maxRounds: 1, worktree: true };
 
 /** Why a run paused with a plan to approve. */
@@ -289,7 +298,7 @@ export class Runner {
   async start(
     task: string,
     given: Recipe,
-    extra: { conversation?: string | null; office?: string; workDir?: string | null; pm?: { size: Size | null } | null; /** What says the ticket is done, point by point. */ points?: string[]; /** Pictures that came with a question, by their whole paths. */ pictures?: string[]; /** A ticket's run, which the usage brake covers. */ ticket?: boolean; session?: Turn["session"]; routed?: boolean; writeUp?: { planFirst: boolean }; /** The work it builds on, when that isn't kept yet. */ stack?: { ticket: string; commit: string }; /** Someone outside wrote the task. */ outside?: boolean } = {},
+    extra: { conversation?: string | null; office?: string; workDir?: string | null; pm?: { size: Size | null; sketch?: boolean } | null; /** What says the ticket is done, point by point. */ points?: string[]; /** Pictures that came with a question, by their whole paths. */ pictures?: string[]; /** A ticket's run, which the usage brake covers. */ ticket?: boolean; session?: Turn["session"]; routed?: boolean; writeUp?: { planFirst: boolean }; /** The work it builds on, when that isn't kept yet. */ stack?: { ticket: string; commit: string }; /** Someone outside wrote the task. */ outside?: boolean } = {},
   ): Promise<RunState> {
     readyToRun(given);
     const recipe = readyForWork(solo(lean(given)));
@@ -346,6 +355,8 @@ export class Runner {
       const problem = pmProblem(recipe);
       if (problem) throw new Error(`This ticket can't run in project manager mode: ${problem}. Fix the team, or turn project manager mode off in Settings.`);
       state.pm = newPmState(extra.pm.size, extra.writeUp?.planFirst || extra.outside);
+      // Only a session that builds alone draws them: it knows the design it goes on with.
+      if (extra.pm.sketch && this.opts.sketches && !extra.outside && worksAsOne(recipe, crewOf(recipe)!)) state.pm.sketch = { stage: "draw", titles: [], pick: null };
     }
     await this.emit(state, { type: "run.started", task });
     if (recipe.saving?.on || recipe.saving?.runTokens) {
@@ -455,7 +466,7 @@ export class Runner {
     const pm = state.pm;
     if (pm) {
       const settings = pmSettings(state.recipe);
-      Object.assign(pm, { stage: "work", tries: 0, qaNudged: false, testFails: 0, qaRounds: 0, browserFails: 0, handoffFails: 0, note: added, nextPrompt: null });
+      Object.assign(pm, { stage: "work", tries: 0, qaNudged: false, asksNudged: false, looks: 0, looking: false, pageFails: 0, testFails: 0, qaRounds: 0, browserFails: 0, handoffFails: 0, note: added, nextPrompt: null });
       pm.limit = Math.max(pm.limit ?? 0, pm.tokens) + limitFor(pm.size ?? "normal", settings, null);
       if (pm.planFirst) Object.assign(pm, { stage: "size", sizing: null, planOk: false, announced: false });
       return;
@@ -544,6 +555,13 @@ export class Runner {
       } else if (note) pm.note = [pm.note, note].filter(Boolean).join("\n");
       return;
     }
+    if (ask.kind === "sketch" && pm.sketch) {
+      const n = o.sketch && pm.sketch.titles[o.sketch - 1] ? o.sketch : null;
+      pm.sketch = { ...pm.sketch, stage: "done", pick: n };
+      pm.nextPrompt = `${n ? `The person picked sketch ${n}, ${pm.sketch.titles[n - 1]}. Build the page to look like it, with the project's own parts and styles.` : "The person picked none of the sketches. Build the page without one."} From here on, go on with the ticket by its rules and change the project's files.`;
+      pm.note = note;
+      return;
+    }
     if (ask.kind === "plan") {
       // A note on its own changes the plan; with your go-ahead, it goes to the PM as it builds.
       if (note && !o.approve) replan(`Changes you asked for to the plan: ${note}`);
@@ -582,6 +600,8 @@ export class Runner {
     const brain = new Brain(this.opts.repoDir, state.recipe.brain);
     const crew = crewOf(state.recipe);
     const one = !!crew && worksAsOne(state.recipe, crew);
+    // An estimate to see while it works, from numbers alone.
+    if (crew && !pm.tokens) pm.start ??= startEstimate(await this.store.list().catch(() => []), state.recipe, this.floorOf(state));
     while (state.status === "running") {
       if (this.stopped) {
         await this.finish(state, "paused", STOPPED_REASON);
@@ -987,7 +1007,10 @@ export class Runner {
     const started = !!state.sessions[sessionKey(boss.agent, boss.worker)];
     const cap = pm.limit ?? limitFor(pm.forced ?? "normal", settings, null);
     // Before your yes, an outsider's ticket gets no way to change anything.
-    const reads = (!!state.outside && !pm.planOk) || phase === "plan";
+    const sketching = pm.sketch?.stage === "draw";
+    const reads = (!!state.outside && !pm.planOk) || (phase === "plan" && !sketching);
+    // A session that was lost no longer knows the sketch you picked.
+    const picked = pm.sketch?.pick && pm.sketch.file ? `\n\nThe person picked this sketch. Open it once, and build the page to look like it: ${join(pm.sketch.file, `${pm.sketch.pick}.html`)}` : "";
     const stepNo = (state.step += 1);
     await this.emit(state, { type: "step.started", step: stepNo, phase: "build", role: "author", agent: boss.agent, round: 0, worker: boss.worker, name: boss.name, lead: true, ...this.pmModelOf(state, crew) });
     const base = started
@@ -1006,12 +1029,14 @@ export class Runner {
         }) + (phase === "plan" ? `\n\n${bestPlanLines(more!, null, true)}` : more ? `\n\n${moreToolsLines(more).join("\n")}` : "");
     let formatIssue: string | null = null;
     for (;;) {
-      const prompt = formatIssue ? `${base}\n\nYour last answer didn't match the format asked (${formatIssue}). Answer again in that format.` : base;
+      const whole = `${base}${started ? "" : picked}${sketching ? `\n\n${SKETCH_LINES}` : ""}`;
+      const prompt = formatIssue ? `${whole}\n\nYour last answer didn't match the format asked (${formatIssue}). Answer again in that format.` : whole;
       const { outcome, over } = await this.pmCall(state, pm, crew, { prompt, access: reads ? "read" : "write", schema: state.writeUp ? ONE_CHAT_REPORT_SCHEMA : ONE_REPORT_SCHEMA, tools: reads ? pmTools(null, false) : ONE_TOOLS, agents: {}, cap, parts: true, more });
       if (outcome.kind === "ok" || over) {
         pm.note = null;
         pm.nextPrompt = null;
       }
+      if (over && this.lookOver(pm)) return true;
       if (over) {
         pm.limit = cap;
         await this.pmAsk(state, pm, "limit", `It reached its ${formatTokens(cap)}-token limit after using ${formatTokens(pm.tokens)}. The work so far is kept in the ticket's copy. Go ahead to give it ${formatTokens(limitFor(pm.size ?? "normal", settings, null))} more, or close the ticket.`);
@@ -1038,9 +1063,12 @@ export class Runner {
       // Planning changes nothing, so a plan is all that can be done.
       if (phase === "plan" && r.outcome === "done") r.outcome = "big";
       if (state.writeUp) this.takeWriteUp(state, r as typeof r & WriteUp);
+      if (sketching) return await this.showSketches(state, pm, boss.name, r.questions);
       const waits = r.outcome === "ask" || r.outcome === "big";
       if (!waits && r.commit.trim()) pm.commit = r.commit.trim();
       if (!waits && r.pages.length) pm.pages = r.pages;
+      const looked = await this.afterLook(state, pm, r.preview);
+      const ticked = state.ticks;
       await this.record(state, waits ? PM_PLAN : PM_BUILD, "author", 0, Math.max(stepNo, state.step), boss, {
         summary: r.summary, plan: r.plan || null, parts: null, decisions: r.decisions, filesChanged: r.filesChanged,
         tests: { command: null, passed: null }, openQuestions: r.outcome === "ask" ? r.questions : [], next: waits ? "Decide how to go on." : "Keep it or throw it away.", lessons: r.lessons,
@@ -1050,7 +1078,7 @@ export class Runner {
       // Shown its plan first because you want every plan: the size is what it says.
       const shown = (!!pm.planFirst && !pm.planOk) || phase === "plan";
       const size: Size = r.outcome === "big" && !shown ? "big" : r.size;
-      pm.sizing = { size, why: r.why, questions: r.outcome === "ask" ? r.questions : [], plan: r.plan, files: r.filesChanged, findings: [], estimateTokens: await this.corrected(state, pm, r.estimateTokens), touches, needs: [], summary: r.summary, feature: r.feature };
+      pm.sizing = { size, why: r.why, questions: r.outcome === "ask" ? r.questions : [], plan: r.plan, files: r.filesChanged, findings: [], estimateTokens: waits ? await this.corrected(state, pm, r.estimateTokens) : (pm.sizing?.estimateTokens ?? pm.start ?? 0), touches, needs: [], summary: r.summary, feature: r.feature };
       if (phase === "look" && (r.outcome === "big" || r.size !== "small")) {
         pm.deep = true;
         // A stronger look at it comes next, in the same session.
@@ -1078,8 +1106,19 @@ export class Runner {
         await this.pmAsk(state, pm, "stuck", `${boss.name} says it isn't right yet: ${fails.replace(/\.$/, "")}. Go ahead for another try, or close the ticket.`);
         return false;
       }
+      // It says itself that a line of the ticket isn't done: it goes on once, and then you decide.
+      const missed = r.outcome === "done" ? missedAsks(r.asks) : [];
+      if (missed.length) {
+        if (!pm.asksNudged) {
+          pm.asksNudged = true;
+          pm.nextPrompt = `You answered done, but by your own check the ticket isn't:\n${missed.map((f) => `- ${f.note}`).join("\n")}\n\nDo what is missing, then answer.`;
+          return true;
+        }
+        await this.pmAsk(state, pm, "stuck", `${boss.name} left something out: ${missed.slice(0, 3).map((f) => f.note).join(" ")} Go ahead for another try, or close the ticket.`);
+        return false;
+      }
       // Its own word, until QA gives theirs. On a small ticket nobody else checks.
-      state.ticks = ticksFor(state, this.pointsOf(state), settledTicks(renumbered(r.ticks, (r as Partial<WriteUp>).doneWhen ?? [], this.pointsOf(state))), "builder", boss.name);
+      state.ticks = looked && !r.ticks.length ? ticked : ticksFor(state, this.pointsOf(state), settledTicks(renumbered(r.ticks, (r as Partial<WriteUp>).doneWhen ?? [], this.pointsOf(state))), "builder", boss.name);
       // Done: a size it turned out to have asks nothing any more.
       pm.planOk = true;
       pm.questionsDone = true;
@@ -1089,6 +1128,29 @@ export class Runner {
       pm.stage = "check";
       return true;
     }
+  }
+
+  /** Take the sketches out of the ticket's copy, picture them, and ask you which one to build. Without any, it just builds. */
+  private async showSketches(state: RunState, pm: PmState, name: string, titles: string[]): Promise<boolean> {
+    const from = join(this.workDir(state), SKETCH_DIR);
+    const pages = [1, 2, 3].flatMap((n) => {
+      try {
+        const at = lstatSync(join(from, `${n}.html`));
+        return at.isFile() && at.size < 300_000 ? [readFileSync(join(from, `${n}.html`), "utf8")] : [];
+      } catch {
+        return [];
+      }
+    });
+    await rm(from, { recursive: true, force: true });
+    const file = pages.length ? await this.opts.sketches!(state, pages).catch(() => null) : null;
+    pm.sketch = { stage: "done", titles: pages.map((_, i) => firstLine(titles[i] ?? "").slice(0, 60) || `Sketch ${i + 1}`), pick: null, ...(file ? { file } : {}) };
+    if (!file) {
+      pm.nextPrompt = "The sketches couldn't be shown, so build the page without them. Go on with the ticket by its rules and change the project's files.";
+      return true;
+    }
+    pm.sketch.stage = "pick";
+    await this.pmAsk(state, pm, "sketch", `${name} made ${pages.length === 1 ? "a sketch" : `${pages.length} sketches`}. Pick one to build, or go ahead without one.`);
+    return false;
   }
 
   /** Every skill ticked for a member, once each, cut to what token saving allows. */
@@ -1106,7 +1168,14 @@ export class Runner {
   /** The PM's guess, corrected by what this project's finished tickets really used. */
   private async corrected(state: RunState, pm: PmState, guess: number): Promise<number> {
     pm.guess = guess;
-    return Math.round(guess * estimateFix(await this.store.list().catch(() => []), state.recipe));
+    return honestEstimate(guess, await this.store.list().catch(() => []), state.recipe, this.floorOf(state));
+  }
+
+  /** The least this ticket likely comes to, by the models its builder and QA run on. */
+  private floorOf(state: RunState): number {
+    const crew = crewOf(state.recipe)!;
+    const settings = pmSettings(state.recipe);
+    return ticketFloor(state.recipe, [this.bossModel(state, crew), ...(crew.qa && settings.qa ? [crew.qa.desk.model ?? settings.qaModel ?? settings.workerModel] : [])]);
   }
 
   /** Asks you for a worker's missing key once the size says who works, before anyone builds. */
@@ -1203,6 +1272,7 @@ export class Runner {
         pm.note = null;
         pm.nextPrompt = null;
       }
+      if (over === "limit" && this.lookOver(pm)) return true;
       if (over === "limit") {
         const step = limitFor(size, settings, s.estimateTokens);
         await this.pmAsk(state, pm, "limit", `It reached its ${formatTokens(pm.limit ?? 0)}-token limit after using ${formatTokens(pm.tokens)}. The work so far is kept in the ticket's copy. Go ahead to give it ${formatTokens(step)} more, or close the ticket.`);
@@ -1291,6 +1361,7 @@ export class Runner {
         }
       }
       if (r.pages.length) pm.pages = r.pages;
+      await this.afterLook(state, pm, r.preview);
       const fails = forPerson(state, r.forPerson);
       if (fails) {
         await this.pmAsk(state, pm, "stuck", `${crew.pm.name} says it isn't right yet: ${fails.replace(/\.$/, "")}. Go ahead for another try, or close the ticket.`);
@@ -1506,7 +1577,9 @@ export class Runner {
     onStop();
     this.opts.signal?.addEventListener("abort", onStop, { once: true });
     try {
-      return await runSuites(suites, this.workDir(state), timeoutMinutes * 60_000, end.signal);
+      const wrong = branch ? await prepareCopy(branch, end.signal).catch(() => null) : null;
+      const res = await runSuites(suites, this.workDir(state), timeoutMinutes * 60_000, end.signal);
+      return wrong && !res.passed ? { ...res, output: `${res.output}\n\n${wrong}` } : res;
     } finally {
       this.opts.signal?.removeEventListener("abort", onStop);
       if (branch) await unlinkDependencies(branch);
@@ -1519,8 +1592,14 @@ export class Runner {
     const suites = qa?.tests ? this.testSuites(state) : [];
     const command = suitesCommand(suites);
     if (!qa || !command || this.stopped) return this.stopped ? (await this.finish(state, "paused", STOPPED_REASON), "stop") : "done";
+    const tree = state.worktree && (await snapshot(state.worktree.path).catch(() => null));
+    // It only looked at its page and changed nothing.
+    const looked = pm.looked;
+    pm.looked = false;
+    if (looked && tree && pm.checkedTree === tree && state.qa?.tests?.passed) return "done";
     await this.emit(state, { type: "qa.started", what: "tests", command });
     const res = await this.runTests(state, suites, qa.timeoutMinutes);
+    if (res.passed && tree) pm.checkedTree = tree;
     if (this.told) return await this.finish(state, "paused", STOPPED_REASON), "stop";
     state.qa = { tests: { ...res, at: this.now().toISOString() }, page: null, ...(state.qa?.browser ? { browser: state.qa.browser } : {}) };
     const note = testNote(res, qa.timeoutMinutes);
@@ -1534,7 +1613,7 @@ export class Runner {
       const crew = crewOf(state.recipe);
       const one = !!crew && worksAsOne(state.recipe, crew);
       const who = one || !crew || pmEdits(pm.size, settings, crew) ? "Fix the code yourself" : "Have the dev fix the code";
-      pm.nextPrompt = `The app ran \`${command}\` on the branch and it failed:\n${tail}\n\n${who} (not the tests)${one ? "" : ", call QA again"}, then answer.`;
+      pm.nextPrompt = `The app ran \`${command}\` on the branch and it failed:\n${tail}\n\n${who} (not the tests)${one ? "" : ", call QA again"}, then answer. ${COPY_NOTE}`;
       pm.qaNudged = false;
       pm.stage = "work";
       return "again";
@@ -1713,6 +1792,8 @@ export class Runner {
   private async pmPages(state: RunState, pm: PmState, crew: PmCrew): Promise<"done" | "again" | "stop"> {
     const qa = state.recipe.qa;
     if (!this.opts.pages || !qa.pictures || this.stopped || !(await this.changesPages(state))) return "done";
+    const tree = await snapshot(state.worktree!.path).catch(() => null);
+    if (tree && pm.picturedTree === tree && !pm.newData && state.qa?.pages) return "done";
     await this.emit(state, { type: "qa.started", what: "page", command: "pictures" });
     let check: PageCheck;
     try {
@@ -1726,20 +1807,52 @@ export class Runner {
       return "stop";
     }
     state.qa = { ...(state.qa ?? { tests: null, page: null }), pages: check };
+    if (tree) pm.picturedTree = tree;
+    pm.newData = false;
+    const settings = pmSettings(state.recipe);
+    const one = worksAsOne(state.recipe, crew);
+    const sees = canSee(state.recipe, crew.pm.agent, this.bossModel(state, crew));
+    // It looks at its own pages once, and once more when the first look only got it past a login.
+    const looks = pm.looks ?? 0;
+    const nothingNew = check.pages.every((p) => p.same) && !check.missing?.length;
+    if (check.preview && check.pages.length && sees && !nothingNew && (looks === 0 || (looks === 1 && pm.blind))) {
+      const problems = pageProblems(check);
+      await this.emit(state, { type: "qa.finished", what: "page", command: "pictures", passed: problems.length ? false : null, note: `${crew.pm.name} looks at the ${check.pages.length === 1 ? "page" : "pages"} before anyone else does.` });
+      pm.looks = looks + 1;
+      pm.blind = !check.pages.some((p) => p.pictures.length);
+      if (problems.length) pm.pageFails = (pm.pageFails ?? 0) + 1;
+      pm.nextPrompt = `${lookPrompt(check)}${one || pmEdits(pm.size, settings, crew) ? "" : " A dev makes the fix, and QA checks again after."}`;
+      pm.limit = Math.max(pm.limit ?? 0, pm.tokens + LOOK_TOKENS[settings.countBy]);
+      Object.assign(pm, { looking: true, qaNudged: false, stage: "work" });
+      return "again";
+    }
     forPerson(state, check.pages.filter((p) => p.login).map((p) => `Look at ${p.page} yourself: ${p.why ? `the test account couldn't get in (${p.why})` : "it needs a login"}, so the app took no picture of it.`));
     const wrong = pageProblems(check);
-    const note = wrong.length ? `${wrong.join(". ")}.` : check.note ?? "The changed pages open, and none scrolls sideways on a phone.";
+    const note = wrong.length ? `${wrong.join(". ")}.` : check.note ?? (check.preview && check.pages.length && nothingNew ? "The pages look the same as before." : "The changed pages open, and none scrolls sideways on a phone.");
     await this.emit(state, { type: "qa.finished", what: "page", command: "pictures", passed: wrong.length ? false : check.note ? null : true, note });
     if (!wrong.length) return "done";
-    const settings = pmSettings(state.recipe);
     pm.pageFails = (pm.pageFails ?? 0) + 1;
     if (pm.pageFails > settings.fixRounds) return "done";
-    const one = worksAsOne(state.recipe, crew);
     const who = one || pmEdits(pm.size, settings, crew) ? "Fix the page yourself" : "Have the dev fix the page";
-    pm.nextPrompt = `${pagesForBuilder(check, canSee(state.recipe, crew.pm.agent, this.bossModel(state, crew)))}\n\n${who}${one ? "" : ", call QA again"}, then answer.`;
+    pm.nextPrompt = `${pagesForBuilder(check, sees)}\n\n${who}${one ? "" : ", call QA again"}, then answer.`;
     pm.qaNudged = false;
     pm.stage = "work";
     return "again";
+  }
+
+  /** The look at its own pages reached the look's limit: the ticket goes on without it. */
+  private lookOver(pm: PmState): boolean {
+    if (!pm.looking) return false;
+    Object.assign(pm, { looking: false, looks: 2, stage: "check" });
+    return true;
+  }
+
+  /** After a look at its pages: keep the data it made up. Answers whether this was one. */
+  private async afterLook(state: RunState, pm: PmState, data: string): Promise<boolean> {
+    if (!pm.looking) return false;
+    Object.assign(pm, { looking: false, looked: true });
+    if (data.trim()) pm.newData = (await this.opts.previewData?.(state, data).catch(() => false)) ?? false;
+    return true;
   }
 
   /** For a run in a simple office's own folder: the office's name and purpose, and that folder. */
@@ -2313,7 +2426,7 @@ export class Runner {
         splitInto: phase.kind === "plan" && !isReview ? this.splitInto(state) : null,
         ...(phase.kind === "plan" && !isReview && state.recipe.team ? { splitCoders: this.splitCoders(state) } : {}),
         profile: this.profileFor(state, agent, desk.name),
-        ...(isReview && phase.kind === "build" ? { points: this.pointsOf(state).length } : {}),
+        ...(isReview && phase.kind === "build" ? { points: this.pointsOf(state).length, ...(state.worktree ? { setup: setupFiles(state.baton.filesChanged) } : {}) } : {}),
         ...(desk.name ? { name: desk.name } : {}),
         ...(state.recipe.saving?.on ? { lean: true } : {}),
         replies: state.recipe.chat.replies,
@@ -2410,7 +2523,8 @@ export class Runner {
         const r = parsed.data as ReviewReport;
         r.findings = settled(r.findings);
         r.ticks = phase.kind === "build" ? settledTicks(r.ticks) : [];
-        r.findings.push(...failedPoints(this.pointsOf(state), r.ticks));
+        const points = this.pointsOf(state);
+        r.findings.push(...failedPoints(points, r.ticks), ...(phase.kind === "build" && points.length ? missedAsks(r.asks) : []));
       }
       if (writes) {
         const r = parsed.data as ChatWorkReport;

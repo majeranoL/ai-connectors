@@ -63,6 +63,8 @@ export interface PromptContext {
   others?: OtherWork[];
   /** For a review of a ticket's change: how many numbered points say it's done. */
   points?: number;
+  /** For a review of a ticket's change: the files it changed that set the project up. */
+  setup?: string[];
   /** For a review: the pictures of the pages it changed, and what they printed. */
   pages?: string | null;
 }
@@ -304,6 +306,15 @@ function ticksNote(points: number): string {
   );
 }
 
+/** What a check does with the ticket's own words, which say more than the numbered list. */
+export const ASKS_NOTE =
+  "asks: read the ticket's own text line by line and give one entry for each thing it asks for, also a wish inside a sentence and something it says to leave alone. ask: its words, short. met: whether the change does it, going by the code and not by the summary. where: the file that does it, or what is missing. " +
+  "Leave out what only the person can check.";
+
+/** For who fixes failed tests: the copy they work in lacks what git doesn't hold. */
+export const COPY_NOTE =
+  "If it fails only because this copy lacks something, like a package, a generated file or a setting, change nothing in the project for that: say so in your summary.";
+
 function splitNote(n: number | null | undefined, coders?: PromptContext["splitCoders"]): string {
   if (!n || n < 2) return " Set parts to null.";
   const who = (coders ?? []).filter((c) => c.title || c.focus.length);
@@ -431,7 +442,7 @@ export function buildPrompt(ctx: PromptContext): string {
   } else if (phase.kind === "build" && role === "fix" && ctx.baton.openFindings.some((f) => /^(Tests failed|The app check failed):/.test(f.note))) {
     parts.push(
       `Your job (${phase.name}, fixing what QA found): ai-connectors ran its checks on your changes and they failed. Fix the code so they pass.`,
-      "Don't skip, delete or loosen tests to make them pass. If a test itself is wrong, fix it and say why in your summary.",
+      `Don't skip, delete or loosen tests to make them pass. If a test itself is wrong, fix it and say why in your summary. ${COPY_NOTE}`,
       "",
       "What failed:",
       findingsList(ctx.baton),
@@ -466,6 +477,8 @@ export function buildPrompt(ctx: PromptContext): string {
       ...focusNote(ctx),
       REVIEW_FORMAT,
       ctx.points ? ticksNote(ctx.points) : "",
+      ctx.points ? ASKS_NOTE : "",
+      ctx.setup?.length ? `It also changes files that set the project up: ${ctx.setup.join(", ")}. Unless the ticket needs that, it's a blocking finding: undo it.` : "",
     );
   }
 

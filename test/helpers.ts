@@ -44,7 +44,7 @@ export function work(partial: Partial<Omit<WorkReport, "parts">> & { parts?: Par
 }
 
 export function review(findings: ReviewReport["findings"] = [], summary = "Looks good."): ReviewReport {
-  return { summary, findings, ticks: [], lessons: [] };
+  return { summary, findings, ticks: [], asks: [], lessons: [] };
 }
 
 export const blocking = (note: string, file: string | null = null) => ({ severity: "blocking" as const, file, note });
