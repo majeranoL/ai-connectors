@@ -611,7 +611,6 @@ ${LOOK_CSS}
           <div class="row">
             <select id="toOffice" aria-label="Which office it goes to" hidden></select>
             <details id="opts" class="opts"><summary id="optsword">Options</summary><div class="menu">
-            <label for="who">Who handles it</label><select id="who"><option value="">Anyone</option><option value="claude">Claude</option><option value="codex">Codex</option></select>
             <label for="kind">What should happen</label><select id="kind" title="Auto works out whether you want an answer, a change or a big task"><option value="">Auto</option><option value="ask">Just answer, no changes</option><option value="do">Make the change</option><option value="plan">Big task: plan, build and review</option></select>
             <label for="model" id="modellbl" hidden>Model for a new ticket</label><select id="model" hidden title="Automatic goes by the Team page, and by how your tickets went"><option value="">Automatic</option><option value="haiku">Haiku</option><option value="sonnet">Sonnet</option><option value="opus">Opus</option></select></div></details>
             <button type="button" data-addpic="message" title="Up to 3. You can also paste or drag them in">Add a picture</button>
@@ -1286,7 +1285,7 @@ ${LOOK_CSS}
     var list = officesOf();
     fillOfficeMenu($("toOffice"), null, list);
     fillOfficeMenu($("tkoffice"), $("tkofficelbl"), list);
-    setWho(lastMembers); tkModelPick();
+    optsWord(); tkModelPick();
   }
   function tkModelPick() { $("tkmodel").hidden = $("tkmodellbl").hidden = !picksIn($("tkoffice").value); }
   $("tkoffice").addEventListener("change", tkModelPick);
@@ -2131,30 +2130,13 @@ ${LOOK_CSS}
       return (id === current ? loadChat(d.conversation) : Promise.resolve()).then(loadProjects);
     }).catch(function (err) { say("chatmsg", err.message); failed(); hireFirst(err, office); });
   }
-  var whoKey = "", lastMembers = null;
-  function setWho(members) {
-    lastMembers = members;
-    // With offices, the people in the office the message goes to.
-    var to = $("toOffice").value, list = officesOf();
-    if (members && list.length > 1) members = members.filter(function (m) { return (m.office || list[0].id) === (to || list[0].id); });
-    var key = JSON.stringify(members || null) + "|" + to;
-    if (key === whoKey) return;
-    whoKey = key;
-    var keep = $("who").value;
-    $("who").innerHTML = members
-      ? '<option value="">Anyone</option>' + members.map(function (m) { return '<option value="' + esc(m.name) + '">' + esc(m.name) + "</option>"; }).join("")
-      : '<option value="">Anyone</option><option value="claude">Claude</option><option value="codex">Codex</option>';
-    $("who").value = keep;
-    if ($("who").value !== keep) $("who").value = "";
-    optsWord();
-  }
   // What you picked shows on the closed button, so a pick you forgot about isn't a surprise.
   function optsWord() {
     $("model").hidden = $("modellbl").hidden = !picksIn(officesOf().length > 1 ? $("toOffice").value : "");
-    var picked = ["who", "kind", "model"].filter(function (id) { return $(id).value && !(id === "model" && $("model").hidden); }).map(function (id) { var o = $(id).selectedOptions; return (o && o[0] && o[0].textContent) || $(id).value; });
+    var picked = ["kind", "model"].filter(function (id) { return $(id).value && !(id === "model" && $("model").hidden); }).map(function (id) { var o = $(id).selectedOptions; return (o && o[0] && o[0].textContent) || $(id).value; });
     $("optsword").textContent = "Options" + (picked.length ? ": " + picked.join(", ") : "");
   }
-  ["who", "kind", "model", "toOffice"].forEach(function (id) { $(id).addEventListener("change", optsWord); });
+  ["kind", "model", "toOffice"].forEach(function (id) { $(id).addEventListener("change", optsWord); });
   // A ticket's model can be picked where one Claude session does the whole office's work.
   function picksIn(office) { var p = proj(), all = (p && p.picks) || []; return all.length > 0 && (!office ? !officesOf().length || all.indexOf(officesOf()[0].id) >= 0 : all.indexOf(office) >= 0); }
   document.addEventListener("click", function (e) { if ($("opts").open && !$("opts").contains(e.target)) $("opts").open = false; });
@@ -2177,7 +2159,6 @@ ${LOOK_CSS}
       conv = newChat ? null : d.current; pending = d.pending;
       var by = d.pendingByOffice || {};
       pendingOffice = pending ? Object.keys(by).filter(function (o) { return by[o].conversation === pending.conversation; })[0] || null : null;
-      setWho(d.members);
       convList = d.conversations; renderConvs();
       if (d.error && !pending) say("chatmsg", d.error);
       renderChat();
@@ -2208,7 +2189,7 @@ ${LOOK_CSS}
     if (picWait) return say("chatmsg", "Still reading the picture. Send again in a moment.");
     if (!text) return shots.length ? say("chatmsg", "Say in a few words what you want with the picture.") : undefined;
     if (!(proj() || {}).setUp) return say("chatmsg", "Press Set it up above first. Your message stays here.");
-    var prefix = ($("who").value ? "@" + $("who").value + " " : "") + ($("kind").value ? "/" + $("kind").value + " " : "");
+    var prefix = ($("kind").value ? "/" + $("kind").value + " " : "");
     var office = officesOf().length > 1 ? $("toOffice").value || officesOf()[0].id : null;
     // A note for the shared memory needs nobody.
     if (!/^(?:please\s+)?(?:always\s+)?(?:\/?remember|\/?forget|\/rule|note|keep in mind|undo|make it a rule|add a rule)\b/i.test(text) && pmFirst(office, "chatmsg")) return;
@@ -2300,7 +2281,6 @@ ${LOOK_CSS}
       sent(id, was); return id === current ? Promise.all([loadGoal(), loadProjects()]) : null;
     }).catch(function (err) { if (id === current) { say("chatmsg", err.message); hireFirst(err, office); } }).then(function () { $("splitgo").disabled = false; });
   });
-  $("toOffice").addEventListener("change", function () { setWho(lastMembers); });
   var shownOffices = "";
   function officeBusy(o) { return !!o.running || (!!pending && pendingOffice === o.id); }
   // With offices, each busy one has its own line and Stop. One that waits on you can be shown, and a failed one says why.
@@ -5373,7 +5353,7 @@ ${LOOK_CSS}
         // What you typed before there was anyone waits in the box.
         var at = teamOffices().length ? officeName(m.office) : "", waits = $("message").value.trim(), can = (proj() || {}).needs !== "pm" || !!m.office;
         // With nothing typed yet, the chat turns to the office you just hired for.
-        if (!waits && officesOf().length > 1) { $("toOffice").value = m.office || ""; setWho(lastMembers); showGuide(); renderChat(); }
+        if (!waits && officesOf().length > 1) { $("toOffice").value = m.office || ""; optsWord(); showGuide(); renderChat(); }
         if ($("tknew").hidden) say("chatmsg", name + " joined " + (at || "the team") + "." + (!can ? "" : waits ? " Your message is still here: press Send." : hiring() && !m.office ? " Say what to build, like: Add a contact page." : ""), true);
         else say("tkmsg", name + " joined " + (at || "the team") + ". Press Submit ticket again.", true);
         officeBig(false, false);

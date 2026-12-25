@@ -841,6 +841,24 @@ describe("PM mode in the app", () => {
     await expect(engine.goAheadTicket(id, t.id, {})).rejects.toThrow(/isn't waiting for your go-ahead/);
   });
 
+  it("takes a ticket that names one worker too, so its limit and the model you picked still count", async () => {
+    const pm = new FakeAgent("claude").then(ok(sizing())).then((req) => {
+      writeFileSync(join(req.cwd, "notes.txt"), "notes\n");
+      crewRun(req, [{ id: "t2", who: "qa-quinn" }]);
+      return ok(report());
+    });
+    const { id } = await appProject(pm);
+    const engine = app!.engine;
+    await engine.chat(id, "@Dev add a notes file", null, null, undefined, false, "haiku");
+    await engine.settle(id);
+    const t = (await engine.tickets(id)).tickets[0]!;
+    expect(t.pm).toMatchObject({ size: "normal", limit: expect.any(Number) });
+    expect(pm.calls[0]!.model).toMatch(/haiku/);
+    // The project manager hears whom you named.
+    expect(pm.calls[0]!.prompt).toContain("The person named Dev for this.");
+    expect(t.description).toBe("add a notes file");
+  });
+
   it("takes a size on the ticket form", () => {
     expect(checkTicket({ ...good, size: "small" }).size).toBe("small");
     expect(checkTicket({ ...good, size: "auto" }).size).toBeUndefined();

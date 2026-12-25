@@ -4,6 +4,10 @@
 
 The whole office from the app, on any AI you bring.
 
+### Simpler and steadier
+- **The project manager takes every ticket.** A ticket sent to one worker used to skip its token limit, its page pictures and the model you picked. **Who handles it** is gone from the chat's Options, and the project manager hears it when you start a message with a worker's name. Teams without a project manager who can open files work as before.
+- **The office draws half as often while a ticket works**, so it asks less of your processor. Turning, zooming and designing stay as smooth as they were.
+
 ### Bring your own AI
 - An adapter layer: DeepSeek, Kimi, Xiaomi MiMo, OpenRouter, Ollama or any OpenAI-style API joins the team next to Claude Code and Codex, and a whole office can run on one provider (#1, #2).
 - Keys go in the app under Settings, AI keys, and **Run the whole office on DeepSeek** (or Kimi, or MiMo) puts every member on that provider in one press (#3).

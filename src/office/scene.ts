@@ -2690,7 +2690,7 @@ ${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
     if (win.ResizeObserver) new win.ResizeObserver(size).observe(host); else win.addEventListener("resize", size);
     size();
     var raf = win.requestAnimationFrame ? win.requestAnimationFrame.bind(win) : function (f) { return win.setTimeout(function () { f(Date.now()); }, 33); };
-    // Draw only as often as the room needs: every frame while you turn, zoom or design it, about 30 times a
+    // Draw only as often as the room needs: every frame while you turn, zoom or design it, about 15 times a
     // second while someone works or walks, and 5 times a second when the office is quiet. Nothing at all
     // while the office can't be seen (another page of the app, or a minimised window), so an idle office
     // doesn't keep the computer busy.
@@ -2704,7 +2704,7 @@ ${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
     }
     function gapFor(now) {
       if (drag || goal || designOn || drawing || now - lastInput < 1500) return 0;
-      return quiet() ? 200 : 33;
+      return quiet() ? 200 : 66;
     }
     var still = { canvas: doc.createElement("canvas") };
     // The floor a sign belongs to: the room it names, or the main office for the office's own signs.
