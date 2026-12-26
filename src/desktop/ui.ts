@@ -42,6 +42,18 @@ ${LOOK_CSS}
   #projects .path { font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #projects .tag { font-size: 13px; color: var(--ok); }
   #projects .tag.warn { color: var(--warn); } #projects .tag.bad { color: var(--bad); }
+  .top { display: flex; align-items: center; justify-content: space-between; padding-right: 8px; }
+  #fold { width: 32px; height: 32px; padding: 6px; border-color: transparent; background: transparent; } #fold:hover { border-color: var(--line-over); }
+  #fold svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .plus { display: none; }
+  /* Folded: two letters for each project, what waits on you as a number, and a dot for work or trouble. */
+  body.slim aside { width: 56px; position: relative; } body.slim :is(.brand, .label, #toolsbtn, #pick .full, #projects .path) { display: none; } body.slim .pname { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  body.slim #projects { overflow-x: hidden; } body.slim .top { justify-content: center; padding: 12px 0; } body.slim #fold svg { transform: rotate(180deg); }
+  body.slim #projects li { position: relative; width: 40px; height: 40px; padding: 0; margin-bottom: 8px; align-items: center; justify-content: center; }
+  body.slim #projects li::before { content: attr(data-short) / ""; } body.slim #projects li.on { box-shadow: inset 0 0 0 2px var(--accent); font-weight: 600; }
+  body.slim #projects .count { position: absolute; top: 0; right: -4px; } body.slim #projects .tag { position: absolute; bottom: 4px; width: 8px; height: 8px; border-radius: 50%; background: currentColor; font-size: 0; }
+  body.slim .add { padding: 10px 8px 14px; } body.slim #pick { padding: 7px 0; } body.slim .plus { display: inline; font-size: 18px; line-height: 1.2; }
+  body.slim #addmsg:not(:empty) { position: absolute; left: 64px; bottom: 14px; z-index: 6; width: 280px; margin: 0; padding: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
   .add { padding: 10px 12px 14px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
 
   main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
@@ -499,11 +511,11 @@ ${LOOK_CSS}
 </head>
 <body>
 <aside>
-  <div class="brand"><span>ai</span>-<b>connectors</b></div>
+  <div class="top"><div class="brand"><span>ai</span>-<b>connectors</b></div><button id="fold" type="button" aria-expanded="true" aria-controls="projects"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12 5l-5 5 5 5"/></svg></button></div>
   <div class="label">Projects</div>
   <ul id="projects"></ul>
   <div class="add">
-    <button id="pick">Add a project folder</button>
+    <button id="pick" title="Add a project folder"><span class="full">Add a project folder</span><span class="plus" aria-hidden="true">+</span></button>
     <div id="addmsg" class="msg bad"></div>
     <button id="toolsbtn" type="button">Check Claude Code, Codex and Git</button>
   </div>
@@ -1219,7 +1231,20 @@ ${LOOK_CSS}
   // What a busy office is doing. The main office comes first in the list, and it builds.
   function officeDoes(p, o) { return o.name + (o === p.offices[0] ? " is building" : " is working"); }
   var shownProjects = null;
+  // Two letters that stand for a project in the folded list: of its first two words, or of its one word.
+  function shortName(name) {
+    var w = String(name).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    return ((w[1] ? Array.from(w[0])[0] + Array.from(w[1])[0] : Array.from(w[0] || name).slice(0, 2).join("")) || "?").toUpperCase();
+  }
+  // The project list: folded to a strip until you open it, and as you left it after that. With no project yet it is open.
+  function syncFold() {
+    var slim = projects.length > 0 && localStorage.getItem("aic.list") !== "open", say = slim ? "Open the project list" : "Fold the project list";
+    document.body.classList.toggle("slim", slim);
+    $("fold").hidden = !projects.length; $("fold").title = say; $("fold").setAttribute("aria-label", say); $("fold").setAttribute("aria-expanded", slim ? "false" : "true");
+  }
+  $("fold").addEventListener("click", function () { keep("aic.list", document.body.classList.contains("slim") ? "open" : "folded"); syncFold(); });
   function renderProjects() {
+    syncFold();
     var html = projects.map(function (p) {
       var listed = p.offices, asks = waitsOf(p);
       var work = listed.filter(function (o) { return o.running; }).map(function (o) { return '<span class="tag">' + esc(officeDoes(p, o)) + "</span>"; }).join("");
@@ -1230,7 +1255,7 @@ ${LOOK_CSS}
       // The open project says it in the chat and on its tabs; another one has only this number.
       var n = p.id === current ? 0 : asks.length + ((p.tickets && p.tickets.waiting) || 0);
       var count = n ? ' <span class="count" title="' + n + (n === 1 ? " thing needs you" : " things need you") + '">' + n + "</span>" : "";
-      return '<li data-id="' + esc(p.id) + '" class="' + (p.id === current ? "on" : "") + '" title="' + esc(p.path) + '" tabindex="0" role="button"' + (p.id === current ? ' aria-current="true"' : "") + "><span>" + esc(p.name) + count + '</span><span class="path">' + esc(p.path) + "</span>" + work + tag + broke + "</li>";
+      return '<li data-id="' + esc(p.id) + '" data-short="' + esc(shortName(p.name)) + '" class="' + (p.id === current ? "on" : "") + '" title="' + esc(p.name + "\n" + p.path) + '" tabindex="0" role="button"' + (p.id === current ? ' aria-current="true"' : "") + "><span><span class=\"pname\">" + esc(p.name) + "</span>" + count + '</span><span class="path">' + esc(p.path) + "</span>" + work + tag + broke + "</li>";
     }).join("");
     // Drawn again only when something changed, and the keyboard stays on the project it was on.
     if (html !== shownProjects) {
