@@ -133,14 +133,15 @@ ${LOOK_CSS}
   .controls details { position: relative; }
   .controls details[open] summary { border-color: var(--accent); }
   .controls .menu { position: absolute; right: 0; top: 40px; display: flex; flex-direction: column; gap: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px; min-width: 160px; box-shadow: 0 8px 24px var(--shadow); }
-  .controls .menu button { width: 100%; justify-content: flex-start; }
+  .controls .menu > button { width: 100%; justify-content: flex-start; }
+  .turns { display: flex; gap: 4px; } .viewbar .turns { display: contents; } .viewbar .turns button { order: -1; }
   .controls button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .viewbar { position: absolute; right: 10px; bottom: 10px; z-index: 4; display: flex; gap: 4px; }
-  .viewbar button { width: 34px; height: 34px; padding: 0; display: grid; place-items: center; border-radius: 9px; border: 1px solid var(--btn-line); background: var(--btn); color: var(--ink); cursor: pointer; }
+  :is(.viewbar, .turns) button { width: 34px; height: 34px; padding: 0; display: grid; place-items: center; border-radius: 9px; border: 1px solid var(--btn-line); background: var(--btn); color: var(--ink); cursor: pointer; }
   .viewbar button:hover, .controls button:hover, .controls summary:hover { border-color: var(--btn-on-line); }
   .viewbar button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .viewbar button[aria-pressed="true"] { background: var(--btn-on); border-color: var(--btn-on-line); }
-  .viewbar svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  :is(.viewbar, .turns) button[aria-pressed="true"] { background: var(--btn-on); border-color: var(--btn-on-line); }
+  :is(.viewbar, .turns) svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
   .stage.replaying .viewbar { bottom: 104px; }
   .hint { position: absolute; z-index: 2; left: 10px; bottom: 10px; padding: 3px 7px; border-radius: 6px; background: var(--glass); max-width: calc(100% - 252px); font-size: 12px; color: var(--muted); pointer-events: none; }
   @container stage (max-width: 620px) { .hint { bottom: 50px; max-width: calc(100% - 20px); } }
@@ -305,6 +306,10 @@ ${LOOK_CSS}
   /* While you draw or shape rooms the signs are only names, so they hide less of the floor. */
   .labels.shaping .lbl.sign .hire, .labels.shaping .lbl.sign small { display: none; }
   .labels.high .lbl.sign { white-space: normal; font-size: 11px; letter-spacing: .3px; line-height: 1.25; padding: 2px 6px; }
+  /* An office with nobody in it shows only its name. Point at it, or reach it with Tab, for the button that hires. */
+  .lbl.sign.room.nobody .hire { display: none; position: absolute; top: 100%; left: 50%; transform: translateX(-50%); margin: 0; padding: 4px 8px 6px; border-radius: 0 0 4px 4px; background: inherit; }
+  .labels:not(.shaping) .lbl.sign.room.nobody { pointer-events: auto; } .lbl.sign.room.nobody:is(:hover, :focus-within) { z-index: 6; }
+  .labels:not(.shaping) .lbl.sign.room.nobody:is(:hover, :focus-within) .hire { display: flex; }
   .lbl.sign .hire { display: flex; gap: 6px; align-items: center; justify-content: center; margin: 2px 0 1px; }
   .lbl.sign:not(.room) .hire { flex-wrap: wrap; max-width: 160px; margin-inline: auto; }
   .lbl.sign:not(.room) .hire small { flex-basis: 100%; }
@@ -356,21 +361,23 @@ ${LOOK_CSS}
         <div class="row"><button type="button" class="btn go" id="dsAddGo">Add</button><button type="button" class="btn" id="dsAddCancel">Cancel</button></div>
       </div>
       <div class="viewbar" id="viewbar" role="group" aria-label="Look around">
-        <button type="button" id="turnLeft" title="Turn left" aria-label="Turn left"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4v4h4"/><path d="M4.6 8A6.5 6.5 0 1 1 4 12.5"/></svg></button>
-        <button type="button" id="turnRight" title="Turn right" aria-label="Turn right"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 4v4h-4"/><path d="M15.4 8A6.5 6.5 0 1 0 16 12.5"/></svg></button>
-        <button type="button" id="fromAbove" title="From above" aria-label="From above" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="1"/><path d="M10 4v12M10 10h7"/></svg></button>
         <button type="button" id="seeAll" title="See everything (0)" aria-label="See everything"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4"/></svg></button>
         <button type="button" id="zoomOut" title="Zoom out" aria-label="Zoom out"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12"/></svg></button>
         <button type="button" id="zoomIn" title="Zoom in" aria-label="Zoom in"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12M10 4v12"/></svg></button>
       </div>
       <div class="controls">
-        <button type="button" id="addRoomBtn" title="Add a room">+ Room</button>
-        <button type="button" id="addWorkerBtn" title="Add a worker">+ Worker</button>
-        <button type="button" id="designOpen" title="Sizes, colors, themes and furniture">Design</button>
-        <details id="viewmenu"><summary title="Replay and compact desks">View</summary>
-          <div class="menu">
+        <details id="viewmenu"><summary id="menuopen" title="Add an office or a worker, design the office, and change the view">Office menu</summary>
+          <div class="menu" id="menuitems">
+            <button type="button" id="addRoomBtn" title="Add a room">+ Room</button>
+            <button type="button" id="addWorkerBtn" title="Add a worker">+ Worker</button>
+            <button type="button" id="designOpen" title="Sizes, colors, themes and furniture">Design</button>
             <button type="button" id="replayOpen" hidden>Replay</button>
             <button type="button" id="compact" aria-pressed="false" title="Show only names and usage on the desks">Compact desks</button>
+            <div class="turns" id="turns" role="group" aria-label="Turn the office">
+              <button type="button" id="turnLeft" title="Turn left" aria-label="Turn left"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4v4h4"/><path d="M4.6 8A6.5 6.5 0 1 1 4 12.5"/></svg></button>
+              <button type="button" id="turnRight" title="Turn right" aria-label="Turn right"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 4v4h-4"/><path d="M15.4 8A6.5 6.5 0 1 0 16 12.5"/></svg></button>
+              <button type="button" id="fromAbove" title="From above" aria-label="From above" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="1"/><path d="M10 4v12M10 10h7"/></svg></button>
+            </div>
           </div>
         </details>
         <button type="button" id="expand" aria-pressed="false" title="Make the office fill the window">Full screen</button>
@@ -668,7 +675,7 @@ ${OFFICE_SCENE}
     paintStage();
     buildDesignPanel();
     followNow();
-    $("designOpen").addEventListener("click", function () { opener = "designOpen"; setDesigning(true); });
+    $("designOpen").addEventListener("click", function () { setDesigning(true); });
     $("dsAddOne").addEventListener("click", openAddRoom);
     $("dsAddOne").textContent = inApp ? "+ Office" : "+ Room";
     $("dsStop").addEventListener("click", stopDraw);
@@ -709,7 +716,7 @@ ${OFFICE_SCENE}
     $("dsMainName").addEventListener("change", mainOffice);
     $("dsMainAbout").addEventListener("change", mainOffice);
     // Adding a room: draw it on the floor, then name it.
-    $("addRoomBtn").addEventListener("click", function () { opener = "addRoomBtn"; openAddRoom(); });
+    $("addRoomBtn").addEventListener("click", function () { openAddRoom(); });
     $("addRoomBtn").textContent = inApp ? "+ Office" : "+ Room";
     $("dsAddTitle").textContent = inApp ? "New office" : "New room";
     $("dsAddOffice").hidden = !inApp;
@@ -886,8 +893,8 @@ ${OFFICE_SCENE}
       saveDesign(setD(d)); renderRoomList();
     });
     $("expand").addEventListener("click", function () { setBig(!document.body.classList.contains("big")); });
-    // A choice in the View menu closes it.
-    $("viewmenu").addEventListener("click", function (e) { if (e.target.closest(".menu button")) $("viewmenu").open = false; });
+    // A choice in the Office menu closes it, but not a turn: you often press that more than once.
+    $("viewmenu").addEventListener("click", function (e) { if (e.target.closest(".menu > button")) $("viewmenu").open = false; });
     document.addEventListener("click", function (e) { if ($("viewmenu").open && !e.target.closest("#viewmenu")) $("viewmenu").open = false; });
     $("turnLeft").addEventListener("click", function () { scene.turnBy(-1); });
     $("turnRight").addEventListener("click", function () { scene.turnBy(1); });
@@ -920,7 +927,8 @@ ${OFFICE_SCENE}
       }
       if (e.key !== "Escape" || e.defaultPrevented) return;
       // While you design or draw, the first press lets go of what you have in hand and the next one closes it.
-      if (drawing) { if (!scene.drop()) stopDraw(); }
+      if ($("viewmenu").open) { $("viewmenu").open = false; $("menuopen").focus(); }
+      else if (drawing) { if (!scene.drop()) stopDraw(); }
       else if (designing) { if (!scene.drop()) setDesigning(false); }
       else if (deskId) openDesk(null);
       else if (document.body.classList.contains("big")) setBig(false);
@@ -979,7 +987,7 @@ ${OFFICE_SCENE}
   function showHiring() {
     var out = {}, main = officeMode() ? company.offices[0].id : "", inIt = (companyTeam || []).filter(function (m) { return (m.office || main) === main; });
     if (officeMode()) company.offices.forEach(function (o, i) {
-      var n = NEEDS[o.needs]; if (n) out[i ? o.id : "main"] = { text: n[0], jobs: inApp ? [{ id: o.needs === "pm" ? "pm" : "", name: n[1] }] : [] };
+      var n = NEEDS[o.needs]; if (n) out[i ? o.id : "main"] = { text: n[0], nobody: o.needs === "worker", jobs: inApp ? [{ id: o.needs === "pm" ? "pm" : "", name: n[1] }] : [] };
     });
     // The main office can take a developer and QA too, and says so once it takes tickets, until the first run.
     if (out.main && inApp) [["code", "fullstack", "Developer"], ["review", "qa", "QA"]].forEach(function (x) {
@@ -1287,16 +1295,18 @@ ${OFFICE_SCENE}
     syncWide();
   }
   // Designing and drawing have the whole window to themselves. small is how it was before, to go back to.
-  var small = null, opener = "designOpen";
+  var small = null;
   function syncWide() {
     var on = designing || drawing;
     document.body.classList.toggle("drawing", drawing);
     $("dsTitle").textContent = drawing ? (inApp ? "New office" : "New room") : "Design";
     $(drawing ? "dsSay" : "hintBox").appendChild($("hint"));
     if (on === (small !== null)) return;
+    // The menu is away while you design, so its turn buttons stand with the zoom.
+    $(on ? "viewbar" : "menuitems").appendChild($("turns"));
     document.body.classList.toggle("wide", on); $("dsBar").hidden = !on;
     if (on) { small = !document.body.classList.contains("big"); if (small) setBig(true); }
-    else { var s = small; small = null; if (s) setBig(false); $(opener).focus(); }
+    else { var s = small; small = null; if (s) setBig(false); $("menuopen").focus(); }
   }
   loadDesign().then(function (d) {
     designLoaded = true;
@@ -1952,7 +1962,7 @@ ${OFFICE_SCENE}
     idle = { agents: idleAgents(r), team: r.team, key: key };
     scene.update({ agents: idle.agents, phases: [] });
     if (designing && !$("dsRoomList").contains(document.activeElement)) renderRoomList();
-    if (r.team && !r.team.members.length) $("next").textContent = inApp ? "No AI agents yet. Press + Worker, then ask in the chat." : "No AI agents yet. Add one on the Team page, then ask in the chat.";
+    if (r.team && !r.team.members.length) $("next").textContent = inApp ? "No AI agents yet. Press + Worker in the Office menu, then ask in the chat." : "No AI agents yet. Add one on the Team page, then ask in the chat.";
     else $("next").innerHTML = NEXT_IDLE;
     refreshAccountUsage();
   }

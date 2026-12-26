@@ -22,15 +22,15 @@ function lastScript(): string {
 }
 
 describe("office toolbar", () => {
-  it("shows + Room and + Worker beside View in the toolbar", () => {
+  it("keeps adding, designing and turning in the Office menu, beside Full screen", () => {
     const start = OFFICE_PAGE.indexOf('class="controls"');
     const end = OFFICE_PAGE.indexOf('id="expand"');
     expect(start).toBeGreaterThan(-1);
     expect(end).toBeGreaterThan(start);
     const bar = OFFICE_PAGE.slice(start, end);
-    expect(bar).toContain('id="addRoomBtn"');
-    expect(bar).toContain('id="addWorkerBtn"');
-    expect(bar.indexOf('id="addRoomBtn"')).toBeLessThan(bar.indexOf('id="viewmenu"'));
+    const menu = bar.slice(bar.indexOf('id="menuitems"'), bar.indexOf("</details>"));
+    for (const id of ["addRoomBtn", "addWorkerBtn", "designOpen", "replayOpen", "compact", "turnLeft", "turnRight", "fromAbove"]) expect(menu).toContain(`id="${id}"`);
+    expect(bar.match(/<button/g)!.length).toBe(menu.match(/<button/g)!.length + 1);
   });
 
   it("calls the expand button Full screen", () => {
@@ -79,6 +79,6 @@ describe("office toolbar", () => {
   });
 
   it("points the empty-office line at + Worker inside the app", () => {
-    expect(lastScript()).toContain("No AI agents yet. Press + Worker, then ask in the chat.");
+    expect(lastScript()).toContain("No AI agents yet. Press + Worker in the Office menu, then ask in the chat.");
   });
 });

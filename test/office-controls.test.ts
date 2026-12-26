@@ -55,6 +55,17 @@ function office(rooms: Json[] = []) {
 const near = (a: number[], b: number[], by = 1.5) => Math.abs(a[0]! - b[0]!) <= by && Math.abs(a[1]! - b[1]!) <= by;
 const ROOM = { id: "r1", name: "Sales", kind: "work", box: [6, -5, 14, 2] };
 
+describe("an office with nobody in it", () => {
+  it("lies on its own floor with only its name, and goes back over its wall once someone works there", () => {
+    const o = office([{ ...ROOM, office: "sales" }]), wall = o.signOf("Sales");
+    o.scene.hiring({ sales: { text: "No workers yet", nobody: true, jobs: [{ id: "", name: "Add a worker" }] } });
+    const floor = o.signOf("Sales"), view = o.lib.makeCam(o.lib.DEF, W, H), [x, y] = o.lib.project(view, [10, 0, -1.5]);
+    expect(near([floor[0]! + floor[2]! / 2, floor[1]! + floor[3]!], [x, y], 12)).toBe(true);
+    o.scene.hiring({});
+    expect(near(o.signOf("Sales"), wall)).toBe(true);
+  });
+});
+
 describe("looking around the office", () => {
   it("moves with a drag, by as much as the pointer", () => {
     const o = office(), a = o.sign();

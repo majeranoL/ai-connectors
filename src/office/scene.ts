@@ -2424,8 +2424,8 @@ ${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
       DESIGN.rooms.forEach(function (r, i) {
         var id = "room:" + r.id;
         if (!tags[id]) tag(id, "sign room", "");
-        tags[id].className = "lbl sign room" + (r.kind === "break" ? " break" : "");
         var need = r.office && hiring[r.office];
+        tags[id].className = "lbl sign room" + (r.kind === "break" ? " break" : "") + (need && need.nobody ? " nobody" : "");
         var sub = r.about ? clip(r.about, 60) : r.kind === "break" && r.name !== "Break room" ? "Break room" : "";
         tags[id].innerHTML = named(r.id, r.name || "Room " + (i + 1)) + (need ? hireRow(r.office, need) : sub ? "<small>" + esc(sub) + "</small>" : "");
       });
@@ -2736,6 +2736,8 @@ ${FLOOR_PLAN}  var R = { x0: -6, x1: 6, z0: -5, z1: 5, h: 3, t: 0.2 };
         Object.keys(ANCHORS).forEach(function (id) {
           if (!tags[id]) return;
           var el = tags[id], walks = !!(an.at && an.at[id]), p = proj(cam, walks ? an.at[id] : ANCHORS[id]);
+          // The name of an office with nobody in it lies in the middle of its floor, where nobody sits behind it.
+          if (el.classList.contains("nobody")) { var f = floorOf(id); p = proj(cam, [(f.x0 + f.x1) / 2, 0, (f.z0 + f.z1) / 2]); }
           // Seen from above, a sign lies on its own room's floor, no wider than the room.
           var on = high && floorOf(id), box = on && onScreen(cam, on);
           if (el.classList.contains("sign")) { var most = box ? Math.max(48, Math.round(box.x1 - box.x0 - 6)) + "px" : ""; if (el.style.maxWidth !== most) el.style.maxWidth = most; }

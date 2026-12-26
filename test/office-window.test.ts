@@ -82,6 +82,19 @@ describe("designing over the whole window", () => {
     }
   });
 
+  it("closes the Office menu first on Escape, and keeps it open while you turn the office", async () => {
+    const o = await office();
+    o.press("expand");
+    o.$("viewmenu").open = true;
+    const press = (inMenu: boolean) => o.$("viewmenu").on.click.forEach((f: (e: Json) => void) => f({ target: { closest: (q: string) => (q === ".menu > button" ? inMenu : true) } }));
+    press(false);
+    expect(o.$("viewmenu").open).toBe(true);
+    o.escape();
+    expect([o.$("viewmenu").open, o.shows()]).toEqual([false, "full screen"]);
+    o.$("viewmenu").open = true; press(true);
+    expect(o.$("viewmenu").open).toBe(false);
+  });
+
   it("closes when the app takes its window back", async () => {
     const o = await office();
     o.press("designOpen"); o.press("dsAddOne");
