@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { APP_PAGE } from "../src/desktop/ui.js";
+import { OFFICE_PAGE } from "../src/office/page.js";
 
 const css = APP_PAGE.slice(APP_PAGE.indexOf("<style>"), APP_PAGE.indexOf("</style>"));
 
@@ -21,5 +22,14 @@ describe("a ticket's window", () => {
   it("shows before beside after, and keeps the decision in sight at the bottom", () => {
     expect(css).toMatch(/#tkbox \.versions \{ display: grid; grid-template-columns: repeat\(2,/);
     expect(css).toMatch(/#tkbox \.body > \.ship \{[^}]*position: sticky; bottom: 0;/);
+  });
+});
+
+describe("text sizes", () => {
+  it("are four on every screen, the smallest 13 pixels", () => {
+    for (const page of [APP_PAGE, OFFICE_PAGE]) {
+      const sizes = new Set([...page.matchAll(/font(?:-size)?:\s*(?:\d+ )?([\d.]+)px/g)].map((m) => Number(m[1])));
+      for (const s of sizes) expect([13, 15, 18, 24]).toContain(s);
+    }
   });
 });
