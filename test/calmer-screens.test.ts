@@ -16,3 +16,10 @@ describe("one orange button at a time", () => {
     expect(APP_PAGE).toContain('id="st-pick" class="primary"');
   });
 });
+
+describe("a ticket's window", () => {
+  it("shows before beside after, and keeps the decision in sight at the bottom", () => {
+    expect(css).toMatch(/#tkbox \.versions \{ display: grid; grid-template-columns: repeat\(2,/);
+    expect(css).toMatch(/#tkbox \.body > \.ship \{[^}]*position: sticky; bottom: 0;/);
+  });
+});

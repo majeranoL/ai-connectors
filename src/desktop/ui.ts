@@ -472,6 +472,14 @@ ${LOOK_CSS}
   :is(.pages, .tested) .shots button:hover, :is(.pages, .tested) .shots button:focus-visible { border-color: var(--muted); }
   :is(.pages, .tested) .shots button[aria-expanded=true] { flex: 0 1 auto; height: auto; cursor: zoom-out; } :is(.pages, .tested) .shots:has([aria-expanded=true]) { flex-wrap: wrap; }
   :is(.pages, .tested) .shots img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+  /* In a ticket's own window the pictures are big, before beside after, and what you decide stays in sight at the bottom. */
+  #tkbox .sheet:has(.versions) { width: min(1180px, 100%); }
+  #tkbox .versions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; } #tkbox .versions .shots { flex-wrap: wrap; }
+  #tkbox .versions .shots button { height: auto; } #tkbox .versions .desk { order: -1; flex: 1 0 100%; aspect-ratio: 16 / 10; } #tkbox .versions .phone { flex: 0 0 200px; aspect-ratio: 9 / 16; }
+  #tkbox .versions figure:has([aria-expanded=true]) { grid-column: 1 / -1; } #tkbox .versions .shots button[aria-expanded=true] { aspect-ratio: auto; }
+  #tkbox .tk > .body { display: flex; flex-direction: column; } #tkbox .body:has(.versions) > .did { order: -2; } #tkbox .body > .chg:has(.versions) { order: -1; } #tkbox .body > * { flex: none; min-width: 0; }
+  #tkbox .body > .ship { order: 1; position: sticky; bottom: 0; z-index: 1; margin: 12px -14px -12px; padding: 12px 14px; max-height: 50vh; overflow: auto; border-top: 1px solid var(--line); border-radius: 0; }
+  @media (max-width: 760px) { #tkbox .versions { grid-template-columns: minmax(0, 1fr); } }
   .tested { list-style: none; margin: 4px 0 8px; padding: 0; font-size: 13px; }
   .tested li { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 0 12px; padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
   .tested li > .went { color: var(--muted); } .tested li > .went.works { color: var(--ok); } .tested li > .went.broken { color: var(--bad); } .tested li > .went.unsure { color: var(--warn); }
