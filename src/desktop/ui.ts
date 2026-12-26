@@ -22,6 +22,8 @@ ${LOOK_CSS}
   button:hover { border-color: var(--line-over); }
   button.link { border: 0; padding: 0; background: transparent; color: var(--accent-ink); text-decoration: underline; }
   button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-fill); font-weight: 600; }
+  /* One orange button at a time: these wait their turn while something else is the next step. */
+  :is(#message:placeholder-shown ~ .row #send, #chat:has(:is(#needs:not([hidden]) > div:not([hidden], .folded), .tk.inchat) .primary) :is(#send, #learned .primary), #view-office:has(:is(#needs:not([hidden]) > div:not([hidden], .folded), .tk.inchat) .primary) > .banner .primary, .body:has(:is(.linenote, .notesbar) .primary) .ship .primary) { background: var(--panel2); border-color: var(--line); color: var(--ink); font-weight: 400; }
   button.stop { border-color: var(--bad); color: var(--bad); }
   button:disabled { opacity: .5; cursor: default; }
   input, select, textarea { background: var(--field); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; }
@@ -425,6 +427,7 @@ ${LOOK_CSS}
   a.open { color: var(--accent-ink); }
   .review { border: 1px solid var(--accent); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; max-height: 55vh; overflow: auto; background: var(--panel2); }
   #review:focus { outline: none; }
+  #learned { border-color: var(--line); }
   .review h3 { margin: 0 0 4px; font-size: 15px; }
   .review .help { color: var(--muted); margin: 0 0 8px; }
   .review textarea { width: 100%; min-height: 56px; margin-top: 8px; box-sizing: border-box; }
@@ -492,7 +495,7 @@ ${LOOK_CSS}
   <div class="label">Projects</div>
   <ul id="projects"></ul>
   <div class="add">
-    <button id="pick" class="primary">Add a project folder</button>
+    <button id="pick">Add a project folder</button>
     <div id="addmsg" class="msg bad"></div>
     <button id="toolsbtn" type="button">Check Claude Code, Codex and Git</button>
   </div>
