@@ -5,6 +5,11 @@
 The whole office from the app, on any AI you bring.
 
 ### Simpler and steadier
+- **The Office is calmer.** An office with nobody in it shows only its name, on its own floor; point at it to add a worker. Adding, designing, replay and turning are in one **Office menu**.
+- **One orange button at a time**: the next step. **Send** turns orange once you've typed something, and waits while a card needs you.
+- **A ticket's window is bigger.** Before and after stand side by side at twice the width, and **Keep** stays in sight while you scroll.
+- **Four text sizes instead of 13**, the smallest 13 pixels, and bigger main text.
+- **The project list folds to a strip**, so the chat and the office are wider. The arrow on top opens it, and it stays the way you leave it.
 - **You pick only from the AIs you have.** The Team page, hiring, the ready-made teams, "Which AI does the work" and the model boxes offer an AI once it's signed in or has a saved key. With only Claude there is no AI menu. A worker whose AI was disconnected stays, marked **Not connected**, with a **Connect** button. An AI the app can't check stays in the menus.
 - **The Team page says who works for you, and on which AI.** Everyone is a worker, listed under their office, with the main agent marked. A worker opens to five things: name, job, AI, model and remove; the rest is behind **More**. The ready-made teams and turning the team off are one fold. The boxes for the main planner, backups, who merges plans and how many work at once are gone; what you saved keeps working, and `ai-connectors.yaml` still takes it.
 - **The Memory page answers two things**: your rules, and what the AI learned, with the newest lessons in view and **Remove** on each. Where it's kept, the notes as text and past changes are one fold, with the Obsidian boxes that were in Settings. The box for the memory's size is gone; `memoryBudget` in `ai-connectors.yaml` still works.

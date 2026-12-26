@@ -22,6 +22,18 @@ describe("easier pages", () => {
     expect(clicked).toBe(2);
   });
 
+  it("folds the project list to two letters each, and keeps it open once you open it", async () => {
+    const w = await app(), slim = () => w.document.body.classList.contains("slim");
+    expect([slim(), w.$("fold").title]).toEqual([true, "Open the project list"]);
+    expect(w.$("projects").innerHTML).toContain('data-short="SH"');
+    await w.click("fold");
+    expect([slim(), w.stored["aic.list"], w.$("fold").title]).toEqual([false, "open", "Fold the project list"]);
+    await w.click("fold");
+    expect(slim()).toBe(true);
+    const none = await appWindow((_, path) => (path === "/api/projects" ? [] : { tools: [], ok: true }));
+    expect([none.document.body.classList.contains("slim"), none.$("fold").hidden]).toEqual([false, true]);
+  });
+
   it("shows where the memory lives, and the way to your own vault, on the Memory page", async () => {
     const w = await app();
     await w.press("nav", { "data-view": "memory" });
